@@ -26,7 +26,7 @@ import com.phoshdroid.app.launch.SessionRequest
 import com.phoshdroid.app.ime.HardwareKeyboardUse
 import com.phoshdroid.app.ime.ImeAction
 import com.phoshdroid.app.ime.ImeFocusRule
-import com.phoshdroid.app.ime.TextFocus
+import com.phoshdroid.app.ime.TextFocusState
 import com.phoshdroid.app.ime.TextFocusWatcher
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.settings.AndroidControls
@@ -247,10 +247,12 @@ class ProotService : Service() {
     }
 
     /**
-     * Follows the guest's text-focus state file, `<prefix>/tmp/omarchy-runtime/omdroid-text-focus`
-     * (the guest's `/run/user/1000/omdroid-text-focus`; SessionPrep wipes the runtime dir before a
-     * session, so no stale record survives). Started and stopped with the session: a record the
-     * guest wrote before the observer existed is read once at start.
+     * Follows the guest's text-focus state files, `<prefix>/tmp/omarchy-runtime/omdroid-text-focus`
+     * and `.../omdroid-text-focus-a11y` (the guest's `/run/user/1000/omdroid-text-focus*`;
+     * SessionPrep wipes the runtime dir before a session, so no stale record survives). The first
+     * comes from the Wayland text-input sensor, the second from the AT-SPI watcher; either one
+     * holding a field means text focus. Started and stopped with the session: a record the guest
+     * wrote before the observer existed is read once at start.
      */
     private fun startTextFocusWatcher() {
         textFocusWatcher?.stop()
@@ -267,13 +269,17 @@ class ProotService : Service() {
     }
 
     /**
-     * One settled record from the guest: [ImeFocusRule] decides, this acts, and the single log
-     * line is what the device pass greps. The dock state is read live, so plugging a monitor in
-     * mid-session takes effect, and the hardware-keyboard reading is *use* rather than
-     * attachment ([HardwareKeyboardUse]): the guest's own keys reach
+     * One settled answer from the guest's two text-focus files: [ImeFocusRule] decides, this acts,
+     * and the single log line is what the device pass greps. The dock state is read live, so
+     * plugging a monitor in mid-session takes effect, and the hardware-keyboard reading is *use*
+     * rather than attachment ([HardwareKeyboardUse]): the guest's own keys reach
      * [MainActivity.lastHardwareKeyDownUptime] as they are typed on the desktop.
+     *
+     * `src=` in the log line names which producer held the field (im, a11y or both), so a device
+     * pass can tell which source raised the keyboard for a given application.
      */
-    private fun applyTextFocus(focus: TextFocus) {
+    private fun applyTextFocus(state: TextFocusState) {
+        val focus = state.focus
         val dock = DockStatusReader.read(this)
         val lastKeyDown = MainActivity.lastHardwareKeyDownUptime()
         val now = SystemClock.uptimeMillis()
@@ -301,7 +307,8 @@ class ProotService : Service() {
             }
         android.util.Log.i(
             "Phoshdroid",
-            "ime: focus=${if (focus.field) 1 else 0} hint=${focus.hint} purpose=${focus.purpose}" +
+            "ime: focus=${if (state.field) 1 else 0} src=${state.source.label}" +
+                " hint=${focus.hint} purpose=${focus.purpose}" +
                 " action=$action kbd=${if (hardwareKeyboard) 1 else 0}" +
                 " typed=${if (lastKeyDown > 0) (now - lastKeyDown) / 1000 else -1}s" +
                 " docked=${if (dock.docked) 1 else 0}" +

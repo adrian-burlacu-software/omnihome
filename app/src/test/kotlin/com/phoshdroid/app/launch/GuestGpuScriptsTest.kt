@@ -104,9 +104,9 @@ class GuestGpuScriptsTest {
             "GDK_BACKEND",
             "SDL_VIDEODRIVER",
             "XWAYLAND_NO_GLAMOR",
-            "NO_AT_BRIDGE",
-            "QT_ACCESSIBILITY",
-            "GTK_A11Y",
+            // Accessibility is on in both places, for the AT-SPI text-focus source.
+            "QT_LINUX_ACCESSIBILITY_ALWAYS_ON",
+            "ACCESSIBILITY_ENABLED",
         )
 
     @Test

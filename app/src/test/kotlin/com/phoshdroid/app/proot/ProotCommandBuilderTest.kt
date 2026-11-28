@@ -82,9 +82,9 @@ class ProotCommandBuilderTest {
             "GDK_BACKEND" to "wayland",
             "SDL_VIDEODRIVER" to "wayland",
             "XWAYLAND_NO_GLAMOR" to "1",
-            "NO_AT_BRIDGE" to "1",
-            "QT_ACCESSIBILITY" to "0",
-            "GTK_A11Y" to "none",
+            // Accessibility on, for the AT-SPI text-focus source (docs/omarchy/ime-text-focus-host.md).
+            "QT_LINUX_ACCESSIBILITY_ALWAYS_ON" to "1",
+            "ACCESSIBILITY_ENABLED" to "1",
             "PROOT_TMP_DIR" to "/prefix/tmp",
             "TMPDIR" to "/tmp",
             "PROOT_LOADER" to "/native/libproot-loader.so",
