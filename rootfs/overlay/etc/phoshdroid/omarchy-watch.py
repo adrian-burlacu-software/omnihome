@@ -314,7 +314,12 @@ def evaluate(root=None, hypr_data=None):
     lh = int(round(m.get("height", 0) / scale))
     bg = surf.get("omarchy-background")
     bar = surf.get("omarchy-bar")
-    bg_ok = bool(bg) and abs(bg["w"] - lw) <= 1 and abs(bg["h"] - lh) <= 1
+    # A background layer LARGER than the monitor is not a fault: it crops, which is
+    # what a wallpaper is for. Only a layer smaller than the monitor is stale, and
+    # that is what the remedy exists to fix. Exact size was wrong the moment the
+    # keyboard could shrink the X root: the background stayed at the session size,
+    # the fit test failed, and every keyboard toggle restarted the shell.
+    bg_ok = bool(bg) and bg["w"] >= lw - 1 and bg["h"] >= lh - 1
     bar_ok = bool(bar) and abs(bar["w"] - lw) <= 1
     return {
         "missing": None,
@@ -782,7 +787,7 @@ def main():
             bottom, bottom_why = bottom_state(st, mode, hypr("clients", sig))
         problem = None
         if not st["layers_ok"]:
-            problem = ("layers do not fit %dx%d (background=%s bar=%s, need background=%dx%d "
+            problem = ("layers do not fit %dx%d (background=%s bar=%s, need background at least %dx%d "
                        "bar width %d)" % (st["mon"][0], st["mon"][1], surface(st["bg"]),
                                           surface(st["bar"]), st["logical"][0],
                                           st["logical"][1], st["logical"][0]))
