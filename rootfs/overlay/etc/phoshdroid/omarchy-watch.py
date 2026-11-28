@@ -18,7 +18,8 @@ Started by start.sh before cage starts. Contract halves:
     touched.
   * launch contract section 4 (F6) - the UI scale follows the display: the host writes
     $HOME/.config/omdroid/ui-scale (1 or 2) for the display the desktop is on, and the
-    watcher puts the monitor on that scale with the same runtime rule it uses for the
+    watcher follows that scale unless the desktop Display panel saved an explicit
+    numeric choice in monitors.lua. It applies the choice with the runtime rule for the
     size, then the layer remedy restarts only the shell. OMDROID_SCALE_FOLLOW=0 (in
     session.env) turns it off, and a missing or unreadable file changes nothing.
   * after ready, keep the Hyprland monitor equal to the even-rounded X root:
@@ -53,6 +54,7 @@ import ctypes
 import glob
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -92,6 +94,7 @@ HOME = os.environ.get("HOME", "/home/omarchy")
 UI_FILE = os.path.join(HOME, ".config", "omdroid", "ui")
 UI_PIN = os.path.join(HOME, ".config", "omdroid", "ui-pin")
 UI_SCALE = os.environ.get("OMDROID_WATCH_SCALE_FILE", os.path.join(HOME, ".config", "omdroid", "ui-scale"))
+MONITOR_CONFIG = os.path.join(HOME, ".config", "hypr", "monitors.lua")
 SCALE_FOLLOW = os.environ.get("OMDROID_SCALE_FOLLOW", "1") != "0"
 UI_SCRIPT = os.environ.get("OMDROID_WATCH_UI_SCRIPT", "/etc/phoshdroid/omdroid-ui.sh")
 INDEX_SCRIPT = os.environ.get("OMDROID_WATCH_INDEX_SCRIPT", "/etc/phoshdroid/omarchy-plugin-index.sh")
@@ -364,16 +367,42 @@ def ui_mode(path=None, pin_path=None):
     return read_mode(pin_path or UI_PIN) or read_mode(path or UI_FILE) or "mobile"
 
 
-def wanted_scale(path=None):
-    """The UI scale the host wants (1 or 2), or None when the watcher must leave it alone.
+def configured_scale(path=None):
+    """Read the literal scale saved by Omarchy's Display panel; never evaluate Lua.
+
+    The shipped declaration uses the launch environment. The panel replaces it
+    with a numeric literal when the user chooses a scale. That explicit choice
+    takes precedence over Android's automatic density choice, including 1.6x.
+    """
+    try:
+        with open(path or MONITOR_CONFIG) as fh:
+            text = fh.read(65536)
+    except (OSError, UnicodeError):
+        return None
+    match = re.search(
+        r"^[ \t]*local[ \t]+omarchy_monitor_scale[ \t]*=[ \t]*([0-9]+(?:\.[0-9]+)?)[ \t]*(?:--[^\n]*)?$",
+        text, re.MULTILINE,
+    )
+    if match:
+        value = float(match.group(1))
+        if 1 <= value <= 4:
+            return value
+    return None
+
+
+def wanted_scale(path=None, monitor_path=None):
+    """The panel's explicit scale, otherwise the host's automatic scale (1 or 2).
 
     The host (DockMonitor, LauncherActivity) writes ~/.config/omdroid/ui-scale for the
-    display the desktop is on. Missing, unreadable, fractional or any other value means
-    None, as does OMDROID_SCALE_FOLLOW=0: then the start-time OMARCHY_SCALE stays, which
-    is exactly the behaviour before F6.
+    display the desktop is on. Without a desktop selection, a missing or unreadable
+    host file, or any value other than 1/2, means None. OMDROID_SCALE_FOLLOW=0 also
+    returns None, leaving the start-time/configured scale alone.
     """
     if not SCALE_FOLLOW:
         return None
+    manual = configured_scale(monitor_path)
+    if manual is not None:
+        return manual
     try:
         with open(path or UI_SCALE) as fh:
             value = fh.read().strip()
@@ -862,7 +891,7 @@ def main():
             # the new logical size and the remedy below restarts only the shell.
             if stable >= STABLE_S and scale_fits < RETRY_CAP:
                 scale_fits += 1
-                log("monitor scale %g != ui-scale %d: %s, attempt %d/%d" %
+                log("monitor scale %g != ui-scale %g: %s, attempt %d/%d" %
                     (st["scale"], want, fit_monitor(st, scale=want), scale_fits, RETRY_CAP))
                 size_since = time.monotonic()
                 hot_until = size_since + HOT_S

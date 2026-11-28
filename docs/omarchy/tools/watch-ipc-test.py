@@ -245,6 +245,13 @@ def simulate(w, name, size, duration=30.0, change_at=None, new_size=None):
     w.RUNTIME = runtime
     w.MARKER = os.path.join(runtime, "omarchy-ready")
     w.LOG_PATH = os.path.join(runtime, "watch.log")
+    # The fixture has a desktop bar/background and no mobile dock.
+    w.UI_FILE = os.path.join(runtime, "ui")
+    w.UI_PIN = os.path.join(runtime, "ui-pin")
+    w.UI_SCALE = os.path.join(runtime, "ui-scale")
+    w.MONITOR_CONFIG = os.path.join(runtime, "monitors.lua")
+    with open(w.UI_FILE, "w") as fh:
+        fh.write("desktop\n")
     screen = Screen(size, change_at, new_size)
     clock = Clock(1000.0, 1000.0 + duration)
     seen = []

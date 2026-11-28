@@ -145,6 +145,10 @@ def load(path, tmp, env):
     mod.UI_FILE = os.path.join(tmp, "ui")
     mod.UI_PIN = os.path.join(tmp, "ui-pin")
     mod.UI_SCALE = os.path.join(tmp, "ui-scale")
+    mod.MONITOR_CONFIG = os.path.join(tmp, "monitors.lua")
+    # This fixture draws the desktop bar/background, not the mobile dock.
+    with open(mod.UI_FILE, "w") as fh:
+        fh.write("desktop\n")
     os.makedirs(os.path.join(tmp, "omarchy", "bin"), exist_ok=True)
     open(os.path.join(tmp, "omarchy", "bin", "omarchy-restart-shell"), "w").close()
     open(os.path.join(tmp, "omarchy", "bin", "omarchy-launch-shell"), "w").close()  # unused: recovery is a restart
@@ -154,7 +158,7 @@ def load(path, tmp, env):
 
 
 def run(path, events, end, follow=True, root=(3200, 1971), scale=2, reload_at=(), reload_stale=False,
-        crash=0, noop=False, state_events=()):
+        crash=0, noop=False, state_events=(), monitor_config=None):
     """events: [(t, text-or-None)] written to ui-scale at t (None removes the file).
 
     state_events: [(t, fn)] called with the fake compositor at t, for a rotation or a revived shell.
@@ -165,6 +169,9 @@ def run(path, events, end, follow=True, root=(3200, 1971), scale=2, reload_at=()
     comp.restart_noop = noop
     env = {"OMDROID_SCALE_FOLLOW": "1" if follow else "0"}
     mod = load(path, tmp, env)
+    if monitor_config is not None:
+        with open(mod.MONITOR_CONFIG, "w") as fh:
+            fh.write(monitor_config)
     pending = list(events)
     reloads = list(reload_at)
     start_scale = scale
@@ -251,6 +258,21 @@ def main():
     comp, log, _ = run(args.watch, [(0.0, "2\n"), (10.0, "1.5\n"), (20.0, "3\n"), (30.0, "garbage\n")], 50)
     check("junk: only the integers 1 and 2 are taken", not comp.evals and comp.restarts == 0 and comp.scale == 2,
           "evals=%s" % comp.evals, res, v)
+
+    comp, log, _ = run(args.watch, [(0.0, "2\n"), (20.0, "1\n")], 60,
+                       root=(2800, 1752), monitor_config="local omarchy_monitor_scale = 1.6\n",
+                       reload_at=(30.0,), state_events=[(40.0, lambda c: setattr(c, "root", (1752, 2800)))])
+    manual_scales = [float(re.search(r"scale = ([0-9.]+)", e).group(1)) for e in comp.evals if "hl.monitor" in e]
+    check("panel: fractional choice survives host changes, reload and rotation",
+          manual_scales and set(manual_scales) == {1.6} and comp.scale == 1.6 and comp.layer_scale == 1.6,
+          "scales=%s final=%g layers=%g" % (manual_scales, comp.scale, comp.layer_scale), res, v)
+
+    for config in ('local omarchy_monitor_scale = tonumber(os.getenv("OMARCHY_SCALE")) or 1\n',
+                   'local omarchy_monitor_scale = 99\n',
+                   'local omarchy_monitor_scale = 1.6 + unsafe()\n'):
+        comp, log, _ = run(args.watch, [(0.0, "1\n")], 30, monitor_config=config)
+        check("panel: dynamic or invalid declaration defers to the host: " + config.strip(),
+              comp.scale == 1, "scale=%g" % comp.scale, res, v)
 
     comp, log, _ = run(args.watch, [(0.0, "1\n")], 60, scale=1, reload_at=(15.0,))
     # start scale 1 == wanted 1: a reload to 1 changes nothing; now wanted 2 over a start scale 1

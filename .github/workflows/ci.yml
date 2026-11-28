@@ -27,5 +27,10 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:test
 
+      - name: Guest display-scale tests
+        run: |
+          python3 docs/omarchy/tools/complete-scale-test.py
+          python3 docs/omarchy/tools/watch-ipc-test.py
+
       - name: Fullscreen device-tool tests
         run: python3 docs/omarchy/tools/test_fullscreen.py

@@ -393,13 +393,20 @@ display the desktop is on now is the host-owned file `~/.config/omdroid/ui-scale
 the `ui` mode file. The host resolves it the same way as the start-time value, for the TARGET display
 (`UiScale.forDisplay`: the user's `ui_scale` setting wins, else `auto` from that display's own density
 and shorter edge) and writes it before every session start and on every dock change, before the mode
-file. `omarchy-watch.py` reads it every poll; while the monitor's scale differs it applies the file's
+file. An explicit numeric `local omarchy_monitor_scale = ...` saved by the desktop Display panel
+in `~/.config/hypr/monitors.lua` takes precedence over this automatic host value. The watcher reads
+only that literal (1 through 4, including fractional choices); it never evaluates Lua. The default
+environment-based declaration keeps following the host. This lets the panel's selected scale
+survive a config reload, rotation and session restart instead of being forced back to the host's
+1x/2x choice. `OMDROID_SCALE_FOLLOW=0` disables both paths.
+
+`omarchy-watch.py` reads the wanted scale every poll; while the monitor's scale differs it applies the
 value with the runtime `hl.monitor` rule it already uses for the size (plus `GDK_SCALE`), and the
 layer remedy restarts only the shell. Every size fit carries the wanted scale: a config reload puts
 the start-time scale back (`monitors.lua`), and a fit that kept the reverted scale would leave the
-docked desktop at scale 2 until the next poll. A missing file, or any value other than `1` or `2`,
-changes nothing (an older host keeps the start-time scale). `OMDROID_SCALE_FOLLOW=0` in
-`~/.config/omdroid/session.env` turns the guest side off. The restart itself is the stock `omarchy-restart-shell`, called from
+docked desktop at scale 2 until the next poll. Without an explicit panel selection, a missing host
+file, or any value other than `1` or `2`, changes nothing (an older host keeps the start-time scale).
+The restart itself is the stock `omarchy-restart-shell`, called from
 `act()` with a rate limit (6 per rolling minute, 2 s apart); S1 measured that calling it twice from
 a live session can leave a black screen on both builds, so the watcher does not amplify it: after a
 restart the layers that are missing altogether, or no Quickshell process, mean the restart LOST the
