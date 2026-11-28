@@ -46,6 +46,22 @@ class AndroidSnapshotTest {
         assertTrue(state.observe(values, 10_000 + AndroidState.REFRESH_MS))
     }
 
+    @Test fun `periodic refresh keeps a between-tick connection change fresh until the next tick`() {
+        val state = AndroidState()
+        state.observe(mapOf("wifiEnabled" to true, "wifiConnected" to false), 0)
+        val connected = mapOf("wifiEnabled" to true, "wifiConnected" to true)
+        state.observe(connected, 4_000)
+        // Without refreshing all fields, the 8s tick skips wifiConnected because it is
+        // only 4s old. It then expires at 14s, before the next tick at 16s.
+        val tick = AndroidState.REFRESH_MS
+        assertTrue(state.observe(connected, tick, refreshAll = true))
+        val json = state.json(tick)
+        val observed = Regex("\\\"wifiConnected\\\":(\\d+)").find(json)!!.groupValues[1].toLong()
+        assertTrue(2 * tick - 1 - observed < AndroidState.FIELD_TTL_MS)
+        assertFalse(state.observe(connected, tick + 1))
+        assertTrue(state.observe(connected, 2 * tick, refreshAll = true))
+    }
+
     @Test fun `every field carries the time it was observed`() {
         val state = AndroidState()
         state.observe(mapOf("wifiEnabled" to true), 5_000)
@@ -70,5 +86,22 @@ class AndroidSnapshotTest {
         assertEquals(false, wifiConnected(known = true, transports = emptyList()))
         assertEquals(false, wifiConnected(known = true, transports = listOf(false)))
         assertEquals(true, wifiConnected(known = true, transports = listOf(false, true)))
+    }
+
+    @Test fun `network strings cannot break the snapshot JSON`() {
+        val state = AndroidState()
+        state.observe(mapOf("wifiDns" to "a\"b\\c\n\t\u0001"), 1_000)
+        val json = state.json(1_000)
+        assertTrue(json.contains("\"wifiDns\":\"a\\\"b\\\\c\\n\\t\\u0001\""))
+        assertFalse(json.contains('\n'))
+        assertFalse(json.contains('\u0001'))
+    }
+
+    @Test fun `network strings are bounded and an unavailable link clears previous details`() {
+        val state = AndroidState()
+        state.observe(mapOf("wifiAddress" to "a".repeat(300)), 1_000)
+        assertTrue(state.json(1_000).contains("\"wifiAddress\":\"${"a".repeat(256)}\""))
+        assertTrue(state.observe(mapOf("wifiAddress" to null), 1_100))
+        assertTrue(state.json(1_100).contains("\"wifiAddress\":null"))
     }
 }

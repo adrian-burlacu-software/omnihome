@@ -15,6 +15,11 @@
     <!-- Read radio state for the guest UI; Android Settings owns connection changes. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- Optional: Android protects the connected SSID as location data. Requested together,
+         only from the network panel; approximate location alone cannot reveal the name. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
@@ -42,6 +47,8 @@
         android:theme="@style/Theme.Phoshdroid"
         android:extractNativeLibs="true"
         tools:replace="android:theme">
+        <activity android:name=".settings.WifiJoinActivity" android:exported="false"
+            android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
             android:name=".LauncherActivity"

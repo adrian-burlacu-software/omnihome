@@ -432,6 +432,12 @@ the write at another file. Schema version 2:
 | `observed` | object: field name -> integer | milliseconds since the Unix epoch | when the host last observed that field |
 | `wifiEnabled` | boolean | - | the Wi-Fi radio is on (`WifiManager.isWifiEnabled`) |
 | `wifiConnected` | boolean | - | a Wi-Fi network is up (a `NetworkCallback`, not a scan) |
+| `wifiName` | string | SSID display text | connected network name, only with precise location permission and Location enabled; null when redacted or ambiguous |
+| `wifiNamePermission`, `wifiLocationEnabled` | boolean | - | whether Android's two prerequisites for reading the name are satisfied |
+| `wifiAddress`, `wifiGateway`, `wifiDns` | string | IP literals | current Wi-Fi address, default gateway and up to four DNS servers; IPv4 preferred, IPv6 supported |
+| `wifiIpv4`, `wifiIpv6` | string | IP literals | up to four assigned addresses per family; excludes loopback and link-local addresses; older privacy addresses may remain assigned |
+| `wifiSignalDbm`, `wifiSignalPercent` | integer | dBm, percent | current Wi-Fi RSSI and Android's signal level mapped to 0-100 |
+| `wifiFrequencyMhz`, `wifiLinkSpeedMbps` | integer | MHz, Mbps | current Wi-Fi frequency and negotiated link speed |
 | `bluetoothEnabled` | boolean | - | `Settings.Global.BLUETOOTH_ON`: the OS radio state, not the paired-device list |
 | `airplaneMode` | boolean | - | `Settings.Global.AIRPLANE_MODE_ON` |
 | `rotationLocked` | boolean | - | the auto-rotate switch (`Settings.System.ACCELEROMETER_ROTATION`) is off, or the embedded activity holds a fixed `forceOrientation` preference; both false is false, an unreadable switch or unavailable activity is null |
@@ -441,11 +447,19 @@ the write at another file. Schema version 2:
 | `full` | boolean | - | the battery reports `BATTERY_STATUS_FULL` |
 
 A field whose read failed is `null`, and a field missing from `observed` is never trusted. No
-network name, address or paired-device name is exported.
+access-point hardware address (BSSID) or paired-device name is exported. Current-link IP addresses and
+measurements are read through ConnectivityManager/WifiInfo without scans or location permission.
+The optional SSID needs precise location permission plus Android Location enabled. It is read
+fresh with `WifiManager.getConnectionInfo`, and omitted on concurrent Wi-Fi links rather than
+attaching the primary link's name to an ambiguous connection. These current-link readings do not
+scan; the desktop widget's separate on-demand scan interface is described below. No
+location-coordinate API is used. Every optional field ages independently; a lost link clears its
+details.
 
 **Liveness.** A field is known only while `now - observed[field] < 10 000 ms`, where `now` is the
 guest's own clock (`Date.now()`); a snapshot stamped in the future is dropped. The host
-re-confirms every reading at 8 s, so a value that has not changed stays known, and it writes the
+re-confirms every reading on each 8 s periodic tick, including fields changed between ticks,
+so a value that has not changed stays known, and it writes the
 file only when a value changes or a reading is re-confirmed. An idle desktop therefore costs one
 write every 8 s instead of one every 2 s, and a host that stops publishing expires field by field
 inside 10 s without the file being touched again. The guest's 3 s timer only advances `now`; the
@@ -453,7 +467,7 @@ file's own watch does the reloading.
 
 **Requests.** A tap runs `android-control.py`, which renames a unique request into
 `/tmp/omdroid-android/requests/<uuid>.request`. The host watches that directory (`FileObserver`,
-no polling) and accepts only `wifi`, `bluetooth`, `display`, `rotation`, `rotation-lock`,
+no polling) and accepts only `wifi`, `wifi-name`, `bluetooth`, `display`, `rotation`, `rotation-lock`,
 `rotation-auto`, `volume`, `airplane`, `battery` and `settings`: at most one per event,
 never the same action twice inside 500 ms, and any
 other file in the directory is deleted unread. Requests are limited to 32 bytes, expire after 30
@@ -461,6 +475,45 @@ s, are consumed once, are cleared at session start, and are opened without follo
 page is started on the display the desktop is on (`DisplayLaunch`, contract section 8), so a
 docked desktop raises it on the monitor rather than out of sight on the built-in screen. The
 interface accepts no arbitrary intent, command, argument or URL.
+
+**Desktop network widget.** The plugin index adapts a runtime copy of the known
+bundled Omarchy network panel. Its original ListView, NetworkRow, password form,
+keyboard navigation, IPC, native metric rows, InfoLabel and DetailValue components
+remain in use. Android supplies primitives in place of NetworkManager objects;
+QObject signal connections are disabled for those primitive rows. Unrecognized
+widget versions are left unchanged. Packaged Omarchy files are never edited.
+
+Opening the panel requests a scan through `wifi-requests/*.request` (JSON, at most
+2048 bytes, 30-second lifetime, regular files only). The bridge requires precise
+location permission and Android Location; neither is requested on startup.
+`wifi.json` contains at most 32 unique visible SSIDs, their security and signal,
+and original scan times. Results older than two minutes disappear; throttled scans
+keep recent results. Raw credentials never appear in snapshots or logs. Names
+remain literal PlainText in the native header/list; the speed-test payload
+neutralizes markup before entering its shared title component.
+
+The native password form sends `connect` with an opaque request ID, SSID, supported
+security type and password over a private stdin/file mailbox (0600, consumed once).
+A non-exported activity presents Android's `ACTION_WIFI_ADD_NETWORKS` confirmation.
+Saved, cancelled, invalid and failed responses are distinct from the observed
+connected state. WPA2/WPA3 Personal, open and OWE networks are supported; enterprise
+and legacy configurations use Android's controls. Existing saved passwords and
+profiles are not exported. The native radio switch opens Android's Wi-Fi sheet;
+it always displays the observed radio state, never an optimistic toggle.
+
+The native ping/loss and traffic rows use Android's ping and UID traffic counters.
+An `observe` request grants a 15-second sampling lease, renewed every 10 seconds
+only while the panel is open. Samples run at 1.5 seconds and stop when the lease
+expires; scan requests are separately limited to one per 30 seconds. Traffic
+counts cover Omdroid's UID (including its guest apps), rather than other Android
+apps. The original speed-test panel and traffic workers remain unchanged; a
+checked helper adapter replaces inaccessible Linux interface counters with these
+Android measurements and computes rates from their actual timestamps.
+
+Assigned IP and DNS addresses use the native detail components, one address per
+row, IPv4 before IPv6 and numeric sorting within each family. Optional fields
+expire independently. DNS and band settings without an Android action remain
+hidden; no Linux NetworkManager writes are attempted under proot.
 
 **Omdroid rotation lock.** The rotation tile sends `rotation-lock` to freeze rotation, or
 `rotation-auto` to follow Android's rotation policy again. It keeps the sheet open, ignores

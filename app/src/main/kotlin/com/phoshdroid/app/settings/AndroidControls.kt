@@ -1,5 +1,6 @@
 package com.phoshdroid.app.settings
 
+import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.content.BroadcastReceiver
@@ -7,8 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.location.LocationManager
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -66,6 +70,7 @@ class AndroidControls(
     private val state = AndroidState()
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var running = false
+    private val wifiNetworks = AndroidWifiNetworks(context, directory, main, displayId, ::requestWifiName)
     private var scheduled = false
     private var requestObserver: FileObserver? = null
     private var registered = false
@@ -111,7 +116,7 @@ class AndroidControls(
         object : Runnable {
             override fun run() {
                 if (!running) return
-                publishNow()
+                publishNow(refreshAll = true)
                 main.postDelayed(this, AndroidState.REFRESH_MS)
             }
         }
@@ -164,6 +169,10 @@ class AndroidControls(
                 networkKnown = true
                 schedule()
             }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                schedule()
+            }
         }
 
     fun start() {
@@ -180,6 +189,7 @@ class AndroidControls(
         running = true
         register()
         watchRequests()
+        wifiNetworks.start()
         publishNow()
         main.postDelayed(refresh, AndroidState.REFRESH_MS)
     }
@@ -192,6 +202,7 @@ class AndroidControls(
         requestObserver?.stopWatching()
         requestObserver = null
         unregister()
+        wifiNetworks.stop()
         state.clear()
         File(directory, "state.json").delete()
     }
@@ -207,6 +218,8 @@ class AndroidControls(
                 addAction(Intent.ACTION_BATTERY_CHANGED)
                 addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                 addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+                addAction(WifiManager.RSSI_CHANGED_ACTION)
+                addAction(LocationManager.MODE_CHANGED_ACTION)
             }
         try {
             application.registerActivityLifecycleCallbacks(lifecycle)
@@ -294,12 +307,12 @@ class AndroidControls(
         }
     }
 
-    private fun publishNow() {
+    private fun publishNow(refreshAll: Boolean = false) {
         // The check `start()` makes is not enough on its own: the guest can replace the directory
         // with a link while the session runs, so every write re-checks it (one lstat).
         if (!usableDirectory(directory)) return
         val now = System.currentTimeMillis()
-        if (!state.observe(read(), now)) return
+        if (!state.observe(read(), now, refreshAll)) return
         if (!writeSnapshot(directory, "state.json", state.json(now))) {
             warn("Android controls: could not replace the state snapshot")
         }
@@ -312,7 +325,7 @@ class AndroidControls(
         val resolver = context.contentResolver
         val reading = battery
         fun field(read: () -> Any?): Any? = runCatching(read).getOrNull()
-        return linkedMapOf(
+        val fields = linkedMapOf(
             "wifiEnabled" to field { wifi?.isWifiEnabled },
             "wifiConnected" to field { wifiConnected(networkKnown, networks.values) },
             // This is the OS radio state, not a scan or the user's paired-device list.
@@ -340,15 +353,29 @@ class AndroidControls(
                         ?.let { it == BatteryManager.BATTERY_STATUS_FULL }
                 },
         )
+        val namePermission = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val locationEnabled = field { context.getSystemService(LocationManager::class.java)?.isLocationEnabled } as? Boolean
+        fields["wifiNamePermission"] = namePermission
+        fields["wifiLocationEnabled"] = locationEnabled
+        val details = runCatching {
+            AndroidWifiDetails.read(context.getSystemService(ConnectivityManager::class.java), wifi,
+                networks.filterValues { it }.keys, namePermission && locationEnabled == true)
+        }.getOrElse { AndroidWifiDetails.read(null, null, emptyList()) }
+        fields.putAll(details)
+        return fields
     }
 
     private fun open(action: String) {
+        if (action == "wifi-name") {
+            requestWifiName()
+            return
+        }
         if (action == "rotation-lock" || action == "rotation-auto") {
             setRotationLock(action == "rotation-lock")
             return
         }
         val intentAction = when (action) {
-            "wifi" -> Settings.ACTION_WIFI_SETTINGS
+            "wifi" -> Settings.Panel.ACTION_WIFI
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
             "display" -> Settings.ACTION_DISPLAY_SETTINGS
             "rotation" -> Settings.ACTION_AUTO_ROTATE_SETTINGS
@@ -366,6 +393,33 @@ class AndroidControls(
         } catch (error: Exception) {
             warn("Android settings page unavailable: $action", error)
             Toast.makeText(context, R.string.android_settings_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Only a deliberate panel action requests access; normal startup never asks for location. */
+    private fun requestWifiName() {
+        val activity = MainActivity.getInstance()?.takeUnless { it.isFinishing || it.isDestroyed } ?: return
+        try {
+            if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                val preferences = context.getSharedPreferences("wifi-name", Context.MODE_PRIVATE)
+                if (preferences.getBoolean("asked", false) &&
+                    !activity.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
+                    DisplayLaunch.start(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), displayId)
+                } else {
+                    preferences.edit().putBoolean("asked", true).apply()
+                    activity.requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,
+                        Manifest.permission.ACCESS_FINE_LOCATION), 8172)
+                }
+            } else if (context.getSystemService(LocationManager::class.java)?.isLocationEnabled == false) {
+                DisplayLaunch.start(context, Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), displayId)
+            }
+        } catch (error: Exception) {
+            warn("Wi-Fi name access unavailable", error)
+            Toast.makeText(context, R.string.android_settings_unavailable, Toast.LENGTH_SHORT).show()
+        } finally {
+            schedule()
         }
     }
 
