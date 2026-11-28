@@ -76,11 +76,17 @@ val syncGuestOverlay =
         from(rootProject.file("rootfs/overlay/etc/phoshdroid")) {
             include("start.sh", "session-child.sh", "omarchy-plugin-index.sh", "fit-x11.py", "omarchy-watch.py")
             include("omdroid-ui.sh")
+            include("omdroid-text-focus-run.sh")
             include("omdroid-rootd.py", "sudo", "omdroid_root.py", "fakeroot", "yay")
             include("omdroid-repair-links.sh", "hardlinks.txt")
             include("omamobile/**")
             include("fake-proc/**")
             include("lib/**")
+            // The passive text-focus sensor (docs/omarchy/ime-text-focus.md): the
+            // aarch64 binary built by rootfs/build-text-focus.sh, installed at
+            // /etc/phoshdroid/bin. GuestOverlay only marks .sh and .py files
+            // executable, so omdroid-text-focus-run.sh chmods the binary itself.
+            include("bin/**")
             // R11 per-feature trees, each with an optional session-start.sh hook that
             // start.sh runs (mem: memory and software GPU, share: Android storage,
             // complete: Omarchy features under Android).

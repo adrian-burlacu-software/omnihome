@@ -104,6 +104,10 @@ cp -a "$OVERLAY_DIR/etc/phoshdroid/hardlinks.txt" "$WORK/stage/etc/phoshdroid/ha
 # aquamarine with wl_touch (lib/README.md). start.sh puts /etc/phoshdroid/lib first
 # in LD_LIBRARY_PATH; the image copy in /opt/omarchy-android/aquamarine stays as is.
 cp -a "$OVERLAY_DIR/etc/phoshdroid/lib" "$WORK/stage/etc/phoshdroid/lib"
+# The passive text-focus sensor and its supervisor (docs/omarchy/ime-text-focus.md).
+# start.sh runs the supervisor; the binary is built by rootfs/build-text-focus.sh.
+cp -a "$OVERLAY_DIR/etc/phoshdroid/bin" "$WORK/stage/etc/phoshdroid/bin"
+cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-text-focus-run.sh" "$WORK/stage/etc/phoshdroid/omdroid-text-focus-run.sh"
 # Per-feature trees (mem, share, complete), each optional; start.sh runs the
 # session-start.sh hook of every tree that has one.
 for tree in mem share complete; do
@@ -115,12 +119,14 @@ chmod 755 "$WORK/stage/etc/phoshdroid/start.sh" "$WORK/stage/etc/phoshdroid/sess
     "$WORK/stage/etc/phoshdroid/omarchy-plugin-index.sh" \
     "$WORK/stage/etc/phoshdroid/omarchy-watch.py" \
     "$WORK/stage/etc/phoshdroid/omdroid-ui.sh" \
+    "$WORK/stage/etc/phoshdroid/omdroid-text-focus-run.sh" \
     "$WORK/stage/etc/phoshdroid/omdroid-rootd.py" \
     "$WORK/stage/etc/phoshdroid/omdroid_root.py" \
     "$WORK/stage/etc/phoshdroid/sudo" \
     "$WORK/stage/etc/phoshdroid/fakeroot" \
     "$WORK/stage/etc/phoshdroid/yay" \
     "$WORK/stage/etc/phoshdroid/omdroid-repair-links.sh"
+chmod 755 "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus"
 # The vendored helpers go on the session PATH through /usr/local/bin, so the
 # bar and the launcher find them by bare name. The symlinks are image-time; the
 # scripts they point at are APK-synced into /etc/phoshdroid every start.
