@@ -108,6 +108,7 @@ cp -a "$OVERLAY_DIR/etc/phoshdroid/lib" "$WORK/stage/etc/phoshdroid/lib"
 # start.sh runs the supervisor; the binary is built by rootfs/build-text-focus.sh.
 cp -a "$OVERLAY_DIR/etc/phoshdroid/bin" "$WORK/stage/etc/phoshdroid/bin"
 cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-text-focus-run.sh" "$WORK/stage/etc/phoshdroid/omdroid-text-focus-run.sh"
+cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-text-focus-a11y-run.sh" "$WORK/stage/etc/phoshdroid/omdroid-text-focus-a11y-run.sh"
 # Per-feature trees (mem, share, complete), each optional; start.sh runs the
 # session-start.sh hook of every tree that has one.
 for tree in mem share complete; do
@@ -120,13 +121,15 @@ chmod 755 "$WORK/stage/etc/phoshdroid/start.sh" "$WORK/stage/etc/phoshdroid/sess
     "$WORK/stage/etc/phoshdroid/omarchy-watch.py" \
     "$WORK/stage/etc/phoshdroid/omdroid-ui.sh" \
     "$WORK/stage/etc/phoshdroid/omdroid-text-focus-run.sh" \
+    "$WORK/stage/etc/phoshdroid/omdroid-text-focus-a11y-run.sh" \
     "$WORK/stage/etc/phoshdroid/omdroid-rootd.py" \
     "$WORK/stage/etc/phoshdroid/omdroid_root.py" \
     "$WORK/stage/etc/phoshdroid/sudo" \
     "$WORK/stage/etc/phoshdroid/fakeroot" \
     "$WORK/stage/etc/phoshdroid/yay" \
     "$WORK/stage/etc/phoshdroid/omdroid-repair-links.sh"
-chmod 755 "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus"
+chmod 755 "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus" \
+    "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus-a11y"
 # The vendored helpers go on the session PATH through /usr/local/bin, so the
 # bar and the launcher find them by bare name. The symlinks are image-time; the
 # scripts they point at are APK-synced into /etc/phoshdroid every start.

@@ -82,7 +82,14 @@ export HYPRLAND_SHM_DAMAGE=1
 export HYPRLAND_EGL_NO_MODIFIERS=1 HYPRLAND_EGL_SURFACELESS=1
 export HYPRLAND_NO_SD_NOTIFY=1 HYPRLAND_NO_SD_VARS=1 HYPRLAND_NO_RT=1
 export QT_QPA_PLATFORM=wayland GDK_BACKEND=wayland SDL_VIDEODRIVER=wayland
-export XWAYLAND_NO_GLAMOR=1 NO_AT_BRIDGE=1 QT_ACCESSIBILITY=0 GTK_A11Y=none
+export XWAYLAND_NO_GLAMOR=1
+# Accessibility is the OS-wide text-focus source (docs/omarchy/ime-text-focus-host.md).
+# GTK3, GTK4, Qt and Chromium publish "this object took focus" on the AT-SPI bus,
+# which the compositor never sees, so XWayland applications are covered too. The
+# image links the bridge into gtk3 itself (there is no gtk-3.0/modules/libatk-bridge.so,
+# so GTK_MODULES is not set: gail:atk-bridge would name modules the image does not
+# have). The three switches that used to disable accessibility are gone on purpose.
+export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 ACCESSIBILITY_ENABLED=1
 if [ "$OMDROID_GPU" = software ]; then
     export OMARCHY_GPU_MODE=software
     export MESA_LOADER_DRIVER_OVERRIDE=swrast LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
@@ -216,7 +223,31 @@ export PHOSHDROID_XDISPLAY="$DISPLAY"
 # No systemd under proot: Hyprland is executed directly, and its own config
 # starts the shell once (flock-guarded) when OMARCHY_PROOT is set. The cage client
 # is a tiny wrapper that waits for the resize above before starting Hyprland.
+#
+# The accessibility bus (docs/omarchy/ime-text-focus-host.md) lives inside the
+# session bus, so it is set up in the same wrapper: the session bus config curates
+# its service directory, which means org.a11y.Bus is only activatable once its
+# service file is there, and the launcher then owns the private a11y bus and the
+# registry. --a11y=1 turns the bus on without the GNOME gsettings key, which this
+# image has no session to set. The address is logged because the session bus
+# address is dynamic here; the text-focus watcher runs under the same bus and
+# logs the address it resolved.
 exec dbus-run-session \
     --config-file=/home/omarchy/.config/omarchy/proot-session-bus.conf \
-    bash --noprofile --norc -lc \
-    'exec cage -- /etc/phoshdroid/session-child.sh'
+    bash --noprofile --norc -lc '
+        if [ -f /usr/share/dbus-1/services/org.a11y.Bus.service ]; then
+            install -Dm644 /usr/share/dbus-1/services/org.a11y.Bus.service \
+                "$HOME/.config/omarchy/dbus-services/org.a11y.Bus.service"
+        else
+            echo "a11y: org.a11y.Bus.service is missing from the image"
+        fi
+        if [ -x /usr/lib/at-spi-bus-launcher ]; then
+            /usr/lib/at-spi-bus-launcher --launch-immediately --a11y=1 --screen-reader=0 &
+        else
+            echo "a11y: /usr/lib/at-spi-bus-launcher is missing"
+        fi
+        echo "a11y: session bus $DBUS_SESSION_BUS_ADDRESS"
+        echo "a11y: $(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
+            --method org.a11y.Bus.GetAddress 2>&1)"
+        bash /etc/phoshdroid/omdroid-text-focus-a11y-run.sh &
+        exec cage -- /etc/phoshdroid/session-child.sh'
