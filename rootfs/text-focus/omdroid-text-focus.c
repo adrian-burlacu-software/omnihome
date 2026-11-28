@@ -42,11 +42,21 @@
  *   4  the display connection was lost (retried in place, then restarted by
  *      the supervisor if this process dies)
  *   5  unavailable: another input method already holds this seat (fatal)
+ *   6  no compositor in XDG_RUNTIME_DIR offers zwp_input_method_manager_v2
+ *      after the discovery window (fatal; --display skips discovery)
+ *
+ * Display discovery: WAYLAND_DISPLAY is not trusted. start.sh exports
+ * wayland-omarchy, which is not a socket at all - cage owns wayland-0 and
+ * Hyprland takes the first free wayland-N from 1 upwards. With no --display the
+ * sensor probes every wayland-* socket in XDG_RUNTIME_DIR, newest number first,
+ * and keeps the first one that advertises zwp_input_method_manager_v2.
  *
  * Diagnostics: --self-test exercises the record writer with no compositor, and
  * --list-globals prints every global the compositor announces (`<name>
  * v<version>` per line, then `total=<n>`), binds nothing and writes no state
  * file, so it says whether an enumeration is complete on that display.
+ * --identify logs what the protocol reveals about the text input behind each
+ * activate; it cannot name the client (see im_done).
  *
  * Build: rootfs/build-text-focus.sh. Self-test: omdroid-text-focus --self-test.
  *
@@ -55,6 +65,7 @@
 
 #define _GNU_SOURCE
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -75,6 +86,15 @@
 
 #define RECORD_MAX 64
 
+/*
+ * How long discovery keeps looking for a compositor that offers the protocol
+ * before giving up: start.sh starts the sensor before cage, and Hyprland comes
+ * up a few seconds after cage, so the first seconds legitimately have nothing
+ * to attach to (or only cage, which does not offer the protocol).
+ */
+#define DISCOVERY_SECONDS 60
+#define DISCOVERY_LOG_EVERY 5
+
 /* Exit codes, see the header comment. */
 enum {
     EXIT_OK = 0,
@@ -83,6 +103,7 @@ enum {
     EXIT_NO_PROTOCOL = 3,
     EXIT_LOST = 4,
     EXIT_UNAVAILABLE = 5,
+    EXIT_NO_COMPOSITOR = 6,
 };
 
 static volatile sig_atomic_t g_stop = 0;
@@ -175,10 +196,17 @@ struct sensor {
     const char *display_name;
     uint32_t hint;
     uint32_t purpose;
+    uint32_t cause;
+    size_t surrounding_len;
+    uint32_t surrounding_cursor;
+    uint32_t surrounding_anchor;
+    bool have_surrounding;
     uint32_t done_count;
     bool active;
     bool unavailable;
     bool verbose;
+    bool identify;
+    bool identified;
 };
 
 static void im_activate(void *data, struct zwp_input_method_v2 *im)
@@ -190,6 +218,11 @@ static void im_activate(void *data, struct zwp_input_method_v2 *im)
     /* activate resets the double-buffered state of the object. */
     s->hint = 0;
     s->purpose = 0;
+    s->cause = 0;
+    s->have_surrounding = false;
+    s->surrounding_len = 0;
+    s->surrounding_cursor = 0;
+    s->surrounding_anchor = 0;
     s->done_count = 0;
     log_line("activate");
 }
@@ -213,6 +246,10 @@ static void im_surrounding_text(void *data, struct zwp_input_method_v2 *im, cons
     struct sensor *s = data;
 
     (void)im;
+    s->have_surrounding = true;
+    s->surrounding_len = strlen(text);
+    s->surrounding_cursor = cursor;
+    s->surrounding_anchor = anchor;
     if (s->verbose)
         log_line("surrounding_text bytes=%zu cursor=%u anchor=%u", strlen(text), cursor, anchor);
 }
@@ -222,6 +259,7 @@ static void im_text_change_cause(void *data, struct zwp_input_method_v2 *im, uin
     struct sensor *s = data;
 
     (void)im;
+    s->cause = cause;
     if (s->verbose)
         log_line("text_change_cause %u", cause);
 }
@@ -238,6 +276,96 @@ static void im_content_type(void *data, struct zwp_input_method_v2 *im, uint32_t
         log_line("content_type hint=0x%x purpose=%u", hint, purpose);
 }
 
+static const char *purpose_name(uint32_t purpose)
+{
+    switch (purpose) {
+    case 0: return "normal";
+    case 1: return "alpha";
+    case 2: return "digits";
+    case 3: return "number";
+    case 4: return "phone";
+    case 5: return "url";
+    case 6: return "email";
+    case 7: return "name";
+    case 8: return "password";
+    case 9: return "pin";
+    case 10: return "date";
+    case 11: return "time";
+    case 12: return "datetime";
+    case 13: return "terminal";
+    default: return "unknown";
+    }
+}
+
+static const char *cause_name(uint32_t cause)
+{
+    switch (cause) {
+    case 0: return "input_method";
+    case 1: return "other";
+    default: return "unknown";
+    }
+}
+
+static void hint_names(uint32_t hint, char *buf, size_t len)
+{
+    static const struct {
+        uint32_t bit;
+        const char *name;
+    } FLAGS[] = {
+        {0x1, "completion"},      {0x2, "spellcheck"},   {0x4, "auto_capitalization"},
+        {0x8, "lowercase"},       {0x10, "uppercase"},   {0x20, "titlecase"},
+        {0x40, "hidden_text"},    {0x80, "sensitive_data"}, {0x100, "latin"},
+        {0x200, "multiline"},
+    };
+    size_t used = 0, i;
+
+    buf[0] = '\0';
+    for (i = 0; i < sizeof FLAGS / sizeof FLAGS[0]; i++) {
+        int written;
+
+        if (!(hint & FLAGS[i].bit))
+            continue;
+        written = snprintf(buf + used, len - used, "%s%s", used ? "," : "", FLAGS[i].name);
+        if (written < 0 || (size_t)written >= len - used)
+            break;
+        used += (size_t)written;
+    }
+    if (!used)
+        snprintf(buf, len, "none");
+}
+
+/*
+ * --identify: what the protocol says about the text input behind an activate.
+ * It is exactly the double-buffered state - content type, surrounding text
+ * length, change cause - and nothing else: input-method-unstable-v2 has no
+ * event that names the client, its surface or the seat's focus, so a shell-held
+ * input (a layer surface in the Omarchy shell) and an application field are
+ * indistinguishable here. The content of the surrounding text is not logged:
+ * it is the user's text, and the length is the part that helps.
+ */
+static void identify_log(struct sensor *s)
+{
+    char hints[192];
+    char surrounding[48];
+
+    hint_names(s->hint, hints, sizeof hints);
+    if (s->have_surrounding)
+        snprintf(surrounding, sizeof surrounding, "%zu bytes", s->surrounding_len);
+    else
+        snprintf(surrounding, sizeof surrounding, "not-sent");
+
+    log_line("identify: hint=0x%x (%s) purpose=%u (%s) surrounding=%s cause=%u (%s)", s->hint,
+             hints, s->purpose, purpose_name(s->purpose), surrounding, s->cause,
+             cause_name(s->cause));
+
+    if (!s->identified) {
+        s->identified = true;
+        log_line("identify: client=unknown, and this protocol cannot say more: "
+                 "input-method-unstable-v2 carries no client id, surface or seat focus, so a text "
+                 "input held by the shell and one held by an application look identical here");
+    }
+}
+
 static void im_done(void *data, struct zwp_input_method_v2 *im)
 {
     struct sensor *s = data;
@@ -251,6 +379,8 @@ static void im_done(void *data, struct zwp_input_method_v2 *im)
             log_line("cannot write %s: %s", s->path, strerror(errno));
         else if (s->verbose)
             log_line("record %s", record);
+        if (s->identify)
+            identify_log(s);
     }
 
     /*
@@ -310,6 +440,192 @@ static const struct wl_registry_listener registry_listener = {
     .global_remove = registry_global_remove,
 };
 
+/* ------------------------------------------------------------- discovery */
+
+/*
+ * WAYLAND_DISPLAY is a fiction in this session: start.sh exports
+ * wayland-omarchy and no socket by that name exists, while cage owns wayland-0
+ * and Hyprland takes the first free wayland-N from 1 upwards. So the compositor
+ * is found by asking: probe every wayland-* socket in XDG_RUNTIME_DIR, keep the
+ * first (highest number, newest first) that advertises the input-method
+ * protocol. A stale socket file, a compositor without the protocol and a
+ * non-Wayland socket all lose the probe.
+ */
+struct probe {
+    int found;
+};
+
+static void probe_global(void *data, struct wl_registry *registry, uint32_t name,
+                         const char *interface, uint32_t version)
+{
+    struct probe *probe = data;
+
+    (void)registry;
+    (void)name;
+    (void)version;
+    if (strcmp(interface, zwp_input_method_manager_v2_interface.name) == 0)
+        probe->found = 1;
+}
+
+static void probe_global_remove(void *data, struct wl_registry *registry, uint32_t name)
+{
+    (void)data;
+    (void)registry;
+    (void)name;
+}
+
+static const struct wl_registry_listener probe_listener = {
+    .global = probe_global,
+    .global_remove = probe_global_remove,
+};
+
+/* 1: offers the input-method protocol, 0: does not, -1: cannot connect. */
+static int probe_display(const char *name)
+{
+    struct probe probe = {0};
+    struct wl_display *display = wl_display_connect(name);
+    struct wl_registry *registry;
+
+    if (!display)
+        return -1;
+    registry = wl_display_get_registry(display);
+    wl_registry_add_listener(registry, &probe_listener, &probe);
+    if (wl_display_roundtrip(display) < 0) {
+        wl_display_disconnect(display);
+        return -1;
+    }
+    wl_registry_destroy(registry);
+    wl_display_disconnect(display);
+    return probe.found;
+}
+
+struct candidate {
+    int number;
+    char name[32];
+};
+
+static int compare_candidates(const void *a, const void *b)
+{
+    const struct candidate *ca = a;
+    const struct candidate *cb = b;
+
+    return cb->number - ca->number;
+}
+
+static void add_seen(char *seen, size_t len, const char *name)
+{
+    size_t used = strlen(seen);
+
+    if (used == 0)
+        snprintf(seen, len, "%s", name);
+    else if (used + 2 < len)
+        snprintf(seen + used, len - used, " %s", name);
+}
+
+/*
+ * One pass over XDG_RUNTIME_DIR. 1: out holds a display that offers the
+ * protocol; 0: there are sockets but none offers it; -1: no socket at all.
+ */
+static int scan_once(char *out, size_t outlen, char *seen, size_t seenlen, bool verbose)
+{
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    struct candidate candidates[32];
+    size_t count = 0, i;
+    struct dirent *entry;
+    DIR *dir;
+
+    out[0] = '\0';
+    seen[0] = '\0';
+    if (!runtime || !*runtime)
+        return -1;
+
+    dir = opendir(runtime);
+    if (!dir)
+        return -1;
+
+    while ((entry = readdir(dir)) != NULL) {
+        char path[PATH_MAX];
+        char *end = NULL;
+        struct stat st;
+        long number;
+
+        if (count == sizeof candidates / sizeof candidates[0])
+            break;
+        if (strncmp(entry->d_name, "wayland-", 8) != 0)
+            continue;
+        number = strtol(entry->d_name + 8, &end, 10);
+        if (!end || end == entry->d_name + 8 || *end != '\0' || number < 0 || number > 999)
+            continue;
+        if (strlen(entry->d_name) >= sizeof candidates[count].name)
+            continue;
+        if (snprintf(path, sizeof path, "%s/%s", runtime, entry->d_name) >= (int)sizeof path)
+            continue;
+        if (stat(path, &st) != 0 || !S_ISSOCK(st.st_mode))
+            continue;
+
+        candidates[count].number = (int)number;
+        memcpy(candidates[count].name, entry->d_name, strlen(entry->d_name) + 1);
+        count++;
+    }
+    closedir(dir);
+
+    if (count == 0)
+        return -1;
+
+    qsort(candidates, count, sizeof candidates[0], compare_candidates);
+
+    for (i = 0; i < count; i++) {
+        int found = probe_display(candidates[i].name);
+
+        add_seen(seen, seenlen, candidates[i].name);
+        if (verbose)
+            log_line("probe %s: %s", candidates[i].name,
+                     found == 1 ? "offers zwp_input_method_manager_v2"
+                                : found == 0 ? "no input-method protocol" : "not reachable");
+        if (found == 1) {
+            size_t name_len = strlen(candidates[i].name);
+
+            if (name_len >= outlen)
+                continue;
+            memcpy(out, candidates[i].name, name_len + 1);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int discover_display(char *out, size_t outlen, char *seen, size_t seenlen, int seconds,
+                            bool verbose)
+{
+    time_t deadline = time(NULL) + seconds;
+    time_t next_log = 0;
+    int status;
+
+    for (;;) {
+        if (g_stop)
+            return -2; /* asked to stop while looking: not a failure */
+
+        status = scan_once(out, outlen, seen, seenlen, verbose);
+        if (status == 1)
+            return status;
+
+        if (time(NULL) >= next_log) {
+            if (status < 0)
+                log_line("no wayland-* socket in %s yet; waiting up to %d s",
+                         getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR")
+                                                  : "(no XDG_RUNTIME_DIR)",
+                         seconds);
+            else
+                log_line("no compositor offering %s among: %s; waiting up to %d s",
+                         zwp_input_method_manager_v2_interface.name, seen, seconds);
+            next_log = time(NULL) + DISCOVERY_LOG_EVERY;
+        }
+        if (time(NULL) >= deadline)
+            return status;
+        sleep(1);
+    }
+}
+
 /* One connection: connect, bind, watch until the display is gone. */
 static int run_once(struct sensor *s)
 {
@@ -350,8 +666,7 @@ static int run_once(struct sensor *s)
     if (record_write(s->path, "0\n") < 0)
         log_line("cannot write %s: %s", s->path, strerror(errno));
 
-    log_line("watching %s on display %s", s->path,
-             s->display_name ? s->display_name : "(default)");
+    log_line("watching %s", s->path);
 
     while (!g_stop) {
         if (wl_display_dispatch(s->display) < 0) {
@@ -581,23 +896,30 @@ static int self_test(void)
 static void usage(const char *argv0)
 {
     fprintf(stderr,
-            "usage: %s [--self-test] [--list-globals] [--path FILE] [--display NAME] [--verbose]\n"
+            "usage: %s [--self-test] [--list-globals] [--path FILE] [--display NAME]\n"
+            "          [--identify] [--verbose]\n"
             "\n"
             "  --self-test       exercise the record writer, no compositor needed\n"
             "  --list-globals    print every global the compositor announces, then total=<n>;\n"
-            "                    binds nothing and writes no state file\n"
+            "                    binds nothing and writes no state file -- uses --display or\n"
+            "                    $WAYLAND_DISPLAY (the sensor itself discovers the compositor)\n"
+            "  --identify        log what the protocol reveals about the text input behind each\n"
+            "                    activate; it cannot name the client\n"
             "  --path FILE       state file (default $XDG_RUNTIME_DIR/omdroid-text-focus)\n"
-            "  --display NAME    Wayland display (default $WAYLAND_DISPLAY)\n"
-            "  --verbose         log every input-method event\n",
+            "  --display NAME    use this Wayland display instead of discovering one\n"
+            "  --verbose         log every input-method event and every discovery probe\n",
             argv0);
 }
 
 int main(int argc, char **argv)
 {
     static char default_path[PATH_MAX];
+    static char discovered[64];
     struct sensor sensor;
     const char *path = NULL;
-    const char *display_name = getenv("WAYLAND_DISPLAY");
+    const char *display_name = NULL;
+    const char *env_display = getenv("WAYLAND_DISPLAY");
+    char seen[256];
     bool self = false;
     bool list = false;
     struct sigaction sa;
@@ -610,6 +932,8 @@ int main(int argc, char **argv)
             self = true;
         } else if (strcmp(argv[i], "--list-globals") == 0) {
             list = true;
+        } else if (strcmp(argv[i], "--identify") == 0) {
+            sensor.identify = true;
         } else if (strcmp(argv[i], "--verbose") == 0 || strcmp(argv[i], "-v") == 0) {
             sensor.verbose = true;
         } else if (strcmp(argv[i], "--path") == 0 && i + 1 < argc) {
@@ -627,7 +951,7 @@ int main(int argc, char **argv)
     }
 
     if (list)
-        return list_globals(display_name);
+        return list_globals(display_name ? display_name : env_display);
     if (self)
         return self_test();
 
@@ -646,12 +970,42 @@ int main(int argc, char **argv)
         path = default_path;
     }
 
+    /* Signals first: discovery can wait up to DISCOVERY_SECONDS, and a session
+     * shutdown must end it at once rather than leaving it to the deadline. */
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_stop_signal;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
+
+    /*
+     * Find the compositor: WAYLAND_DISPLAY is not consulted, because in this
+     * session it names a socket that does not exist (see the discovery block).
+     */
+    if (!display_name) {
+        int found = discover_display(discovered, sizeof discovered, seen, sizeof seen,
+                                     DISCOVERY_SECONDS, sensor.verbose);
+
+        if (found != 1) {
+            if (found == -2)
+                return EXIT_OK;
+            if (seen[0])
+                log_line("no compositor offering %s among: %s",
+                         zwp_input_method_manager_v2_interface.name, seen);
+            else
+                log_line("no compositor offering %s: no wayland-* socket in %s",
+                         zwp_input_method_manager_v2_interface.name,
+                         getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR")
+                                                   : "(no XDG_RUNTIME_DIR)");
+            return EXIT_NO_COMPOSITOR;
+        }
+        display_name = discovered;
+        log_line("using display %s (offers %s)", display_name,
+                 zwp_input_method_manager_v2_interface.name);
+    } else {
+        log_line("using display %s (given)", display_name);
+    }
 
     sensor.path = path;
     sensor.display_name = display_name;

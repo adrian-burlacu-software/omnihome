@@ -63,17 +63,27 @@ execs, so nothing blocks the session:
 bash /etc/phoshdroid/omdroid-text-focus-run.sh &
 ```
 
-`omdroid-text-focus-run.sh` waits for the Wayland socket (`$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY`),
-makes the binary executable (the APK overlay sync only marks `.sh` and `.py` files) and keeps it
-alive. It logs one line per start and per state change to `/tmp/omarchy-session.log`:
+`omdroid-text-focus-run.sh` makes the binary executable (the APK overlay sync only marks `.sh` and
+`.py` files) and keeps it alive; it holds no display name and waits for nothing, because the sensor
+finds its compositor itself. It logs one line per start and per state change to
+`/tmp/omarchy-session.log`:
 
 ```
-text-focus: waiting for /run/user/1000/wayland-omarchy
-omdroid-text-focus: watching /run/user/1000/omdroid-text-focus on display wayland-omarchy
+omdroid-text-focus: using display wayland-1 (offers zwp_input_method_manager_v2)
+omdroid-text-focus: watching /run/user/1000/omdroid-text-focus
 omdroid-text-focus: activate
 omdroid-text-focus: deactivate
 text-focus: sensor exited rc=4; restarting in 2 s
 ```
+
+**Which compositor it attaches to.** `WAYLAND_DISPLAY` is a fiction in this session: `start.sh`
+exports `wayland-omarchy` and no socket by that name exists. cage owns `wayland-0` (the image's cage
+imports only `wl_display_add_socket_auto`, and it rewrites `WAYLAND_DISPLAY` for its child), and
+Hyprland takes the first free `wayland-N` from 1 upwards (`src/Compositor.cpp`, "avoid using 0"), so
+`wayland-1`. The sensor therefore probes every `wayland-*` socket in `XDG_RUNTIME_DIR`, newest number
+first, and keeps the first that advertises `zwp_input_method_manager_v2`; started from `start.sh` it
+can find only cage for the first seconds, so it keeps looking for up to 60 s before giving up (exit
+6). An explicit `--display` skips discovery.
 
 Exit codes, and what the supervisor does with them:
 
@@ -81,10 +91,11 @@ Exit codes, and what the supervisor does with them:
 |---|---|---|
 | 0 | asked to stop | stops |
 | 1 | usage error, `--self-test` failure, `XDG_RUNTIME_DIR` unset | stops a hand-run; the session copy never hits it |
-| 2 | no Wayland display yet | retries (it waits for the socket first, so this is a short race) |
-| 3 | the compositor does not offer `zwp_input_method_manager_v2` | logs once and stops |
+| 2 | the display it was told to use is not reachable yet | retries |
+| 3 | the given display does not offer `zwp_input_method_manager_v2` | logs once and stops |
 | 4 | the display connection was lost | the sensor reconnects in place; the supervisor restarts it if it dies |
 | 5 | another input method already holds the seat | logs once and stops |
+| 6 | no socket in `XDG_RUNTIME_DIR` offered the protocol in the 60 s discovery window | stops |
 
 ## Why typing is untouched
 
@@ -105,6 +116,16 @@ GTK4 entries (nautilus, GTK dialogs), Qt 6 Wayland widgets, and Chromium's own t
 omnibox). Terminals such as foot do not enable text-input-v3, and XWayland applications never
 send it, so focusing a terminal does not move the file. That is a property of those clients, not
 of the sensor.
+
+## Known issue: something in the shell holds a text input
+
+Measured on the tablet: at rest the record sits at `1 7 0` and never returns to `0` (hint `0x7` is
+`completion | spellcheck | auto_capitalization`, purpose `normal`). Something in the Omarchy shell
+holds one text input enabled permanently — the `omarchy-menu` layer surface is the visible
+candidate — and Hyprland relays exactly one input method's worth of state, so the shell's input is
+what the sensor sees. `--identify` cannot name it: input-method-unstable-v2 carries no client id,
+no surface and no seat focus, and its hint/purpose match an ordinary empty field. Until this is
+understood, a host should not raise the keyboard on `1` alone.
 
 ## Running it by hand (device proof)
 
@@ -136,6 +157,21 @@ cat /run/user/1000/omdroid-text-focus
 Focus a Chromium address bar, a nautilus search field or any GTK/Qt entry: the file flips to
 `1 <hint> <purpose>`; leave the field and it returns to `0`. Typing in the field must keep working
 throughout.
+
+Two diagnostics write nothing. `--identify` logs, per activate, what the protocol reveals — hint and
+purpose by name, whether `surrounding_text` arrived and how many bytes, the change cause — and says
+plainly that it cannot name the client:
+
+```bash
+/tmp/omdroid-text-focus --identify
+```
+
+`--list-globals` prints every global a display announces with a final `total=<n>`; it is how a
+socket that belongs to the wrong compositor is told apart:
+
+```bash
+/tmp/omdroid-text-focus --list-globals --display wayland-1
+```
 
 A session started from an APK that already carries this sensor runs one copy, and Hyprland allows
 one input method per seat, so a second copy exits `5` (`unavailable`). Stop the supervised copy

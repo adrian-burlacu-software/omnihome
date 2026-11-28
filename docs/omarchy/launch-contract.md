@@ -529,6 +529,10 @@ keyboard controller is its only reader (`docs/omarchy/ime-text-focus.md` has the
   bitfield and content-purpose enum). Writes are atomic (temporary file plus `rename`) and
   idempotent (an identical record is not rewritten), and the sensor writes `0` when it starts and
   when it exits.
+- **Which compositor.** The sensor does not trust `WAYLAND_DISPLAY`: in this session it names no
+  socket (cage owns `wayland-0`, Hyprland `wayland-1`). It probes every `wayland-*` socket in
+  `XDG_RUNTIME_DIR` and keeps the one that offers `zwp_input_method_manager_v2`, up to 60 s while the
+  session is still starting; `--display` overrides. The supervisor holds no display name.
 - **Passive by construction.** The sensor never calls `grab_keyboard` and never sends
   `commit_string`, `set_preedit_string` or `delete_surrounding_text`; the only request it sends is
   an empty `commit` after `done`, which applies no text. Keys keep reaching the focused client, so

@@ -195,9 +195,10 @@ python3 /etc/phoshdroid/omarchy-watch.py > /tmp/omarchy-watch.log 2>&1 &
 
 # Passive text-focus sensor (docs/omarchy/ime-text-focus.md): binds the input
 # method protocol on the session compositor and writes the text field state the
-# host reads to raise the Android keyboard. It waits for the Wayland socket
-# itself and runs under a restart loop, so nothing here blocks the session, and
-# it never grabs the keyboard: typing is untouched.
+# host reads to raise the Android keyboard. The sensor finds the compositor
+# itself (it probes the wayland sockets, since WAYLAND_DISPLAY here names none)
+# and runs under a restart loop, so nothing here blocks the session, and it
+# never grabs the keyboard: typing is untouched.
 bash /etc/phoshdroid/omdroid-text-focus-run.sh &
 
 # monitors.lua forces a mode when these hints are set, but they are predictions
