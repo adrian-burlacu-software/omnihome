@@ -104,9 +104,9 @@ cp -a "$OVERLAY_DIR/etc/phoshdroid/hardlinks.txt" "$WORK/stage/etc/phoshdroid/ha
 # aquamarine with wl_touch (lib/README.md). start.sh puts /etc/phoshdroid/lib first
 # in LD_LIBRARY_PATH; the image copy in /opt/omarchy-android/aquamarine stays as is.
 cp -a "$OVERLAY_DIR/etc/phoshdroid/lib" "$WORK/stage/etc/phoshdroid/lib"
-# Per-feature trees (mem, share, complete), each optional; start.sh runs the
+# Per-feature trees (mem, share, complete, audio), each optional; start.sh runs the
 # session-start.sh hook of every tree that has one.
-for tree in mem share complete; do
+for tree in mem share complete audio; do
     if [ -d "$OVERLAY_DIR/etc/phoshdroid/$tree" ]; then
         cp -a "$OVERLAY_DIR/etc/phoshdroid/$tree" "$WORK/stage/etc/phoshdroid/$tree"
     fi

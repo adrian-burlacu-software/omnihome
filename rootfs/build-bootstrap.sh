@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the Termux bootstrap for Phoshdroid, including the Omarchy host
-# payload (weston + its full library closure).
+# payload (weston, PulseAudio and their full library closure).
 #
 # Outputs:
 #   - app/src/main/jniLibs/arm64-v8a/libbash.so       (executable via nativeLibDir)
@@ -74,14 +74,14 @@ if [ "$MISSING" -eq 1 ]; then
     echo "Continuing anyway — binaries may need to be added manually."
 fi
 
-# === Install the Omarchy host payload: weston + transitive Depends closure ===
+# === Install the Omarchy host payload and transitive Depends closure ===
 echo ""
-echo "Installing weston (with library closure) into the staged prefix..."
+echo "Installing weston and PulseAudio (with library closure) into the staged prefix..."
 python3 "$SCRIPT_DIR/fetch-termux-packages.py" \
     --prefix "$STAGING_DIR/prefix" \
     --cache "$PKG_CACHE" \
     --manifest "$PKG_MANIFEST" \
-    weston
+    weston pulseaudio
 
 # === Static verification of the weston payload (host is x86_64; bionic ELFs
 # cannot run here, so these checks are structural only) ===

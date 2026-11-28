@@ -48,6 +48,16 @@ manifests=(
   "$plugin_root"/*/*/*.manifest.json
 )
 for manifest in "${manifests[@]}"; do
+  # The bundled proot audio panel still gates its slider on a PipeWire sink.
+  # Index a corrected runtime copy while retaining its id, IPC and translations.
+  # A newer panel that has already fixed the guard is used directly.
+  if [[ $manifest == "$plugin_root/panels/audio/manifest.json" ]]; then
+    patcher="${BASH_SOURCE[0]%/*}/audio/panel-override.py"
+    if [[ -f $patcher ]]; then
+      override=$(python3 "$patcher" "${manifest%/*}" "$runtime/omdroid-audio-panel") || override=""
+      [[ -n $override && -f $override ]] && manifest="$override"
+    fi
+  fi
   emit_manifest firstparty "$manifest"
 done
 

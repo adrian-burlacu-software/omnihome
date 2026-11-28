@@ -36,6 +36,7 @@ import java.util.TimeZone
  */
 class ProotService : Service() {
     private var prootProcess: Process? = null
+    private var nativeAudio: NativeAudio? = null
     private var brokerProcess: Process? = null
     private var commandBuilder: ProotCommandBuilder? = null
     private var manager: ProotDistroManager? = null
@@ -204,6 +205,7 @@ class ProotService : Service() {
             AndroidControls(applicationContext, File(prefixDir), sessionDisplayId).also { it.start() }
 
         startBroker()
+        nativeAudio = NativeAudio(File(prefixDir)) { android.util.Log.i("ProotService", it) }.also { it.start() }
         startProot()
     }
 
@@ -602,6 +604,8 @@ class ProotService : Service() {
         // on `stopping` when it goes.
         androidControls?.stop()
         androidControls = null
+        nativeAudio?.stop()
+        nativeAudio = null
         prootProcess?.let { proc ->
             ProcessStop.stopAsync("GuestStop", JavaProcessStoppable(proc), GUEST_STOP_WAIT_S * 1000, GUEST_STOP_WAIT_S * 1000) {
                 android.util.Log.i("ProotService", "session: guest process stopped ($it)")
