@@ -638,8 +638,11 @@ class LauncherActivity : AppCompatActivity() {
             // pixels for the same desktop; docs/omarchy/r11-memory.md). Every other case — the
             // GPU path, scale 1, a docked monitor — keeps the native root. The guest agrees
             // through OMARCHY_SCALE and the ui-scale file below.
+            // displayResolutionMode is a ListPreference (a String); displayScale is an
+            // IntPreference, and writing it as a string is a ClassCastException at the first
+            // surface change (Prefs.java: displayScale = new IntPreference(..., 100)).
             .putString("displayResolutionMode", sessionDisplay.resolutionMode)
-            .putString("displayScale", sessionDisplay.displayScale)
+            .putInt("displayScale", sessionDisplay.displayScale)
             // Hardware keyboard and touchpad, r4-input K3 (docs/omarchy/r4-input-research.md
             // §2.2). This block is the only place that can set them: LoriePreferences is
             // android:enabled="false" in our manifest, so the submodule's own screen is

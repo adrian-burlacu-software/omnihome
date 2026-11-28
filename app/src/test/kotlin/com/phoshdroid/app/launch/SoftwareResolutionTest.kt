@@ -58,7 +58,7 @@ class SoftwareResolutionTest {
         val session = SoftwareResolution.forSession(GpuMode.SOFTWARE, scale = 2, docked = false)
         assertTrue(session.halfResolution)
         assertEquals("scaled", session.resolutionMode)
-        assertEquals("200", session.displayScale)
+        assertEquals(200, session.displayScale)
         assertEquals(1, session.guestScale)
     }
 
@@ -71,7 +71,7 @@ class SoftwareResolutionTest {
         ).forEach { session ->
             assertFalse(session.halfResolution)
             assertEquals("native", session.resolutionMode)
-            assertEquals("100", session.displayScale)
+            assertEquals(100, session.displayScale)
         }
         assertEquals(
             2,

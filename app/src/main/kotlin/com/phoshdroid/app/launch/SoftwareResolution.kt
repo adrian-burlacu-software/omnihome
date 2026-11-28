@@ -11,7 +11,7 @@ data class SessionDisplay(
     /** Termux:X11 `displayResolutionMode`: `native`, or `scaled` on the half path. */
     val resolutionMode: String,
     /** Termux:X11 `displayScale` (percent): `100` full, `200` renders at half each axis. */
-    val displayScale: String,
+    val displayScale: Int,
     /** The Omarchy integer scale the guest runs at (`OMARCHY_SCALE`, the ui-scale file). */
     val guestScale: Int,
     /** True when the guest draws at half each axis and Xlorie upscales to the surface. */
@@ -43,11 +43,11 @@ object SoftwareResolution {
     /** Termux:X11 `displayResolutionMode` that renders at `width * 100 / displayScale`. */
     const val MODE_SCALED = "scaled"
 
-    /** Termux:X11 `displayScale` (percent) that halves each axis. */
-    const val PERCENT_HALF = "200"
+    /** Termux:X11 `displayScale` (percent) that halves each axis. An Int preference. */
+    const val PERCENT_HALF = 200
 
     /** Termux:X11 `displayScale` when the root stays native. */
-    const val PERCENT_FULL = "100"
+    const val PERCENT_FULL = 100
 
     /** The logical scale the half path runs at: the same desktop, drawn at half size. */
     const val HALF_GUEST_SCALE = 1
