@@ -368,9 +368,15 @@ def check_steady(w):
     # Positive control: the same counter must see the legacy path fork. Without
     # this, "0 subprocesses" could just mean the counter cannot fire.
     saved_legacy = w.LEGACY
-    w.LEGACY = True
-    control = simulate(w, "lc", (2560, 1440), duration=2.0)
-    w.LEGACY = saved_legacy
+    saved_which = shutil.which
+    try:
+        # subprocesses are already simulated; the runner need not have Hyprland.
+        shutil.which = lambda name: "/usr/bin/hyprctl" if name == "hyprctl" else None
+        w.LEGACY = True
+        control = simulate(w, "lc", (2560, 1440), duration=2.0)
+    finally:
+        shutil.which = saved_which
+        w.LEGACY = saved_legacy
     if not control["calls"]:
         print("FAIL (ii) positive control: the legacy path spawned nothing, so the counter proves nothing")
         no_fork = False

@@ -401,8 +401,10 @@ survive a config reload, rotation and session restart instead of being forced ba
 1x/2x choice. `OMDROID_SCALE_FOLLOW=0` disables both paths.
 
 `omarchy-watch.py` reads the wanted scale every poll; while the monitor's scale differs it applies the
-value with the runtime `hl.monitor` rule it already uses for the size (plus `GDK_SCALE`), and the
-layer remedy restarts only the shell. Every size fit carries the wanted scale: a config reload puts
+value with the runtime `hl.monitor` rule it already uses for the size, and the layer remedy
+restarts only the shell. Automatic host scaling also updates `GDK_SCALE`; an explicit panel
+selection leaves the GTK environment from `monitors.lua` alone rather than rounding its monitor
+scale. Every size fit carries the wanted scale: a config reload puts
 the start-time scale back (`monitors.lua`), and a fit that kept the reverted scale would leave the
 docked desktop at scale 2 until the next poll. Without an explicit panel selection, a missing host
 file, or any value other than `1` or `2`, changes nothing (an older host keeps the start-time scale).

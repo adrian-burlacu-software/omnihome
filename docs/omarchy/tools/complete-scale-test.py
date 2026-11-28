@@ -266,6 +266,8 @@ def main():
     check("panel: fractional choice survives host changes, reload and rotation",
           manual_scales and set(manual_scales) == {1.6} and comp.scale == 1.6 and comp.layer_scale == 1.6,
           "scales=%s final=%g layers=%g" % (manual_scales, comp.scale, comp.layer_scale), res, v)
+    check("panel: monitor fits leave the configured GTK scale alone",
+          not any("GDK_SCALE" in e for e in comp.evals), str(comp.evals), res, v)
 
     for config in ('local omarchy_monitor_scale = tonumber(os.getenv("OMARCHY_SCALE")) or 1\n',
                    'local omarchy_monitor_scale = 99\n',

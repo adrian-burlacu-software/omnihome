@@ -457,9 +457,10 @@ def fit_monitor(st, timeout=10, scale=None):
     monitors.lua, whose mode is the size at session start. `hyprctl eval` with
     `hl.monitor` puts the current size back at once (measured on the tablet:
     3200x1970 -> 1920x914 in one call); scale and refresh are kept, unless `scale`
-    names the one the host wants (F6): then the same rule carries it, and the GDK
-    scale that monitors.lua exported at start follows in a second, best-effort call
-    (apps started after it get the new GDK_SCALE).
+    names the wanted scale (F6): then the same rule carries it. For automatic host
+    scaling, GDK_SCALE follows in a second, best-effort call. An explicit desktop
+    selection keeps the GTK environment set by monitors.lua instead of rounding
+    the monitor scale into a different GTK setting.
     """
     exe = shutil.which("hyprctl")
     sig = signature()
@@ -477,7 +478,7 @@ def fit_monitor(st, timeout=10, scale=None):
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"monitor fit failed: {e}"
     line = f"monitor fit {tw}x{th} scale {new_scale:g} rc={r.returncode}"
-    if scale is not None and abs(scale - st["scale"]) >= 0.01:
+    if scale is not None and abs(scale - st["scale"]) >= 0.01 and configured_scale() is None:
         try:
             r2 = subprocess.run([exe, "eval", 'hl.env("GDK_SCALE", "%d")' % int(round(scale))],
                                 capture_output=True, text=True, timeout=timeout, env=env)
