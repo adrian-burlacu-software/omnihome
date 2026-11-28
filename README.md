@@ -517,6 +517,14 @@ A cold start used to stop on Android's all-files access page instead of the desk
 that is fixed (row D2), and the page is now requested only from the settings screen, by
 the `Mount /sdcard` switch.
 
+## Coding agents
+
+The native Omarchy agents panel can show Codex usage and launch its standalone
+CLI in the guest. Codex installation and sign-in are separate, and local command
+execution requires explicit consent because its Linux sandbox cannot run under
+Android PRoot. See the [coding agents guide](docs/omarchy/agents.md) for setup,
+the access boundary, and how to revoke consent or disable the integration.
+
 ## Credits
 
 Omdroid is glue around other people's open source work. The projects it is built on, and the

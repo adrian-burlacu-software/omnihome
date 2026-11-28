@@ -58,6 +58,7 @@ for n in lock logout reboot shutdown; do
     check "default: omarchy-system-$n is our wrapper" "[ \"\$(readlink $BIN/omarchy-system-$n)\" = $D/bin/omarchy-system-$n ]"
 done
 check "default: systemctl wrapper and omdroid-session are linked" "[ -L $BIN/systemctl ] && [ -L $BIN/omdroid-session ]"
+check "agents: launcher linked without granting execution consent" "[ \"\$(readlink $BIN/omdroid-codex)\" = $D/bin/omdroid-codex ] && [ ! -e $HOME/.config/omdroid/codex-full-access ]"
 check "default: the stay-awake flag is created and recorded as ours" "[ -e $FLAG ] && [ \"\$(cat $REC)\" = created ]"
 check "default: the menu block is in the extension" "grep -q 'omdroid:begin' $EXTF"
 hook OMDROID_X=1
@@ -88,6 +89,8 @@ hook OMDROID_X=1
 
 
 # --- switches
+hook OMDROID_COMPLETE_AGENTS=0
+check "AGENTS=0 removes only our Codex launcher link" "[ ! -L $BIN/omdroid-codex ]"
 hook OMDROID_COMPLETE_POWER=0
 check "POWER=0: the original links are back and systemctl is gone" "[ \"\$(readlink $BIN/omarchy-system-lock)\" = $T/omarchy-bin/omarchy-system-lock ] && [ ! -e $BIN/systemctl ]"
 hook OMDROID_COMPLETE_IDLE=guest
@@ -97,6 +100,7 @@ check "MENU=0: the block is removed and the file is as it was" "! grep -q 'omdro
 hook OMDROID_X=1
 hook OMDROID_COMPLETE=0
 check "COMPLETE=0: everything is undone" "[ ! -e $FLAG ] && [ ! -e $BIN/systemctl ] && ! grep -q 'omdroid:begin' $EXTF && [ \"\$(readlink $BIN/omarchy-system-reboot)\" = $T/omarchy-bin/omarchy-system-reboot ]"
+check "COMPLETE=0: agent launcher is removed" "[ ! -L $BIN/omdroid-codex ]"
 
 # a flag the user already had is theirs: the guest switch must leave it
 mkdir -p "$(dirname $FLAG)"; : > "$FLAG"

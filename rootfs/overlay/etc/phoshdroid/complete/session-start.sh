@@ -18,6 +18,8 @@
 #                              clipboard and the X display Android talks to
 #   OMDROID_COMPLETE_BROWSER=0 keep the image's brave launcher (which aborts here: the
 #                              sandbox helper cannot be root-owned 4755 inside proot)
+#   OMDROID_COMPLETE_AGENTS=0 keep the bundled agent panel's PRoot suppression and
+#                              original launchers (Codex execution consent is separate)
 # Every change is key-level and reversible; the state lives in ~/.local/state/omdroid/complete.
 D=${OMDROID_COMPLETE_DIR:-/etc/phoshdroid/complete}
 BIN=${OMDROID_COMPLETE_BIN:-/usr/local/bin}
@@ -39,7 +41,8 @@ editor=${OMDROID_COMPLETE_EDITOR:-1}
 banners=${OMDROID_COMPLETE_BANNERS:-1}
 clipboard=${OMDROID_COMPLETE_CLIPBOARD:-1}
 browser=${OMDROID_COMPLETE_BROWSER:-1}
-[ "$all" = 0 ] && { power=0; idle=guest; menu=0; terminal=0; editor=0; banners=0; clipboard=0; browser=0; }
+agents=${OMDROID_COMPLETE_AGENTS:-1}
+[ "$all" = 0 ] && { power=0; idle=guest; menu=0; terminal=0; editor=0; banners=0; clipboard=0; browser=0; agents=0; }
 
 # --- power and session entries -------------------------------------------------
 # The omarchy-* names are links in /usr/local/bin to /usr/share/omarchy/bin (set at image
@@ -196,6 +199,17 @@ else
         [ "$(readlink "$BIN/$name" 2> /dev/null)" = "$D/bin/chromium-proot" ] && rm -f "$BIN/$name"
     done
     say "browser: the image launchers kept (switch)"
+fi
+
+# --- native agent panel and standalone Codex ---------------------------------------
+# Use the panel's own discovery, refresh timer and collectors. No new widget,
+# periodic helper, downloads, sign-in or execution permission is enabled here.
+if [ "$agents" != 0 ]; then
+    link_ours omdroid-codex "$D/bin/omdroid-codex"
+    python3 "$D/agents-override.py" apply --omarchy "$(dirname "$OMARCHY_BIN")" 2>&1 | tee -a "$LOG"
+else
+    python3 "$D/agents-override.py" remove --omarchy "$(dirname "$OMARCHY_BIN")" 2>&1 | tee -a "$LOG"
+    [ "$(readlink "$BIN/omdroid-codex" 2> /dev/null)" = "$D/bin/omdroid-codex" ] && rm -f "$BIN/omdroid-codex"
 fi
 
 exit 0

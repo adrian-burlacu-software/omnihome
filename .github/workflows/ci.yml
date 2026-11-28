@@ -29,3 +29,6 @@ jobs:
 
       - name: Fullscreen device-tool tests
         run: python3 docs/omarchy/tools/test_fullscreen.py
+
+      - name: Agent integration tests
+        run: python3 docs/omarchy/tools/test_agents.py
