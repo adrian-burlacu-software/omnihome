@@ -5,8 +5,9 @@ host cannot see whether anything inside the guest wants text input. `omdroid-tex
 passive Wayland client inside the guest session that answers that one question in a small state
 file the host already has a bind mount for.
 
-- guest: `/run/user/1000/omdroid-text-focus` (`XDG_RUNTIME_DIR`)
-- host: `<prefix>/tmp/omarchy-runtime/omdroid-text-focus`
+- guest: `/run/user/1000/omdroid-text-focus` (`XDG_RUNTIME_DIR`), and the second producer's
+  `/run/user/1000/omdroid-text-focus-a11y`
+- host: `<prefix>/tmp/omarchy-runtime/omdroid-text-focus` (and `...-a11y`)
 
 The file is part of the host/guest interface: `docs/omarchy/launch-contract.md` section 15.
 
@@ -37,7 +38,15 @@ session and the sensor writes `0` as soon as it connects).
 
 ## Who writes it, who reads it
 
-- **Guest**: `/etc/phoshdroid/bin/omdroid-text-focus`, source `rootfs/text-focus/omdroid-text-focus.c`,
+- **Guest, accessibility half**: `/etc/phoshdroid/bin/omdroid-text-focus-a11y`, source
+  `rootfs/text-focus-a11y/omdroid-text-focus-a11y.c`, built by `rootfs/build-text-focus-a11y.sh`.
+  It subscribes to AT-SPI `object:state-changed:focused`, keeps only text roles that are
+  `ATSPI_STATE_EDITABLE`, and writes the same record shape to the `-a11y` file, with the hint and
+  purpose derived from the accessible role (entry/text/document text `1 0 0`, terminal `1 0 13`,
+  password text `1 192 8`). It runs inside the session bus and is supervised by
+  `omdroid-text-focus-a11y-run.sh`; `docs/omarchy/ime-text-focus-host.md` has the bus setup and the
+  coverage matrix.
+- **Guest, text-input half**: `/etc/phoshdroid/bin/omdroid-text-focus`, source `rootfs/text-focus/omdroid-text-focus.c`,
   built by `rootfs/build-text-focus.sh` (the committed binary is in `rootfs/overlay/etc/phoshdroid/bin/`).
   It binds `zwp_input_method_manager_v2`, takes the default `wl_seat` and creates one input method.
   Hyprland then sends, in this order (Hyprland `v0.56.1`, `src/managers/input/InputMethodRelay.cpp`

@@ -8,11 +8,17 @@ rule decides, and the X view asks Android for its own soft keyboard.
 The chain in one line:
 
 ```
-guest: omdroid-text-focus (zwp_input_method_manager_v2 client)
-   -> $XDG_RUNTIME_DIR/omdroid-text-focus          ("1 <hint> <purpose>" or "0")
-host:  TextFocusWatcher -> ImeFocusRule + HardwareKeyboardUse -> MainActivity.showKeyboard()
-   -> the Android window resizes, the X root shrinks, the desktop dodges the keyboard
+guest: omdroid-text-focus       (zwp_input_method_manager_v2 client)
+       omdroid-text-focus-a11y  (AT-SPI object:state-changed:focused subscriber)
+   -> $XDG_RUNTIME_DIR/omdroid-text-focus        ("1 <hint> <purpose>" or "0")
+   -> $XDG_RUNTIME_DIR/omdroid-text-focus-a11y   (same shape, separate file)
+host:  TextFocusWatcher -> TextFocusState (either file active) -> ImeFocusRule
+   -> MainActivity.showKeyboard() -> the Android window resizes, the X root shrinks,
+      the desktop dodges the keyboard
 ```
+
+The Wayland sensor covers the clients that speak the text-input protocol; the accessibility watcher
+covers the rest of the desktop, XWayland included. Either source holding a text field is enough.
 
 ## What changed in this round
 
@@ -31,6 +37,12 @@ exist yet), so it was reading a state file nothing was writing. Re-measured on t
 
 So the gesture is removed (the recogniser, its tests and its preference), the sensor ships, the
 browser is given the flag, and `keyboard_follows_focus` defaults to **on**.
+
+The text-input source then met its own limit: it only fires for clients that choose to speak
+`zwp_text_input_v3`, and the requirement is OS-wide. This round adds the second source, the AT-SPI
+watcher below, which covers every application whose toolkit publishes accessibility events,
+XWayland included. Nothing about the sensor changes; the host reads both files and either one
+holding a text field is enough.
 
 ## The sensor (guest side)
 
@@ -58,6 +70,95 @@ connection (exit 2/4) and stops on the fatal ones: 3 no `zwp_input_method_manage
 input method holds the seat, 6 no compositor offering the protocol. `--identify` and
 `--list-globals` are the diagnostics. The state file is host/guest interface:
 `docs/omarchy/launch-contract.md` section 15; the guest half is `docs/omarchy/ime-text-focus.md`.
+
+## The OS-wide source: the accessibility bus
+
+The sensor above sees exactly the clients that speak `zwp_text_input_v3`, and that excludes every
+XWayland application, every terminal and anything that simply ignores the protocol. A per-app flag
+cannot fix that ("it needs to be OS wide"). The toolkit-level answer is AT-SPI: GTK3/GTK4, Qt 5/6,
+Chromium, Firefox, Electron and LibreOffice all publish "this accessible object took focus" as
+`org.a11y.atspi.Event.Object` `StateChanged` with the `focused` detail on the accessibility bus. That
+bus never touches the compositor, so it does not matter whether the application is Wayland-native or
+an XWayland client.
+
+### Turning accessibility on
+
+`start.sh` used to disable it: `NO_AT_BRIDGE=1 QT_ACCESSIBILITY=0 GTK_A11Y=none`. Those three are
+gone, `XWAYLAND_NO_GLAMOR=1` stays, and two variables replace them:
+
+| variable | why |
+|---|---|
+| `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1` | Qt 6 builds its AT-SPI adapter only when accessibility is on, and this image has no desktop session to toggle it from. |
+| `ACCESSIBILITY_ENABLED=1` | the switch Chromium and other toolkits read as "assistive technology is present". |
+
+`GTK_MODULES=gail:atk-bridge` is deliberately **not** set. The image has no
+`/usr/lib/gtk-3.0/modules/libatk-bridge.so`: gtk3 links the bridge itself
+(`ldd /usr/lib/libgtk-3.so.0` lists `libatk-bridge-2.0.so.0` and `libatspi.so.0`), GTK4 has its own,
+and `gail` has been inside gtk3 since 3.6. Setting `GTK_MODULES` would name modules the image does
+not have. The host passes the same pair in `ProotCommandBuilder.buildEnvironment`, and
+`GuestGpuScriptsTest` compares the host's map with the guest block so the two cannot drift.
+
+### The bus, and the one line start.sh must add
+
+The session bus in this guest is started by `start.sh` itself
+(`dbus-run-session --config-file=/home/omarchy/.config/omarchy/proot-session-bus.conf`) and its
+address is dynamic (`unix:path=/run/user/1000/dbus-*`). That config **curates its service
+directory** (`<servicedir>` pointing at `~/.config/omarchy/dbus-services`) instead of the system
+ones, so `org.a11y.Bus` — the D-Bus name every toolkit asks for the accessibility bus address — is
+not activatable until its service file is in that directory. Hence, inside the same
+`dbus-run-session` wrapper and before `cage` execs:
+
+```bash
+install -Dm644 /usr/share/dbus-1/services/org.a11y.Bus.service \
+    "$HOME/.config/omarchy/dbus-services/org.a11y.Bus.service"
+/usr/lib/at-spi-bus-launcher --launch-immediately --a11y=1 --screen-reader=0 &
+```
+
+The launcher then owns the private accessibility bus (`$XDG_RUNTIME_DIR/at-spi/bus`) and the
+registry, and `--a11y=1` turns the bus on without the GNOME gsettings key (`--screen-reader=0`
+keeps the extra screen-reader behaviours off). The wrapper logs the session bus address and the a11y
+address it resolved; the watcher logs its own resolved address again, so a device log says which bus
+the events came from.
+
+### The watcher (guest side)
+
+`rootfs/text-focus-a11y/omdroid-text-focus-a11y.c`, built by `rootfs/build-text-focus-a11y.sh`
+(guest image as an arm64 container, gcc and pkgconf installed into it on first use, `-Werror`, the
+fresh binary's `--self-test` runs inside the image under qemu-user before it is committed).
+
+- Subscribes to `object:state-changed:focused`, and filters on **role and `ATSPI_STATE_EDITABLE`**:
+  a text role without the editable state (a read-only entry) or any other role (a button, a window)
+  never moves the record. No exclusion for the shell's own surfaces: measured, the shell does not
+  publish focus events for its layer surfaces (see the coverage matrix), so there is nothing to
+  exclude.
+- The record is the sensor's, byte for byte, in a second file: `1 <hint> <purpose>` or `0`, written
+  through a temporary file plus `rename`, never rewritten when unchanged, `0` on start and on exit.
+  The hint/purpose pair comes from the accessible role, because AT-SPI carries no content-type
+  bitfield:
+
+  | accessible role | record | meaning |
+  |---|---|---|
+  | entry, text, document text | `1 0 0` | normal text field |
+  | terminal | `1 0 13` | purpose `terminal` |
+  | password text | `1 192 8` | `hidden_text|sensitive_data`, purpose `password` |
+
+  GTK3's `GtkEntry` reports role `text` and its password entry `password text`; GTK4 reports both as
+  `text` (GTK4 has no password role), so a GTK4 password field reads as a normal field. That is a
+  property of the toolkit, not of the watcher.
+- **A defocus writes `0` after a 200 ms settle**, cancelled by a focus event inside that window, so
+  tabbing from one field to the next never flashes `0` at the host. `state-changed:focused` for the
+  old and the new object are not ordered.
+- **A role lookup is retried** up to 4 times, 200 ms apart. GTK4 emits the first focus of a newly
+  mapped window before its accessible object exists on the bus, and the first query fails with
+  `Object does not exist at path ...`; see the limits below for what the retries do and do not
+  recover.
+- One instance per session: a non-blocking `flock` on
+  `$XDG_RUNTIME_DIR/omdroid-text-focus-a11y.lock`, so a second copy exits `7` instead of doubling
+  every record.
+- Exit codes: `0` stop, `1` usage/self-test, `2` no accessibility bus (retried by the supervisor),
+  `3` the registry refused the listener, `4` the accessibility bus went away (retried), `7` another
+  instance holds the lock. `omdroid-text-focus-a11y-run.sh` supervises it inside the session bus,
+  the same pattern as the sensor's supervisor, and stops on `0`, `3` and `7`.
 
 ## Making the browser opt in
 
@@ -98,11 +199,18 @@ is a Wayland client and opts in on its own.
 `app/src/main/kotlin/com/phoshdroid/app/ime/TextFocusWatcher.kt`, started and stopped by
 `ProotService` with the session:
 
-- `FileObserver` on the runtime dir for the file's `CREATE`, `MODIFY` and `MOVED_TO` (an atomic
-  replace arrives as the last), plus one read at `start()` for a record written before the observer
-  existed.
-- Each event restarts a 200 ms timer and only the timer's expiry reads the file, so one write's
-  burst of inotify events, and a focus bounce that settles within 200 ms, move the keyboard once.
+- `FileObserver` on the runtime dir for **either** file's `CREATE`, `MODIFY` and `MOVED_TO` (an
+  atomic replace arrives as the last), plus one read of both at `start()` for a record written
+  before the observer existed.
+- Each event restarts a 200 ms timer and only the timer's expiry reads **both** files, so one
+  write's burst of inotify events, and a focus bounce that settles within 200 ms, move the keyboard
+  once — and a change in one file can never hide the other file's answer.
+- `TextFocusState` (same package, pure) combines the two records: text focus is active when either
+  holds a field, the reported record is the accessibility one when both are active (its purpose is
+  role-derived and therefore more specific), and `source` is `im`, `a11y`, `both` or `none`. It has
+  9 JVM cases in `TextFocusStateTest`: a11y only, im only, both, neither, each source deactivating
+  while the other stays active, the last one deactivating, and an unreadable file not masking the
+  other source.
 - The callback runs on the main thread, where `InputMethodManager` and view focus belong.
 - `stop()` on session end; safe twice.
 
@@ -118,6 +226,11 @@ lives. In order:
 | on         | no     | no         | any                      | HIDE   |
 | on         | no     | yes        | yes, not allowed         | HIDE   |
 | on         | no     | yes        | no, or allowed           | SHOW   |
+
+The table did not change: it still takes one `TextFocus` record and answers SHOW/HIDE/LEAVE, and it
+is still the only place the decision lives. What changed is what feeds it — `TextFocusState.focus`,
+the combined answer, so a field reported by the accessibility watcher alone raises the keyboard
+(`src=a11y`) and the sensor alone still does (`src=im`).
 
 - **Docked leaves everything alone** rather than hiding: on a monitor the soft keyboard is not the
   natural input, and hiding on every focus change would fight the user's own toggle.
@@ -243,9 +356,13 @@ already toggled it keeps its choice.
 One line per settled record, tag `Phoshdroid`:
 
 ```
-ime: focus=1 hint=0 purpose=0 action=SHOW kbd=0 typed=-1s docked=0 ok=true
-ime: focus=0 hint= purpose= action=HIDE kbd=1 typed=12s docked=0 ok=true
+ime: focus=1 src=a11y hint=0 purpose=0 action=SHOW kbd=0 typed=-1s docked=0 ok=true
+ime: focus=1 src=im hint=0 purpose=5 action=SHOW kbd=0 typed=-1s docked=0 ok=true
+ime: focus=0 src=none hint= purpose= action=HIDE kbd=1 typed=12s docked=0 ok=true
 ```
+
+`src` names the producer that held the field: `im` (the Wayland sensor), `a11y` (the accessibility
+watcher) or `both`. `focus=` is the combined answer the rule acted on.
 
 `kbd` is `HardwareKeyboardUse` (a keyboard in use, not merely attached) and `typed` is the age of
 the last hardware key-down in seconds (`-1` when none has been seen this session), so one line
@@ -254,6 +371,29 @@ keyboard ended up down; for SHOW, whether the show was requested at all (`showSo
 toggle report nothing synchronously, so a show that the IME then ignores still reads `ok=true` — the
 visible keyboard is the real check). `docked` is the live dock reading. With the preference off,
 `action=LEAVE` and no `ok` field.
+
+## Measured in the guest image (qemu-user)
+
+The watcher was exercised inside the guest image, started the way `start.sh`
+starts it: a session bus on the image's own config, `org.a11y.Bus.service`
+installed into the curated service directory, `at-spi-bus-launcher --a11y=1`,
+then one application at a time. Each probe printed the wall clock immediately
+before a focus change and read the record back 700 ms later; the watcher logs the
+clock of every record write, so the latency below is focus -> record.
+
+| application | result | evidence |
+|---|---|---|
+| GTK3 probe (`GtkEntry`, password `GtkEntry`, button) | **PASS** | entry `1 0 0`, password `1 192 8`, button `0`; focus to record 16.7 ms, hide 211 ms (200 ms settle + 11 ms) |
+| GTK4 probe (`GtkEntry`, obscured `GtkEntry`, button) | **PASS, with the map-time caveat** | password `1 0 0` in 9.5 ms, button `0` in 201 ms; the first focus of the freshly mapped window is lost, because its event names a path the application answers `Object does not exist` for, through 4 x 200 ms retries |
+| Chromium, X11/Xwayland path | **NOT MEASURED, qemu-blocked** | the browser process starts, but every renderer/zygote child dies at once with `qemu: uncaught target signal 5 (Trace/breakpoint trap)`, so no page loads and no accessibility event can exist |
+| Chromium, `--ozone-platform=wayland` under cage headless | **NOT MEASURED, same block** | 120 s with the record at `0`; the log shows the same SIGTRAP children |
+| `foot` under cage headless | not measured (the probe script failed before that arm) | foot publishes no accessibility tree at all, so `0` is the expected answer |
+| Quickshell shell search field | not measured | the shell's QML sets no `Accessible.` attached property anywhere (`grep` over `/usr/share/omarchy` returns 0), so Qt Quick exposes no text role for it |
+
+Cost in the same run: the watcher's RSS was 22.9 MB and its CPU time 0 s after
+about five minutes idle. That is the qemu process, so the device figure will be
+lower; no Chromium RSS comparison was possible because Chromium never gets far
+enough to have an accessibility tree.
 
 ## Not verified without a device
 
@@ -273,6 +413,14 @@ visible keyboard is the real check). `docked` is the live dock reading. With the
 - **The browser half.** Whether a Chromium in this image renders correctly with
   `OMDROID_CHROMIUM_WAYLAND=1` (the flag is live only then), and whether the record follows its text
   fields. The shell's own search field is the client that needs no switch at all.
+- **The accessibility source on the device** (this round; none of it could be measured in qemu):
+  that `at-spi-bus-launcher` starts under the app's proot and creates
+  `$XDG_RUNTIME_DIR/at-spi/bus`, that `org.a11y.Bus.service` in the curated directory is activatable
+  there, and that a Chromium text field (X11 default flags, and again with
+  `OMDROID_CHROMIUM_WAYLAND=1`) and a GTK4 entry raise the keyboard with `src=a11y` in the log.
+  Chromium is the case this round exists for: every renderer child dies under qemu-user, so the
+  emulator cannot answer it. A GTK4 window's *first* focus at map time is the known weak spot to
+  watch (`src=a11y` only after a second focus change would confirm the caveat above).
 - The docked path and the hardware-keyboard window: both need the hardware.
 
 ## Next round (deliberately not built)

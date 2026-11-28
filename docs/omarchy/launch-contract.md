@@ -540,6 +540,20 @@ keyboard controller is its only reader (`docs/omarchy/ime-text-focus.md` has the
 - **Host rules.** A missing or unreadable file means `0`. Only whole lines are read; a line that
   does not parse leaves the previous state. Because unchanged records are not rewritten, a
   `FileObserver` or a poll sees one event per real change.
+- **Second file, same shape and the OS-wide producer.** Guest
+  `/run/user/1000/omdroid-text-focus-a11y` = host `<prefix>/tmp/omarchy-runtime/omdroid-text-focus-a11y`
+  is written by `/etc/phoshdroid/bin/omdroid-text-focus-a11y` (started by `start.sh` inside the
+  session bus through `omdroid-text-focus-a11y-run.sh`), which subscribes to AT-SPI
+  `object:state-changed:focused`. It sees every application whose toolkit publishes accessibility
+  events — GTK3/GTK4, Qt, Chromium, Electron — whatever the display backend, so XWayland
+  applications are covered where `zwp_text_input_v3` never reaches. The record uses the same
+  `1 <content_hint> <content_purpose>` / `0` shape, the same atomic and idempotent rules, and its
+  hint/purpose come from the accessible role (`1 0 0` entry/text/document text, `1 0 13` terminal,
+  `1 192 8` password text).
+- **Host rule for two files.** Text focus is active when either file says so, and the keyboard rule
+  acts on the combined answer: one producer losing focus while the other holds a field does not hide
+  the keyboard, and the last one losing it does. The reported record prefers the accessibility file
+  when both are active.
 - **Failure.** The sensor stops and leaves `0` when the compositor does not offer the protocol, when
   another input method already holds the seat (one IME per seat, so a guest with `fcitx5` disables
   the sensor), or when the session ends. A lost display connection is retried in place, and the
@@ -549,5 +563,6 @@ keyboard controller is its only reader (`docs/omarchy/ime-text-focus.md` has the
 
 Clients that do not speak `zwp_text_input_v3` (terminals such as foot, and every XWayland
 application) are invisible to the sensor; GTK3/GTK4 entries, Qt 6 Wayland widgets and Chromium
-text fields are.
+text fields are. The accessibility file covers the XWayland side of that gap; a client with no
+accessibility tree at all (foot is one) stays invisible to both.
 
