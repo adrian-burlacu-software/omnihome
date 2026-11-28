@@ -48,8 +48,8 @@
         <SwitchPreferenceCompat
             app:key="keyboard_follows_focus"
             app:title="Keyboard follows text focus"
-            app:summary="Show the Android keyboard when a desktop app focuses a text field, hide it when the field loses focus. An attached hardware keyboard or an external display leaves the keyboard alone: the extra-keys toggle still opens it"
-            app:defaultValue="true" />
+            app:summary="Only fires in desktop apps that use the text-input protocol (zwp_text_input_v3), and none installed here do today, so this does nothing yet. Kept for an app that opts in; the four-finger tap is the way to the keyboard"
+            app:defaultValue="false" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Advanced">
