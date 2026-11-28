@@ -97,7 +97,8 @@ The sensor is an observer, and the protocol allows that:
   request it sends is `commit` with empty pending state after the `done` event, which is what the
   protocol expects the input method to answer; an empty commit applies no text, no preedit and no
   deletion (`TextInput.cpp` `updateIMEState` only acts on fields that were committed).
-- It never creates a popup surface and never sends `unavailable` itself.
+- It never creates a popup surface (`get_input_popup_surface`) and never requests a text-input
+  rectangle, so it has no UI of its own and nothing to place.
 
 What it observes is the text-input protocol, so it sees exactly the clients that use it: GTK3 and
 GTK4 entries (nautilus, GTK dialogs), Qt 6 Wayland widgets, and Chromium's own text fields (the
@@ -107,13 +108,26 @@ of the sensor.
 
 ## Running it by hand (device proof)
 
-In the guest session, in a terminal:
+An install whose APK does not carry the sensor yet needs the binary in the guest first. The
+extracted tree's `/tmp` is the host's `<prefix>/tmp`, which the live session sees as `/tmp`:
 
 ```bash
-/etc/phoshdroid/bin/omdroid-text-focus --verbose
+export TABLET_SERIAL=<adb serial>
+docs/omarchy/tools/gpush.sh rootfs/overlay/etc/phoshdroid/bin/omdroid-text-focus /tmp/omdroid-text-focus
 ```
 
-and in a second terminal:
+`gpush.sh` copies over adb and leaves the file at 644, so chmod it in the guest. A hand test from
+`/tmp` is enough; with the APK carrying the sensor, `start.sh` starts it from
+`/etc/phoshdroid/bin/omdroid-text-focus`.
+
+Then, in a guest terminal (foot):
+
+```bash
+chmod 755 /tmp/omdroid-text-focus && /tmp/omdroid-text-focus --verbose
+```
+
+and in a second terminal, or from the host with
+`docs/omarchy/tools/gx.sh 'cat /run/user/1000/omdroid-text-focus'`:
 
 ```bash
 cat /run/user/1000/omdroid-text-focus
