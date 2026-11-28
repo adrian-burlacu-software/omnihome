@@ -40,6 +40,12 @@
 
     <PreferenceCategory app:title="Input">
         <SwitchPreferenceCompat
+            app:key="keyboard_gesture"
+            app:title="Four-finger tap for the keyboard"
+            app:summary="Tap the desktop with four fingers to open the Android keyboard, and again to close it. A four-finger swipe or a long hold stays with the desktop"
+            app:defaultValue="true" />
+
+        <SwitchPreferenceCompat
             app:key="keyboard_follows_focus"
             app:title="Keyboard follows text focus"
             app:summary="Show the Android keyboard when a desktop app focuses a text field, hide it when the field loses focus. An attached hardware keyboard or an external display leaves the keyboard alone: the extra-keys toggle still opens it"
