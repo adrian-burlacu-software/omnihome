@@ -38,6 +38,14 @@
             app:summary="@string/share_summary_auto_no_grant" />
     </PreferenceCategory>
 
+    <PreferenceCategory app:title="Input">
+        <SwitchPreferenceCompat
+            app:key="keyboard_follows_focus"
+            app:title="Keyboard follows text focus"
+            app:summary="Show the Android keyboard when a desktop app focuses a text field, hide it when the field loses focus. An attached hardware keyboard or an external display leaves the keyboard alone: the extra-keys toggle still opens it"
+            app:defaultValue="true" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="Advanced">
         <SwitchPreferenceCompat
             app:key="phantom_limit_fix"

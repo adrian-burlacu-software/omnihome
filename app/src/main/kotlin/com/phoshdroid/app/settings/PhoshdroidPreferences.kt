@@ -61,6 +61,16 @@ class PhoshdroidPreferences(context: Context) {
         set(value) = prefs.edit().putString("refresh_mhz", value.toString()).apply()
 
     /**
+     * Whether the Android keyboard follows the desktop's text focus: shown when a guest client
+     * focuses a text field and hidden when it loses focus. The rule that also weighs a hardware
+     * keyboard and the dock state is [com.phoshdroid.app.ime.ImeFocusRule]. On by default; off
+     * leaves the extra-keys toggle as the only way to the keyboard.
+     */
+    var keyboardFollowsFocus: Boolean
+        get() = prefs.getBoolean("keyboard_follows_focus", true)
+        set(value) = prefs.edit().putBoolean("keyboard_follows_focus", value).apply()
+
+    /**
      * How Android storage reaches the guest (`~/Phone`, contract section 10): `auto` (share when
      * the app holds all-files access), `on` or `off`. The decision itself is
      * [com.phoshdroid.app.storage.ShareRule.resolve], called from the session start.
