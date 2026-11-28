@@ -18,6 +18,8 @@
 #                              clipboard and the X display Android talks to
 #   OMDROID_COMPLETE_BROWSER=0 keep the image's brave launcher (which aborts here: the
 #                              sandbox helper cannot be root-owned 4755 inside proot)
+#   OMDROID_CHROMIUM_WAYLAND=1 run Chromium as a Wayland client so its text fields reach
+#                              the session's text-focus sensor (a rendering change: off)
 # Every change is key-level and reversible; the state lives in ~/.local/state/omdroid/complete.
 D=${OMDROID_COMPLETE_DIR:-/etc/phoshdroid/complete}
 BIN=${OMDROID_COMPLETE_BIN:-/usr/local/bin}
@@ -190,11 +192,25 @@ if [ "$browser" != 0 ]; then
     for name in $browsers; do
         [ -x "$USRBIN/$name" ] && link_ours "$name" "$D/bin/chromium-proot"
     done
+    # Text focus (docs/omarchy/ime-text-focus-host.md). Chromium reaches the compositor's
+    # text-input protocol only as a Wayland client started with --enable-wayland-ime, and the
+    # only launch path a hook can cover is the user's own flags file: Arch's /usr/bin/chromium
+    # launcher reads it, while a desktop entry runs /usr/bin/chromium by absolute path and
+    # cannot be shadowed from /usr/local/bin. The image's file pins --ozone-platform=x11, and
+    # an X11 client cannot reach the protocol (the image's Xwayland has no text-input bridge),
+    # so OMDROID_CHROMIUM_WAYLAND=1 also moves the platform. That is a rendering change, hence
+    # off: the flag on its own is inert until the platform moves.
+    if [ "${OMDROID_CHROMIUM_WAYLAND:-0}" = 1 ]; then
+        python3 "$D/omdroid-chromium-flags.py" apply --wayland 2>&1 | tee -a "$LOG"
+    else
+        python3 "$D/omdroid-chromium-flags.py" apply 2>&1 | tee -a "$LOG"
+    fi
     say "browser: chromium-family browsers launch with the sandbox off (proot)"
 else
     for name in $browsers; do
         [ "$(readlink "$BIN/$name" 2> /dev/null)" = "$D/bin/chromium-proot" ] && rm -f "$BIN/$name"
     done
+    python3 "$D/omdroid-chromium-flags.py" remove 2>&1 | tee -a "$LOG"
     say "browser: the image launchers kept (switch)"
 fi
 
