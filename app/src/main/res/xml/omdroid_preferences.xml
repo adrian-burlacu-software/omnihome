@@ -42,8 +42,8 @@
         <SwitchPreferenceCompat
             app:key="keyboard_follows_focus"
             app:title="Keyboard follows text focus"
-            app:summary="Only fires in desktop apps that use the text-input protocol (zwp_text_input_v3), and none installed here do today, so this does nothing yet. Kept for an app that opts in"
-            app:defaultValue="false" />
+            app:summary="Opens the Android keyboard when a desktop app focuses a text box, and closes it when the box loses focus. Works where the app uses the text-input protocol: the browser (with its Wayland IME flag) and the shell's own search. Terminals do not, so use the keyboard button on the extra-keys bar there. A hardware keyboard that is being typed on wins over this"
+            app:defaultValue="true" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Advanced">

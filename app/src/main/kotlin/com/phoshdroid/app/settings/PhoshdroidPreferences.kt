@@ -63,12 +63,16 @@ class PhoshdroidPreferences(context: Context) {
     /**
      * Whether the Android keyboard follows the desktop's text focus: shown when a guest client
      * focuses a text field and hidden when it loses focus. The rule that also weighs a hardware
-     * keyboard and the dock state is [com.phoshdroid.app.ime.ImeFocusRule]. Off by default: it
-     * only fires in clients that use `zwp_text_input_v3`, and none installed on the tablet do —
-     * the code stays for a client that opts in.
+     * keyboard in use and the dock state is [com.phoshdroid.app.ime.ImeFocusRule].
+     *
+     * On by default: the guest's sensor now really sees a client's text focus — the browser with
+     * `--enable-wayland-ime` and the shell's own search field both opt in — so the mechanism has
+     * something to follow. It only fires in clients that use `zwp_text_input_v3`, so a terminal
+     * (which has no text-input protocol at all) simply never asks for the keyboard; the
+     * extra-keys bar's button is still there for those.
      */
     var keyboardFollowsFocus: Boolean
-        get() = prefs.getBoolean("keyboard_follows_focus", false)
+        get() = prefs.getBoolean("keyboard_follows_focus", true)
         set(value) = prefs.edit().putBoolean("keyboard_follows_focus", value).apply()
 
     /**

@@ -1,68 +1,99 @@
 # The Android keyboard and desktop text focus
 
-The keyboard comes up when a guest client focuses a text field, and goes away when it loses focus.
-The host half is documented here: the state file's consumer, the rule, the IME raise, and the
-desktop resize that keeps the keyboard from covering what is being typed into.
+The Android keyboard opens when a desktop application focuses a text field and closes when that
+field loses focus. Nothing is tapped to make it happen, and it works the same on any Android device
+because the whole chain is host-side: a guest sensor reports text focus, a watcher reads it, a pure
+rule decides, and the X view asks Android for its own soft keyboard.
 
-Host half only: the guest sensor that writes the state file is its own stream. The interface is
-fixed and documented here, not in `docs/omarchy/launch-contract.md` (that file is the guest stream's
-this round).
+The chain in one line:
 
-## Device result — the automatic route is closed
+```
+guest: omdroid-text-focus (zwp_input_method_manager_v2 client)
+   -> $XDG_RUNTIME_DIR/omdroid-text-focus          ("1 <hint> <purpose>" or "0")
+host:  TextFocusWatcher -> ImeFocusRule + HardwareKeyboardUse -> MainActivity.showKeyboard()
+   -> the Android window resizes, the X root shrinks, the desktop dodges the keyboard
+```
 
-The sensor and the rule work; the clients do not participate. In order:
+## What changed in this round
 
-- Hyprland in the guest *does* advertise the protocols. The sensor's `--list-globals` reports **68
-  globals on `wayland-1`**, including `zwp_text_input_manager_v3 v1` and
-  `zwp_input_method_manager_v2 v1`. (The 24-global list seen earlier was cage's socket;
-  `wayland-omarchy` is not a socket at all.)
-- Our sensor attaches and records: it bound `wayland-1`, received `activate`, and wrote `1 7 0`.
-- **No installed application opts in.** Decisive test: Chromium launched with `--enable-wayland-ime`,
-  a page with an autofocused `<input>`, the window kept alive, the field tapped and `abc` typed and
-  visible in the box. The record stayed `0` throughout — no activate reaches an input-method client.
-- One activation was seen once, `hint=0x7 purpose=0` (completion, spellcheck, autocapitalisation) —
-  a search field, the shell's own Qt/Quickshell menu. It then never deactivated, leaving a stale `1`
-  until the session restarted.
+The previous round measured "no installed application opts in" and concluded the automatic route
+could not work; the keyboard was then summoned with a four-finger tap. **Both of those are gone.**
+The measurement was taken while the sensor had died with its proot (its own restart loop did not
+exist yet), so it was reading a state file nothing was writing. Re-measured on the tablet:
 
-Every extension point (our input-method client, a Hyprland plugin hooking the same relay, anything
-Omarchy-side) depends on the *client* enabling text input, so **a client-side opt-in is the only way
-back to automatic**. That measurement is what this round re-opens: see "What changed" below.
+- Chromium 151 (Arch ARM build) binds `zwp_text_input_manager_v3` and creates `zwp_text_input_v3`
+  objects.
+- Launched with `--ozone-platform=wayland --enable-wayland-ime`, opening its window drove the
+  sensor's record `0 -> 1 4 0` (hint 4 = auto-capitalisation, purpose normal), and clicking the
+  page drove it back to `0`.
+- The compositor's relay works, the sensor works, and the browser opts in **once the flag is set**
+  — and we control how the browser is launched.
 
-## The interface consumed
+So the gesture is removed (the recogniser, its tests and its preference), the sensor ships, the
+browser is given the flag, and `keyboard_follows_focus` defaults to **on**.
+
+## The sensor (guest side)
+
+`omdroid-text-focus` — a passive Wayland client that binds `zwp_input_method_manager_v2`, takes the
+default `wl_seat`, and writes one line to `$XDG_RUNTIME_DIR/omdroid-text-focus`. It never calls
+`grab_keyboard`, so Hyprland keeps routing every key to the focused client, and it never commits a
+string or a preedit: the only state it sends is empty. Records are replaced by temp file plus
+`rename`, only when the content changes.
 
 - Guest path `/run/user/1000/omdroid-text-focus`; host path
-  `<prefix>/tmp/omarchy-runtime/omdroid-text-focus`. That directory is the guest's
-  `XDG_RUNTIME_DIR` (`ProotCommandBuilder.runtimeDir`), and `SessionPrep` deletes it before every
-  session, so no record survives a restart.
+  `<prefix>/tmp/omarchy-runtime/omdroid-text-focus` — the guest's `XDG_RUNTIME_DIR`, which
+  `ProotCommandBuilder.runtimeDir` names and `SessionPrep` deletes before every session, so no
+  record survives a restart.
 - Record: `1 <content_hint> <content_purpose>` when a text field takes focus, `0` when it loses it.
-  The guest may replace the file atomically.
-- Anything unreadable — missing file, empty or half-written record, unknown shape — is treated as
-  `0`. "No text field" is the only safe default: it can hide a keyboard that was not wanted, never
-  leave one up over a desktop nobody is typing into.
+- Anything unreadable — missing file, empty or half-written record, unknown shape — parses to `0`.
+  "No text field" is the only safe default: it can hide a keyboard that was not wanted, never leave
+  one up over a desktop nobody is typing into.
 
-## The rule
+Source `rootfs/text-focus/omdroid-text-focus.c`, built by `rootfs/build-text-focus.sh`, committed
+binary in `rootfs/overlay/etc/phoshdroid/bin/`, supervisor
+`rootfs/overlay/etc/phoshdroid/omdroid-text-focus-run.sh` started by `start.sh` before cage execs.
+The supervisor finds the compositor itself (it probes every `wayland-*` socket, because
+`WAYLAND_DISPLAY` in this session names a socket that does not exist), restarts the sensor on a lost
+connection (exit 2/4) and stops on the fatal ones: 3 no `zwp_input_method_manager_v2`, 5 another
+input method holds the seat, 6 no compositor offering the protocol. `--identify` and
+`--list-globals` are the diagnostics. The state file is host/guest interface:
+`docs/omarchy/launch-contract.md` section 15; the guest half is `docs/omarchy/ime-text-focus.md`.
 
-`app/src/main/kotlin/com/phoshdroid/app/ime/ImeFocusRule.kt`, pure, and the only place the decision
-lives. In order:
+## Making the browser opt in
 
-| preference | docked | text field | hardware keyboard | action |
-|------------|--------|------------|-------------------|--------|
-| off        | any    | any        | any               | LEAVE  |
-| on         | yes    | any        | any               | LEAVE  |
-| on         | no     | no         | any               | HIDE   |
-| on         | no     | yes        | yes, not allowed  | HIDE   |
-| on         | no     | yes        | no, or allowed    | SHOW   |
+The flag goes into Chromium's own flags file, not into our wrapper, because the desktop entry runs
+`Exec=/usr/bin/chromium %U` by absolute path and `/usr/local/bin/chromium` (the `chromium-proot`
+link that turns the sandbox off) cannot shadow an absolute path. That left the flags file as the one
+place every launch path reads — dock, menu, `omarchy-launch-browser`, terminal.
 
-- **Docked leaves everything alone** rather than hiding: on a monitor the soft keyboard is not the
-  natural input, and hiding on every focus change would fight the user's own toggle.
-- **"allowed"** is Termux:X11's `showIMEWhileExternalConnected`; with it on, an attached hardware
-  keyboard no longer blocks the soft one, which is exactly what `setExternalKeyboardConnected`
-  already does inside the submodule. `MainActivity.showImeWhileExternalConnected()` exposes it so
-  the host's decision and the submodule's own rule cannot disagree.
-- The dock and hardware-keyboard readings are live (`DockStatusReader`), not taken at launch, so
-  plugging a monitor or a keyboard mid-session takes effect.
+How it was checked, from the image itself:
 
-## Watching the file
+- `tar -tv` on `app/src/main/assets/rootfs.bin` lists `./usr/bin/chromium` as a 67,672-byte ELF: it
+  is **Arch's Chromium launcher**, compiled rather than a shell script.
+- `strings` on that binary prints its own help: `Chromium launcher %s -- for Chromium help, see
+  'man %s'`, `Custom flags are read in order from the following files:` and the two paths it joins
+  from `/etc` and `$XDG_CONFIG_HOME` (falling back to `$HOME/.config`) with the basename
+  `chromium-flags.conf`.
+- The image already ships `./home/omarchy/.config/chromium-flags.conf` (792 bytes: Omarchy's
+  defaults, with the Android GPU path's `--use-gl=angle --use-angle=vulkan` additions) and
+  `./usr/share/omarchy/config/chromium-flags.conf` (the upstream Omarchy copy).
+
+`rootfs/overlay/etc/phoshdroid/complete/omdroid-chromium-flags.py` keeps a marked block in that
+file (`apply` / `remove`, idempotent, reversible), and the complete hook's browser section runs it
+once per session. `syncGuestOverlay` and the packager already carry `complete/**`, so it reaches an
+installed APK on the next cold start without an image repack.
+
+**The flag needs the Wayland platform to do anything.** The image's file pins
+`--ozone-platform=x11`, and an X11 Chromium cannot reach `zwp_text_input_v3` at all: the image's
+Xwayland has no text-input bridge (no `zwp_text_input_v3` in its strings, checked the same way). So
+`OMDROID_CHROMIUM_WAYLAND=1` in `~/.config/omdroid/session.env` also parks those platform lines and
+adds `--ozone-platform=wayland` — the configuration the tablet measurement used. It is **off by
+default** because it changes how the browser renders (the image's ANGLE/Vulkan flags were tuned on
+the XWayland path), and nobody has watched a Chromium window render that way on the device yet. With
+it off, the browser is unchanged and the rest of the chain still works: the shell's own search field
+is a Wayland client and opts in on its own.
+
+## Watching the file (host side)
 
 `app/src/main/kotlin/com/phoshdroid/app/ime/TextFocusWatcher.kt`, started and stopped by
 `ProotService` with the session:
@@ -75,33 +106,80 @@ lives. In order:
 - The callback runs on the main thread, where `InputMethodManager` and view focus belong.
 - `stop()` on session end; safe twice.
 
-## Showing and hiding
+## The rule
 
-`termux-x11` (`MainActivity`), on top of `654ef17`:
+`app/src/main/kotlin/com/phoshdroid/app/ime/ImeFocusRule.kt`, pure, and the only place the decision
+lives. In order:
+
+| preference | docked | text field | hardware keyboard in use | action |
+|------------|--------|------------|--------------------------|--------|
+| off        | any    | any        | any                      | LEAVE  |
+| on         | yes    | any        | any                      | LEAVE  |
+| on         | no     | no         | any                      | HIDE   |
+| on         | no     | yes        | yes, not allowed         | HIDE   |
+| on         | no     | yes        | no, or allowed           | SHOW   |
+
+- **Docked leaves everything alone** rather than hiding: on a monitor the soft keyboard is not the
+  natural input, and hiding on every focus change would fight the user's own toggle.
+- **"allowed"** is Termux:X11's `showIMEWhileExternalConnected`; with it on, a hardware keyboard no
+  longer blocks the soft one, which is exactly what `setExternalKeyboardConnected` already does
+  inside the submodule. `MainActivity.showImeWhileExternalConnected()` exposes it so the host's
+  decision and the submodule's own rule cannot disagree.
+- The dock state is read live (`DockStatusReader`), so plugging a monitor in mid-session takes
+  effect.
+
+## Only when it is needed: a keyboard that has typed, not one that is attached
+
+`app/src/main/kotlin/com/phoshdroid/app/ime/HardwareKeyboardUse.kt`, pure, 7 JVM cases in
+`HardwareKeyboardUseTest`. The rule is *has a hardware keyboard produced a key recently*, not *is
+one attached* — attachment is wrong in both directions on real hardware:
+
+- **A foldable's pogo keyboard** can type while `Configuration.keyboard` keeps reporting no keys, so
+  "nothing attached" would show a soft keyboard over hands already typing on it.
+- **A stale Bluetooth pairing** stays reported as attached while it sits in a drawer, so "something
+  attached" would deny the soft keyboard for a keyboard nobody is touching.
+
+Where the key-down reading comes from: the keys the desktop itself receives.
+`HardwareKeyWatch` (submodule, `com.termux.x11.utils`) records `SystemClock.uptimeMillis()` for an
+accepted key-down and `MainActivity.lastHardwareKeyDownUptime()` is the reading the host uses. It is
+fed from the two places every physical key passes — `LorieView.dispatchKeyEvent` for the focused
+view and `MainActivity.handleKey` for the accessibility interceptor while docked — and accepts only
+a first press of a real alphabetic, non-virtual keyboard (`DockedInput.isDesktopKeyboard`), so the
+extra-keys bar's synthesized keys, an IME, volume and media buttons and a held key's repeats never
+count. Its 5 JVM cases are `HardwareKeyWatchTest` in the submodule.
+
+The window is 5 minutes (`HardwareKeyboardUse.RECENT_MS`) and the rule **fails open**: a keyboard
+attached but not typed on since the session started does not keep the soft keyboard away. A soft
+keyboard you did not want is one tap from gone; one that was suppressed cannot be reached.
+
+## Raising and lowering the keyboard
+
+`termux-x11` (`MainActivity`, `LorieView`), on top of `654ef17`:
 
 - `showKeyboard()` / `hideKeyboard()`, idempotent statics: the host calls them per state record, so
-  a state that has not changed must never toggle the keyboard the other way. `showKeyboard()` focuses the
-  `LorieView` — which owns the activity's `InputConnection` and forwards composed text to the X
-  server, unlike the extra-keys bar's text field, which only sends on its editor action — and calls
-  `showSoftInput`. `hideKeyboard()` hides from the window token. Both return whether the keyboard
-  ended up where asked; `isImeVisible()` reads the window's IME insets
-  (`ViewCompat.getRootWindowInsets(...).isVisible(Type.ime())`) so a second call is a no-op.
-- `LorieView` does not report itself as a text editor (`onCheckIsTextEditor` is not overridden), so
-  `showSoftInput()` is refused for it; `showKeyboard()` therefore calls
-  `toggleSoftInput(SHOW_FORCED, …)` — the call the extra-keys button has always used on this fork —
-  and the `isImeVisible()` check in front of it is what makes it idempotent. Adding
-  `onCheckIsTextEditor()` to `LorieView` would make every tap on the desktop a text-editor tap, so it
-  stays out.
+  a state that has not changed must never toggle the keyboard the other way. `showKeyboard()`
+  focuses the `LorieView` — which owns the activity's `InputConnection` and forwards composed text to
+  the X server, unlike the extra-keys bar's text field, which only sends on its editor action — and
+  then asks with `InputMethodManager.showSoftInput(view, 0)`. `hideKeyboard()` hides from the window
+  token. `isImeVisible()` reads the window's IME insets
+  (`ViewCompat.getRootWindowInsets(...).isVisible(Type.ime())`), which is what makes a second call a
+  no-op.
+- **`LorieView.onCheckIsTextEditor()` returns true**, which is what lets `showSoftInput` answer at
+  all: `InputMethodManager` refuses a view that does not report itself as a text editor. That is the
+  portable request — the platform's own text-focus path rather than a forced toggle. When it
+  returns false (no window focus at that instant, an IME that declines), `showKeyboard()` falls back
+  to `toggleSoftInput(SHOW_FORCED, ...)`, the call the extra-keys button has always used on this
+  fork.
 - The existing manual `toggleKeyboardVisibility()` is untouched: it is still the extra-keys bar's
-  toggle and the escape hatch when the preference is off.
+  toggle and the way to the keyboard in a terminal.
 - Hardware keyboard: `showKeyboard()` returns false and shows nothing when
   `externalKeyboardConnected && !showIMEWhileExternalConnected`.
 
 ## The desktop dodges the keyboard
 
-The surface is the X root's size authority, and the window now shrinks for the keyboard, so the root
-shrinks with it and the desktop re-lays out above the keyboard instead of hiding behind it. (The
-previous round had it the other way — `adjustNothing`, keyboard over the desktop — on the assumption
+The surface is the X root's size authority, and the window shrinks for the keyboard, so the root
+shrinks with it and the desktop re-lays out above the keyboard instead of hiding behind it. (An
+earlier round had it the other way — `adjustNothing`, keyboard over the desktop — on the assumption
 that a live root change costs a session or shell restart. The guest has handled live root changes
 since the dock round, so the product decision is the resize.) Host side, the chain:
 
@@ -115,11 +193,11 @@ since the dock round, so the product decision is the resize.) Host side, the cha
   `displayScale=200`) it halves that measured size, so a software session's root is half the
   *resized* surface and the keyboard still clears the whole desktop.
 - `FullscreenWorkaround` resizes the content view from the window's visible display frame when the
-  IME covers more than a quarter of it. It was gated on `ADJUST_RESIZE` last round and is live
-  again: the fullscreen window (`FLAG_FULLSCREEN`, the immersive flags, content
-  `fitsSystemWindows=false`) is exactly the case the platform does not reliably resize by itself
-  (the bug the class exists for, linked at the top of `FullscreenWorkaround`). Its own gates hold in
-  this app — `Reseed` defaults on, the launcher sets `fullscreen=true` — and it stays off under DeX.
+  IME covers more than a quarter of it. The fullscreen window (`FLAG_FULLSCREEN`, the immersive
+  flags, content `fitsSystemWindows=false`) is exactly the case the platform does not reliably
+  resize by itself (the bug the class exists for, linked at the top of `FullscreenWorkaround`). Its
+  own gates hold in this app — `Reseed` defaults on, the launcher sets `fullscreen=true` — and it
+  stays off under DeX.
 - The extra-keys bar is an Android overlay in the same content view, anchored to its bottom; with the
   content view shrunk it ends up immediately above the keyboard, still overlaying the desktop's
   bottom row rather than shrinking it (`adjustHeightForEK` is false, as before). Nothing in the guest
@@ -153,33 +231,37 @@ Read from the guest code; the device test below is what settles the timing.
 
 ## Preference
 
-One row lives in the **Input** section of `omdroid_preferences.xml`:
-
-- `keyboard_follows_focus`, default **off**: `PhoshdroidPreferences.keyboardFollowsFocus`. It only
-  fires in clients that use `zwp_text_input_v3`, and none installed here do, so it does nothing
-  today; off means LEAVE in both directions, and the code stays for a client that opts in. The
-  default only applies where nothing was ever stored, so an install that already toggled it keeps
-  its choice.
+One row, in the **Input** section of `omdroid_preferences.xml`: `keyboard_follows_focus`, default
+**on** (`PhoshdroidPreferences.keyboardFollowsFocus`). It is the whole mechanism's switch: off means
+LEAVE in both directions, and the keyboard then only moves when the extra-keys bar's button or
+another Android app asks for it. Off is the right choice for a user who types mostly in terminals;
+the summary says so. The default only applies where nothing was ever stored, so an install that
+already toggled it keeps its choice.
 
 ## Evidence for the device pass
 
 One line per settled record, tag `Phoshdroid`:
 
 ```
-ime: focus=1 hint=text purpose=text action=SHOW kbd=0 docked=0 ok=true
-ime: focus=0 hint= purpose= action=HIDE kbd=0 docked=0 ok=true
+ime: focus=1 hint=0 purpose=0 action=SHOW kbd=0 typed=-1s docked=0 ok=true
+ime: focus=0 hint= purpose= action=HIDE kbd=1 typed=12s docked=0 ok=true
 ```
 
-`ok` is the submodule's answer: for HIDE, whether the keyboard ended up down; for SHOW, whether the
-show was requested at all (`toggleSoftInput` reports nothing synchronously, so a show that the IME
-then ignores still reads `ok=true` — the visible keyboard is the real check). `kbd` and `docked` are
-the live readings. With the preference off, `action=LEAVE` and no `ok` field.
+`kbd` is `HardwareKeyboardUse` (a keyboard in use, not merely attached) and `typed` is the age of
+the last hardware key-down in seconds (`-1` when none has been seen this session), so one line
+settles why the keyboard did or did not move. `ok` is the submodule's answer: for HIDE, whether the
+keyboard ended up down; for SHOW, whether the show was requested at all (`showSoftInput` and the
+toggle report nothing synchronously, so a show that the IME then ignores still reads `ok=true` — the
+visible keyboard is the real check). `docked` is the live dock reading. With the preference off,
+`action=LEAVE` and no `ok` field.
 
 ## Not verified without a device
 
-- That the keyboard actually appears on a SHOW record. `showKeyboard()` logs
-  `suppressed, hardware keyboard attached` when `showIMEWhileExternalConnected` is off and a
-  hardware keyboard is connected, which is the one expected reason for a SHOW to show nothing.
+- **That `showSoftInput(view, 0)` is accepted on the tablet.** It is the portable request and the
+  view now reports itself as a text editor, but only the device can say whether the IME raises the
+  keyboard on the first call; the fallback's log line
+  (`showKeyboard: showSoftInput declined, falling back to the toggle`) is what a failed first call
+  leaves behind, and the visible keyboard is the check either way.
 - That a keyboard toggle really shrinks the X root and the desktop dodges it: that the fullscreen
   window resizes at all (the `FullscreenWorkaround` path), that a software half-resolution session
   halves the *resized* surface, and that the desktop is fully clear of the keyboard once it settles.
@@ -188,8 +270,15 @@ the live readings. With the preference off, `action=LEAVE` and no `ok` field.
   watcher restarts the shell (`layers do not fit ...: attempt 1/3`). Two toggles in quick succession
   are worth watching too: each root change resets the per-size attempt counter, and the restart is
   rate-limited to 6 a minute.
-- That the watcher-driven `toggleSoftInput(SHOW_FORCED)` matches the manual button's behaviour on the
-  tablet (the mechanism is the same call, but nothing here can observe it), and that the
-  `isImeVisible()` gate never races a just-shown keyboard (insets land within a frame; the watcher
-  reads at least 200 ms after the event).
-- The docked and hardware-keyboard paths: both need the hardware.
+- **The browser half.** Whether a Chromium in this image renders correctly with
+  `OMDROID_CHROMIUM_WAYLAND=1` (the flag is live only then), and whether the record follows its text
+  fields. The shell's own search field is the client that needs no switch at all.
+- The docked path and the hardware-keyboard window: both need the hardware.
+
+## Next round (deliberately not built)
+
+The Hyprland-IPC active-window fallback: ask Hyprland for the focused window (`hyprctl -j
+activewindow`) and consult a list of known text-entry apps, so terminals and applications that never
+opt in get the keyboard too. It is a heuristic where this round is a signal, so it belongs on top of
+a proven chain, not instead of one. The state file stays the source for any client that does opt in;
+nothing here would need to change for the fallback to feed the same `ImeFocusRule`.
