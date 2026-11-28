@@ -44,8 +44,10 @@ on the host (`<prefix>` = `/data/data/com.phoshdroid.app/files/usr`).
 
 ## 3. Live size changes
 
-Rotation, fold/unfold and multi-window can change the X root while the session runs; the extra-key
-bar cannot, because it is an overlay that starts hidden. Required end state, with no user action
+Rotation, fold/unfold, multi-window and the Android software keyboard (the host resizes its window
+for it, so the root shrinks and the desktop dodges the keyboard instead of hiding behind it) can
+change the X root while the session runs; the extra-key bar cannot, because it is an overlay that
+starts hidden. Required end state, with no user action
 and no session restart: within 15 s of the root
 changing, `docs/omarchy/tools/probe.sh` prints `VERDICT: PASS` and the windows that were open are
 still open. The host does not kill or restart the session because the display size changed.

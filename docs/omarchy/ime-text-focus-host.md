@@ -99,25 +99,59 @@ lives. In order:
 - Hardware keyboard: `showKeyboard()` returns false and shows nothing when
   `externalKeyboardConnected && !showIMEWhileExternalConnected`.
 
-## The desktop does not reflow
+## The desktop dodges the keyboard
 
-The surface is the X root's size authority, so a resize while the keyboard opens changes the X
-root, Hyprland reflows, and the guest's watcher can restart the shell. The activity therefore never
-resizes or pans for the keyboard:
+The surface is the X root's size authority, and the window now shrinks for the keyboard, so the root
+shrinks with it and the desktop re-lays out above the keyboard instead of hiding behind it. (The
+previous round had it the other way — `adjustNothing`, keyboard over the desktop — on the assumption
+that a live root change costs a session or shell restart. The guest has handled live root changes
+since the dock round, so the product decision is the resize.) Host side, the chain:
 
-- `AndroidManifest.xml`: `android:windowSoftInputMode="stateHidden|adjustNothing"`.
-- `MainActivity` sets `SOFT_INPUT_ADJUST_NOTHING` in both places that used to choose an adjust
-  mode (`toggleExtraKeys`, `onWindowFocusChanged`, which between them run on create, on focus and on
-  every preference change). `ADJUST_RESIZE`/`ADJUST_PAN` — the old pair, chosen by Termux:X11's
-  `Reseed` preference — were the reflow. The preference stays in the submodule's settings screen but
-  no longer decides anything here; the window keeps its size and the keyboard covers the bottom.
-- `FullscreenWorkaround`, the fullscreen keyboard workaround that resizes the content view from a
-  global layout listener, now only acts when the window actually asks for `ADJUST_RESIZE`
-  (`resizesForKeyboard()`), so it stays inert under `adjustNothing` whatever `Reseed` says.
+- `AndroidManifest.xml`: `android:windowSoftInputMode="stateHidden|adjustResize"` — `stateHidden`
+  still keeps the keyboard closed at launch — and `MainActivity` sets `SOFT_INPUT_ADJUST_RESIZE` in
+  both places that choose an adjust mode (`toggleExtraKeys`, `onWindowFocusChanged`, which between
+  them run on create, on focus and on every preference change). The stock `Reseed` preference stays
+  in the submodule's settings screen and does not decide this.
+- `LorieView.getDimensionsFromSettings()` takes the **measured view**, never the display metrics, so
+  the surface the window manager sized *is* the root. On the half-resolution path (`scaled` with
+  `displayScale=200`) it halves that measured size, so a software session's root is half the
+  *resized* surface and the keyboard still clears the whole desktop.
+- `FullscreenWorkaround` resizes the content view from the window's visible display frame when the
+  IME covers more than a quarter of it. It was gated on `ADJUST_RESIZE` last round and is live
+  again: the fullscreen window (`FLAG_FULLSCREEN`, the immersive flags, content
+  `fitsSystemWindows=false`) is exactly the case the platform does not reliably resize by itself
+  (the bug the class exists for, linked at the top of `FullscreenWorkaround`). Its own gates hold in
+  this app — `Reseed` defaults on, the launcher sets `fullscreen=true` — and it stays off under DeX.
+- The extra-keys bar is an Android overlay in the same content view, anchored to its bottom; with the
+  content view shrunk it ends up immediately above the keyboard, still overlaying the desktop's
+  bottom row rather than shrinking it (`adjustHeightForEK` is false, as before). Nothing in the guest
+  pins it: the guest's own bar is Omarchy's, at the top, and sizes itself from the screen.
+- Nothing else caches a size. `TouchInputHandler` re-reads both sizes from the same surface callback
+  (`handleHostSizeChanged` / `handleClientSizeChanged`), and the launcher's `DisplayGeometry`
+  prediction is only the start-time `XLORIE_*` / `OMARCHY_OUTPUT_*` hint — it is never re-sent.
 
-The consequence to accept: while the keyboard is up, a text field near the bottom of the desktop is
-covered rather than scrolled into view. That is the price of not reflowing the whole session, and it
-matches how the extra-keys bar already overlays.
+Guest side, the root change is an ordinary live size change (contract section 3): `fit-x11.py`
+resizes cage's window to the new even-rounded root within its 1 s poll, Hyprland follows its parent,
+and `omarchy-watch.py` puts the monitor back on the root if a config reload restored the start-time
+mode and keeps the shell's layers in step.
+
+## What a keyboard toggle costs
+
+Read from the guest code; the device test below is what settles the timing.
+
+- **A relayout per toggle, not a session restart.** `omarchy-watch.py` sees the new root
+  (`root != last_root`), queries Hyprland every tick for 10 s (`HOT_S`), and `mon_is_root` goes true
+  as soon as cage's window and Hyprland's monitor agree. `fit_monitor` is not needed for that — it
+  exists for a config reload that puts the start-time mode back.
+- **The layers are the only thing that can blink.** The bar and background must match the new logical
+  size (`layers_ok`). If Quickshell re-lays them out on the monitor resize, the pass ends with
+  `the desktop at WxH is whole again` and nothing restarts. If they stay stale for `STABLE_S`
+  (1.5 s), the watcher runs its shell-restart remedy — capped at 3 attempts per monitor size and
+  rate-limited to 6 restarts a minute, `RECOVER_WAIT` 10 s — and logs `layers do not fit ...:
+  attempt N/3` first. That is the r12 stale-layer path, not the normal one; a toggle that reaches it
+  is a 2-3 s shell blink.
+- The root itself changes within the fit poll (`fit-x11.py` POLL 1 s) plus one frame; the Android
+  side resizes on the IME inset animation.
 
 ## The four-finger gesture
 
@@ -185,12 +219,16 @@ the live readings. With the preference off, `action=LEAVE` and no `ok` field.
   path: `showKeyboard()` logs `suppressed, hardware keyboard attached` when
   `showIMEWhileExternalConnected` is off and a hardware keyboard is connected, which is the one
   expected reason for a recognised tap to show nothing.
-- That the keyboard the gesture summons overlays the desktop without moving the X root (the
-  `adjustNothing` reasoning above, now with the gesture driving it).
+- That a keyboard toggle really shrinks the X root and the desktop dodges it: that the fullscreen
+  window resizes at all (the `FullscreenWorkaround` path), that a software half-resolution session
+  halves the *resized* surface, and that the desktop is fully clear of the keyboard once it settles.
+- **What a toggle costs on the tablet** (see "What a keyboard toggle costs"): whether the layers
+  re-fit by themselves — `the desktop at WxH is whole again` in `/tmp/omarchy-watch.log` — or the
+  watcher restarts the shell (`layers do not fit ...: attempt 1/3`). Two toggles in quick succession
+  are worth watching too: each root change resets the per-size attempt counter, and the restart is
+  rate-limited to 6 a minute.
 - That the watcher-driven `toggleSoftInput(SHOW_FORCED)` matches the manual button's behaviour on the
   tablet (the mechanism is the same call, but nothing here can observe it), and that the
   `isImeVisible()` gate never races a just-shown keyboard (insets land within a frame; the watcher
   reads at least 200 ms after the event).
-- That `adjustNothing` keeps the X root fixed on the tablet's display with the keyboard up, and that
-  `FullscreenWorkaround` really stays inert there.
 - The docked and hardware-keyboard paths: both need the hardware.
