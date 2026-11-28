@@ -68,8 +68,9 @@ this Hyprland build accepts.
    start the proot guest with `/etc/phoshdroid/start.sh` (its environment
    carries the GPU mode, section 9), and alongside it the fake-root broker proot (section 7). No host-side Wayland compositor is started (weston
    is gone; cage inside the guest is the parent).
-3. Guest `start.sh`: build the plugin index, remove a stale ready marker, start the resize helper
-   and the ready/resize watcher, exec `dbus-run-session ... cage -- session-child.sh`.
+3. Guest `start.sh`: build the plugin index, remove a stale ready marker, start the resize helper,
+   the ready/resize watcher and the text-focus sensor (section 15), exec
+   `dbus-run-session ... cage -- session-child.sh`.
 4. Guest `session-child.sh`: wait (bounded, no fixed sleep) until cage's window equals the X root,
    then exec Hyprland. Hyprland's own config starts the shell.
 5. Guest watcher: write the ready marker; afterwards keep the layers in step with the monitor.
@@ -510,4 +511,39 @@ the previous configuration. An I/O failure is logged and does not prevent startu
 A host time-zone change takes effect when the next guest session starts. The guest
 uses its own installed tzdata rules; this does not update that database, change the
 system clock, or start a time daemon. No additional Android permission is needed.
+
+## 15. Text-input focus (guest -> host)
+
+The host cannot see whether anything inside the guest wants text input, so the guest publishes
+exactly that in one small file. It is the only text-input signal in the contract, and the host's
+keyboard controller is its only reader (`docs/omarchy/ime-text-focus.md` has the details).
+
+- **File.** Guest `/run/user/1000/omdroid-text-focus` = host
+  `<prefix>/tmp/omarchy-runtime/omdroid-text-focus`, through the `XDG_RUNTIME_DIR` bind mount
+  (`ProotCommandBuilder.runtimeDir`). The host wipes that directory before every session
+  (section 5), so the file never survives one.
+- **Writer.** `/etc/phoshdroid/bin/omdroid-text-focus`, started by `start.sh` through
+  `omdroid-text-focus-run.sh`, binds `zwp_input_method_manager_v2` on the session compositor and
+  writes one line per focus change: `1 <content_hint> <content_purpose>\n` while a text field has
+  focus, `0\n` when nothing does. Both numbers are decimal `zwp_text_input_v3` values (content-hint
+  bitfield and content-purpose enum). Writes are atomic (temporary file plus `rename`) and
+  idempotent (an identical record is not rewritten), and the sensor writes `0` when it starts and
+  when it exits.
+- **Passive by construction.** The sensor never calls `grab_keyboard` and never sends
+  `commit_string`, `set_preedit_string` or `delete_surrounding_text`; the only request it sends is
+  an empty `commit` after `done`, which applies no text. Keys keep reaching the focused client, so
+  the contract adds a signal without changing input behaviour.
+- **Host rules.** A missing or unreadable file means `0`. Only whole lines are read; a line that
+  does not parse leaves the previous state. Because unchanged records are not rewritten, a
+  `FileObserver` or a poll sees one event per real change.
+- **Failure.** The sensor stops and leaves `0` when the compositor does not offer the protocol, when
+  another input method already holds the seat (one IME per seat, so a guest with `fcitx5` disables
+  the sensor), or when the session ends. A lost display connection is retried in place, and the
+  supervisor restarts the sensor if it dies, so a stale `1` lasts no longer than one restart delay.
+- **Not in the contract.** No text, preedit, cursor geometry, window identity or keyboard contents:
+  only whether text input has focus and the client's own content hints.
+
+Clients that do not speak `zwp_text_input_v3` (terminals such as foot, and every XWayland
+application) are invisible to the sensor; GTK3/GTK4 entries, Qt 6 Wayland widgets and Chromium
+text fields are.
 
