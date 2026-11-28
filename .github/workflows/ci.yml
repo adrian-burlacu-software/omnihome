@@ -29,3 +29,8 @@ jobs:
 
       - name: Fullscreen device-tool tests
         run: python3 docs/omarchy/tools/test_fullscreen.py
+
+      - name: Android Bluetooth widget tests
+        run: |
+          node docs/omarchy/tools/test-bluetooth-model.cjs
+          python3 docs/omarchy/tools/test_bluetooth_panel.py

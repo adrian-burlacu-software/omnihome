@@ -66,6 +66,7 @@ class AndroidControls(
     private val state = AndroidState()
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var running = false
+    private val bluetooth = AndroidBluetooth(context, directory, main, displayId)
     private var scheduled = false
     private var requestObserver: FileObserver? = null
     private var registered = false
@@ -112,6 +113,7 @@ class AndroidControls(
             override fun run() {
                 if (!running) return
                 publishNow()
+                bluetooth.refreshState()
                 main.postDelayed(this, AndroidState.REFRESH_MS)
             }
         }
@@ -180,6 +182,7 @@ class AndroidControls(
         running = true
         register()
         watchRequests()
+        bluetooth.start()
         publishNow()
         main.postDelayed(refresh, AndroidState.REFRESH_MS)
     }
@@ -192,6 +195,7 @@ class AndroidControls(
         requestObserver?.stopWatching()
         requestObserver = null
         unregister()
+        bluetooth.stop()
         state.clear()
         File(directory, "state.json").delete()
     }
