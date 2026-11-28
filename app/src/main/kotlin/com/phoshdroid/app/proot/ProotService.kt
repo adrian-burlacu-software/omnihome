@@ -23,6 +23,7 @@ import com.phoshdroid.app.launch.MemorySignals
 import com.phoshdroid.app.launch.ProcessLimits
 import com.phoshdroid.app.launch.SessionAction
 import com.phoshdroid.app.launch.SessionRequest
+import com.phoshdroid.app.ime.HardwareKeyboardUse
 import com.phoshdroid.app.ime.ImeAction
 import com.phoshdroid.app.ime.ImeFocusRule
 import com.phoshdroid.app.ime.TextFocus
@@ -267,16 +268,26 @@ class ProotService : Service() {
 
     /**
      * One settled record from the guest: [ImeFocusRule] decides, this acts, and the single log
-     * line is what the device pass greps. Docked and hardware-keyboard readings are live rather
-     * than taken at launch, so plugging a monitor or a keyboard mid-session takes effect.
+     * line is what the device pass greps. The dock state is read live, so plugging a monitor in
+     * mid-session takes effect, and the hardware-keyboard reading is *use* rather than
+     * attachment ([HardwareKeyboardUse]): the guest's own keys reach
+     * [MainActivity.lastHardwareKeyDownUptime] as they are typed on the desktop.
      */
     private fun applyTextFocus(focus: TextFocus) {
         val dock = DockStatusReader.read(this)
+        val lastKeyDown = MainActivity.lastHardwareKeyDownUptime()
+        val now = SystemClock.uptimeMillis()
+        val hardwareKeyboard =
+            HardwareKeyboardUse.inUse(
+                configKeyboard = resources.configuration.keyboard,
+                lastKeyDownMs = lastKeyDown,
+                nowMs = now,
+            )
         val action =
             ImeFocusRule.decide(
                 focus = focus,
                 keyboardFollowsFocus = PhoshdroidPreferences(this).keyboardFollowsFocus,
-                hardwareKeyboard = dock.keyboard,
+                hardwareKeyboard = hardwareKeyboard,
                 docked = dock.docked,
                 keyboardWithHardwareKeyboard = MainActivity.showImeWhileExternalConnected(),
             )
@@ -291,7 +302,8 @@ class ProotService : Service() {
         android.util.Log.i(
             "Phoshdroid",
             "ime: focus=${if (focus.field) 1 else 0} hint=${focus.hint} purpose=${focus.purpose}" +
-                " action=$action kbd=${if (dock.keyboard) 1 else 0}" +
+                " action=$action kbd=${if (hardwareKeyboard) 1 else 0}" +
+                " typed=${if (lastKeyDown > 0) (now - lastKeyDown) / 1000 else -1}s" +
                 " docked=${if (dock.docked) 1 else 0}" +
                 (accepted?.let { " ok=$it" } ?: ""),
         )

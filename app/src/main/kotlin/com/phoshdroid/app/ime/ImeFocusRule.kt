@@ -16,20 +16,21 @@ enum class ImeAction {
  * The one rule behind the keyboard following text focus, pure.
  *
  * Inputs: what the guest's state file says ([TextFocus]), the user's preference
- * ([com.phoshdroid.app.settings.PhoshdroidPreferences.keyboardFollowsFocus]), whether a
- * hardware keyboard is attached, whether the session is docked to an external display, and
- * Termux:X11's own `showIMEWhileExternalConnected` preference, which is the exception the
- * hardware-keyboard rule already honours in the submodule.
+ * ([com.phoshdroid.app.settings.PhoshdroidPreferences.keyboardFollowsFocus]), whether a hardware
+ * keyboard is *in use* ([HardwareKeyboardUse]: one that has typed recently, not one merely
+ * attached), whether the session is docked to an external display, and Termux:X11's own
+ * `showIMEWhileExternalConnected` preference, which is the exception the hardware-keyboard rule
+ * already honours in the submodule.
  *
  * The table, in order:
  *
- * | preference | docked | text field | hardware keyboard | action |
- * |------------|--------|------------|-------------------|--------|
- * | off        | any    | any        | any               | LEAVE  |
- * | on         | yes    | any        | any               | LEAVE  |
- * | on         | no     | no         | any               | HIDE   |
- * | on         | no     | yes        | yes, not allowed  | HIDE   |
- * | on         | no     | yes        | no, or allowed    | SHOW   |
+ * | preference | docked | text field | hardware keyboard in use | action |
+ * |------------|--------|------------|--------------------------|--------|
+ * | off        | any    | any        | any                      | LEAVE  |
+ * | on         | yes    | any        | any                      | LEAVE  |
+ * | on         | no     | no         | any                      | HIDE   |
+ * | on         | no     | yes        | yes, not allowed         | HIDE   |
+ * | on         | no     | yes        | no, or allowed           | SHOW   |
  *
  * _Docked leaves everything alone, rather than hiding: on a monitor the soft keyboard is not
  * the natural input, and hiding on every focus change would fight the user's own toggle on
