@@ -228,6 +228,23 @@ Mesa driver Hyprland's EGL context uses.
 | `kgsl` | the patched Mesa's `kgsl` Gallium driver (freedreno on the Adreno through `/dev/kgsl-3d0`) | a Qualcomm Adreno phone | GPU |
 | `software` | the same Mesa's `llvmpipe` (`swrast`) on the CPU | nothing; any phone | slow, measured per device |
 
+**Software mode renders at half resolution.** When the GPU path resolves to `software`, the host also
+halves the X root and asks Xlorie to upscale: Termux:X11's `displayResolutionMode=scaled` with
+`displayScale=200`, the guest at `OMARCHY_SCALE=1` and the same value in the ui-scale file, so the
+logical desktop is unchanged while the CPU rasterises a quarter of the pixels. Measured on the tablet
+(R11 phase 6, before the host wired it): typing CPU 455 % to 147 %, Hyprland PSS -254 MB, session PSS
+944 to 545 MB. The rule lives in `launch/SoftwareResolution.kt` and is deliberately narrow: `software`
+plus scale 2 plus undocked. A docked session stays native at scale 1, and a scale-1 session has
+nothing to halve.
+
+**The Xlorie renderer path.** `rendererTestCapabilities()` (`termux-x11/.../lorie/renderer.c`) picks
+between the zero-copy `AHardwareBuffer` + `EGLImageKHR` path and the ashmem upload path. It runs from
+`InitOutput`, before `rendererInit()` has initialised the display, so it now calls `eglInitialize`
+itself and prints one greppable line: `lorie: renderer path AHardwareBuffer+EGLImageKHR[, flipped]`
+or `lorie: renderer path legacy (<reason>)`. The legacy path uploads the whole framebuffer with
+`glTexSubImage2D` on every damaged frame and keeps a duplicate `LorieBuffer`, so a `legacy` line in
+logcat means a 24 MiB per-frame cost on a 3200x1970 panel.
+
 **Who decides.** The host: `launch/GpuMode.kt`, `GpuModeRule.resolve(preference, kgslUsable)`. The
 preference is Settings -> Graphics (`gpu_mode` in the `phoshdroid_prefs` store): `auto` (default and
 the value of anything unknown), `kgsl` or `software`. `auto` picks `kgsl` when `/dev/kgsl-3d0`
