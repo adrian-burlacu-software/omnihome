@@ -43,6 +43,11 @@
  *      the supervisor if this process dies)
  *   5  unavailable: another input method already holds this seat (fatal)
  *
+ * Diagnostics: --self-test exercises the record writer with no compositor, and
+ * --list-globals prints every global the compositor announces (`<name>
+ * v<version>` per line, then `total=<n>`), binds nothing and writes no state
+ * file, so it says whether an enumeration is complete on that display.
+ *
  * Build: rootfs/build-text-focus.sh. Self-test: omdroid-text-focus --self-test.
  *
  * SPDX-License-Identifier: MIT
@@ -383,6 +388,69 @@ out:
     return rc;
 }
 
+struct global_list {
+    int count;
+};
+
+static void list_global(void *data, struct wl_registry *registry, uint32_t name,
+                        const char *interface, uint32_t version)
+{
+    struct global_list *list = data;
+
+    (void)registry;
+    (void)name;
+    printf("%s v%u\n", interface, version);
+    list->count++;
+}
+
+static void list_global_remove(void *data, struct wl_registry *registry, uint32_t name)
+{
+    (void)data;
+    (void)registry;
+    (void)name;
+}
+
+static const struct wl_registry_listener list_listener = {
+    .global = list_global,
+    .global_remove = list_global_remove,
+};
+
+/*
+ * Diagnostic: print every global the compositor announces, bind nothing, write
+ * no state file. Two roundtrips: the first delivers the globals, the second
+ * confirms the announcement is over, so total= is the whole list for that
+ * display (a compositor offers no input-method global on the wrong socket,
+ * which is what makes this the probe for a mismatched WAYLAND_DISPLAY).
+ */
+static int list_globals(const char *display_name)
+{
+    struct global_list list = {0};
+    struct wl_display *display = wl_display_connect(display_name);
+    struct wl_registry *registry;
+
+    if (!display) {
+        log_line("cannot connect to Wayland display %s",
+                 display_name ? display_name : "(default)");
+        return EXIT_NO_DISPLAY;
+    }
+    log_line("listing globals on display %s", display_name ? display_name : "(default)");
+
+    registry = wl_display_get_registry(display);
+    wl_registry_add_listener(registry, &list_listener, &list);
+    if (wl_display_roundtrip(display) < 0 || wl_display_roundtrip(display) < 0) {
+        log_line("registry roundtrip failed");
+        wl_display_disconnect(display);
+        return EXIT_LOST;
+    }
+
+    printf("total=%d\n", list.count);
+    fflush(stdout);
+
+    wl_registry_destroy(registry);
+    wl_display_disconnect(display);
+    return EXIT_OK;
+}
+
 /*
  * Self-test: exercises the record writer with no compositor at all, which is
  * what the build gate runs (rootfs/build-text-focus.sh).
@@ -513,9 +581,11 @@ static int self_test(void)
 static void usage(const char *argv0)
 {
     fprintf(stderr,
-            "usage: %s [--self-test] [--path FILE] [--display NAME] [--verbose]\n"
+            "usage: %s [--self-test] [--list-globals] [--path FILE] [--display NAME] [--verbose]\n"
             "\n"
             "  --self-test       exercise the record writer, no compositor needed\n"
+            "  --list-globals    print every global the compositor announces, then total=<n>;\n"
+            "                    binds nothing and writes no state file\n"
             "  --path FILE       state file (default $XDG_RUNTIME_DIR/omdroid-text-focus)\n"
             "  --display NAME    Wayland display (default $WAYLAND_DISPLAY)\n"
             "  --verbose         log every input-method event\n",
@@ -529,6 +599,7 @@ int main(int argc, char **argv)
     const char *path = NULL;
     const char *display_name = getenv("WAYLAND_DISPLAY");
     bool self = false;
+    bool list = false;
     struct sigaction sa;
     int i, rc;
 
@@ -537,6 +608,8 @@ int main(int argc, char **argv)
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--self-test") == 0) {
             self = true;
+        } else if (strcmp(argv[i], "--list-globals") == 0) {
+            list = true;
         } else if (strcmp(argv[i], "--verbose") == 0 || strcmp(argv[i], "-v") == 0) {
             sensor.verbose = true;
         } else if (strcmp(argv[i], "--path") == 0 && i + 1 < argc) {
@@ -553,6 +626,8 @@ int main(int argc, char **argv)
         }
     }
 
+    if (list)
+        return list_globals(display_name);
     if (self)
         return self_test();
 
