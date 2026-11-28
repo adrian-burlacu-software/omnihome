@@ -1,12 +1,33 @@
-# The Android keyboard follows text focus
+# The Android keyboard: a four-finger tap, and why text focus cannot drive it
 
-The desktop's keyboard comes up by itself when a guest client focuses a text field, and goes away
-when the field loses focus. Before this change the keyboard was only reachable from the extra-keys
-bar's toggle.
+Measured on the tablet: the automatic route — the keyboard coming up when a guest client focuses a
+text field — cannot work here, and the keyboard is now summoned and dismissed with a four-finger
+tap. The gesture is the product answer; the automatic code stays correct and inert behind a
+preference that defaults to off.
 
 Host half only: the guest sensor that writes the state file is its own stream. The interface is
 fixed and documented here, not in `docs/omarchy/launch-contract.md` (that file is the guest stream's
 this round).
+
+## Device result — the automatic route is closed
+
+The sensor and the rule work; the clients do not participate. In order:
+
+- Hyprland in the guest *does* advertise the protocols. The sensor's `--list-globals` reports **68
+  globals on `wayland-1`**, including `zwp_text_input_manager_v3 v1` and
+  `zwp_input_method_manager_v2 v1`. (The 24-global list seen earlier was cage's socket;
+  `wayland-omarchy` is not a socket at all.)
+- Our sensor attaches and records: it bound `wayland-1`, received `activate`, and wrote `1 7 0`.
+- **No installed application opts in.** Decisive test: Chromium launched with `--enable-wayland-ime`,
+  a page with an autofocused `<input>`, the window kept alive, the field tapped and `abc` typed and
+  visible in the box. The record stayed `0` throughout — no activate reaches an input-method client.
+- One activation was seen once, `hint=0x7 purpose=0` (completion, spellcheck, autocapitalisation) —
+  a search field, the shell's own Qt/Quickshell menu. It then never deactivated, leaving a stale `1`
+  until the session restarted.
+
+Every extension point (our input-method client, a Hyprland plugin hooking the same relay, anything
+Omarchy-side) depends on the *client* enabling text input, so **a client-side opt-in is the only way
+back to automatic**. That is why the preference below defaults to off, and why the gesture exists.
 
 ## The interface consumed
 
@@ -59,8 +80,9 @@ lives. In order:
 
 `termux-x11` (`MainActivity`), on top of `654ef17`:
 
-- `showKeyboard()` / `hideKeyboard()`, idempotent statics: the host calls them per state record, and
-  an unchanged state must never toggle the keyboard the other way. `showKeyboard()` focuses the
+- `showKeyboard()` / `hideKeyboard()`, idempotent statics: the host calls them per state record and
+  the four-finger gesture calls them per tap, so a state that has not changed, or a second tap that
+  should hide, must never toggle the keyboard the other way. `showKeyboard()` focuses the
   `LorieView` — which owns the activity's `InputConnection` and forwards composed text to the X
   server, unlike the extra-keys bar's text field, which only sends on its editor action — and calls
   `showSoftInput`. `hideKeyboard()` hides from the window token. Both return whether the keyboard
@@ -97,11 +119,49 @@ The consequence to accept: while the keyboard is up, a text field near the botto
 covered rather than scrolled into view. That is the price of not reflowing the whole session, and it
 matches how the extra-keys bar already overlays.
 
+## The four-finger gesture
+
+Tap the desktop with four fingers, briefly, without moving them: the Android keyboard opens. Tap
+the same way again and it closes. It drives the same idempotent pair the automatic route used
+(`showKeyboard()` / `hideKeyboard()`), with the direction decided when the last finger lifts —
+`MainActivity.isKeyboardVisible()` up means dismiss, down means summon — so a stale reading can only
+repeat the current state.
+
+- **Why four fingers.** It is the only count this fork's touch handling does not claim:
+  `mouseButtonFromPointerCount` maps one, two and three fingers to left, right and middle click and
+  returns `BUTTON_UNDEFINED` from four upwards, and `onScroll` holds the cursor still from three
+  fingers up. A two-finger tap is already a right click and a three-finger tap a middle click; a
+  two-finger tap was the first choice and had to be given up.
+- **The bounds** live in `KeyboardGestureRecognizer`, a pure class with 13 JVM tests and no Android
+  imports (`:termux-x11-app:testDebugUnitTest`): four fingers down within one gesture, no longer
+  than Android's long-press timeout (500 ms), and the first finger never travelling further than
+  twice the scaled touch slop (four fingers wobble more than one). The travelling finger is followed
+  by pointer id, not by index, because the indices renumber the moment one finger lifts — reading
+  the new occupant's position would reject a tap that never moved. A four-finger swipe therefore
+  stays with the desktop, and so does a four-finger hold.
+- **It does not disturb the touch paths.** `TouchInputHandler` feeds the recogniser after the input
+  strategy and the gesture detectors have seen each event, and consumes nothing: touchMode 3 direct
+  touch and the zero-motion `XI_TouchUpdate` dedup behave exactly as before. In direct-touch mode
+  the guest also receives the four-finger touch itself, for which Hyprland and the applications
+  have no binding.
+- The preference is `keyboardGesture` in the submodule, default on, surfaced as the **Four-finger
+  tap for the keyboard** row in the app's Input settings. The gesture path reads it at gesture time,
+  so turning it off in the settings screen takes effect immediately.
+
 ## Preference
 
-`PhoshdroidPreferences.keyboardFollowsFocus` (`keyboard_follows_focus`, default on), in a new
-**Input** section of `omdroid_preferences.xml`. Off means LEAVE in both directions: the extra-keys
-toggle is the only way to the keyboard again.
+Both rows live in the **Input** section of `omdroid_preferences.xml`:
+
+- `keyboard_gesture`, default **on**: the four-finger tap. It is written through to the submodule's
+  `keyboardGesture` — a generated `BooleanPreference` in `Prefs.java`, so the write is a
+  `putBoolean` into the file Termux:X11 actually reads (`<package>_preferences`, the same one
+  `LauncherActivity` writes `touchMode` and `showIMEWhileExternalConnected` into). The settings
+  screen reads that key when it opens, so the switch always shows what the submodule will do.
+- `keyboard_follows_focus`, default **off**: `PhoshdroidPreferences.keyboardFollowsFocus`. It only
+  fires in clients that use `zwp_text_input_v3`, and none installed here do, so it does nothing
+  today; off means LEAVE in both directions, and the code stays for a client that opts in. The
+  default only applies where nothing was ever stored, so an install that already toggled it keeps
+  its choice.
 
 ## Evidence for the device pass
 
@@ -119,6 +179,14 @@ the live readings. With the preference off, `action=LEAVE` and no `ok` field.
 
 ## Not verified without a device
 
+- **The gesture itself.** That four fingers on the tablet's screen arrive as `ACTION_DOWN` plus
+  three `ACTION_POINTER_DOWN`s with the window focused, that the recogniser's time and slop bounds
+  feel right, and that the keyboard then actually appears. The keyboard is the check, not the code
+  path: `showKeyboard()` logs `suppressed, hardware keyboard attached` when
+  `showIMEWhileExternalConnected` is off and a hardware keyboard is connected, which is the one
+  expected reason for a recognised tap to show nothing.
+- That the keyboard the gesture summons overlays the desktop without moving the X root (the
+  `adjustNothing` reasoning above, now with the gesture driving it).
 - That the watcher-driven `toggleSoftInput(SHOW_FORCED)` matches the manual button's behaviour on the
   tablet (the mechanism is the same call, but nothing here can observe it), and that the
   `isImeVisible()` gate never races a just-shown keyboard (insets land within a frame; the watcher
