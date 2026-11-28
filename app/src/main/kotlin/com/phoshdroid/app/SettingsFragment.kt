@@ -9,8 +9,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.PreferenceManager
-import androidx.preference.SwitchPreferenceCompat
 import com.phoshdroid.app.proot.ProotService
 import com.phoshdroid.app.storage.ShareRule
 import java.io.File
@@ -24,24 +22,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
         findPreference<Preference>("reset_factory")?.setOnPreferenceClickListener {
             showResetConfirmation()
             true
-        }
-
-        // The four-finger keyboard gesture lives in the Termux:X11 submodule, which reads its own
-        // preference file — `<package>_preferences`, the default one LauncherActivity also writes
-        // touchMode and showIMEWhileExternalConnected into. This switch is a view onto that key:
-        // read it when the screen opens, write it through when it changes. `keyboardGesture` is a
-        // generated BooleanPreference (`Prefs.java`), so a putBoolean is the right type; writing a
-        // string into an IntPreference is what crashed `displayScale`.
-        findPreference<SwitchPreferenceCompat>(KEYBOARD_GESTURE_KEY)?.let { pref ->
-            val termux = PreferenceManager.getDefaultSharedPreferences(requireContext())
-            pref.isChecked = termux.getBoolean(TERMUX_KEYBOARD_GESTURE, true)
-            pref.onPreferenceChangeListener =
-                Preference.OnPreferenceChangeListener { _, newValue ->
-                    termux.edit()
-                        .putBoolean(TERMUX_KEYBOARD_GESTURE, newValue as Boolean)
-                        .apply()
-                    true
-                }
         }
 
         // Storage sharing is a tri-state (contract section 10): auto follows the all-files grant.
@@ -104,13 +84,5 @@ class SettingsFragment : PreferenceFragmentCompat() {
             }
             .setNegativeButton("Cancel", null)
             .show()
-    }
-
-    private companion object {
-        /** This screen's switch, stored in `phoshdroid_prefs` like every other row here. */
-        private const val KEYBOARD_GESTURE_KEY = "keyboard_gesture"
-
-        /** The submodule's own key: `Prefs.keyboardGesture`, generated from its `preferences.xml`. */
-        private const val TERMUX_KEYBOARD_GESTURE = "keyboardGesture"
     }
 }

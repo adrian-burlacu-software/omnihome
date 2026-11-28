@@ -40,15 +40,9 @@
 
     <PreferenceCategory app:title="Input">
         <SwitchPreferenceCompat
-            app:key="keyboard_gesture"
-            app:title="Four-finger tap for the keyboard"
-            app:summary="Tap the desktop with four fingers to open the Android keyboard, and again to close it. A four-finger swipe or a long hold stays with the desktop"
-            app:defaultValue="true" />
-
-        <SwitchPreferenceCompat
             app:key="keyboard_follows_focus"
             app:title="Keyboard follows text focus"
-            app:summary="Only fires in desktop apps that use the text-input protocol (zwp_text_input_v3), and none installed here do today, so this does nothing yet. Kept for an app that opts in; the four-finger tap is the way to the keyboard"
+            app:summary="Only fires in desktop apps that use the text-input protocol (zwp_text_input_v3), and none installed here do today, so this does nothing yet. Kept for an app that opts in"
             app:defaultValue="false" />
     </PreferenceCategory>
 

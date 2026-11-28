@@ -65,7 +65,7 @@ class PhoshdroidPreferences(context: Context) {
      * focuses a text field and hidden when it loses focus. The rule that also weighs a hardware
      * keyboard and the dock state is [com.phoshdroid.app.ime.ImeFocusRule]. Off by default: it
      * only fires in clients that use `zwp_text_input_v3`, and none installed on the tablet do —
-     * the four-finger gesture is the way to the keyboard. The code stays for a client that opts in.
+     * the code stays for a client that opts in.
      */
     var keyboardFollowsFocus: Boolean
         get() = prefs.getBoolean("keyboard_follows_focus", false)
