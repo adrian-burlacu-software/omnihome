@@ -13,11 +13,12 @@
 > [!WARNING]
 > **Highly experimental.** Omdroid has been measured on one tablet and used by hand on one phone.
 > The latest build is the
-> [`v0.0.19-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.19-alpha) pre-release: the
+> [`v0.0.23-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.23-alpha) pre-release: the
 > running desktop uses about 12 % of a core at idle instead of about 155 %, the first start
-> extracts the guest in 104 s instead of 284 s, the APK is 1.1 GB instead of 1.7 GB, and a new
-> Graphics setting chooses Auto, Adreno GPU (KGSL) or Software. It has been installed
-> on the tablet as an update over the earlier builds and cold-started, never as a clean install. Most measurements come
+> extracts the guest in about 15 s instead of 284 s, the APK is 1.1 GB instead of 1.7 GB, and the
+> Graphics setting chooses Auto, Adreno GPU (KGSL) or Software, the last rendering at half
+> resolution and upscaled by the X server. 0.0.23-alpha was uninstalled and installed clean on the
+> tablet and cold-started from an empty guest, not only as an update. Most measurements come
 > from injected input; docking was also tried by hand with a real USB-C dock, monitor, keyboard
 > and trackpad. Expect breakage. The guest lives in the app's private storage, so
 > uninstalling the app or clearing its data deletes everything inside it.
@@ -44,7 +45,7 @@ Highly experimental. Every measurement below was taken on one device: a Xiaomi P
 a 3200x2136 panel and 12 GB of RAM. The owner also runs 0.0.15 on his Samsung foldable phone
 (Android 17, Adreno 840) and reports that it works well; nothing on the phone was measured. The
 current Omdroid build is the
-[`v0.0.22-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.22-alpha) pre-release; the
+[`v0.0.23-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.23-alpha) pre-release; the
 APKs of releases 0.0.13 to 0.0.17 were withdrawn because they embedded a build-machine path
 (their notes stay up, `docs/omarchy/r10-release-0.0.18.md`), and the APKs of the Phoshdroid
 releases 0.0.1 to 0.0.12 were withdrawn with a note pointing here (their notes stay up too). Releases before `v0.0.14-alpha` are
@@ -55,6 +56,7 @@ do not install Omdroid over Phoshdroid: uninstall it first. Installing over it h
 | --- | --- | --- | --- |
 | A cold start hands over to the desktop by itself, five times in a row | `coldstart.sh 5`, which launches the app the way the launcher icon does and times every run from the launch | hand-over unaided 5/5 at 2.9-3.0 s, the desktop already drawn at 2.4-2.5 s (bar and wallpaper up, all sizes agreeing), no restart, no foreign activity | D2 |
 | A cold start opens no Android settings page | every activity on top during those five runs | only `LauncherActivity`, then `com.termux.x11.MainActivity` | D2 |
+| A clean install extracts the guest in 14.5 s and hands over by itself | `pm list packages` empty, `install.sh`, one cold start, the app's own launch lines in logcat | bootstrap 4.3 s, rootfs 10.2 s, ready marker 25.1 s, renderer path `AHardwareBuffer+EGLImageKHR` | r14 |
 | The geometry on the tablet's own panel | `probe.sh` plus a row scan of the screenshot | X root 3200x1971, cage window 3200x1970, monitor 3200x1970 at 120 Hz with scale 2 (logical 1600x985), bar 26 px, background 1600x985, first black row below the desktop | D3 |
 | Tapping the icon again while the desktop runs | two rounds, display activity timed and the process checked | display on top in 0.0 s and 0.1 s, same app process, one Hyprland | D4 |
 | Rotating while the app is in the background | `screen.sh rot` both ways, probe after each change | `VERDICT: PASS` +5.3 s each way, same process, the open `foot` window still listed | D5 |
@@ -106,14 +108,20 @@ Not verified yet:
   have only been used undocked, on the tablet's own panel; picture-in-picture for that button is
   untested. The keyboard-settings gear was tapped on the 0.0.21 candidate: the preferences screen
   opens with the app's process unchanged. See `docs/omarchy/r12-report.md`.
-- A clean install of a release. `v0.0.14-alpha`, `v0.0.15-alpha`, `v0.0.18-alpha` and
-  `v0.0.19-alpha` have each
-  been installed on the tablet only as an update over an existing guest and cold-started with
-  `probe.sh` passing (row T0 in `docs/omarchy/r4-touch-report.md` for 0.0.14). Android refuses
+- A clean install of a release. `v0.0.14-alpha` to `v0.0.22-alpha` have each been installed on the
+  tablet only as an update over an existing guest and cold-started with `probe.sh` passing (row T0
+  in `docs/omarchy/r4-touch-report.md` for 0.0.14). `v0.0.23-alpha` is the first clean install: the
+  package was uninstalled (`pm list packages` empty) and reinstalled, and the guest extracted from
+  nothing (row r14 in the claims table). Android refuses
   apps hard links, so a guest extracted before 0.0.14 lacks the image's 1,832 hard-link members
   (terminfo and zoneinfo aliases, `/usr/bin/ld`, `gawk`). The extractor now copies them (checked
   on the build machine: all 76,382 files), and since 0.0.16 an older guest is repaired once at
   session start (`omdroid-repair-links.sh`: 1,830 restored on the tablet, row input I0).
+- Software GPU mode's speed on hardware. Round 14 verified the half-resolution path on the tablet
+  for resolution, guest scale, stability and the picture; the numbers it rests on (455 % to 147 %
+  typing CPU, session PSS 944 to 545 MB) were measured at full resolution during round 11. A device
+  without an Adreno GPU -- the hardware the mode exists for -- has not been tested, and a docked
+  session deliberately stays native. See `docs/omarchy/r14-report.md`.
 - Real fingers, measured. The owner uses the phone and the tablet by hand, but every measured
   touch was `adb shell input` or a synthetic `uinput` device:
   Android InputReader and Termux:X11 see both like a finger, but with perfect straight-line
@@ -321,11 +329,12 @@ service is not enabled and the log says so (`launch: key-capture no WRITE_SECURE
 
 ## Build and install
 
-To install the pre-release, download `omdroid-0.0.22-alpha.apk` (about 1.1 GB) from the
-[`v0.0.22-alpha` release](https://github.com/zweck/omdroid/releases/tag/v0.0.22-alpha) and sideload it: `adb install omdroid-0.0.22-alpha.apk`,
+To install the pre-release, download `omdroid-0.0.23-alpha.apk` (about 1.1 GB) from the
+[`v0.0.23-alpha` release](https://github.com/zweck/omdroid/releases/tag/v0.0.23-alpha) and sideload it: `adb install omdroid-0.0.23-alpha.apk`,
 or open the file from a file manager on the device. HyperOS and MIUI refuse `adb install`;
-see the end of this section. The first start extracts the guest; that took 104 s on the test
-tablet (it took 284 s with the 0.0.17-era image).
+see the end of this section. The first start extracts the guest; that took 14.5 s on the test
+tablet from an empty data directory (it took 104 s before 0.0.23 and 284 s with the 0.0.17-era
+image).
 
 To build it yourself:
 
