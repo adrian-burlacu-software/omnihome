@@ -117,7 +117,8 @@ class AndroidControls(
             override fun run() {
                 if (!running) return
                 publishNow(refreshAll = true)
-                bluetooth.refreshState()                main.postDelayed(this, AndroidState.REFRESH_MS)
+                bluetooth.refreshState()
+                main.postDelayed(this, AndroidState.REFRESH_MS)
             }
         }
 
@@ -190,7 +191,8 @@ class AndroidControls(
         register()
         watchRequests()
         wifiNetworks.start()
-        bluetooth.start()        publishNow()
+        bluetooth.start()
+        publishNow()
         main.postDelayed(refresh, AndroidState.REFRESH_MS)
     }
 
@@ -203,7 +205,8 @@ class AndroidControls(
         requestObserver = null
         unregister()
         wifiNetworks.stop()
-        bluetooth.stop()        state.clear()
+        bluetooth.stop()
+        state.clear()
         File(directory, "state.json").delete()
     }
 
