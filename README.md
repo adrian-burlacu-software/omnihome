@@ -95,6 +95,15 @@ warnings; see Known limits.
 
 Not verified yet:
 
+- **The X11 cursor sensor.** The plugin loads against the image's own Hyprland and writes its
+  record, but no X11 client has flipped it to `1 0 0` yet: both attempts to drive it launched
+  Chromium into the wrong X server (`:0` is Xlorie, outside the session; `:1` refused a
+  connection). Accessibility coverage of Chromium and Brave is likewise unconfirmed — the a11y
+  source fired once on the fold (`src=both`), which proves the chain is live but not which apps
+  it reaches. See `docs/omarchy/r16-ime.md`.
+- **Rotation, fold/unfold geometry, the desktop UI mode and an external docked display** were not
+  exercised against round 16's monitor relayout. The keyboard path that shares its mechanism is
+  verified; the others are not.
 - `sudo` beyond `sudo id`, `sudo pacman -Q` and the AUR install `yay` ran: the interactive
   prompt, Ctrl+C and `omarchy-pkg-add` have not been run on a device; the steps are in
   `docs/omarchy/r6-sudo-report.md`.
