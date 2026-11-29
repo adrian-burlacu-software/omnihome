@@ -98,6 +98,8 @@ class AndroidControlRequests(private val directory: File) {
         /** Directory levels the prune descends before it leaves a guest-made tree alone. */
         private const val MAX_DEPTH = 4
 
-        fun parse(text: String): String? = text.trim().takeIf { text.length <= 32 && it in actions }
+        fun parse(text: String): String? = text.trim().takeIf {
+            text.length <= 32 && (it in actions || it == "media-mute" || it == "media-unmute" || MediaVolume.requestedPercent(it) != null)
+        }
     }
 }

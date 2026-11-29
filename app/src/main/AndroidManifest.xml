@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- The rotation tile's auto-rotate switch. An app-op permission: declaring it puts the app
          on Settings' Special access page ("Modify system settings"), and install.sh grants it
          over adb (`appops set com.phoshdroid.app WRITE_SETTINGS allow`). Without the grant the

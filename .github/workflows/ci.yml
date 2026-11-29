@@ -49,3 +49,5 @@ jobs:
 
       - name: Completeness hook tests
         run: bash docs/omarchy/tools/complete-hook-test.sh
+      - name: Guest audio tests
+        run: python3 docs/omarchy/tools/test_audio.py

@@ -11,7 +11,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.location.LocationManager
-import android.net.ConnectivityManager
+import android.media.AudioManagerimport android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -223,12 +223,17 @@ class AndroidControls(
                 addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
                 addAction(WifiManager.RSSI_CHANGED_ACTION)
                 addAction(LocationManager.MODE_CHANGED_ACTION)
-            }
+                // Platform volume broadcasts are hints only; read AudioManager, never extras.
+                // The settings observer and refresh also cover platforms that omit them.
+                addAction("android.media.VOLUME_CHANGED_ACTION")
+                addAction("android.media.STREAM_MUTE_CHANGED_ACTION")
+                addAction("android.media.STREAM_DEVICES_CHANGED_ACTION")            }
         try {
             application.registerActivityLifecycleCallbacks(lifecycle)
             // System broadcasts still reach a receiver that is not exported; another app's may not.
             ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             val resolver = context.contentResolver
+            resolver.registerContentObserver(Settings.System.CONTENT_URI, true, settingsObserver)
             for (uri in listOf(
                 Settings.Global.getUriFor(Settings.Global.AIRPLANE_MODE_ON),
                 Settings.Global.getUriFor(Settings.Global.BLUETOOTH_ON),
@@ -325,10 +330,16 @@ class AndroidControls(
     private fun read(): Map<String, Any?> {
         val wifi = context.getSystemService(WifiManager::class.java)
         val power = context.getSystemService(PowerManager::class.java)
+        val audio = context.getSystemService(AudioManager::class.java)
         val resolver = context.contentResolver
         val reading = battery
         fun field(read: () -> Any?): Any? = runCatching(read).getOrNull()
         val fields = linkedMapOf(
+            "mediaVolume" to field {
+                audio?.let { MediaVolume.percent(it.getStreamVolume(AudioManager.STREAM_MUSIC), it.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) }
+            },
+            "mediaMuted" to field { audio?.isStreamMute(AudioManager.STREAM_MUSIC) },
+            "mediaVolumeFixed" to field { audio?.isVolumeFixed },
             "wifiEnabled" to field { wifi?.isWifiEnabled },
             "wifiConnected" to field { wifiConnected(networkKnown, networks.values) },
             // This is the OS radio state, not a scan or the user's paired-device list.
@@ -372,6 +383,29 @@ class AndroidControls(
         if (action == "wifi-name") {
             requestWifiName()
             return
+        }
+        val volume = MediaVolume.requestedPercent(action)
+        if (volume != null || action == "media-mute" || action == "media-unmute") {
+            try {
+                val audio = context.getSystemService(AudioManager::class.java) ?: return
+                if (audio.isVolumeFixed) return
+                if (volume != null) {
+                    audio.setStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        MediaVolume.index(volume, audio.getStreamMinVolume(AudioManager.STREAM_MUSIC), audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)),
+                        0,
+                    )
+                    if (volume > 0) audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+                } else {
+                    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                        if (action == "media-mute") AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE, 0)
+                }
+            } catch (error: Exception) {
+                warn("Android media volume change refused", error)
+            } finally {
+                // Read back the actual step, including policy clamps and refused writes.
+                schedule()
+            }            return
         }
         if (action == "rotation-lock" || action == "rotation-auto") {
             setRotationLock(action == "rotation-lock")

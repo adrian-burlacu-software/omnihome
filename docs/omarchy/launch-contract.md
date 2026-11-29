@@ -458,6 +458,9 @@ the write at another file. Schema version 2:
 | `batteryPercent` | integer | percent, 0-100 | `level / scale` of the battery broadcast |
 | `charging` | boolean | - | the battery is plugged in |
 | `full` | boolean | - | the battery reports `BATTERY_STATUS_FULL` |
+| `mediaVolume` | integer | percent, 0-100 | Android STREAM_MUSIC volume as a percentage of its maximum step |
+| `mediaMuted` | boolean | - | Android STREAM_MUSIC mute state |
+| `mediaVolumeFixed` | boolean | - | Android reports fixed-volume policy; guest controls are unavailable |
 
 A field whose read failed is `null`, and a field missing from `observed` is never trusted. No
 access-point hardware address (BSSID) or paired-device name is exported. Current-link IP addresses and
@@ -486,7 +489,35 @@ other file in the directory is deleted unread. Requests are limited to 32 bytes,
 s, are consumed once, are cleared at session start, and are opened without following a link. The
 page is started on the display the desktop is on (`DisplayLaunch`, contract section 8), so a
 docked desktop raises it on the monitor rather than out of sight on the built-in screen. The
-interface accepts no arbitrary intent, command, argument or URL.
+interface accepts no arbitrary intent, command, argument or URL. It also accepts
+`media-volume:N` with a canonical integer N in 0..100, `media-mute` and
+`media-unmute`. These operate only on STREAM_MUSIC using AudioManager. The host
+reads back the actual platform step and publishes it; a refused write does not
+claim success. Volume/mute/device broadcasts trigger reads, with a Settings
+observer and the normal eight-second refresh as fallbacks.
+
+**Audio output.** ProotService owns one native PulseAudio child, started through
+Android's linker with the bundled AAudio sink and a native protocol listener on
+127.0.0.1:4715. It stays in the foreground of that child process and is terminated
+with the session; a missing payload or failed bind is logged without stopping the
+desktop. Runtime, state and logs live in the app-private `files/audio` directory,
+outside the guest's shared tmp. The prefix payload must include PulseAudio and its
+AAudio/native-protocol modules; the bootstrap builder requests that package.
+
+The guest exports PULSE_SERVER and installs `omarchy-proot-audio` on the shell's
+PATH. The desktop panel's existing status/volume/mute calls read Android's fresh
+snapshot and send media requests. PulseAudio starts at unity gain; it is a
+transport, while the master slider and hardware buttons both control Android.
+The panel refreshes its indicator at its existing two-second interval. A slider
+drag atomically replaces one `media-volume.request`, keeping the latest position
+instead of queuing obsolete volume steps. Expired or unavailable host state and
+a missing PulseAudio sink report the control as unavailable.
+
+The bundled panel has a legacy slider guard that requires a PipeWire sink even
+in proot mode. The plugin index points that panel at a runtime copy with the
+guard based on `prootAudioAvailable`. Its id, IPC and sibling resources are
+preserved; packaged Omarchy files and user configuration are unchanged. Updated
+or unrecognized panels are used directly instead of applying a guessed patch.
 
 **Desktop network widget.** The plugin index adapts a runtime copy of the known
 bundled Omarchy network panel. Its original ListView, NetworkRow, password form,

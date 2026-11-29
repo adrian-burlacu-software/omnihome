@@ -20,6 +20,7 @@ export XDG_SESSION_DESKTOP=Hyprland
 export WAYLAND_DISPLAY=wayland-omarchy
 export OMARCHY_PATH=/usr/share/omarchy
 export OMARCHY_PROOT=1
+export PULSE_SERVER=tcp:127.0.0.1:4715
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 
 # Geometry arrives from the host as OMARCHY_OUTPUT_*; the Xlorie variables are
@@ -189,7 +190,7 @@ fi
 # Android). Each is a plain bash script that returns within a few seconds and
 # starts any long-running helper in the background itself. A failing hook is
 # logged and never stops the session.
-for hook in /etc/phoshdroid/mem/session-start.sh /etc/phoshdroid/share/session-start.sh /etc/phoshdroid/complete/session-start.sh; do
+for hook in /etc/phoshdroid/mem/session-start.sh /etc/phoshdroid/share/session-start.sh /etc/phoshdroid/complete/session-start.sh /etc/phoshdroid/audio/session-start.sh; do
     if [ -f "$hook" ]; then
         bash "$hook" || echo "hook $hook rc=$?"
     fi

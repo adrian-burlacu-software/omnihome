@@ -109,9 +109,9 @@ cp -a "$OVERLAY_DIR/etc/phoshdroid/lib" "$WORK/stage/etc/phoshdroid/lib"
 cp -a "$OVERLAY_DIR/etc/phoshdroid/bin" "$WORK/stage/etc/phoshdroid/bin"
 cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-text-focus-run.sh" "$WORK/stage/etc/phoshdroid/omdroid-text-focus-run.sh"
 cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-text-focus-a11y-run.sh" "$WORK/stage/etc/phoshdroid/omdroid-text-focus-a11y-run.sh"
-# Per-feature trees (mem, share, complete), each optional; start.sh runs the
+# Per-feature trees (mem, share, complete, audio), each optional; start.sh runs the
 # session-start.sh hook of every tree that has one.
-for tree in mem share complete; do
+for tree in mem share complete audio; do
     if [ -d "$OVERLAY_DIR/etc/phoshdroid/$tree" ]; then
         cp -a "$OVERLAY_DIR/etc/phoshdroid/$tree" "$WORK/stage/etc/phoshdroid/$tree"
     fi
