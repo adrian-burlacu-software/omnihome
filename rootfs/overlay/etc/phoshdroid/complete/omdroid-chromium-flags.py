@@ -86,9 +86,8 @@ def park(lines: list[str]) -> list[str]:
 
 def trailing(text: str) -> str:
     """The text as it should end: one newline and no blank run before it."""
-    if not text.strip():
-        return ""
-    return re.sub(r"\n*\Z", "\n", text)
+    stripped = text.rstrip("\n")
+    return stripped + "\n" if stripped.strip() else ""
 
 
 def main(argv: list[str]) -> int:

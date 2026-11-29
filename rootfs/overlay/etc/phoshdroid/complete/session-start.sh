@@ -39,9 +39,10 @@ menu=${OMDROID_COMPLETE_MENU:-1}
 terminal=${OMDROID_COMPLETE_TERMINAL:-1}
 editor=${OMDROID_COMPLETE_EDITOR:-1}
 banners=${OMDROID_COMPLETE_BANNERS:-1}
+brave=${OMDROID_COMPLETE_BRAVE:-1}
 clipboard=${OMDROID_COMPLETE_CLIPBOARD:-1}
 browser=${OMDROID_COMPLETE_BROWSER:-1}
-[ "$all" = 0 ] && { power=0; idle=guest; menu=0; terminal=0; editor=0; banners=0; clipboard=0; browser=0; }
+[ "$all" = 0 ] && { power=0; idle=guest; menu=0; terminal=0; editor=0; banners=0; clipboard=0; browser=0; brave=0; }
 
 # --- power and session entries -------------------------------------------------
 # The omarchy-* names are links in /usr/local/bin to /usr/share/omarchy/bin (set at image
@@ -98,6 +99,16 @@ if [ "$menu" != 0 ]; then
     python3 "$D/omdroid-menu-ext.py" apply 2>&1 | tee -a "$LOG"
 else
     python3 "$D/omdroid-menu-ext.py" remove 2>&1 | tee -a "$LOG"
+fi
+
+# --- Brave -----------------------------------------------------------------------
+# brave-bin aborts before a window because proot cannot give it a setuid sandbox helper
+# (the mode does not survive the image being packed and extracted). Its wrapper reads
+# ~/.config/brave-flags.conf, so one marked block gets it started; only when it is installed.
+if [ "$brave" != 0 ] && command -v brave > /dev/null 2>&1; then
+    python3 "$D/omdroid-brave-flags.py" apply 2>&1 | tee -a "$LOG"
+elif [ "$brave" = 0 ] && [ -e "$HOME/.config/brave-flags.conf" ]; then
+    python3 "$D/omdroid-brave-flags.py" remove 2>&1 | tee -a "$LOG"
 fi
 
 # --- terminal shim, default editor, start-up banners --------------------------------
