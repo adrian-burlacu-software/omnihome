@@ -50,7 +50,9 @@ jobs:
           node docs/omarchy/tools/test-bluetooth-model.cjs
           python3 docs/omarchy/tools/test_bluetooth_panel.py
       - name: Agent integration tests
-        run: python3 docs/omarchy/tools/test_agents.py
+        run: |
+          python3 docs/omarchy/tools/test_agents.py
+          python3 docs/omarchy/tools/test_agent_refresh.py
 
       - name: Completeness hook tests
         run: bash docs/omarchy/tools/complete-hook-test.sh
