@@ -116,8 +116,8 @@ def log(msg):
     try:
         with open(LOG_PATH, "a") as fh:
             now = time.time()
-            fh.write(time.strftime("%H:%M:%S", time.localtime(now)) +
-                     ".%03d " % int((now - int(now)) * 1000) + msg + "\n")
+            fh.write(time.strftime("%H:%M:%S") +
+                     ".%03d " % int((now % 1) * 1000) + msg + "\n")
     except OSError:
         pass
 
