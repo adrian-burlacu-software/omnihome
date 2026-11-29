@@ -39,10 +39,25 @@ grants() {
     write_settings=$(sh_ appops get "$PKG" WRITE_SETTINGS | head -1)
     declared=$(sh_ dumpsys package "$PKG" | grep -c 'android.permission.WRITE_SETTINGS')
 
-    local manage_storage_rc=0 manage_storage_err manage_storage manage_storage_granted=0 manage_storage_status
+    local manage_storage_rc=0 manage_storage_err manage_storage_uid_rc=0 manage_storage_uid_err manage_storage manage_storage_granted=0 manage_storage_status
+    # Bypass sh_ on purpose: sh_ discards stderr (2>/dev/null), whereas we capture stderr here
+    # so a device/OEM refusal reason can be printed instead of silently swallowed.
     manage_storage_err=$(adb -s "$T" shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow 2>&1) || manage_storage_rc=$?
     manage_storage_err=$(printf '%s\n' "$manage_storage_err" | tr -d '\r' | awk 'NF { print; exit }')
     manage_storage=$(sh_ appops get "$PKG" MANAGE_EXTERNAL_STORAGE | awk 'NF { s = (s ? s "; " : "") $0 } END { print s }')
+    case "$manage_storage" in
+        *"Uid mode: MANAGE_EXTERNAL_STORAGE: ignore"*|*"Uid mode: MANAGE_EXTERNAL_STORAGE: deny"*)
+            # A prior manual deny in Settings sets uid mode, which overrides package mode;
+            # retry with --uid (also bypassing sh_ to capture stderr) and re-read before falling back.
+            manage_storage_uid_err=$(adb -s "$T" shell appops set --uid "$PKG" MANAGE_EXTERNAL_STORAGE allow 2>&1) || manage_storage_uid_rc=$?
+            manage_storage_uid_err=$(printf '%s\n' "$manage_storage_uid_err" | tr -d '\r' | awk 'NF { print; exit }')
+            if [ "$manage_storage_uid_rc" -ne 0 ] || [ -n "$manage_storage_uid_err" ]; then
+                manage_storage_rc=$manage_storage_uid_rc
+                manage_storage_err=$manage_storage_uid_err
+            fi
+            manage_storage=$(sh_ appops get "$PKG" MANAGE_EXTERNAL_STORAGE | awk 'NF { s = (s ? s "; " : "") $0 } END { print s }')
+            ;;
+    esac
     case "$manage_storage" in
         *"Uid mode: MANAGE_EXTERNAL_STORAGE: ignore"*|*"Uid mode: MANAGE_EXTERNAL_STORAGE: deny"*|*"Uid mode: MANAGE_EXTERNAL_STORAGE: errored"*)
             manage_storage_granted=0
@@ -70,7 +85,7 @@ grants() {
     case "$manage_storage_granted" in
         1) ;;
         *)
-            echo "GRANTS: the MANAGE_EXTERNAL_STORAGE app-op was not granted ($manage_storage_status); ~/Phone will show only part of Android storage."
+            echo "GRANTS: the MANAGE_EXTERNAL_STORAGE app-op was not granted ($manage_storage_status); ~/Phone will only open the app's own dirs (Android/data and obb will not open)."
             echo "        Grant it by hand: Settings > Apps > Omdroid > Special access > All files access > Allow (or Omdroid Settings > Storage)."
             ;;
     esac

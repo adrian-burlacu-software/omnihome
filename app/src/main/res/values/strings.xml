@@ -66,7 +66,7 @@
         <item>off</item>
     </string-array>
     <string name="share_summary_on_granted">On: ~/Phone is the phone\'s storage, and the Omdroid root is in the Files app</string>
-    <string name="share_summary_on_no_grant">On, but the app has no all-files access: ~/Phone shows only part of the phone</string>
+    <string name="share_summary_on_no_grant">On, without all-files access: ~/Phone only opens the app\'s own dirs (Android/data and obb do not open)</string>
     <string name="share_summary_off">Off: Omarchy and Android do not see each other\'s files</string>
     <string name="share_summary_auto_no_grant">Auto: off until this app is allowed all-files access, which turns it on</string>
     <string name="share_root_title">Omdroid</string>

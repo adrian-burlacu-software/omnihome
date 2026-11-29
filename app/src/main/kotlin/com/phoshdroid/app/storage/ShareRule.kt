@@ -9,9 +9,11 @@ package com.phoshdroid.app.storage
  *  - [OFF]:  never share.
  *
  * ON is the default so a fresh install shares Android storage out of the box once the installer
- * grants `MANAGE_EXTERNAL_STORAGE` (or the user grants it in Settings). Without the grant, Android
- * still exposes an honest partial view of `/sdcard` (the media collections and the app's own dirs),
- * and Settings reports that state explicitly. An earlier install that explicitly stored [AUTO] or
+ * grants `MANAGE_EXTERNAL_STORAGE` (or the user grants it in Settings). Without the grant, the
+ * manifest's `READ_EXTERNAL_STORAGE` is ignored from Android 13 at targetSdk 35 and no
+ * `READ_MEDIA_*` is declared, so `/sdcard` is still bound but the guest gets only the app's own
+ * directories plus the `Android/data` and `Android/obb` entries, which do not open, and Settings
+ * reports that all-files access is missing. An earlier install that explicitly stored [AUTO] or
  * [OFF] keeps its choice; only an absent or unknown value becomes [ON].
  */
 object ShareRule {

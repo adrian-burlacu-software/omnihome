@@ -324,12 +324,16 @@ left alone and logged.
 
 **The default is `on`** (preference `bind_sdcard_mode`): a fresh install mounts `/sdcard` at
 `~/Phone` out of the box, and `docs/omarchy/tools/install.sh` grants `MANAGE_EXTERNAL_STORAGE`
-over adb (`appops set com.phoshdroid.app MANAGE_EXTERNAL_STORAGE allow`) so the full phone storage
-is readable. Without the grant, `on` still binds `/sdcard` (an honest partial view of the media
-collections and app directories, reported in Settings) and the owner can grant all-files access
-from Settings -> Storage. `auto` (share only while the app holds `MANAGE_EXTERNAL_STORAGE`) and
-`off` remain explicit choices; a stored `auto` from an earlier build keeps meaning `auto`, and the
-old boolean `bind_sdcard` is folded into the tri-state on first read. Host log line:
+over adb (`appops set com.phoshdroid.app MANAGE_EXTERNAL_STORAGE allow`, falling back to
+`appops set --uid` when a prior deny left a blocking uid mode) so the full phone storage is
+readable. Without that app-op, the manifest's `READ_EXTERNAL_STORAGE` is ignored from Android 13
+(at targetSdk 35, with no `READ_MEDIA_*` declared): mode `on` still binds `/sdcard`, leaving the
+guest with only the app's own directories plus the `Android/data` and `Android/obb` names, which
+do not open, until the owner grants all-files access in Settings -> Storage. `auto` (share only
+while the app holds `MANAGE_EXTERNAL_STORAGE`) and `off` remain explicit choices, and the old
+boolean `bind_sdcard` is folded into the tri-state on first read. Because an absent preference now
+resolves to `on`, an update flips an existing install that never stored a mode from no bind to a
+bind, while an explicitly stored `auto` or `off` is preserved. Host log line:
 `share: mode=<mode> all-files=<bool> -> bind=<bool>` (logcat tag `Phoshdroid`).
 
 Measured on the tablet (R10 integration APK, both arms in the same minute): with the bind on,
