@@ -11,6 +11,7 @@ class AndroidControlRequestsTest {
 
     @Test fun `only fixed settings pages are accepted`() {
         assertEquals("wifi", AndroidControlRequests.parse("wifi\n"))
+        assertEquals("wifi-name", AndroidControlRequests.parse("wifi-name\n"))
         for (input in listOf("intent:evil", "wifi; reboot", "../settings", "volume 100", "x".repeat(100))) {
             assertNull(AndroidControlRequests.parse(input))
         }

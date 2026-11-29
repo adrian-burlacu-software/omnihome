@@ -10,6 +10,9 @@ Item {
   property var snapshot: ({})
   property double now: Date.now()
   readonly property bool available: hosted && snapshot.schema === 2
+  readonly property string wifiKind: hosted ? Model.wifiKind(snapshot, now) : "unknown"
+  readonly property var wifiDetails: hosted ? Model.wifiDetails(snapshot, now) : ({})
+  readonly property var wifiAddressRows: Model.addressRows(wifiDetails)
   // The bundled shell predates Commons.Translations; keep labels Qt-translatable.
   function t(key) {
     switch (key) {

@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Keep Omarchy's speed test and traffic workers; substitute Android UID counters."""
+import os
+from pathlib import Path
+import sys
+
+
+def adapt(script):
+    begin = 'iface=$(ip route get '
+    end = 'if ! omarchy-cmd-present curl; then'
+    before = 'rx_before=$(cat "/sys/class/net/$iface/statistics/rx_bytes")\ntx_before=$(cat "/sys/class/net/$iface/statistics/tx_bytes")'
+    after = '  rx_after=$(cat "/sys/class/net/$iface/statistics/rx_bytes")'
+    finish = '  tx_before=$tx_after'
+    if any(script.count(marker) != 1 for marker in (begin, end, before, after, finish)):
+        raise ValueError('Unsupported speed-test helper')
+    script = script[:script.index(begin)] + script[script.index(end):]
+    script = script.replace(before, 'read counter_before stamp_before < <(python3 /etc/phoshdroid/complete/network-metrics.py "$direction")\n[[ -n $stamp_before ]] || exit 1')
+    start, stop = script.index(after), script.index(finish) + len(finish)
+    script = script[:start] + '''  read counter_after stamp_after < <(python3 /etc/phoshdroid/complete/network-metrics.py "$direction")
+  [[ -n $stamp_after ]] || exit 1
+  [[ $stamp_after -gt $stamp_before ]] || continue
+  rate=$(awk -v before="$counter_before" -v after="$counter_after" -v elapsed="$((stamp_after - stamp_before))" 'BEGIN {
+    if (after < before) print 0
+    else print (after - before) * 8 / (elapsed * 1000)
+  }')
+  format_mbps "$rate"
+  counter_before=$counter_after
+  stamp_before=$stamp_after''' + script[stop:]
+    return script.replace('curl -fsS', 'curl --connect-timeout 5 --max-time 12 -fsS')
+
+
+if __name__ == '__main__':
+    try:
+        if len(sys.argv) != 2 or sys.argv[1] not in ('down', 'up'):
+            raise ValueError('Expected down or up')
+        script = adapt(Path('/usr/share/omarchy/bin/omarchy-network-speedtest').read_text())
+        os.execv('/bin/bash', ['bash', '-c', script, 'omarchy-network-speedtest', sys.argv[1]])
+    except (OSError, ValueError) as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(1)

@@ -9,8 +9,8 @@ package com.phoshdroid.app.settings
  * the file ever being rewritten, and a desktop whose radios never change costs one write every
  * [REFRESH_MS] instead of one every two seconds.
  *
- * The JSON is written by hand: the field names are this class's own callers' literals and the
- * values are booleans, integers or null, so nothing here needs escaping.
+ * Values are booleans, integers, bounded strings or null. Strings are escaped so
+ * network names and addresses cannot alter the snapshot's JSON structure.
  */
 class AndroidState {
     private class Reading(val value: Any?, val at: Long)
@@ -20,16 +20,19 @@ class AndroidState {
     /**
      * Records one observation of every field at [now] and reports whether the published JSON
      * changed: a new value, a new field, or an unchanged reading old enough to be re-confirmed.
+     * Periodic callers set [refreshAll] so changes between ticks cannot postpone a field's
+     * next confirmation past the guest's expiry window.
      */
     fun observe(
         values: Map<String, Any?>,
         now: Long,
+        refreshAll: Boolean = false,
     ): Boolean {
         var changed = false
         for ((name, value) in values) {
             val previous = readings[name]
             // Unchanged and still inside the refresh window: the published JSON stays as it is.
-            if (previous != null && previous.value == value && now - previous.at < REFRESH_MS) continue
+            if (!refreshAll && previous != null && previous.value == value && now - previous.at < REFRESH_MS) continue
             readings[name] = Reading(value, now)
             changed = true
         }
@@ -52,6 +55,20 @@ class AndroidState {
             when (val value = reading.value) {
                 is Boolean -> out.append(value)
                 is Int -> out.append(value)
+                is String -> {
+                    out.append('"')
+                    for (char in value.take(256)) {
+                        when (char) {
+                            '"' -> out.append("\\\"")
+                            '\\' -> out.append("\\\\")
+                            '\n' -> out.append("\\n")
+                            '\r' -> out.append("\\r")
+                            '\t' -> out.append("\\t")
+                            else -> if (char.code < 32) out.append("\\u%04x".format(char.code)) else out.append(char)
+                        }
+                    }
+                    out.append('"')
+                }
                 else -> out.append("null")
             }
         }

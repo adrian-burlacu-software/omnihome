@@ -1,0 +1,9 @@
+Unmodified built-in Omarchy network Panel.qml and omarchy-network-speedtest helper
+from the pinned Omarchy-Android
+v0.1.1 bundle used by rootfs/package-omarchy-rootfs.sh (BlackFireAlex/omarchy-android).
+This fixture verifies the adapter against the shipped widget, including its
+ListView, NetworkRow, password form, cursor model, IPC handlers and speed test. It is test
+input only; the APK adapts the tablet's own installed widget at runtime.
+Original project: https://github.com/omacom/omarchy (MIT, LICENSE alongside).
+Speed helper also matches upstream commit 3177f7fd2c93c7a625f0481643bbe6aa3e549037
+byte for byte, including its public Fast.com API token.
