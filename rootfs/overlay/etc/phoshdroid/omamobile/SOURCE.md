@@ -34,8 +34,7 @@ stands on hardware, systemd or a service proot does not have (see the R5 researc
 | `bin/omamobile-cell-watch` | stub; no modem and no ModemManager inside proot. Prints nothing, so the bar shows no carrier icon instead of a restarting process that errors. |
 | `bin/omamobile-call-watch` | stub; no `omatel-agent` and no systemd user units. Same reason. |
 | `SOURCE.md` | this file |
-| `plugins/omdroid.android/` | Shared Android state reader, Qt-translatable labels, and bounded settings request helper. Android owns the hardware hidden by proot. The desktop network adapter also consumes its Wi-Fi state, distinguishing connected, disconnected, off and unknown observations. |
-
+| `plugins/omdroid.android/` | Shared Android state reader, Qt-translatable labels, and bounded settings request helper. Android owns the hardware hidden by proot. The desktop network adapter also consumes its Wi-Fi state, distinguishing connected, disconnected, off and unknown observations. The desktop Bluetooth adapter reuses the bundled panel with bounded Android device observations, optional Nearby devices access, timed discovery, system-confirmed pairing, and Android-managed profile controls. |
 ### Changed upstream files
 
 One line per upstream file Omdroid edits, with the device evidence that forced it

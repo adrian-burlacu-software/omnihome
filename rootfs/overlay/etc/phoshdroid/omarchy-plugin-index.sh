@@ -58,6 +58,14 @@ for manifest in "${manifests[@]}"; do
       [[ -n $override && -f $override ]] && manifest="$override"
     fi
   fi
+  # The bundled Bluetooth panel reads Android's own device list instead.
+  if [[ ${OMARCHY_PROOT:-0} == 1 && $manifest == "$plugin_root/panels/bluetooth/manifest.json" ]]; then
+    patcher="${BASH_SOURCE[0]%/*}/complete/bluetooth-panel-override.py"
+    if [[ -f $patcher ]]; then
+      override=$(python3 "$patcher" "${manifest%/*}" "$runtime/omdroid-bluetooth-panel") || override=""
+      [[ -n $override && -f $override ]] && manifest="$override"
+    fi
+  fi
   emit_manifest firstparty "$manifest"
 done
 

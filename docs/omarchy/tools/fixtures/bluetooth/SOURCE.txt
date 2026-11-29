@@ -1,0 +1,4 @@
+Unmodified Omarchy Bluetooth widget from the pinned Omarchy-Android v0.1.1
+bundle used by rootfs/package-omarchy-rootfs.sh (BlackFireAlex/omarchy-android).
+Original project: https://github.com/omacom/omarchy (MIT; LICENSE alongside).
+Test fixtures only. The APK adapts the installed widget at runtime.

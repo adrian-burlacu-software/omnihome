@@ -71,7 +71,7 @@ class AndroidControls(
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var running = false
     private val wifiNetworks = AndroidWifiNetworks(context, directory, main, displayId, ::requestWifiName)
-    private var scheduled = false
+    private val bluetooth = AndroidBluetooth(context, directory, main, displayId)    private var scheduled = false
     private var requestObserver: FileObserver? = null
     private var registered = false
     private var lastWarningAt = 0L
@@ -117,7 +117,7 @@ class AndroidControls(
             override fun run() {
                 if (!running) return
                 publishNow(refreshAll = true)
-                main.postDelayed(this, AndroidState.REFRESH_MS)
+                bluetooth.refreshState()                main.postDelayed(this, AndroidState.REFRESH_MS)
             }
         }
 
@@ -190,7 +190,7 @@ class AndroidControls(
         register()
         watchRequests()
         wifiNetworks.start()
-        publishNow()
+        bluetooth.start()        publishNow()
         main.postDelayed(refresh, AndroidState.REFRESH_MS)
     }
 
@@ -203,7 +203,7 @@ class AndroidControls(
         requestObserver = null
         unregister()
         wifiNetworks.stop()
-        state.clear()
+        bluetooth.stop()        state.clear()
         File(directory, "state.json").delete()
     }
 

@@ -458,7 +458,6 @@ attaching the primary link's name to an ambiguous connection. These current-link
 scan; the desktop widget's separate on-demand scan interface is described below. No
 location-coordinate API is used. Every optional field ages independently; a lost link clears its
 details.
-
 **Liveness.** A field is known only while `now - observed[field] < 10 000 ms`, where `now` is the
 guest's own clock (`Date.now()`); a snapshot stamped in the future is dropped. The host
 re-confirms every reading on each 8 s periodic tick, including fields changed between ticks,
@@ -517,7 +516,45 @@ Assigned IP and DNS addresses use the native detail components, one address per
 row, IPv4 before IPv6 and numeric sorting within each family. Optional fields
 expire independently. DNS and band settings without an Android action remain
 hidden; no Linux NetworkManager writes are attempted under proot.
+**Desktop Bluetooth widget.** Under proot the plugin index adapts a runtime copy
+of the bundled Omarchy Bluetooth panel. Its header, DeviceRow, connected/paired/
+available sections, scroll list, keyboard cursor and IPC remain native. Android
+supplies device observations and actions; unknown widget versions stay unchanged.
 
+The optional `BLUETOOTH_CONNECT` and `BLUETOOTH_SCAN` runtime permissions are
+requested from the panel, never on startup. Scans assert `neverForLocation` and
+do not require Location access.
+`bluetooth.json` is a bounded schema-1 snapshot: radio/permission state, scan state,
+up to 64 devices, and the last pairing result. Device names are bounded plain text.
+Session-local opaque IDs identify devices; no hardware addresses or pairing keys
+are exported. A paired device is not reported connected until Android observes a
+connection. Public profile queries cover audio, while a best-effort platform HID
+profile query (ID 4, through the public BluetoothProfile interface) covers keyboard
+and mouse connections where the OEM exposes it. Unsupported queries are ignored;
+ACL events also update live connections. No hidden connect/disconnect API is used.
+
+Requests in `bluetooth-requests/*.request` are regular files limited to 512 bytes
+and 30 seconds of age, atomically written with mode 0600 and consumed once. The
+allowed actions are observe, stop, scan, access, power, pair and manage. Pairing
+accepts only an ID from the current recent discovery list. Each open panel renews
+its own 15-second observation lease every 10 seconds; closing one monitor's panel
+does not stop another monitor's lease. Saved devices and profile connections are
+also reconfirmed on the shared eight-second state tick, without discovery, so the
+bar stays current while the panel is closed and after a session restart. Classic
+and connectable BLE discovery run for at most 12 seconds per request, at most once
+per 30 seconds, and stop when no
+panel needs them. Only discovery started by Omdroid is cancelled. Unpaired results
+expire after two minutes; all displayed readings expire after 15 seconds without
+a snapshot. Repeated discovery callbacks coalesce before publishing.
+
+Selecting an available device starts `BluetoothDevice.createBond`; Android owns
+PIN/passkey confirmation. Successful bonding is labelled paired, independently
+of connection state. On supported tablet Android versions, connect/disconnect and
+forget operations for arbitrary profiles remain Android-managed: paired rows and
+their gear action open Android's Bluetooth settings. The power control requests
+Android's enable confirmation when off, or opens settings when on. The scan button
+and R key explicitly repeat discovery; B opens the power/access control. Unsupported
+battery data is omitted, and audio routing remains Android-owned.
 **Omdroid rotation lock.** The rotation tile sends `rotation-lock` to freeze rotation, or
 `rotation-auto` to follow Android's rotation policy again. It keeps the sheet open, ignores
 additional taps while a request is pending, and waits for the published state to acknowledge the
@@ -546,9 +583,10 @@ but the tile uses the two app-specific requests.
 `USER_ROTATION`, and the write needs the app-op granted, which `docs/omarchy/tools/install.sh`
 does over adb (`appops set com.phoshdroid.app WRITE_SETTINGS allow`) or the owner does by hand in
 Settings, Apps, Omdroid, Special access, Modify system settings. Without it every other field is
-unaffected and the rotation tile stays on the confirmed state. The bridge needs no secure-settings
-grant, location permission, nearby-device permission, root or accessibility service. An
-Android/OEM restriction on a read leaves that field unknown; a missing settings activity reports
+unaffected and the rotation tile stays on the confirmed state. The base state/control bridge needs
+no secure-settings grant, location permission, nearby-device permission, root or accessibility
+service. The optional desktop Bluetooth widget requests Nearby devices access only from its panel.
+An Android/OEM restriction on a read leaves that field unknown; a missing settings activity reports
 an error. Stopping the session unregisters the listeners and removes the snapshot.
 
 ## 14. Guest time zone (host -> guest)

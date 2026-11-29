@@ -35,3 +35,7 @@ jobs:
           node docs/omarchy/tools/test-android-model.cjs
           python3 docs/omarchy/tools/test_network_panel.py
           python3 docs/omarchy/tools/test_network_backend.py
+      - name: Android Bluetooth widget tests
+        run: |
+          node docs/omarchy/tools/test-bluetooth-model.cjs
+          python3 docs/omarchy/tools/test_bluetooth_panel.py
