@@ -2,6 +2,8 @@ package com.phoshdroid.app.ime
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
 /**
  * The two-source text-focus state: the guest writes one record from the Wayland text-input sensor
@@ -110,5 +112,58 @@ class TextFocusStateTest {
         assertEquals("13", terminal.purpose)
         assertEquals(false, TextFocus.parse("0\n").field)
         assertEquals(false, TextFocus.parse("").field)
+    }
+
+    @Test
+    fun `cursor-only focus raises the keyboard and names its source`() {
+        val state = TextFocusState(inputMethod = noField, accessibility = noField, cursor = field)
+        assertEquals(true, state.field)
+        assertEquals(TextFocusSource.CURSOR, state.source)
+        assertEquals(ImeAction.SHOW, decide(state))
+    }
+
+    @Test
+    fun `cursor active while accessibility is inactive still raises the keyboard`(
+        @TempDir dir: File,
+    ) {
+        File(dir, TextFocusWatcher.A11Y_FILE).writeText("0\n")
+        File(dir, TextFocusWatcher.CURSOR_FILE).writeText("1 0 0\n")
+
+        val state = TextFocusWatcher.readState(dir)
+
+        assertEquals(true, state.field)
+        assertEquals(TextFocusSource.CURSOR, state.source)
+        assertEquals(ImeAction.SHOW, decide(state))
+    }
+
+    @Test
+    fun `all three sources idle means no focus and hides the keyboard`(
+        @TempDir dir: File,
+    ) {
+        File(dir, TextFocusWatcher.FILE).writeText("0\n")
+        File(dir, TextFocusWatcher.A11Y_FILE).writeText("0\n")
+        File(dir, TextFocusWatcher.CURSOR_FILE).writeText("0\n")
+
+        val state = TextFocusWatcher.readState(dir)
+
+        assertEquals(false, state.field)
+        assertEquals(TextFocusSource.NONE, state.source)
+        assertEquals(ImeAction.HIDE, decide(state))
+    }
+
+    @Test
+    fun `a stale cursor record that disappears is treated as unfocused`(
+        @TempDir dir: File,
+    ) {
+        val cursorFile = File(dir, TextFocusWatcher.CURSOR_FILE)
+        cursorFile.writeText("1 0 0\n")
+        assertEquals(ImeAction.SHOW, decide(TextFocusWatcher.readState(dir)))
+
+        cursorFile.delete()
+        val afterDisappear = TextFocusWatcher.readState(dir)
+
+        assertEquals(false, afterDisappear.field)
+        assertEquals(TextFocusSource.NONE, afterDisappear.source)
+        assertEquals(ImeAction.HIDE, decide(afterDisappear))
     }
 }
