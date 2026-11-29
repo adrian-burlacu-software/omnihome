@@ -70,6 +70,12 @@ RECOVER_WAIT = 10.0
 EXHAUSTED = []
 POLL = 0.25          # seconds between evaluations
 STABLE_S = 1.5       # a new monitor size must hold this long before we act
+# A layer mismatch gets its own, longer grace. The soft keyboard shrinks the X root, the
+# shell's background layer follows the shrink but can lag the growth back, and with the
+# STABLE_S grace every keyboard dismissal killed and relaunched the whole shell 2 s later
+# (the blink the owner felt). Five seconds costs nothing when a layout is genuinely broken
+# (a rotation does not fix itself) and keeps a keyboard toggle away from the remedy.
+LAYERS_GRACE = 5.0
 
 
 def _env_positive(name, default):
@@ -109,7 +115,9 @@ LOCK_PREFIX = "omarchy-lock"
 def log(msg):
     try:
         with open(LOG_PATH, "a") as fh:
-            fh.write(time.strftime("%H:%M:%S ") + msg + "\n")
+            now = time.time()
+            fh.write(time.strftime("%H:%M:%S") +
+                     ".%03d " % int((now % 1) * 1000) + msg + "\n")
     except OSError:
         pass
 
@@ -314,7 +322,12 @@ def evaluate(root=None, hypr_data=None):
     lh = int(round(m.get("height", 0) / scale))
     bg = surf.get("omarchy-background")
     bar = surf.get("omarchy-bar")
-    bg_ok = bool(bg) and abs(bg["w"] - lw) <= 1 and abs(bg["h"] - lh) <= 1
+    # A background layer LARGER than the monitor is not a fault: it crops, which is
+    # what a wallpaper is for. Only a layer smaller than the monitor is stale, and
+    # that is what the remedy exists to fix. Exact size was wrong the moment the
+    # keyboard could shrink the X root: the background stayed at the session size,
+    # the fit test failed, and every keyboard toggle restarted the shell.
+    bg_ok = bool(bg) and bg["w"] >= lw - 1 and bg["h"] >= lh - 1
     bar_ok = bool(bar) and abs(bar["w"] - lw) <= 1
     return {
         "missing": None,
@@ -782,7 +795,7 @@ def main():
             bottom, bottom_why = bottom_state(st, mode, hypr("clients", sig))
         problem = None
         if not st["layers_ok"]:
-            problem = ("layers do not fit %dx%d (background=%s bar=%s, need background=%dx%d "
+            problem = ("layers do not fit %dx%d (background=%s bar=%s, need background at least %dx%d "
                        "bar width %d)" % (st["mon"][0], st["mon"][1], surface(st["bg"]),
                                           surface(st["bar"]), st["logical"][0],
                                           st["logical"][1], st["logical"][0]))
@@ -875,7 +888,7 @@ def main():
                     "(no further actions; a new size or the user is the way back)" % key)
                 exhausted_logged = True
         elif problem is not None:
-            if stable >= STABLE_S:
+            if stable >= LAYERS_GRACE:
                 if attempts < RETRY_CAP:
                     if ACT and not may_act():
                         # A rate-limited pass is not an attempt: wait for the
