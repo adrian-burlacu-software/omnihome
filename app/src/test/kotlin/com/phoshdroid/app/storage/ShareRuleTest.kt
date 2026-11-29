@@ -10,34 +10,43 @@ class ShareRuleTest {
 
     @Test
     fun `auto follows the grant`() {
+        assertEquals("auto", ShareRule.normalise("auto"))
         assertTrue(ShareRule.resolve("auto", allFilesGranted = true))
         assertFalse(ShareRule.resolve("auto", allFilesGranted = false))
     }
 
     @Test
-    fun `an unset preference is auto`() {
-        assertEquals("auto", ShareRule.normalise(null))
-        assertEquals("auto", ShareRule.normalise("nonsense"))
+    fun `an unset or unknown preference defaults to on`() {
+        assertEquals("on", ShareRule.normalise(null))
+        assertEquals("on", ShareRule.normalise("nonsense"))
         assertTrue(ShareRule.resolve(null, allFilesGranted = true))
-        assertFalse(ShareRule.resolve(null, allFilesGranted = false))
+        assertTrue(ShareRule.resolve(null, allFilesGranted = false))
+        assertTrue(ShareRule.resolve("nonsense", allFilesGranted = false))
     }
 
     @Test
     fun `an explicit choice wins over the grant`() {
+        assertEquals("on", ShareRule.normalise("on"))
+        assertEquals("off", ShareRule.normalise("off"))
+        assertTrue(ShareRule.resolve("on", allFilesGranted = true))
         assertTrue(ShareRule.resolve("on", allFilesGranted = false))
         assertFalse(ShareRule.resolve("off", allFilesGranted = true))
+        assertFalse(ShareRule.resolve("off", allFilesGranted = false))
     }
 
     @Test
-    fun `the old boolean switch becomes an explicit mode`() {
+    fun `the old boolean switch becomes an explicit mode and absent defaults to on`() {
         assertEquals("on", ShareRule.modeFor(null, legacy = true))
         assertEquals("off", ShareRule.modeFor(null, legacy = false))
-        assertEquals("auto", ShareRule.modeFor(null, legacy = null))
+        assertEquals("on", ShareRule.modeFor(null, legacy = null))
         assertNull(ShareRule.fromLegacy(null))
     }
 
     @Test
-    fun `a stored tri-state beats the old switch`() {
+    fun `a stored tri-state keeps its value and beats the old switch`() {
+        assertEquals("auto", ShareRule.modeFor("auto", legacy = null))
         assertEquals("auto", ShareRule.modeFor("auto", legacy = true))
+        assertEquals("auto", ShareRule.modeFor("auto", legacy = false))
+        assertEquals("off", ShareRule.modeFor("off", legacy = true))
     }
 }

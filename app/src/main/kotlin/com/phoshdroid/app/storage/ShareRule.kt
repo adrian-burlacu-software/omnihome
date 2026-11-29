@@ -4,15 +4,15 @@ package com.phoshdroid.app.storage
  * When the guest gets Android storage mounted at `~/Phone` (contract section 10).
  *
  * Three stored modes:
- *  - [AUTO]: share while the app holds all-files access, stay off otherwise. The default.
- *  - [ON]:   always share.
+ *  - [ON]:   always share. The default.
+ *  - [AUTO]: share while the app holds all-files access, stay off otherwise.
  *  - [OFF]:  never share.
  *
- * AUTO is the default because a bind the app cannot read is worse than no bind: without
- * `MANAGE_EXTERNAL_STORAGE` Android still lists some of `/sdcard` (the app's own dirs and the
- * media collections), so the guest would show a tree whose entries fail to open. A fresh install
- * therefore starts with `~/Phone` empty, and the one action that makes it useful (granting
- * all-files access) also turns the bind on, with no second setting to find.
+ * ON is the default so a fresh install shares Android storage out of the box once the installer
+ * grants `MANAGE_EXTERNAL_STORAGE` (or the user grants it in Settings). Without the grant, Android
+ * still exposes an honest partial view of `/sdcard` (the media collections and the app's own dirs),
+ * and Settings reports that state explicitly. An earlier install that explicitly stored [AUTO] or
+ * [OFF] keeps its choice; only an absent or unknown value becomes [ON].
  */
 object ShareRule {
     const val AUTO = "auto"
@@ -27,8 +27,8 @@ object ShareRule {
 
     fun normalise(stored: String?): String =
         when (stored) {
-            ON, OFF -> stored
-            else -> AUTO
+            AUTO, OFF -> stored
+            else -> ON
         }
 
     /** The effective answer for one session: does the guest get `/sdcard` at `~/Phone`? */

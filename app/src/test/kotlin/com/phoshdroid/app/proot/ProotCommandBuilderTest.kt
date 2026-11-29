@@ -4,6 +4,7 @@ import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ProotCommandBuilderTest {
@@ -163,5 +164,25 @@ class ProotCommandBuilderTest {
 
         assertEquals("kgsl", env["OMDROID_GPU"])
         assertEquals("setting", env["OMDROID_GPU_SOURCE"])
+    }
+
+    @Test
+    fun `shared storage exports OMARCHY_SHARE and binds sdcard into home Phone`() {
+        val env = builder().buildEnvironment(width = 0, height = 0, scale = 2, refreshMhz = 120_000, bindSdcard = true)
+        val cmd = builder().buildLoginCommand("/etc/phoshdroid/start.sh", bindSdcard = true)
+
+        assertEquals("storage", env["OMARCHY_SHARE"])
+        assertTrue(cmd.contains("/sdcard:/home/omarchy/Phone"))
+        assertTrue(cmd.contains("/sdcard:/sdcard"))
+    }
+
+    @Test
+    fun `disabled shared storage omits OMARCHY_SHARE and the sdcard binds`() {
+        val env = builder().buildEnvironment(width = 0, height = 0, scale = 2, refreshMhz = 120_000, bindSdcard = false)
+        val cmd = builder().buildLoginCommand("/etc/phoshdroid/start.sh", bindSdcard = false)
+
+        assertFalse(env.containsKey("OMARCHY_SHARE"))
+        assertFalse(cmd.contains("/sdcard:/home/omarchy/Phone"))
+        assertFalse(cmd.contains("/sdcard:/sdcard"))
     }
 }

@@ -34,8 +34,8 @@
             app:title="Share Android storage"
             app:entries="@array/share_mode_entries"
             app:entryValues="@array/share_mode_values"
-            app:defaultValue="auto"
-            app:summary="@string/share_summary_auto_no_grant" />
+            app:defaultValue="on"
+            app:summary="@string/share_summary_on_granted" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Input">

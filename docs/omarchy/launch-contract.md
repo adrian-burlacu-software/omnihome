@@ -322,11 +322,15 @@ file GTK3 and GTK4 both read) and records it under `~/.local/state/omdroid/share
 same hook removes that line only while it still equals the recorded text. A line the user edited is
 left alone and logged.
 
-**The default is `auto`** (preference `bind_sdcard_mode`): sharing is on exactly when the app holds
-`MANAGE_EXTERNAL_STORAGE`. A fresh install starts off - `~/Phone` does not exist - and the one grant
-that makes sharing useful also turns it on, with no second setting to find. `on` and `off` are the
-explicit overrides; the old boolean `bind_sdcard` is folded into the tri-state on first read. Host log
-line: `share: mode=<mode> all-files=<bool> -> bind=<bool>` (logcat tag `Phoshdroid`).
+**The default is `on`** (preference `bind_sdcard_mode`): a fresh install mounts `/sdcard` at
+`~/Phone` out of the box, and `docs/omarchy/tools/install.sh` grants `MANAGE_EXTERNAL_STORAGE`
+over adb (`appops set com.phoshdroid.app MANAGE_EXTERNAL_STORAGE allow`) so the full phone storage
+is readable. Without the grant, `on` still binds `/sdcard` (an honest partial view of the media
+collections and app directories, reported in Settings) and the owner can grant all-files access
+from Settings -> Storage. `auto` (share only while the app holds `MANAGE_EXTERNAL_STORAGE`) and
+`off` remain explicit choices; a stored `auto` from an earlier build keeps meaning `auto`, and the
+old boolean `bind_sdcard` is folded into the tri-state on first read. Host log line:
+`share: mode=<mode> all-files=<bool> -> bind=<bool>` (logcat tag `Phoshdroid`).
 
 Measured on the tablet (R10 integration APK, both arms in the same minute): with the bind on,
 `/home/omarchy/Phone` is the phone's storage, 35 top-level entries; a file written from the guest

@@ -76,8 +76,8 @@ class PhoshdroidPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean("keyboard_follows_focus", value).apply()
 
     /**
-     * How Android storage reaches the guest (`~/Phone`, contract section 10): `auto` (share when
-     * the app holds all-files access), `on` or `off`. The decision itself is
+     * How Android storage reaches the guest (`~/Phone`, contract section 10): `on` (default),
+     * `auto` (share only while the app holds all-files access) or `off`. The decision itself is
      * [com.phoshdroid.app.storage.ShareRule.resolve], called from the session start.
      */
     var bindSdcardMode: String
