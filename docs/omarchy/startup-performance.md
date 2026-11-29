@@ -15,6 +15,17 @@ which upstream Omarchy does not execute:
 | Remove the blocking diagnostic `gdbus GetAddress` call | Omdroid starts its own accessibility bus without systemd. Its existing focus watcher already resolves the address asynchronously, subscribes to focus events, and retries if necessary. |
 | Timestamp the existing startup trace and add a log-based benchmark | Omdroid owns the Android launch/readiness contract and device tooling. |
 
+Clipboard cleanup deliberately matches the exact configured bridge script path
+as the Python process's second argument. An argument that merely mentions the
+path is never sufficient. Orphans launched from an older or different script
+path are consequently left alone; a moved bridge is not inferred by its basename.
+
+Both `start.sh` and `complete/session-start.sh` are delivered to existing installs
+through the APK guest overlay (`complete/**` is included by `syncGuestOverlay`).
+Repacking the rootfs keeps fresh installs consistent; it is not required to replace
+an existing install's guest image to receive these hook changes. The final-APK
+manifest verifier checks that the completeness hook is actually packaged.
+
 The shared shell is a separate profiling target. A defect in its QML, plugin
 loading, or generic launch scripts would belong to Omarchy after reproduction
 and validation there. A bottleneck inside Qt, Quickshell, Hyprland or PRoot may

@@ -88,8 +88,11 @@ this Hyprland build accepts.
 
 - Guest: `/tmp/omarchy-session.log` (session), `/tmp/fit-x11.log`, `/tmp/omarchy-watch.log`
   (watcher: one line per state change, with a timestamp). Guest `/tmp` = `<prefix>/tmp`.
-  The session's shell trace includes Bash's `EPOCHREALTIME` before each command,
-  without spawning a timestamp process.
+  The startup shell trace includes Bash's `EPOCHREALTIME` before each command,
+  without spawning a timestamp process. This trace ends when `start.sh` execs
+  `dbus-run-session`; neither `PS4` nor `SHELLOPTS` is exported to the child shell.
+  Child processes keep writing ordinary stdout/stderr to the session log, so
+  runtime logs can still grow; timestamping adds no ongoing tracing loop.
 - Host: logcat tag `Phoshdroid`, lines starting `launch:` carry the phase name and milliseconds
   since launcher activity creation. Lines starting `gpu:` carry the GPU decision (section 9).
   `tools/startup-benchmark.py` measures cold starts from those phases; see
