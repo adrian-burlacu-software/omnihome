@@ -23,24 +23,55 @@ echo "apk $(stat -c %s "$APK") bytes sha256=$LOCAL_SHA"
 
 sh_() { adb -s "$T" shell "$@" 2>/dev/null | tr -d '\r'; }
 # The grants the app needs after an install, and the proof they landed (r4-input K4, r12
-# rotation lock): POST_NOTIFICATIONS for the session notification, WRITE_SECURE_SETTINGS for the
-# accessibility service write the launcher does at bootstrap (launch: key-capture ...), and the
-# WRITE_SETTINGS app-op for the rotation tile's auto-rotate switch. WRITE_SETTINGS is not a
-# runtime permission - `pm grant` cannot give it - so it is an app-op, and Settings' Special
-# access page is the way to grant it without adb.
+# rotation lock, shared storage default): POST_NOTIFICATIONS for the session notification,
+# WRITE_SECURE_SETTINGS for the accessibility service write the launcher does at bootstrap
+# (launch: key-capture ...), the WRITE_SETTINGS app-op for the rotation tile's auto-rotate
+# switch, and the MANAGE_EXTERNAL_STORAGE app-op for full Android storage sharing at ~/Phone.
+# WRITE_SETTINGS and MANAGE_EXTERNAL_STORAGE are not runtime permissions - `pm grant` cannot give
+# them - so both are granted via `appops set`, and Settings' Special access page is the manual
+# fallback without adb (or if an OEM policy refuses the app-op).
 grants() {
-    sh_ pm grant $PKG android.permission.POST_NOTIFICATIONS
-    sh_ pm grant $PKG android.permission.WRITE_SECURE_SETTINGS
-    sh_ appops set $PKG WRITE_SETTINGS allow
-    local write_settings declared
-    write_settings=$(sh_ appops get $PKG WRITE_SETTINGS | head -1)
-    declared=$(sh_ dumpsys package $PKG | grep -c 'android.permission.WRITE_SETTINGS')
-    echo "GRANTS write_secure_settings granted=$(sh_ dumpsys package $PKG | grep -c 'WRITE_SECURE_SETTINGS: granted=true') declared_write_settings=$declared write_settings=${write_settings:-unavailable}"
+    sh_ pm grant "$PKG" android.permission.POST_NOTIFICATIONS
+    sh_ pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS
+    sh_ appops set "$PKG" WRITE_SETTINGS allow
+    local write_secure_settings write_settings declared
+    write_secure_settings=$(sh_ dumpsys package "$PKG" | grep -c 'WRITE_SECURE_SETTINGS: granted=true')
+    write_settings=$(sh_ appops get "$PKG" WRITE_SETTINGS | head -1)
+    declared=$(sh_ dumpsys package "$PKG" | grep -c 'android.permission.WRITE_SETTINGS')
+
+    local manage_storage_rc=0 manage_storage_err manage_storage manage_storage_granted=0 manage_storage_status
+    manage_storage_err=$(adb -s "$T" shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow 2>&1) || manage_storage_rc=$?
+    manage_storage_err=$(printf '%s\n' "$manage_storage_err" | tr -d '\r' | awk 'NF { print; exit }')
+    manage_storage=$(sh_ appops get "$PKG" MANAGE_EXTERNAL_STORAGE | awk 'NF { s = (s ? s "; " : "") $0 } END { print s }')
+    case "$manage_storage" in
+        *"Uid mode: MANAGE_EXTERNAL_STORAGE: ignore"*|*"Uid mode: MANAGE_EXTERNAL_STORAGE: deny"*|*"Uid mode: MANAGE_EXTERNAL_STORAGE: errored"*)
+            manage_storage_granted=0
+            ;;
+        *"MANAGE_EXTERNAL_STORAGE: allow"|*"MANAGE_EXTERNAL_STORAGE: allow;"*|*"MANAGE_EXTERNAL_STORAGE: allow "*)
+            manage_storage_granted=1
+            ;;
+    esac
+    if [ "$manage_storage_granted" = 1 ]; then
+        manage_storage_status="$manage_storage"
+    elif [ "$manage_storage_rc" -ne 0 ] || [ -n "$manage_storage_err" ]; then
+        manage_storage_status="refused (rc=$manage_storage_rc${manage_storage_err:+: $manage_storage_err}; op=${manage_storage:-unavailable})"
+    else
+        manage_storage_status="${manage_storage:-unavailable}"
+    fi
+
+    echo "GRANTS write_secure_settings granted=$write_secure_settings declared_write_settings=$declared write_settings=${write_settings:-unavailable} manage_external_storage granted=$manage_storage_granted manage_external_storage_op=$manage_storage_status"
     case "$write_settings" in
         *allow*) ;;
         *)
             echo "GRANTS: the WRITE_SETTINGS app-op was not granted; the rotation tile cannot lock rotation."
             echo "        Grant it by hand: Settings > Apps > Omdroid > Special access > Modify system settings > Allow."
+            ;;
+    esac
+    case "$manage_storage_granted" in
+        1) ;;
+        *)
+            echo "GRANTS: the MANAGE_EXTERNAL_STORAGE app-op was not granted ($manage_storage_status); ~/Phone will show only part of Android storage."
+            echo "        Grant it by hand: Settings > Apps > Omdroid > Special access > All files access > Allow (or Omdroid Settings > Storage)."
             ;;
     esac
 }
