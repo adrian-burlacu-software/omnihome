@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Adapt the bundled Bluetooth widget's data/actions, retaining its native UI."""
 from pathlib import Path
+import os
 import re
 import shutil
 import sys
+import tempfile
 
 
 def replace(source, old, new):
@@ -88,9 +90,19 @@ def prepare(source, target):
     except (ValueError, OSError, UnicodeError):
         return original
     bridge = Path(__file__).resolve().parent.parent / 'omamobile/plugins/omdroid.android'
-    shutil.copytree(source, target, dirs_exist_ok=True)
+    # Never truncate the live panel while refreshing the supporting files.
+    shutil.copytree(source, target, dirs_exist_ok=True,
+                    ignore=lambda directory, names: {'Panel.qml'} if Path(directory) == source else set())
     shutil.copytree(bridge, target / 'Android', dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    (target / 'Panel.qml').write_text(panel)
+    fd, temporary = tempfile.mkstemp(prefix='.omdroid-bluetooth-', dir=target)
+    try:
+        with os.fdopen(fd, 'w') as output:
+            output.write(panel)
+        shutil.copymode(source / 'Panel.qml', temporary)
+        os.replace(temporary, target / 'Panel.qml')
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
     return target / 'manifest.json'
 
 

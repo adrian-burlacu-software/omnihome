@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 OVERLAY = Path(__file__).resolve().parents[3] / 'rootfs/overlay/etc/phoshdroid'
@@ -44,6 +45,34 @@ class BluetoothPanelTest(unittest.TestCase):
             target = Path(tmp) / 'runtime'
             self.assertEqual(source / 'manifest.json', adapter.prepare(source, target))
             self.assertFalse(target.exists())
+
+    def test_prepared_panel_is_complete_and_keeps_source_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / 'runtime'
+            self.assertEqual(target / 'manifest.json', adapter.prepare(FIXTURE, target))
+            self.assertEqual(adapter.adapt((FIXTURE / 'Panel.qml').read_text()),
+                             (target / 'Panel.qml').read_text())
+            self.assertEqual((FIXTURE / 'Panel.qml').stat().st_mode & 0o777,
+                             (target / 'Panel.qml').stat().st_mode & 0o777)
+            self.assertFalse(list(target.glob('.omdroid-bluetooth-*')))
+
+    def test_failed_publish_leaves_the_previous_panel_intact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / 'runtime'
+            target.mkdir()
+            live = target / 'Panel.qml'
+            live.write_text('previous complete panel\n')
+            def fail_publish(temporary, destination):
+                self.assertEqual(live, destination)
+                self.assertEqual('previous complete panel\n', live.read_text())
+                self.assertEqual(adapter.adapt((FIXTURE / 'Panel.qml').read_text()),
+                                 Path(temporary).read_text())
+                raise OSError('simulated publish failure')
+            with patch.object(adapter.os, 'replace', side_effect=fail_publish):
+                with self.assertRaises(OSError):
+                    adapter.prepare(FIXTURE, target)
+            self.assertEqual('previous complete panel\n', live.read_text())
+            self.assertFalse(list(target.glob('.omdroid-bluetooth-*')))
 
     def test_mailbox_uses_private_atomic_files_without_hardware_identifiers(self):
         with tempfile.TemporaryDirectory() as tmp:
