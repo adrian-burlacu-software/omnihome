@@ -58,17 +58,10 @@ CI (`.github/workflows/ci.yml`) is the gate — checkout `--recursive`, Temurin 
 
 ```bash
 ./rootfs/package-omarchy-rootfs.sh   # guest image -> app/src/main/assets/rootfs.bin
-python3 rootfs/fetch-pinned-host.py   # checksum-pinned v25 Termux bootstrap
+./rootfs/build-bootstrap.sh          # Termux prefix -> jniLibs + assets/bootstrap.bin
 ./gradlew :app:assembleDebug
 docs/omarchy/tools/install.sh        # sideload; HyperOS refuses adb install
 ```
-
-The desktop source and Android adaptation are pinned separately in
-`rootfs/desktop.lock.json` and `rootfs/patches/omarchy/`. The rootfs packager also
-generates `desktop.bin` and `desktop.properties` for automatic updates of
-existing installs. See `docs/omarchy/pinned-desktop-updates.md`; do not edit the
-generated assets. `build-bootstrap.sh` is for intentionally rebuilding the
-host runtime, not for this pinned desktop upgrade.
 
 Bump `versionCode` + `versionName` together in `app/build.gradle.kts`. A release is a `release: 0.0.N-alpha` commit on `main`, the tag `v0.0.N-alpha`, and a GitHub pre-release titled `Omdroid 0.0.N-alpha` with the debug APK attached as `omdroid-0.0.N-alpha.apk` and its sha256 in the notes.
 

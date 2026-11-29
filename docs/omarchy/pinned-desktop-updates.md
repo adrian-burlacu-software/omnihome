@@ -15,6 +15,11 @@ python3 rootfs/fetch-pinned-host.py  # --apk /path/to/cached/omdroid-0.0.25-alph
 ./rootfs/package-omarchy-rootfs.sh
 ```
 
+`docs/omarchy/tools/build-chain.sh` also fetches/verifies the pinned host runtime,
+including with `--no-repack`, before assembling the APK. `build-bootstrap.sh`
+is for intentionally rebuilding the host runtime, not this pinned desktop update.
+The application version bump remains the responsibility of the release PR.
+
 The packager produces `rootfs.bin`, `desktop.bin` and `desktop.properties`.
 The fresh rootfs and the incremental desktop payload contain the same patched
 `/usr/share/omarchy` tree. The standalone `python3 rootfs/package-desktop.py`
@@ -36,8 +41,17 @@ drawn desktop. An update requires that marker; a compositor socket alone does
 not confirm a successful update.
 
 A killed process or failed boot leaves the previous tree available. At the
-next cold start the app restores it before retrying the APK's payload. Extraction
-or checksum failures leave the existing desktop intact and display an error.
+next cold start the app records the attempted SHA in the sibling
+`.omdroid-desktop-rejected` file and restores the previous tree. The same payload
+is then skipped, so the restored desktop can boot without repeated extraction or
+another 120-second wait. Rejection is recorded before recovery state is cleared,
+so interruption during rollback still converges on the old desktop.
+
+A different payload SHA is eligible for installation; merely rebuilding an APK
+with identical desktop bytes does not retry a rejected payload. This deliberately
+prefers a usable previous desktop after even a transient interrupted update.
+Extraction or checksum failures before the swap do not reject the payload: they
+leave the existing desktop intact and display an error, and can be retried.
 No guest process may run during recovery or a directory swap. Once a launch
 is confirmed, subsequent starts skip the archive entirely.
 

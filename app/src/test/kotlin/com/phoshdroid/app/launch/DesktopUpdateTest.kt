@@ -73,23 +73,63 @@ class DesktopUpdateTest {
     @Test fun `recovers process death before either rename and before boot confirmation`() {
         for (step in 0..2) {
             oldDesktop()
-            journal.writeText("new-id")
+            val bytes = payload()
+            journal.writeText(manifest(bytes).sha256 + "\n")
             if (step >= 1) assertTrue(live.renameTo(previous))
             if (step >= 2) File(live, "broken").apply { parentFile.mkdirs(); writeText("new") }
-            DesktopUpdate(root).recover()
+            val update = DesktopUpdate(root)
+            assertFalse(update.install(manifest(bytes)) { error("interrupted payload must not be unpacked again") })
+            assertTrue(update.isRejected(manifest(bytes)))
             assertEquals("old", File(live, "version").readText())
             assertFalse(File(live, "broken").exists())
             assertFalse(journal.exists())
         }
     }
 
-    @Test fun `unconfirmed boot rolls back on next cold start`() {
+    @Test fun `unconfirmed boot restores old desktop and skips rejected payload on repeated cold starts`() {
         oldDesktop()
         val bytes = payload()
         DesktopUpdate(root).install(manifest(bytes)) { bytes.inputStream() }
+        repeat(3) {
+            val update = DesktopUpdate(root)
+            assertFalse(update.install(manifest(bytes)) { error("rejected payload must not be unpacked again") })
+            assertFalse(update.pending)
+            assertTrue(update.isRejected(manifest(bytes)))
+            assertEquals("old", File(live, "version").readText())
+            assertFalse(File(live, DesktopUpdate.ID_FILE).exists())
+            update.confirmBoot()
+        }
+        assertEquals("user work", File(root, "home/omarchy/project.txt").readText())
+    }
+
+    @Test fun `a different payload can update after rollback`() {
+        oldDesktop()
+        val failed = payload()
+        DesktopUpdate(root).install(manifest(failed)) { failed.inputStream() }
         DesktopUpdate(root).recover()
-        assertEquals("old", File(live, "version").readText())
-        assertFalse(File(live, DesktopUpdate.ID_FILE).exists())
+        val fixed = payload { tar ->
+            tar.putArchiveEntry(TarArchiveEntry("fixed-version").apply { size = 1 })
+            tar.write(byteArrayOf(1))
+            tar.closeArchiveEntry()
+        }
+        val update = DesktopUpdate(root)
+        assertTrue(update.install(manifest(fixed)) { fixed.inputStream() })
+        assertFalse(update.isRejected(manifest(fixed)))
+        assertTrue(update.pending)
+        update.confirmBoot()
+        assertFalse(update.install(manifest(fixed)) { error("confirmed payload must be skipped") })
+        assertEquals(manifest(fixed).sha256, File(live, DesktopUpdate.ID_FILE).readText().trim())
+    }
+
+    @Test fun `checksum errors before a swap do not reject a valid payload permanently`() {
+        oldDesktop()
+        val bytes = payload()
+        val update = DesktopUpdate(root)
+        assertThrows(IllegalStateException::class.java) {
+            update.install(manifest(bytes)) { "bad download".byteInputStream() }
+        }
+        assertFalse(update.isRejected(manifest(bytes)))
+        assertTrue(update.install(manifest(bytes)) { bytes.inputStream() })
     }
 
     @Test fun `rejects escaping archive paths and links before touching live desktop`() {

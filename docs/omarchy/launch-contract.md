@@ -717,7 +717,9 @@ preferences and the guest package database are not part of the replacement.
 
 A sibling staging directory, previous directory and transaction marker protect
 the directory swap. Until `omarchy-ready` confirms the desktop has drawn, a cold
-start restores the previous tree and retries the APK's payload. The normal
+start records the attempted payload SHA in `.omdroid-desktop-rejected`, restores
+the previous tree and boots it. That rejected SHA is skipped on later starts;
+a different payload remains eligible. The normal
 25-second compositor-only fallback cannot confirm an update. The launcher keeps
 waiting up to the existing 120-second cap, then reports a failed launch.
 

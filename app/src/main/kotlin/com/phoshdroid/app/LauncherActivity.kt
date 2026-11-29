@@ -561,7 +561,7 @@ class LauncherActivity : AppCompatActivity() {
             withContext(Dispatchers.IO) {
                 val manifest = assets.open("desktop.properties").use(DesktopUpdate.Manifest::read)
                 val changed = desktopUpdate.install(manifest) { assets.open("desktop.bin") }
-                logLaunch("desktop-update version=${manifest.version} commit=${manifest.commit} changed=$changed")
+                logLaunch("desktop-update version=${manifest.version} commit=${manifest.commit} changed=$changed rejected=${desktopUpdate.isRejected(manifest)}")
             }
         } catch (error: Exception) {
             android.util.Log.e("Phoshdroid", "Desktop update failed", error)

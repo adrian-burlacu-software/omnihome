@@ -18,6 +18,7 @@ class DesktopUpdate(private val guestRoot: File) {
     private val previous = File(parent, ".omdroid-desktop-previous")
     private val journal = File(parent, ".omdroid-desktop-transaction")
     private val archive = File(parent, ".omdroid-desktop-download")
+    private val rejected = File(parent, ".omdroid-desktop-rejected")
 
     data class Manifest(val sha256: String, val version: String, val commit: String) {
         companion object {
@@ -36,6 +37,9 @@ class DesktopUpdate(private val guestRoot: File) {
     /** Called before any guest process starts. Recover a swap interrupted before boot confirmation. */
     fun recover() {
         if (journal.exists()) {
+            // Record the attempted payload before clearing recovery state. If recovery
+            // itself is interrupted, the journal lets us repeat this safely.
+            durableWrite(rejected, journal.readText())
             if (previous.exists()) {
                 remove(live)
                 move(previous, live)
@@ -52,6 +56,7 @@ class DesktopUpdate(private val guestRoot: File) {
     fun install(manifest: Manifest, openPayload: () -> InputStream): Boolean {
         recover()
         if (File(live, ID_FILE).takeIf { it.isFile }?.readText()?.trim() == manifest.sha256) return false
+        if (isRejected(manifest)) return false
         check(parent.isDirectory && parent.canonicalFile == File(guestRoot.canonicalFile, "usr/share")) {
             "Invalid desktop parent"
         }
@@ -99,6 +104,10 @@ class DesktopUpdate(private val guestRoot: File) {
     }
 
     val pending: Boolean get() = journal.exists()
+
+    /** A failed/interrupted swap must not prevent the restored desktop from booting. */
+    fun isRejected(manifest: Manifest): Boolean =
+        rejected.takeIf { it.isFile }?.readText()?.trim() == manifest.sha256
 
     private fun unpack() {
         val base = stage.toPath()
