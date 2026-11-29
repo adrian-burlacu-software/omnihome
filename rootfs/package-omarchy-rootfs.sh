@@ -129,7 +129,9 @@ chmod 755 "$WORK/stage/etc/phoshdroid/start.sh" "$WORK/stage/etc/phoshdroid/sess
     "$WORK/stage/etc/phoshdroid/yay" \
     "$WORK/stage/etc/phoshdroid/omdroid-repair-links.sh"
 chmod 755 "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus" \
-    "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus-a11y"
+    "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus-a11y" \
+    "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus-cursor-run.sh"
+chmod 644 "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus-cursor.so"
 # The vendored helpers go on the session PATH through /usr/local/bin, so the
 # bar and the launcher find them by bare name. The symlinks are image-time; the
 # scripts they point at are APK-synced into /etc/phoshdroid every start.

@@ -208,6 +208,15 @@ python3 /etc/phoshdroid/omarchy-watch.py > /tmp/omarchy-watch.log 2>&1 &
 # never grabs the keyboard: typing is untouched.
 bash /etc/phoshdroid/omdroid-text-focus-run.sh &
 
+# Cursor-shape text-focus sensor (docs/omarchy/ime-text-focus.md): loads the
+# Hyprland plugin that watches wp_cursor_shape_v1, cursor surface SHM buffers,
+# and XWayland XFixes cursor names for I-beam cursors, covering X11 clients
+# that never speak zwp_text_input_v3. Set OMDROID_TEXT_FOCUS_CURSOR=0 in
+# session.env to disable it before load.
+if [ "${OMDROID_TEXT_FOCUS_CURSOR:-1}" != "0" ]; then
+    bash /etc/phoshdroid/bin/omdroid-text-focus-cursor-run.sh &
+fi
+
 # monitors.lua forces a mode when these hints are set, but they are predictions
 # from before the surface existed; the X root is the truth and Hyprland follows
 # its parent (cage) on its own. Worse, a forced mode is re-applied by a config
