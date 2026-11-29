@@ -24,10 +24,11 @@ class SettingsFragment : PreferenceFragmentCompat() {
             true
         }
 
-        // Storage sharing is a tri-state (contract section 10): auto follows the all-files grant.
-        // MANAGE_EXTERNAL_STORAGE is only needed for it, so the system page is opened from here and
-        // never from the launch path: a Settings activity started during bootstrap pauses the
-        // launcher and the Android 14 BAL guard then skips the hand-over.
+        // Storage sharing is a tri-state (contract section 10): on by default, auto follows the
+        // all-files grant, and off disables ~/Phone. MANAGE_EXTERNAL_STORAGE is only needed for
+        // full access, so the system page is opened from here and never from the launch path: a
+        // Settings activity started during bootstrap pauses the launcher and the Android 14 BAL
+        // guard then skips the hand-over.
         findPreference<ListPreference>(ShareRule.KEY)?.let { pref ->
             pref.onPreferenceChangeListener =
                 Preference.OnPreferenceChangeListener { changed, newValue ->
@@ -35,6 +36,13 @@ class SettingsFragment : PreferenceFragmentCompat() {
                     if (newValue != ShareRule.OFF) requestAllFilesAccessIfNeeded()
                     true
                 }
+            pref.summary = storageSummary(pref.value)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        findPreference<ListPreference>(ShareRule.KEY)?.let { pref ->
             pref.summary = storageSummary(pref.value)
         }
     }

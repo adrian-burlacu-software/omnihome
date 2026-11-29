@@ -137,9 +137,9 @@ class ProotService : Service() {
                     minOf(width, height),
                 )
         refreshMhz = prefs.refreshMhz
-        // Android storage at ~/Phone (contract section 10): the tri-state rule decides, so an
-        // install that was granted all-files access shares by default and one that was not stays
-        // off. One log line, so a device round can read the decision.
+        // Android storage at ~/Phone (contract section 10): the tri-state rule decides (`on` by
+        // default, `auto` follows all-files access, `off` disables sharing). One log line, so a
+        // device round can read the decision and the grant state together.
         val shareMode = prefs.bindSdcardMode
         val allFiles = Environment.isExternalStorageManager()
         bindSdcard = ShareRule.resolve(shareMode, allFiles)
