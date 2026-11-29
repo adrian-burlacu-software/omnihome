@@ -5,9 +5,10 @@ host cannot see whether anything inside the guest wants text input. `omdroid-tex
 passive Wayland client inside the guest session that answers that one question in a small state
 file the host already has a bind mount for.
 
-- guest: `/run/user/1000/omdroid-text-focus` (`XDG_RUNTIME_DIR`), and the second producer's
-  `/run/user/1000/omdroid-text-focus-a11y`
-- host: `<prefix>/tmp/omarchy-runtime/omdroid-text-focus` (and `...-a11y`)
+- guest: `/run/user/1000/omdroid-text-focus` (`XDG_RUNTIME_DIR`), the second producer's
+  `/run/user/1000/omdroid-text-focus-a11y`, and the third producer's
+  `/run/user/1000/omdroid-text-focus-cursor`
+- host: `<prefix>/tmp/omarchy-runtime/omdroid-text-focus` (plus `...-a11y` and `...-cursor`)
 
 The file is part of the host/guest interface: `docs/omarchy/launch-contract.md` section 15.
 
@@ -59,9 +60,18 @@ session and the sensor writes `0` as soon as it connects).
 
   The record is written on `done` (so it carries the content type that follows `activate`) and on
   `deactivate` immediately. On start and on exit (signal, lost display, fatal error) it writes `0`.
-- **Host**: the IME controller in `ProotService` reads the file and raises or lowers the Android
-  keyboard. That side is a separate stream; this document and the contract section define the file
-  only.
+- **Guest, cursor-shape third source**: `/etc/phoshdroid/bin/omdroid-text-focus-cursor.so`,
+  source `rootfs/text-focus-cursor/`, built by `rootfs/build-text-focus-cursor.sh` and loaded into
+  Hyprland by `/etc/phoshdroid/bin/omdroid-text-focus-cursor-run.sh` (started from `start.sh`
+  before cage execs). It watches the focused client's cursor shape across three channels and writes
+  the same record format (`1 0 0\n` for an I-beam / text cursor, `0\n` otherwise, on start and on
+  exit/unload) to `$XDG_RUNTIME_DIR/omdroid-text-focus-cursor` (overridable via
+  `OMDROID_TEXT_FOCUS_CURSOR_PATH`). See "Cursor-shape third source (X11 and Wayland)" below.
+- **Host**: the IME controller in `ProotService` reads the state files and raises or lowers the
+  Android keyboard. That side is a separate stream; note that on base `394db61`
+  `TextFocusWatcher.kt` watches only `omdroid-text-focus` and `omdroid-text-focus-a11y`, so the
+  host stream must include `omdroid-text-focus-cursor` in its watched set to consume the third
+  file automatically.
 
 ## How it runs
 
@@ -218,3 +228,114 @@ not rewritten, atomic inode replacement, deactivate record, no temporary file le
   the guest would need its own client.
 - Clients that do not speak `zwp_text_input_v3` (terminals, XWayland) are invisible to it.
 - XWayland apps reach Hyprland over X, so even a GTK app there is not observed.
+
+## Cursor-shape third source (X11 and Wayland)
+
+XWayland in the pinned guest image (`xorg-xwayland 24.1.13-1`) has zero `zwp_text_input_v3`
+strings and zero `wp_cursor_shape_v1` strings, and the AT-SPI route has not yet fired on a device,
+leaving X11 applications (Brave, Chromium on X11, Electron, older X11 toolkits) invisible to both
+prior sensors. The cursor-shape plugin closes that gap by treating an I-beam cursor on the focused
+client as a text-focus signal and writing `$XDG_RUNTIME_DIR/omdroid-text-focus-cursor` in the exact
+same record shape (`1 0 0\n` / `0\n`, atomic temp-file + `rename`, no rewrite when unchanged,
+`0\n` on start and on exit/unload).
+
+### How it observes cursors without `CFunctionHook`
+
+Disassembly of `/opt/omarchy-android/hyprland/bin/Hyprland` (`_ZN13CFunctionHook4hookEv`) shows
+that `CFunctionHook::hook()` is a 2-instruction stub (`mov w0, #0; ret`) on aarch64. The plugin
+therefore uses zero binary trampolines and subscribes solely to Hyprland's public `CSignalT`
+events, with a re-entrancy guard and zero per-frame hooks or hot-path heap allocations:
+
+1. **Wayland `wp_cursor_shape_v1`** (`PROTO::cursorShape->m_events.setShape`): matches
+   `WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT` (`9`, `text`) and
+   `WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_VERTICAL_TEXT` (`10`, `vertical-text`) for Wayland-native
+   clients (Qt 6, GTK4, Chromium/Electron on Wayland, Quickshell).
+2. **Wayland `wl_pointer::set_cursor` SHM buffer** (`g_pSeatManager->m_events.setCursor` plus the
+   cursor surface's `commit` and `destroy` signals): `/usr/local/bin/Xwayland` runs with `-shm`, so
+   every XWayland cursor arrives as an `Aquamarine::BUFFER_TYPE_SHM` pixel buffer (and legacy
+   Wayland clients such as GTK3 use the same path). At `pluginInit`, the plugin parses all sizes of
+   `text`, `vertical-text`, `xterm`, `ibeam`, and `text_cursor` from the guest's installed Xcursor
+   themes (`Adwaita` ships 6 sizes each for `text` and `vertical-text` = 12 hashes, verified against
+   all 33 non-text cursor files in `Adwaita` with 0 collisions) and compares incoming SHM cursor
+   buffers via 64-bit FNV-1a hash with zero allocations.
+3. **Async XWayland XFixes cursor name** (`xfixes_watcher.cpp`): a dedicated worker thread connects
+   to XWayland's X11 `DISPLAY` (skipping `PHOSHDROID_XDISPLAY`, i.e. `:0` Xlorie), pre-interns the
+   canonical I-beam atom names (`text`, `vertical-text`, `xterm`, `ibeam`, `i-beam`, `text_cursor`,
+   `caret`, and the legacy `028006030e0e7ebffc7f7070c0600140` alias) once, and listens for
+   `XCB_XFIXES_CURSOR_NOTIFY` (`ev->name` is carried inline in the event, so zero X11 roundtrips
+   happen per cursor change). It communicates back to Hyprland's `wl_event_loop` via a lock-free
+   `std::atomic` and a non-blocking pipe, so Hyprland's main thread never calls blocking XCB I/O and
+   cannot deadlock XWayland. This catches X11 apps whose cursor pixels were scaled or themed outside
+   `Adwaita` but still named via `XFixesSetCursorName` (including `libXcursor` and `XCreateFontCursor`).
+
+### Focus rules and coverage
+
+- **Only the focused client drives focus**: cursor changes from background/unfocused clients are
+  cached but never raise `1 0 0\n` unless keyboard focus moves to that client while the pointer is
+  on it (handling tap-to-focus into an unfocused window where `setCursor` arrives just before
+  `keyboard.focus`).
+- **Hiding the cursor while typing holds state**: a NULL `set_cursor` surface or an all-transparent
+  SHM buffer does not drop `1 0 0\n` back to `0\n`, so apps that hide the pointer on keypress do not
+  dismiss the Android keyboard mid-sentence.
+- **Any visible non-text cursor, focus change, compositor exit, or plugin unload** writes `0\n`.
+- **Coverage gaps**:
+  - Cursor shape cannot distinguish password fields or URL bars, so every match emits `1 0 0\n`
+    (normal text field; when a11y or `zwp_text_input_v3` also fires, those carry richer hints).
+  - X11 clients that render a completely custom unnamed bitmap cursor outside the installed theme
+    and without `XFixesSetCursorName` are not matched.
+  - Under direct touch (`touchMode = "3"`), a client that consumes XI2 touch without triggering
+    pointer motion or a cursor update may not change the cursor shape; this must be checked on a
+    device (see `X11-FOCUS-REPORT.md`).
+  - Terminals or custom toolkits that keep a default arrow cursor do not trigger it.
+
+### Hard disable switch and supervision
+
+- **Env switch**: set `OMDROID_TEXT_FOCUS_CURSOR=0` in `~/.config/omdroid/session.env` to turn the
+  third sensor off completely. It is checked in three places: `start.sh` skips launching the
+  supervisor, `omdroid-text-focus-cursor-run.sh` exits 0 without calling `hyprctl`, and
+  `pluginInit()` registers zero listeners and starts zero threads even if loaded by hand.
+- **Supervision**: `/etc/phoshdroid/bin/omdroid-text-focus-cursor-run.sh` waits up to 60 s for the
+  newest `$XDG_RUNTIME_DIR/hypr/*/.socket.sock`, loads `/etc/phoshdroid/bin/omdroid-text-focus-cursor.so`
+  via `/opt/omarchy-android/hyprland/bin/hyprctl plugin load`, stops immediately on fatal ABI or
+  permission errors (resetting the state file to `0\n`), and watches for Hyprland restarts (such as
+  the KGSL-to-software fallback). Placing both the `.so` and supervisor under `/etc/phoshdroid/bin/`
+  keeps `rootfs/package-omarchy-rootfs.sh` and `app/build.gradle.kts` (`bin/**`) in lockstep.
+
+### ABI fragility (read before upgrading Hyprland or the bundle)
+
+Hyprland plugins run in-process inside the compositor and link directly against its C++ ABI and
+internal headers. **A plugin crash takes Hyprland and the entire guest session down with it**, and
+Hyprland refuses any `.so` whose ABI hash does not match byte for byte:
+
+| Property | Pinned value in `omarchy-android-aarch64-0.1.1.bundle.tar` |
+|---|---|
+| Target binary | `/opt/omarchy-android/hyprland/bin/Hyprland` (NOT `/usr/bin/Hyprland`) |
+| Hyprland version | `v0.56.1-1-g5c897c03`, commit `5c897c03500d98ff6be4d04663a6217f25601a62` |
+| Version ABI string | `5c897c03500d98ff6be4d04663a6217f25601a62_aq_0.14_hu_0.14_hg_0.5_hc_0.1_hlg_0.6` |
+| Compiler | `g++ (GCC) 16.1.1 20260430` (exact match with Hyprland's `.comment` section) |
+| Header pkg-config | `/opt/omarchy-android/hyprland/share/pkgconfig/hyprland.pc` |
+
+- Stock `/usr/bin/Hyprland` in the same image is commit `5c9377c15f85c50648f35ca5a213754f95b93ca0`
+  and has a different ABI string; compiling against `/usr/share/pkgconfig/hyprland.pc` produces a
+  plugin that `/opt/omarchy-android/hyprland/bin/Hyprland` rejects at load time.
+- Any upstream bundle update, Hyprland patch/rebuild, or `aquamarine`/`hyprutils`/`hyprgraphics`/
+  `hyprcursor`/`hyprlang`/`libstdc++` ABI bump invalidates the committed `.so`. Re-run
+  `./rootfs/build-text-focus-cursor.sh` against the updated image whenever any of those change.
+- If a stale `.so` is ever paired with a newer Hyprland, `CPluginSystem::loadPluginInternal`
+  rejects `__hyprland_api_get_client_hash()` before `pluginInit` executes, and the supervisor logs
+  the fatal error, writes `0\n`, and exits cleanly without crashing the compositor.
+
+### Build and in-image self-test
+
+```bash
+./rootfs/build-text-focus-cursor.sh            # builds in arm64 guest container, runs all 3 gates
+./rootfs/build-text-focus-cursor.sh --keep     # keeps the builder container for iteration
+```
+
+The build script compiles against `/opt/omarchy-android/hyprland/share/pkgconfig/hyprland.pc` with
+`-std=c++23 -Wall -Wextra -Werror` and passes three in-image gates under qemu-user before copying
+the `.so` into `rootfs/overlay/etc/phoshdroid/bin/`: (1) standalone harness `--self-test` (record
+writer, Adwaita theme hashes with 0 false positives, state machine), (2) `--probe-plugin` (`dlopen`
+metadata check verifying `pluginAPIVersion() == "0.1"`, exact ABI string match, and
+`OMDROID_TEXT_FOCUS_CURSOR=0` init/exit), and (3) zero unresolved strong dynamic symbols against
+`/opt/omarchy-android/hyprland/bin/Hyprland` and the image's runtime libraries.
