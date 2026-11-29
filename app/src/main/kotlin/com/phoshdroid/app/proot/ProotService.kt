@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import com.phoshdroid.app.LauncherActivity
 import com.phoshdroid.app.PhoshdroidApp
 import com.phoshdroid.app.R
+import com.phoshdroid.app.launch.DockStatusReader
 import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
 import com.phoshdroid.app.launch.GuestTimezone
@@ -22,10 +23,16 @@ import com.phoshdroid.app.launch.MemorySignals
 import com.phoshdroid.app.launch.ProcessLimits
 import com.phoshdroid.app.launch.SessionAction
 import com.phoshdroid.app.launch.SessionRequest
+import com.phoshdroid.app.ime.HardwareKeyboardUse
+import com.phoshdroid.app.ime.ImeAction
+import com.phoshdroid.app.ime.ImeFocusRule
+import com.phoshdroid.app.ime.TextFocusState
+import com.phoshdroid.app.ime.TextFocusWatcher
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.settings.AndroidControls
 import com.phoshdroid.app.settings.PhoshdroidPreferences
 import com.phoshdroid.app.storage.ShareRule
+import com.termux.x11.MainActivity
 import java.io.File
 import java.util.TimeZone
 
@@ -49,6 +56,7 @@ class ProotService : Service() {
     @Volatile
     private var userRequest: SessionAction? = null
     private var requestObserver: FileObserver? = null
+    private var textFocusWatcher: TextFocusWatcher? = null
     private val requestFinished = java.util.concurrent.atomic.AtomicBoolean(false)
     private var width = 0
     private var height = 0
@@ -200,6 +208,7 @@ class ProotService : Service() {
         }
 
         startRequestWatcher()
+        startTextFocusWatcher()
         androidControls =
             AndroidControls(applicationContext, File(prefixDir), sessionDisplayId).also { it.start() }
 
@@ -235,6 +244,76 @@ class ProotService : Service() {
     private fun stopRequestWatcher() {
         requestObserver?.stopWatching()
         requestObserver = null
+    }
+
+    /**
+     * Follows the guest's text-focus state files, `<prefix>/tmp/omarchy-runtime/omdroid-text-focus`
+     * and `.../omdroid-text-focus-a11y` (the guest's `/run/user/1000/omdroid-text-focus*`;
+     * SessionPrep wipes the runtime dir before a session, so no stale record survives). The first
+     * comes from the Wayland text-input sensor, the second from the AT-SPI watcher; either one
+     * holding a field means text focus. Started and stopped with the session: a record the guest
+     * wrote before the observer existed is read once at start.
+     */
+    private fun startTextFocusWatcher() {
+        textFocusWatcher?.stop()
+        // The builder owns the path (it also binds the dir as the guest's XDG_RUNTIME_DIR).
+        val builder = commandBuilder ?: return
+        val dir = File(builder.runtimeDir)
+        textFocusWatcher =
+            TextFocusWatcher(dir, onFocus = { focus -> applyTextFocus(focus) }).also { it.start() }
+    }
+
+    private fun stopTextFocusWatcher() {
+        textFocusWatcher?.stop()
+        textFocusWatcher = null
+    }
+
+    /**
+     * One settled answer from the guest's two text-focus files: [ImeFocusRule] decides, this acts,
+     * and the single log line is what the device pass greps. The dock state is read live, so
+     * plugging a monitor in mid-session takes effect, and the hardware-keyboard reading is *use*
+     * rather than attachment ([HardwareKeyboardUse]): the guest's own keys reach
+     * [MainActivity.lastHardwareKeyDownUptime] as they are typed on the desktop.
+     *
+     * `src=` in the log line names which producer held the field (im, a11y or both), so a device
+     * pass can tell which source raised the keyboard for a given application.
+     */
+    private fun applyTextFocus(state: TextFocusState) {
+        val focus = state.focus
+        val dock = DockStatusReader.read(this)
+        val lastKeyDown = MainActivity.lastHardwareKeyDownUptime()
+        val now = SystemClock.uptimeMillis()
+        val hardwareKeyboard =
+            HardwareKeyboardUse.inUse(
+                configKeyboard = resources.configuration.keyboard,
+                lastKeyDownMs = lastKeyDown,
+                nowMs = now,
+            )
+        val action =
+            ImeFocusRule.decide(
+                focus = focus,
+                keyboardFollowsFocus = PhoshdroidPreferences(this).keyboardFollowsFocus,
+                hardwareKeyboard = hardwareKeyboard,
+                docked = dock.docked,
+                keyboardWithHardwareKeyboard = MainActivity.showImeWhileExternalConnected(),
+            )
+        // For HIDE this is whether the keyboard ended up down; for SHOW it is whether the show was
+        // requested at all (the toggle reports nothing synchronously, see MainActivity).
+        val accepted =
+            when (action) {
+                ImeAction.SHOW -> MainActivity.showKeyboard()
+                ImeAction.HIDE -> MainActivity.hideKeyboard()
+                ImeAction.LEAVE -> null
+            }
+        android.util.Log.i(
+            "Phoshdroid",
+            "ime: focus=${if (state.field) 1 else 0} src=${state.source.label}" +
+                " hint=${focus.hint} purpose=${focus.purpose}" +
+                " action=$action kbd=${if (hardwareKeyboard) 1 else 0}" +
+                " typed=${if (lastKeyDown > 0) (now - lastKeyDown) / 1000 else -1}s" +
+                " docked=${if (dock.docked) 1 else 0}" +
+                (accepted?.let { " ok=$it" } ?: ""),
+        )
     }
 
     /** Reads, acknowledges (deletes) and acts on one guest request. Main thread. */
@@ -597,6 +676,7 @@ class ProotService : Service() {
         stopping = true
         active = false
         stopRequestWatcher()
+        stopTextFocusWatcher()
         // Main thread (the notification Stop and onDestroy): no waiting here. A guest that already
         // exited is a no-op; a live one is signalled on its own thread, and the monitor thread returns
         // on `stopping` when it goes.

@@ -22,3 +22,6 @@ rootfs/__pycache__/
 
 # Kotlin compiler session files
 .kotlin/
+
+# Python bytecode from the tool harnesses
+__pycache__/

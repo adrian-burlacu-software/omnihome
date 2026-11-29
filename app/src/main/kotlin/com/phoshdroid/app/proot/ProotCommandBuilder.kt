@@ -171,9 +171,12 @@ class ProotCommandBuilder(
                 "GDK_BACKEND" to "wayland",
                 "SDL_VIDEODRIVER" to "wayland",
                 "XWAYLAND_NO_GLAMOR" to "1",
-                "NO_AT_BRIDGE" to "1",
-                "QT_ACCESSIBILITY" to "0",
-                "GTK_A11Y" to "none",
+                // Accessibility is the OS-wide text-focus source: the AT-SPI bus carries
+                // focus events from GTK3/GTK4, Qt and Chromium whatever their display
+                // backend, so the switches that used to disable the bridge are gone
+                // (docs/omarchy/ime-text-focus-host.md).
+                "QT_LINUX_ACCESSIBILITY_ALWAYS_ON" to "1",
+                "ACCESSIBILITY_ENABLED" to "1",
                 // proot needs a writable temp dir; the guest sees the prefix tmp.
                 "PROOT_TMP_DIR" to "$prefixDir/tmp",
                 "TMPDIR" to "/tmp",
