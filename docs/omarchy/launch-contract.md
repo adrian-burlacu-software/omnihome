@@ -82,8 +82,12 @@ this Hyprland build accepts.
 
 - Guest: `/tmp/omarchy-session.log` (session), `/tmp/fit-x11.log`, `/tmp/omarchy-watch.log`
   (watcher: one line per state change, with a timestamp). Guest `/tmp` = `<prefix>/tmp`.
+  The session's shell trace includes Bash's `EPOCHREALTIME` before each command,
+  without spawning a timestamp process.
 - Host: logcat tag `Phoshdroid`, lines starting `launch:` carry the phase name and milliseconds
-  since process start. Lines starting `gpu:` carry the GPU decision (section 9).
+  since launcher activity creation. Lines starting `gpu:` carry the GPU decision (section 9).
+  `tools/startup-benchmark.py` measures cold starts from those phases; see
+  [startup-performance.md](startup-performance.md) for the method and ownership analysis.
 
 ## 7. Fake root (`sudo`)
 

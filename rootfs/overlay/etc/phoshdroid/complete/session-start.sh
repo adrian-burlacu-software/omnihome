@@ -30,7 +30,11 @@ OMARCHY_BIN=${OMDROID_COMPLETE_OMARCHY_BIN:-/usr/share/omarchy/bin}
 STATE=$HOME/.local/state/omdroid/complete
 LOG=${OMDROID_COMPLETE_LOG:-/tmp/omdroid-complete.log}
 : > "$LOG" 2> /dev/null || LOG=/dev/null
-say() { echo "complete: $*" | tee -a "$LOG"; }
+# Keep both logs without creating a pipeline for every status line under proot.
+say() {
+    printf 'complete: %s\n' "$*"
+    printf 'complete: %s\n' "$*" >> "$LOG"
+}
 
 chmod 755 "$D"/bin/* "$D"/*.py "$D"/*.sh 2> /dev/null
 
@@ -159,11 +163,17 @@ fi
 cb_pid=$STATE/clipboard.pid
 cb_cmd=${OMDROID_COMPLETE_CLIPBOARD_CMD:-$D/omdroid-clipboard.py}
 stop_bridge() {
+    local old p pid
+    local -a process_args=()
     if [ -f "$cb_pid" ]; then
-        old=$(cat "$cb_pid" 2> /dev/null)
+        IFS= read -r old < "$cb_pid"
         # The pid could have been reused since the file was written, so the command
-        # line must still name this bridge before anything is signalled.
-        if [ -n "$old" ] && tr '\0' ' ' < "/proc/$old/cmdline" 2> /dev/null | grep -qF "$cb_cmd"; then
+        # line must still name this bridge as its script before anything is signalled.
+        # Read NUL-separated arguments in-process: forking tr for every /proc entry
+        # is expensive under proot and also loses argument boundaries and spaces.
+        if [[ $old =~ ^[0-9]+$ ]] &&
+            mapfile -d '' -t -n 2 process_args 2>/dev/null < "/proc/$old/cmdline" &&
+            [[ ${process_args[1]:-} == "$cb_cmd" ]]; then
             kill "$old" 2> /dev/null
         fi
         rm -f "$cb_pid"
@@ -175,16 +185,17 @@ stop_bridge() {
     for p in /proc/[0-9]*; do
         pid=${p#/proc/}
         [ "$pid" = "$$" ] && continue
-        set -- $(tr '\0' '\n' < "$p/cmdline" 2> /dev/null)
-        case "${1##*/}" in python3*) ;; *) continue ;; esac
-        case "${2:-}" in */omdroid-clipboard.py) kill "$pid" 2> /dev/null ;; esac
+        mapfile -d '' -t -n 2 process_args 2>/dev/null < "$p/cmdline" || continue
+        case "${process_args[0]##*/}" in python3*) ;; *) continue ;; esac
+        [[ ${process_args[1]:-} == "$cb_cmd" ]] && kill "$pid" 2> /dev/null
     done
 }
 if [ "$clipboard" != 0 ]; then
     stop_bridge
     nohup "$cb_cmd" >> "$LOG" 2>&1 < /dev/null &
-    echo $! > "$cb_pid"
-    say "clipboard: bridge started (pid $(cat "$cb_pid"))"
+    clipboard_pid=$!
+    printf '%s\n' "$clipboard_pid" > "$cb_pid"
+    say "clipboard: bridge started (pid $clipboard_pid)"
 else
     stop_bridge
     say "clipboard: bridge off (switch)"

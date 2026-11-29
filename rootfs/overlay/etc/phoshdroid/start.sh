@@ -8,6 +8,8 @@
 # SysV SHM, which the Android app sandbox blocks (shmget -> ENOSYS), so it dies
 # with "x11shm: failed to allocate SHM segment".
 exec > /tmp/omarchy-session.log 2>&1
+# Bash supplies this timestamp without starting a process for every trace line.
+PS4='+ ${EPOCHREALTIME} '
 set -x
 
 export HOME=/home/omarchy
@@ -239,9 +241,9 @@ export PHOSHDROID_XDISPLAY="$DISPLAY"
 # its service directory, which means org.a11y.Bus is only activatable once its
 # service file is there, and the launcher then owns the private a11y bus and the
 # registry. --a11y=1 turns the bus on without the GNOME gsettings key, which this
-# image has no session to set. The address is logged because the session bus
-# address is dynamic here; the text-focus watcher runs under the same bus and
-# logs the address it resolved.
+# image has no session to set. The text-focus watcher resolves and logs the
+# accessibility address asynchronously; a diagnostic gdbus query must not hold
+# up cage while the accessibility service starts.
 exec dbus-run-session \
     --config-file=/home/omarchy/.config/omarchy/proot-session-bus.conf \
     bash --noprofile --norc -lc '
@@ -257,7 +259,5 @@ exec dbus-run-session \
             echo "a11y: /usr/lib/at-spi-bus-launcher is missing"
         fi
         echo "a11y: session bus $DBUS_SESSION_BUS_ADDRESS"
-        echo "a11y: $(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
-            --method org.a11y.Bus.GetAddress 2>&1)"
         bash /etc/phoshdroid/omdroid-text-focus-a11y-run.sh &
         exec cage -- /etc/phoshdroid/session-child.sh'
