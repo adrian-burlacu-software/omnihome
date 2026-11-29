@@ -40,10 +40,11 @@ under the desktop -- is not in it; the screenshots further down are Android's ow
 
 ## Status
 
-Highly experimental. Every measurement below was taken on one device: a Xiaomi Pad 8 Pro
+Highly experimental. Most measurements below were taken on one device: a Xiaomi Pad 8 Pro
 (model 25091RP04G), Android 16 with HyperOS 3.0, a Snapdragon SM8750P with an Adreno GPU,
-a 3200x2136 panel and 12 GB of RAM. The owner also runs 0.0.15 on his Samsung foldable phone
-(Android 17, Adreno 840) and reports that it works well; nothing on the phone was measured. The
+a 3200x2136 panel and 12 GB of RAM. The `r16` soft-keyboard rows were measured on the owner's
+Samsung foldable phone (Android 17, Adreno 840), on its inner screen; everything else on the
+phone remains unmeasured. The
 current Omdroid build is the
 [`v0.0.23-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.23-alpha) pre-release; the
 APKs of releases 0.0.13 to 0.0.17 were withdrawn because they embedded a build-machine path
@@ -75,13 +76,17 @@ do not install Omdroid over Phoshdroid: uninstall it first. Installing over it h
 | A docked keyboard and mouse drive Omarchy whatever the tablet has focused | `uhid` keyboard and mouse with Android Settings focused on the tablet; then the owner's Corne keyboard and Magic Trackpad on the dock | typed text reached a terminal on the monitor and not Settings, SUPER+Return opened a terminal there, the pointer moved, left and right click and the wheel reached a client; unplugging gave both back to Android within 0.5 s. The owner's real dock: confirmed working | input I2-I4 |
 | `sudo` runs as fake root | `sudo id` in the live session; the device's own proot running the previous broker as a control | `uid=0(root)`, `sudo pacman -Q pacman` exit 0; the control refused every request with `peer is not this app` | sudo device finding 2 |
 | `yay` builds and installs an AUR package | first `yay --version`, then `yay -S cbonsai`, run it, `yay -R` | `yay` installed itself in 1 min 28 s, the next call took 0.19 s; after the hard-link repair restored 1,830 files, gcc linked and `cbonsai` was built, run and removed | input I0 |
+| The desktop shrinks for the soft keyboard and is ready in 202 ms | a synthetic focus record on the foldable phone (Android 17), with host and guest watcher timestamps on the same kernel clock | resize applied in 133 ms at animation start (`src=anim-start`, was 176 ms after the animation), monitor `1080x1362` (logical `540x681`), desk ready in 202 ms (was 232 ms) | r16 |
+| Toggling the soft keyboard does not restart the shell | soft-keyboard toggle cycles on the foldable phone (Android 17), guest watcher log and Quickshell PID | no shell restart on any toggle (was once per dismissal); the same Quickshell process stayed up | r16 |
+| The shell's layers match the keyboard-shrunk monitor instead of being cropped | guest watcher log and `probe.sh` with the soft keyboard raised on the foldable phone (Android 17) | `layers background=540x681 bar=540x44` on a `540x681` logical screen, laid out for the monitor in ~70 ms instead of cropped off the bottom (`VERDICT: PASS`) | r16 |
 
 Rows D2-D7 are in `docs/omarchy/r3-device-report.md`; row G4 is in
 `docs/omarchy/r2-guest-report.md`. The `touch` rows are in `docs/omarchy/r5-touch-device-report.md`,
 the `keys` rows in `docs/omarchy/r4-input-report.md`, and the `mobile` rows in
 `docs/omarchy/r5-mobile-ui-device-report.md`; the `dock` rows are in
-`docs/omarchy/r7-dock-device-report.md`, the `input` rows in `docs/omarchy/r8-dock-input-report.md`
-and the `sudo` row in `docs/omarchy/r6-sudo-report.md`. The D rows were measured on the first build that
+`docs/omarchy/r7-dock-device-report.md`, the `input` rows in `docs/omarchy/r8-dock-input-report.md`,
+the `sudo` row in `docs/omarchy/r6-sudo-report.md`, and the `r16` rows in
+`docs/omarchy/r16-ime.md` (with the shell relayout detail in `docs/omarchy/r16-shell-monitor.md`). The D rows were measured on the first build that
 combined the rewritten app and the rewritten guest session, made just before the round 3
 host changes listed under "Not verified yet" went in; the later rows come from the round 5
 builds, which start in about 10 s rather than 3.
@@ -331,6 +336,30 @@ component into `enabled_accessibility_services`; the one thing it needs from out
 Hyprland, and Android's app drawer, recents and back gesture never fire. Without the grant the
 service is not enabled and the log says so (`launch: key-capture no WRITE_SECURE_SETTINGS`).
 
+**Soft keyboard.** Android's on-screen keyboard is raised when a guest text field takes focus and
+hidden when it loses it (Settings -> Input -> *Keyboard follows text focus*, on by default). Three
+guest-side sources write the same one-line record (`1 <hint> <purpose>` or `0`) into
+`$XDG_RUNTIME_DIR` (`<prefix>/tmp/omarchy-runtime/` on the host): a passive Wayland input-method
+client (`omdroid-text-focus`) observing `zwp_text_input_v3` for Wayland clients, an AT-SPI
+accessibility bus watcher (`omdroid-text-focus-a11y`) for toolkits that publish editable focus
+events, and a Hyprland cursor-shape plugin (`omdroid-text-focus-cursor.so`) watching for an I-beam
+cursor for X11 clients. The host watches all three files (`TextFocusWatcher`; any active source
+counts), leaves the keyboard alone while docked, and suppresses it whenever a real alphabetic
+hardware keyboard has typed recently (within five minutes) rather than guessing from whether one is
+attached. X11 coverage is the newest and least proven part: the cursor plugin loads and writes its
+record, but no X11 client has flipped it on hardware yet, and accessibility coverage of Chromium
+and Brave is unconfirmed.
+
+When the keyboard opens, the desktop shrinks rather than being overlaid. The host applies the IME
+bottom inset at the start of Android's keyboard animation (`FullscreenWorkaround` and
+`ImeResizePolicy`), shrinking Xlorie's X root; `fit-x11.py` and `omarchy-watch.py` wake via
+`select()` on the X socket so cage's window and Hyprland's monitor follow. Because Hyprland skips
+layer re-arrangement on a nested Wayland output resize, `omarchy-watch.py` triggers Hyprland's
+soft monitor relayout over `.socket.sock`, so Quickshell re-lays out the bar and panels for the
+new size without restarting the shell and bottom-anchored panels sit above the keyboard instead of
+behind it. The host/guest focus interface is in `docs/omarchy/launch-contract.md` §15, and the
+round 16 measurements and stream reports are in `docs/omarchy/r16-ime.md`.
+
 ## Requirements
 
 - Android 12 (API 31) or newer, arm64.
@@ -468,6 +497,11 @@ and `omdroid-logo.txt`, which is the version for a terminal:
   so `sudo` grants no privilege Android did not already give the app. The desktop keeps
   uid 1000 on purpose, so files written through `sudo` still read as `omarchy`. Anything
   that needs real root still fails, `systemctl` above all.
+- Browsers and Electron apps cannot use a setuid sandbox under proot, because nothing in
+  the guest can be root-owned. Brave needs its own flags file (`~/.config/brave-flags.conf`,
+  with `--no-sandbox` and `--password-store=basic`), written by the session hook
+  (`complete/session-start.sh`), and every Chromium-family browser or Electron app shipping
+  a `chrome-sandbox` helper needs the same treatment.
 - `yay` is not in the image and no Arch Linux ARM repository carries it, so `yay` on `PATH`
   is a shim: the first call installs `yay-bin` (a prebuilt aarch64 binary, nothing is
   compiled) and every call after it hands over to the real binary. That first call also
@@ -491,8 +525,23 @@ and `omdroid-logo.txt`, which is the version for a terminal:
   payload. The PulseAudio-to-Android bridge is designed, never demonstrated.
 - Scale 1.5 is not accepted by this Hyprland build; the guest quantises it to 1.6, so
   the app offers 1 and 2.
-- A live size change, including a rotation, blinks the bar and the wallpaper for about
-  2-3 s while the shell restarts. The session and its windows survive.
+- Soft-keyboard resizes now use Hyprland's soft monitor relayout so the shell does not
+  restart, but rotation, fold/unfold geometry, the desktop UI mode and an external docked
+  display have not been exercised against that relayout yet. Any live size change that still
+  falls back to restarting the shell blinks the bar and the wallpaper for about 2-3 s; the
+  session and its windows survive.
+- Soft-keyboard focus detection for X11 apps is unproven. The cursor-shape plugin
+  (`omdroid-text-focus-cursor.so`) loads against the image's own Hyprland and writes its
+  record, but no X11 client has flipped it to `1 0 0` yet (both attempts launched Chromium
+  into the wrong X server). Accessibility coverage of Chromium and Brave is unconfirmed too:
+  the AT-SPI watcher fired once on the fold (`src=both`), proving the chain is live but not
+  which apps it reaches.
+- The cursor-shape plugin is ABI-pinned to `/opt/omarchy-android/hyprland/bin/Hyprland` from
+  the pinned guest bundle (`Hyprland 0.56.1`, `g++ 16.1.1`) and must be rebuilt with
+  `./rootfs/build-text-focus-cursor.sh` whenever the bundle, Hyprland or its libraries move.
+  On an ABI mismatch Hyprland rejects the plugin before init and the supervisor resets its
+  record to `0` and exits cleanly; `OMDROID_TEXT_FOCUS_CURSOR=0` in
+  `~/.config/omdroid/session.env` disables it altogether.
 - Every touch lands one screen pixel up and left of the finger: Xlorie scales the touch
   against `width`, and the X server then spreads it over `0..width-1`. A finger cannot
   resolve one pixel of this panel; the fix belongs in Termux:X11 and is not done.
