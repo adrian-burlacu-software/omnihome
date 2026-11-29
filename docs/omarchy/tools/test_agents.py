@@ -101,6 +101,53 @@ Path(os.environ["CODEX_TEST_RECORD"]).write_text(json.dumps(sys.argv[1:]))
 
 
 class NativeIntegrationTest(unittest.TestCase):
+    def make_tree(self, root):
+        originals = {}
+        for name, replacements in integration.REPLACEMENTS.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            originals[name] = "\n".join(a for a, _ in replacements) + "\n"
+            path.write_text(originals[name])
+        return originals
+
+    def run_adapter(self, root, operation="apply"):
+        return subprocess.run([sys.executable, str(OVERLAY / "agents-override.py"),
+                               operation, "--omarchy", str(root)],
+                              capture_output=True, text=True)
+
+    def test_launcher_failure_keeps_panel_suppressed_and_undoes_earlier_override(self):
+        for already_enabled in (False, True):
+            with self.subTest(already_enabled=already_enabled), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                original = self.make_tree(root)
+                if already_enabled:
+                    self.assertEqual(0, self.run_adapter(root).returncode)
+                launcher = root / "bin/omarchy-agent"
+                # An upstream change replaces the launcher after a prior apply,
+                # or precedes the first apply. Neither may enable discovery.
+                launcher.write_text("#!/bin/bash\nchanged upstream launcher\n")
+                result = self.run_adapter(root)
+                self.assertEqual(1, result.returncode)
+                self.assertIn("panel not enabled: consent launcher unavailable", result.stderr)
+                self.assertIn(integration.EXPECTED_SHA256["bin/omarchy-agent"], result.stderr)
+                self.assertEqual("#!/bin/bash\nchanged upstream launcher\n", launcher.read_text())
+                panel = "shell/plugins/agents/Main.qml"
+                self.assertEqual(original[panel], (root / panel).read_text())
+
+    def test_full_cli_apply_repeat_and_remove_restore_all_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            original = self.make_tree(root)
+            self.assertEqual(0, self.run_adapter(root).returncode)
+            self.assertIn(integration.OMDROID_COMMAND, (root / "bin/omarchy-agent").read_text())
+            self.assertNotIn(integration.PROOT_GUARD, (root / "shell/plugins/agents/Main.qml").read_text())
+            second = self.run_adapter(root)
+            self.assertEqual(0, second.returncode)
+            self.assertEqual("", second.stdout)
+            self.assertEqual(0, self.run_adapter(root, "remove").returncode)
+            for name, text in original.items():
+                self.assertEqual(text, (root / name).read_text())
+
     def test_apply_is_idempotent_and_remove_restores_each_file(self):
         for name, replacements in integration.REPLACEMENTS.items():
             with self.subTest(name=name):

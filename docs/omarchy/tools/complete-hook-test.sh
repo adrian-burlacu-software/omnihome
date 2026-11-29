@@ -59,6 +59,7 @@ for n in lock logout reboot shutdown; do
 done
 check "default: systemctl wrapper and omdroid-session are linked" "[ -L $BIN/systemctl ] && [ -L $BIN/omdroid-session ]"
 check "agents: launcher linked without granting execution consent" "[ \"\$(readlink $BIN/omdroid-codex)\" = $D/bin/omdroid-codex ] && [ ! -e $HOME/.config/omdroid/codex-full-access ]"
+check "agents: unsupported image reports failure through the session logger" "grep -q '^complete: agents: apply incomplete' $T/hook.log && grep -q '^complete: agents: kept bin/omarchy-agent:.*expected original sha256' $T/hook.out"
 check "default: the stay-awake flag is created and recorded as ours" "[ -e $FLAG ] && [ \"\$(cat $REC)\" = created ]"
 check "default: the menu block is in the extension" "grep -q 'omdroid:begin' $EXTF"
 hook OMDROID_X=1

@@ -206,9 +206,20 @@ fi
 # periodic helper, downloads, sign-in or execution permission is enabled here.
 if [ "$agents" != 0 ]; then
     link_ours omdroid-codex "$D/bin/omdroid-codex"
-    python3 "$D/agents-override.py" apply --omarchy "$(dirname "$OMARCHY_BIN")" 2>&1 | tee -a "$LOG"
+    agents_operation=apply
 else
-    python3 "$D/agents-override.py" remove --omarchy "$(dirname "$OMARCHY_BIN")" 2>&1 | tee -a "$LOG"
+    agents_operation=remove
+fi
+if agents_output=$(python3 "$D/agents-override.py" "$agents_operation" --omarchy "$(dirname "$OMARCHY_BIN")" 2>&1); then
+    agents_result=complete
+else
+    agents_result='incomplete; see diagnostics above'
+fi
+if [ -n "$agents_output" ]; then
+    while IFS= read -r line; do say "$line"; done <<< "$agents_output"
+fi
+say "agents: $agents_operation $agents_result"
+if [ "$agents" = 0 ]; then
     [ "$(readlink "$BIN/omdroid-codex" 2> /dev/null)" = "$D/bin/omdroid-codex" ] && rm -f "$BIN/omdroid-codex"
 fi
 

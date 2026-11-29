@@ -32,3 +32,6 @@ jobs:
 
       - name: Agent integration tests
         run: python3 docs/omarchy/tools/test_agents.py
+
+      - name: Completeness hook tests
+        run: bash docs/omarchy/tools/complete-hook-test.sh

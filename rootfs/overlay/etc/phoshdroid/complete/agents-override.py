@@ -36,9 +36,6 @@ OMDROID_MISE_END = '''fi # Omdroid standalone Codex / mise
 mkdir -p "$(dirname "$agent_file")"'''
 
 REPLACEMENTS = {
-    "shell/plugins/agents/Main.qml": (
-        (PROOT_GUARD, "  readonly property bool prootMode: false // Omdroid: enable native agent discovery and refresh."),
-    ),
     "bin/omarchy-agent": (
         (MISSING_COMMAND, OMDROID_MISSING_COMMAND),
         (AGENT_COMMAND, OMDROID_COMMAND),
@@ -47,6 +44,17 @@ REPLACEMENTS = {
         (MISE_BEGIN, OMDROID_MISE_BEGIN),
         (MISE_END, OMDROID_MISE_END),
     ),
+    "shell/plugins/agents/Main.qml": (
+        (PROOT_GUARD, "  readonly property bool prootMode: false // Omdroid: enable native agent discovery and refresh."),
+    ),
+}
+
+# Original files from the tested BlackFireAlex/omarchy-android v0.1.1 image.
+# Diagnostic references, not whole-file gates: unrelated user edits may remain.
+EXPECTED_SHA256 = {
+    "bin/omarchy-agent": "5b1a125125545a4ca2cfc76b5573271b1175be6fb2d38f399d2f01e0e6f37649",
+    "bin/omarchy-default-agent": "0a1685231500c94743706460af16d4777b84f5aa477c0b92383fafd463c2980f",
+    "shell/plugins/agents/Main.qml": "60e9d960321da61a7d565e20c7d982ac28d83ddf4218078e3fdebf5a1f573f78",
 }
 
 
@@ -88,13 +96,29 @@ def main():
     parser.add_argument("--omarchy", type=Path, default=Path("/usr/share/omarchy"))
     args = parser.parse_args()
     failed = False
-    for name, replacements in REPLACEMENTS.items():
+    launcher_ready = False
+    remove = args.operation == "remove"
+    # Install the consent-gated launcher before enabling discovery; undo in
+    # reverse order so normal removal restores the panel suppression first.
+    names = list(REPLACEMENTS)
+    if remove:
+        names.reverse()
+    for name in names:
+        undo = remove
+        if not remove and name == "shell/plugins/agents/Main.qml" and not launcher_ready:
+            # Also undo our earlier panel override if a later upstream/local
+            # launcher change made the consent route unavailable.
+            undo = True
+            print("agents: panel not enabled: consent launcher unavailable", file=sys.stderr)
         try:
-            if update(args.omarchy / name, replacements, args.operation == "remove"):
-                print(f"agents: {args.operation}: {name}")
+            if update(args.omarchy / name, REPLACEMENTS[name], undo):
+                print(f"agents: {'remove' if undo else 'apply'}: {name}")
+            if name == "bin/omarchy-agent":
+                launcher_ready = True
         except (OSError, ValueError) as error:
             failed = True
-            print(f"agents: kept {name}: {error}", file=sys.stderr)
+            print(f"agents: kept {name}: {error}; expected original sha256 "
+                  f"{EXPECTED_SHA256[name]} (omarchy-android v0.1.1)", file=sys.stderr)
     return int(failed)
 
 

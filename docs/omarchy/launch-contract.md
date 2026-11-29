@@ -383,7 +383,8 @@ systemd or `uwsm`, absent here) are mapped onto one request channel.
 - **Idle.** Android owns locking and the screen timeout: the hook creates Omarchy's own stay-awake flag
   once (`~/.local/state/omarchy/indicators/stay-awake`, recorded in `~/.local/state/omdroid/complete`).
 - **Switches** (`~/.config/omdroid/session.env`): `OMDROID_COMPLETE=0` (everything off), `_POWER=0`,
-  `_IDLE=guest`, `_MENU=0`, `_TERMINAL=0`, `_EDITOR=0`, `_BANNERS=0`.
+  `_IDLE=guest`, `_MENU=0`, `_TERMINAL=0`, `_EDITOR=0`, `_BANNERS=0`, `_CLIPBOARD=0`,
+  `_BROWSER=0`, `_AGENTS=0` (all abbreviated names use the `OMDROID_COMPLETE` prefix).
 
 ## 12. The live UI scale (host -> guest)
 

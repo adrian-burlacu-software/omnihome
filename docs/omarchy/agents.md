@@ -4,13 +4,38 @@ Omdroid uses the bundled Omarchy agents panel (`omarchy.agents`). The panel
 discovers its normal usage records, refreshes on desktop startup and every
 15 minutes by default, and refreshes limits when opened. Its original UI,
 collectors, provider settings and configured refresh interval are retained.
-No cloned widget or extra polling process is installed. The desktop must
-already include `omarchy.agents` in its bar layout, as the default layout does.
+No cloned widget or extra polling process is installed. Enabling the native
+timer runs `omarchy-agent-usage-update` at startup and once per interval
+(900 seconds by default), including while the panel is closed. Its collectors
+can use CPU and network data on a phone.
+
+## Use the desktop bar
+
+The panel is a bar widget. Omdroid defaults to the `mobile` UI, whose
+`omamobile.bar` hosts no widget panels; the agents panel cannot appear there.
+Select the stock desktop bar inside the guest:
+
+```sh
+mkdir -p ~/.config/omdroid
+printf 'desktop\n' > ~/.config/omdroid/ui
+printf 'desktop\n' > ~/.config/omdroid/ui-pin
+```
+
+Save your work and start a new guest session to apply it. The pin keeps Android's
+dock detection from selecting the mobile UI again. The desktop bar layout must
+include `omarchy.agents`, as the bundled desktop layout does. Setting `ui-pin`
+back to `auto` restores automatic selection. The terminal command below also
+works in mobile mode without a panel.
 
 The completeness hook removes the bundled panel's PRoot-only suppression
 and adapts the existing agent launch/selection commands for standalone Codex.
-This targets the currently bundled Omarchy scripts; an unrecognized file is
-reported and left untouched. It does not update the bundled Omarchy version
+This targets the Omarchy scripts in the pinned `omarchy-android` v0.1.1 image;
+the adapter records each original file's SHA-256 for compatibility diagnostics.
+An unrecognized file is reported with that reference hash and left untouched.
+The consent-gated launcher must adapt successfully before the panel is enabled;
+if it fails, any matching earlier panel override is removed. Results go through
+the session hook's `complete:` logger into `/tmp/omdroid-complete.log` and the
+session output. It does not update the bundled Omarchy version
 or provide the newer desktop panel's account and local-model controls.
 
 ## Install and sign in to Codex
@@ -40,7 +65,8 @@ the execution sandbox.
 
 `omdroid-codex` explains the boundary and asks the user to type `enable` on
 its first interactive launch. Without a terminal or existing consent it
-refuses to execute Codex. An explicit command can also grant consent:
+refuses to execute Codex. An explicit command can also grant consent without
+an interactive prompt:
 
 ```sh
 omdroid-codex --enable-full-access
@@ -57,6 +83,8 @@ project sandbox should use a remote development host instead.
 
 Consent is stored in `${XDG_CONFIG_HOME:-~/.config}/omdroid/codex-full-access`.
 It only affects this launcher; global Codex permissions are not changed.
+This record is a human opt-in convention, not a security boundary: any process
+running as the guest user can create or change it.
 To revoke it for future launches (existing sessions must be exited separately):
 
 ```sh

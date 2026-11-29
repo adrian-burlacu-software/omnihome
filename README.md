@@ -519,8 +519,11 @@ the `Mount /sdcard` switch.
 
 ## Coding agents
 
-The native Omarchy agents panel can show Codex usage and launch its standalone
-CLI in the guest. Codex installation and sign-in are separate, and local command
+In `desktop` UI mode, the native Omarchy agents bar widget can show Codex usage
+and launch its standalone CLI in the guest. The default `mobile` UI uses
+`omamobile.bar`, which hosts no widget panels. Set `~/.config/omdroid/ui` and
+`~/.config/omdroid/ui-pin` to `desktop`, then start a new guest session to use the
+panel. Codex installation and sign-in are separate, and local command
 execution requires explicit consent because its Linux sandbox cannot run under
 Android PRoot. See the [coding agents guide](docs/omarchy/agents.md) for setup,
 the access boundary, and how to revoke consent or disable the integration.
