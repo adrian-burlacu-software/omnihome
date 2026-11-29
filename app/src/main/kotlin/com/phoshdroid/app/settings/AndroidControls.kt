@@ -11,7 +11,8 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.location.LocationManager
-import android.media.AudioManagerimport android.net.ConnectivityManager
+import android.media.AudioManager
+import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -71,7 +72,8 @@ class AndroidControls(
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var running = false
     private val wifiNetworks = AndroidWifiNetworks(context, directory, main, displayId, ::requestWifiName)
-    private val bluetooth = AndroidBluetooth(context, directory, main, displayId)    private var scheduled = false
+    private val bluetooth = AndroidBluetooth(context, directory, main, displayId)
+    private var scheduled = false
     private var requestObserver: FileObserver? = null
     private var registered = false
     private var lastWarningAt = 0L
@@ -405,7 +407,8 @@ class AndroidControls(
             } finally {
                 // Read back the actual step, including policy clamps and refused writes.
                 schedule()
-            }            return
+            }
+            return
         }
         if (action == "rotation-lock" || action == "rotation-auto") {
             setRotationLock(action == "rotation-lock")
