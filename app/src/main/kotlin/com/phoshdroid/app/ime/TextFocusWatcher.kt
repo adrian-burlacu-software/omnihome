@@ -32,6 +32,7 @@ class TextFocusWatcher(
     private val dir: File,
     private val onFocus: (TextFocusState) -> Unit,
     private val debounceMs: Long = DEBOUNCE_MS,
+    private val onReady: () -> Unit = {},
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var observer: FileObserver? = null
@@ -53,6 +54,9 @@ class TextFocusWatcher(
                     event: Int,
                     path: String?,
                 ) {
+                    // Share this directory watch: a second Android FileObserver can
+                    // replace its native watch and break keyboard focus notifications.
+                    if (path == "omarchy-ready") onReady()
                     if (path in FILES) handler.post { schedule() }
                 }
             }

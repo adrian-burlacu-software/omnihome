@@ -561,8 +561,9 @@ class LauncherActivity : AppCompatActivity() {
         if (File(rootfsDir, ".extraction_complete").exists()) {
             try {
                 withContext(Dispatchers.IO) {
-                    val files = GuestOverlayAssets(assets).read()
-                    val changed = GuestOverlay.sync(files, rootfsDir)
+                    val overlay = GuestOverlayAssets(assets)
+                    val files = overlay.manifest()
+                    val changed = GuestOverlay.sync(files, rootfsDir, overlay::open)
                     logLaunch("guest-overlay files=${files.size} changed=${changed.size}")
                     changed.forEach { logLaunch("guest-overlay updated $it") }
                 }
@@ -909,15 +910,15 @@ class LauncherActivity : AppCompatActivity() {
         withContext(Dispatchers.IO) {
             val marker = File(runtimeDir, "omarchy-ready")
             val hyprDir = File(runtimeDir, "hypr")
-            val startedAt = System.currentTimeMillis()
+            val startedAt = SystemClock.elapsedRealtime()
             var instanceFirstSeen: Long? = null
             var decision: ReadyDecision = ReadyDecision.Waiting
             while (decision is ReadyDecision.Waiting) {
                 val instance = hyprDir.listFiles()?.firstOrNull { it.isDirectory }
                 if (instance != null && instanceFirstSeen == null) {
-                    instanceFirstSeen = System.currentTimeMillis()
+                    instanceFirstSeen = SystemClock.elapsedRealtime()
                 }
-                val now = System.currentTimeMillis()
+                val now = SystemClock.elapsedRealtime()
                 decision =
                     LaunchReadiness.decide(
                         markerPresent = marker.exists(),
@@ -925,7 +926,9 @@ class LauncherActivity : AppCompatActivity() {
                         elapsedMs = now - startedAt,
                         sessionAlive = ProotService.isRunning(),
                     )
-                if (decision is ReadyDecision.Waiting) Thread.sleep(200)
+                // Retain the old polling bound for session death, old images
+                // and devices where inotify is unavailable. An event wakes early.
+                if (decision is ReadyDecision.Waiting) ProotService.awaitReadyEvent(200)
             }
             decision as ReadyDecision.Done
         }

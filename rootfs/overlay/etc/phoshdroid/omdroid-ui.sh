@@ -196,6 +196,13 @@ theme_apply() { # mobile|desktop
 shell_json_apply() { # mobile|desktop
   local mode="$1"
   [ -f "$shell_json" ] || return 0
+  # No owned IDs and no saved mobile state means desktop has nothing to restore.
+  # Escaped JSON may encode an owned ID, so leave those cases to jq.
+  if [ "$mode" = desktop ] && [ ! -f "$state/prior.shell-json" ]; then
+    local contents
+    contents="$(<"$shell_json")"
+    if [[ "$contents" != *omamobile* && "$contents" != *\\* ]]; then return 0; fi
+  fi
   command -v jq >/dev/null 2>&1 || { log "no jq; shell.json untouched"; return 1; }
   if [ "$mode" = "mobile" ]; then
     if [ ! -f "$state/prior.shell-json" ]; then
@@ -292,6 +299,12 @@ LUA
     sha256sum "$looknfeel" | awk '{print $1}' > "$state/looknfeel.sha256" 2>/dev/null
   else
     [ -f "$looknfeel" ] || return 0
+    local contents
+    contents="$(<"$looknfeel")"
+    if [[ "$contents" != *"$look_begin"* ]]; then
+      [ ! -f "$state/looknfeel.sha256" ] || rm -f "$state/looknfeel.sha256"
+      return 0
+    fi
     tmp="$(mktemp "$state/looknfeel.lua.XXXXXX")" || return 1
     awk -v begin="$look_begin" -v end="$look_end" '
       $0 == begin { skip = 1; next }

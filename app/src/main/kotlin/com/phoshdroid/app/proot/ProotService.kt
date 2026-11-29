@@ -35,6 +35,8 @@ import com.phoshdroid.app.storage.ShareRule
 import com.termux.x11.MainActivity
 import java.io.File
 import java.util.TimeZone
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 
 /**
  * Owns the host-side process of the desktop: the proot guest running the
@@ -261,8 +263,13 @@ class ProotService : Service() {
         // The builder owns the path (it also binds the dir as the guest's XDG_RUNTIME_DIR).
         val builder = commandBuilder ?: return
         val dir = File(builder.runtimeDir)
+        readyEvents.drainPermits()
         textFocusWatcher =
-            TextFocusWatcher(dir, onFocus = { focus -> applyTextFocus(focus) }).also { it.start() }
+            TextFocusWatcher(
+                dir,
+                onFocus = { focus -> applyTextFocus(focus) },
+                onReady = { readyEvents.release() },
+            ).also { it.start() }
     }
 
     private fun stopTextFocusWatcher() {
@@ -804,6 +811,13 @@ class ProotService : Service() {
         @Volatile
         var lastExitAtMs: Long = 0L
             private set
+
+        private val readyEvents = Semaphore(0)
+
+        /** An event only wakes the launcher; LaunchReadiness still decides when to hand over. */
+        fun awaitReadyEvent(timeoutMs: Long) {
+            readyEvents.tryAcquire(timeoutMs, TimeUnit.MILLISECONDS)
+        }
 
         fun isRunning(): Boolean = active
 

@@ -41,6 +41,12 @@ on the host (`<prefix>` = `/data/data/com.phoshdroid.app/files/usr`).
 - Host wait rule: hand over when the marker exists. Fallback for a guest image without the
   marker writer: hand over once a `hypr/<instance>` directory has existed for 25 s. Hard cap
   120 s. Give up at once if the session process has died.
+- The service arms its runtime-directory `FileObserver` before starting the guest.
+  The same observer handles keyboard-focus files and signals marker creation/changes
+  to wake the launcher immediately. Sharing avoids Android observers replacing one
+  another for the same path. The existing 200 ms poll remains as a fallback and for
+  session death; elapsed deadlines use the monotonic clock. Events only wake the
+  check: they never bypass the readiness decision above.
 
 ## 3. Live size changes
 

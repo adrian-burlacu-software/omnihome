@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -70,10 +72,13 @@ android {
 // <prefix>/var/lib/proot-distro/installed-rootfs/omarchy before a session starts,
 // so an APK update reaches an existing install without wiping app data.
 val guestOverlayAssetDir = layout.buildDirectory.dir("generated/guestOverlay/guest-overlay")
+val guestOverlayManifest = layout.buildDirectory.file("generated/guestOverlay/guest-overlay.manifest")
 
 val syncGuestOverlay =
     tasks.register<Sync>("syncGuestOverlay") {
         from(rootProject.file("rootfs/overlay/etc/phoshdroid")) {
+            // Android's asset merger drops these too; they must not enter the manifest.
+            exclude("**/__pycache__/**", "**/*.pyc")
             include("start.sh", "session-child.sh", "omarchy-plugin-index.sh", "fit-x11.py", "omarchy-watch.py")
             include("omdroid-ui.sh")
             include("omdroid-text-focus-run.sh")
@@ -94,6 +99,29 @@ val syncGuestOverlay =
             include("mem/**", "share/**", "complete/**", "audio/**")
         }
         into(guestOverlayAssetDir.map { it.dir("etc/phoshdroid") })
+        outputs.file(guestOverlayManifest)
+        doLast {
+            val root = guestOverlayAssetDir.get().asFile
+            val entries = root.walkTopDown().filter { it.isFile }.sortedBy { it.relativeTo(root).invariantSeparatorsPath }
+            guestOverlayManifest.get().asFile.bufferedWriter().use { output ->
+                output.appendLine("omdroid-overlay-v1")
+                entries.forEach { file ->
+                    val path = file.relativeTo(root).invariantSeparatorsPath
+                    require(path.none { it == '\t' || it == '\n' || it == '\r' })
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    file.inputStream().use { input ->
+                        val buffer = ByteArray(65536)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                        }
+                    }
+                    val sha = digest.digest().joinToString("") { "%02x".format(it) }
+                    output.appendLine("$sha\t${file.length()}\t$path")
+                }
+            }
+        }
     }
 
 // The registered dir is an asset ROOT, so it is the generated tree's parent: the
