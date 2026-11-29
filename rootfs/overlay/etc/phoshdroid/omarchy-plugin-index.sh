@@ -20,7 +20,9 @@
 set -u
 runtime="${XDG_RUNTIME_DIR:-/run/user/$UID}"
 omarchy_path="${OMARCHY_PATH:-/usr/share/omarchy}"
-home="${HOME:-/home/omarchy}"
+guest_home="${HOME:-/home/omarchy}"
+framed=0
+[[ -f $omarchy_path/omdroid-platform ]] && framed=1
 output="$runtime/omarchy-plugin-scan.txt"
 temporary="${output}.new"
 
@@ -29,10 +31,21 @@ mkdir -p "$runtime"
 
 emit_manifest() {
   local kind="$1" manifest="$2" sub line
+  local -a lines=()
   case ${manifest##*/} in
     manifest.json) sub=${manifest%/manifest.json} ;;
     *) sub=${manifest%/*} ;;
   esac
+  if [[ $framed == 1 ]]; then
+    # Length framing is required by 4.6: a third-party manifest must not be
+    # able to inject a new first-party header into the index stream.
+    [[ $sub != *$'\n'* ]] || return
+    mapfile -t lines < "$manifest"
+    printf '===%s::%d::%s===\n' "$kind" "${#lines[@]}" "$sub" >> "$temporary"
+    if (( ${#lines[@]} )); then printf '%s\n' "${lines[@]}" >> "$temporary"; fi
+    printf '=== EOM ===\n' >> "$temporary"
+    return
+  fi
   printf '===%s::%s===\n' "$kind" "$sub" >> "$temporary"
   while IFS= read -r line || [[ -n $line ]]; do
     printf '%s\n' "$line" >> "$temporary"
@@ -48,6 +61,12 @@ manifests=(
   "$plugin_root"/*/*/*.manifest.json
 )
 for manifest in "${manifests[@]}"; do
+  # The pinned 4.6 payload carries its Android adapters in the original
+  # first-party directories, as the new registry's trust checks require.
+  if [[ $framed == 1 ]]; then
+    emit_manifest firstparty "$manifest"
+    continue
+  fi
   # The bundled desktop widget calls every PRoot connection Ethernet. Reuse
   # Android's observed Wi-Fi link in a runtime copy of Omarchy's own panel.
   if [[ ${OMARCHY_PROOT:-0} == 1 && ( $manifest == "$plugin_root/panels/network/manifest.json" || $manifest == "$plugin_root/panels/speedtest/manifest.json" ) ]]; then
@@ -79,7 +98,7 @@ for manifest in "${manifests[@]}"; do
   emit_manifest firstparty "$manifest"
 done
 
-for sub in "$home/.config/omarchy/plugins"/*/; do
+for sub in "$guest_home/.config/omarchy/plugins"/*/; do
   [[ -f $sub/manifest.json ]] || continue
   emit_manifest thirdparty "${sub%/}/manifest.json"
 done

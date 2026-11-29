@@ -33,7 +33,7 @@ export OMARCHY_OUTPUT_WIDTH OMARCHY_OUTPUT_HEIGHT OMARCHY_REFRESH_MHZ OMARCHY_SC
 
 # The /opt builds are the Android-patched ones (KGSL buffer path); the /usr
 # copies are stock Arch builds and must never come first.
-export PATH=/opt/omarchy-android/hyprland/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH=/opt/omarchy-android/hyprland/bin:/usr/local/sbin:/usr/local/bin:$OMARCHY_PATH/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export XDG_DATA_DIRS=/opt/omarchy-android/hyprland/share:/usr/local/share:/usr/share
 # /etc/phoshdroid/lib comes first: it holds the APK-synced aquamarine with touch
 # (libaquamarine.so.13, see lib/README.md), which wins over the image copy below.

@@ -25,3 +25,5 @@ rootfs/__pycache__/
 
 # Python bytecode from the tool harnesses
 __pycache__/
+app/src/main/assets/desktop.bin
+app/src/main/assets/desktop.properties

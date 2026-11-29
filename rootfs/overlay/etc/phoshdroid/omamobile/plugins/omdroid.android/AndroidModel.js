@@ -2,7 +2,8 @@
 .pragma library
 
 var FLAGS = ["wifiEnabled", "wifiConnected", "bluetoothEnabled", "airplaneMode",
-             "rotationLocked", "powerSave", "charging", "full", "wifiNamePermission", "wifiLocationEnabled"]
+             "rotationLocked", "powerSave", "charging", "full", "wifiNamePermission", "wifiLocationEnabled",
+             "mediaMuted", "mediaVolumeFixed"]
 
 // The snapshot the host publishes (contract section 13): every field's value, and the time the
 // host observed it. A field without a finite observation time is dropped, so a malformed file can
@@ -27,7 +28,7 @@ function parse(text) {
     result.batteryPercent = Math.round(n)
     result.observed.batteryPercent = at.batteryPercent
   }
-  var ranges = {wifiSignalDbm: [-126, -1], wifiSignalPercent: [0, 100],
+  var ranges = {mediaVolume: [0, 100], wifiSignalDbm: [-126, -1], wifiSignalPercent: [0, 100],
                 wifiFrequencyMhz: [1, 100000], wifiLinkSpeedMbps: [1, 100000]}
   Object.keys(ranges).forEach(function(key) {
     var value = raw[key], range = ranges[key]
