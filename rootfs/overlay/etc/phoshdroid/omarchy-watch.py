@@ -100,6 +100,10 @@ HEARTBEAT = _env_positive("OMDROID_WATCH_HEARTBEAT", 2.0)  # steady-state query 
 HOT_S = 10.0         # query every tick this long after a size, mode or shell change
 LEGACY = os.environ.get("OMDROID_WATCH_LEGACY") == "1"  # old hyprctl-every-tick path
 XEVENTS = os.environ.get("OMDROID_WATCH_XEVENTS", "1") != "0"  # wake early on X root events
+RELAYOUT = os.environ.get("OMDROID_WATCH_RELAYOUT", "1") != "0"  # soft relayout on stale layers
+RELAYOUT_CAP = 2     # at most two soft nudges ("0x0" and "auto") per monitor size
+RELAYOUT_RETRY_S = 0.25  # wait between soft relayout attempts
+LAST_POS = ["auto"]  # last hl.monitor position applied; alternating forces a soft mismatch
 
 RETRY_CAP = 3        # actions per monitor size, then give up loudly
 OMARCHY = os.environ.get("OMARCHY_PATH", "/usr/share/omarchy")
@@ -340,6 +344,40 @@ def socket_request(what, sig, timeout=2.0):
         return None
 
 
+def socket_eval(lua, sig, timeout=2.0):
+    """Send `/eval <lua>` over Hyprland's request socket. Returns reply text, or None."""
+    path = os.path.join(RUNTIME, "hypr", sig, ".socket.sock")
+    if not os.path.exists(path):
+        return None
+    if LEGACY:
+        exe = shutil.which("hyprctl")
+        if not exe:
+            return None
+        env = dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE=sig)
+        try:
+            r = subprocess.run([exe, "eval", lua], capture_output=True, text=True,
+                               timeout=timeout, env=env)
+            return (r.stdout or "").strip() if r.returncode == 0 else f"rc={r.returncode}"
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    try:
+        sock.connect(path)
+        sock.sendall(("/eval " + lua).encode())
+        data = b""
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    except OSError:
+        return None
+    finally:
+        sock.close()
+    return data.decode("utf-8", "replace").strip()
+
+
 def hypr(what, sig, timeout=2.0):
     """`j/<what>` from Hyprland: the socket first, `hyprctl -j` as the fallback.
 
@@ -413,6 +451,29 @@ def bottom_state(st, mode, clients=None):
     return "missing", "no dock and no home strip"
 
 
+def layers_exact(bg, bar, surf, lw, lh):
+    """True when present shell layers match the monitor's exact logical size.
+
+    Unlike `layers_ok` (which allows an oversized wallpaper so the destructive
+    shell-restart path never fires on a keyboard shrink), this detects both
+    oversized and undersized layers — and bottom-anchored mobile layers left at
+    the old monitor height — so the non-destructive soft relayout can update
+    them without restarting Quickshell. Returns True when neither background
+    nor bar exists (a missing shell belongs to the restart path, not relayout).
+    """
+    if not bg and not bar:
+        return True
+    if bg and (abs(bg["w"] - lw) > 1 or abs(bg["h"] - lh) > 1):
+        return False
+    if bar and abs(bar["w"] - lw) > 1:
+        return False
+    for name in BOTTOM_NAMES:
+        it = (surf or {}).get(name)
+        if it and "y" in it and (abs(it["w"] - lw) > 1 or abs((it["y"] + it["h"]) - lh) > 1):
+            return False
+    return True
+
+
 def evaluate(root=None, hypr_data=None):
     """One snapshot. Returns a dict; `missing` names what is not there yet.
 
@@ -456,6 +517,7 @@ def evaluate(root=None, hypr_data=None):
     # the fit test failed, and every keyboard toggle restarted the shell.
     bg_ok = bool(bg) and bg["w"] >= lw - 1 and bg["h"] >= lh - 1
     bar_ok = bool(bar) and abs(bar["w"] - lw) <= 1
+    exact = layers_exact(bg, bar, surf, lw, lh)
     return {
         "missing": None,
         "root": (rw, rh),
@@ -463,6 +525,7 @@ def evaluate(root=None, hypr_data=None):
         "mon": (m.get("width"), m.get("height")),
         "scale": scale,
         "hz": m.get("refreshRate"),
+        "transform": int(m.get("transform") or 0),
         "logical": (lw, lh),
         "workspace": (m.get("activeWorkspace") or {}).get("name"),
         "surf": surf,
@@ -470,6 +533,7 @@ def evaluate(root=None, hypr_data=None):
         "bar": bar,
         "mon_is_root": (m.get("width"), m.get("height")) == (tw, th),
         "layers_ok": bg_ok and bar_ok,
+        "layers_exact": exact,
         "bg_ok": bg_ok,
         "bar_ok": bar_ok,
     }
@@ -587,6 +651,8 @@ def fit_monitor(st, timeout=10, scale=None):
                            timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"monitor fit failed: {e}"
+    if r.returncode == 0:
+        LAST_POS[0] = "auto"
     line = f"monitor fit {tw}x{th} scale {new_scale:g} rc={r.returncode}"
     if scale is not None and abs(scale - st["scale"]) >= 0.01:
         try:
@@ -596,6 +662,35 @@ def fit_monitor(st, timeout=10, scale=None):
         except (OSError, subprocess.TimeoutExpired) as e:
             line += f"; GDK_SCALE failed: {e}"
     return line
+
+
+def relayout_layers(st, sig=None):
+    """Trigger Hyprland's soft monitor relayout so xdg_output and layers update.
+
+    On a nested Wayland output resize (cage -> aquamarine SStateEvent), Hyprland
+    0.56.1 calls CMonitor::applyMonitorRule() directly and skips
+    CMonitorLayoutController::arrange() (CXDGOutputProtocol::updateAllOutputs)
+    and IHyprRenderer::arrangeLayersForMonitor(). Re-applying the current mode,
+    scale and transform while alternating position between "0x0" and "auto"
+    (both place a single monitor at 0,0) produces COMPARISON_SOFT_MISMATCH in
+    ensureMonitorStatus(): no modeset, no swapchain rebuild, no shell restart,
+    and both xdg_output logical_size and layer configures are emitted at once.
+    """
+    sig = sig or signature()
+    if not sig:
+        return "relayout skipped: no Hyprland instance"
+    mw, mh = st["mon"]
+    hz = st.get("hz") or 120.0
+    scale = st.get("scale") or 1
+    transform = st.get("transform") or 0
+    pos = "0x0" if LAST_POS[0] == "auto" else "auto"
+    LAST_POS[0] = pos
+    lua = ('hl.monitor({ output = "", mode = "%dx%d@%.3f", position = "%s", '
+           'scale = %g, transform = %d })' % (mw, mh, hz, pos, scale, transform))
+    reply = socket_eval(lua, sig)
+    if reply is None:
+        return f"relayout {mw}x{mh} pos={pos} skipped: no socket"
+    return f"relayout {mw}x{mh} pos={pos} reply={reply or 'empty'}"
 
 
 # Non-empty while a UI switch could not restart the shell because of the rate
@@ -857,6 +952,9 @@ def main():
     attempts = 0
     fits = 0
     scale_fits = 0
+    relayouts = 0
+    last_relayout = 0.0
+    relayout_pending = False
     last_want = wanted_scale()
     limited = False
     last_root = None
@@ -961,6 +1059,9 @@ def main():
             attempts = 0
             fits = 0
             scale_fits = 0
+            relayouts = 0
+            last_relayout = 0.0
+            relayout_pending = False
             # A new size is a new attempt, but an exhaustion recorded FOR this size stands: the
             # ui-switch failure and the size change land in the same pass, and clearing it here
             # let a second restart run for the size the guard had just left alone (phase 11,
@@ -1012,6 +1113,18 @@ def main():
                 size_since = time.monotonic()
                 hot_until = size_since + HOT_S
                 fast_until = max(fast_until, size_since + FAST_S)
+                hypr_data = None
+        elif RELAYOUT and not st["layers_exact"] and relayouts < RELAYOUT_CAP:
+            if relayouts == 0 or time.monotonic() - last_relayout >= RELAYOUT_RETRY_S:
+                relayouts += 1
+                last_relayout = time.monotonic()
+                relayout_pending = True
+                log("layers stale for %dx%d (background=%s bar=%s, logical %dx%d): %s, attempt %d/%d" %
+                    (key[0], key[1], surface(st["bg"]), surface(st["bar"]),
+                     st["logical"][0], st["logical"][1], relayout_layers(st, sig),
+                     relayouts, RELAYOUT_CAP))
+                hot_until = max(hot_until, last_relayout + 2.0)
+                fast_until = max(fast_until, last_relayout + 0.5)
                 hypr_data = None
         elif problem is not None and EXHAUSTED and EXHAUSTED[0] == key:
             # A restart lost the shell for this size and the one recovery launch did not bring it
@@ -1071,6 +1184,10 @@ def main():
             log("the desktop at %dx%d is whole again after %d attempt(s)" %
                 (key[0], key[1], attempts))
             attempts = 0
+        elif relayout_pending and st["layers_exact"]:
+            log("layers fit %dx%d after relayout (background=%s bar=%s)" %
+                (key[0], key[1], surface(st["bg"]), surface(st["bar"])))
+            relayout_pending = False
         wait_for_tick(poll_interval(time.monotonic(), fast_until, hot_until, st))
 
 
