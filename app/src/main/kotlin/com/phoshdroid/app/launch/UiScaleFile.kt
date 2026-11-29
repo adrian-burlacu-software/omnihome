@@ -18,7 +18,8 @@ data class UiScaleOutcome(
  * The host owns it: it resolves the scale for the display the desktop is on
  * ([UiScale.forDisplay], which already honours the user's `ui_scale` setting) and
  * writes it on a dock change and before a session starts. The guest watcher reads
- * it every poll and puts the monitor on that scale. A guest without the file keeps
+ * it every poll unless the desktop Display panel saved an explicit numeric scale
+ * in monitors.lua. A guest without either choice keeps
  * the start-time `OMARCHY_SCALE`, so an older app build changes nothing.
  */
 class UiScaleFile(

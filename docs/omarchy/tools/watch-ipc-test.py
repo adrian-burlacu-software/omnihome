@@ -245,6 +245,13 @@ def simulate(w, name, size, duration=30.0, change_at=None, new_size=None):
     w.RUNTIME = runtime
     w.MARKER = os.path.join(runtime, "omarchy-ready")
     w.LOG_PATH = os.path.join(runtime, "watch.log")
+    # The fixture has a desktop bar/background and no mobile dock.
+    w.UI_FILE = os.path.join(runtime, "ui")
+    w.UI_PIN = os.path.join(runtime, "ui-pin")
+    w.UI_SCALE = os.path.join(runtime, "ui-scale")
+    w.MONITOR_CONFIG = os.path.join(runtime, "monitors.lua")
+    with open(w.UI_FILE, "w") as fh:
+        fh.write("desktop\n")
     screen = Screen(size, change_at, new_size)
     clock = Clock(1000.0, 1000.0 + duration)
     seen = []
@@ -361,9 +368,15 @@ def check_steady(w):
     # Positive control: the same counter must see the legacy path fork. Without
     # this, "0 subprocesses" could just mean the counter cannot fire.
     saved_legacy = w.LEGACY
-    w.LEGACY = True
-    control = simulate(w, "lc", (2560, 1440), duration=2.0)
-    w.LEGACY = saved_legacy
+    saved_which = shutil.which
+    try:
+        # subprocesses are already simulated; the runner need not have Hyprland.
+        shutil.which = lambda name: "/usr/bin/hyprctl" if name == "hyprctl" else None
+        w.LEGACY = True
+        control = simulate(w, "lc", (2560, 1440), duration=2.0)
+    finally:
+        shutil.which = saved_which
+        w.LEGACY = saved_legacy
     if not control["calls"]:
         print("FAIL (ii) positive control: the legacy path spawned nothing, so the counter proves nothing")
         no_fork = False
