@@ -20,6 +20,8 @@
 #                              sandbox helper cannot be root-owned 4755 inside proot)
 #   OMDROID_CHROMIUM_WAYLAND=1 run Chromium as a Wayland client so its text fields reach
 #                              the session's text-focus sensor (a rendering change: off)
+#   OMDROID_COMPLETE_AGENTS=0 keep the bundled agent panel's PRoot suppression and
+#                              original launchers (Codex execution consent is separate)
 # Every change is key-level and reversible; the state lives in ~/.local/state/omdroid/complete.
 D=${OMDROID_COMPLETE_DIR:-/etc/phoshdroid/complete}
 BIN=${OMDROID_COMPLETE_BIN:-/usr/local/bin}
@@ -42,8 +44,8 @@ banners=${OMDROID_COMPLETE_BANNERS:-1}
 brave=${OMDROID_COMPLETE_BRAVE:-1}
 clipboard=${OMDROID_COMPLETE_CLIPBOARD:-1}
 browser=${OMDROID_COMPLETE_BROWSER:-1}
-[ "$all" = 0 ] && { power=0; idle=guest; menu=0; terminal=0; editor=0; banners=0; clipboard=0; browser=0; brave=0; }
-
+agents=${OMDROID_COMPLETE_AGENTS:-1}
+[ "$all" = 0 ] && { power=0; idle=guest; menu=0; terminal=0; editor=0; banners=0; clipboard=0; browser=0; agents=0; }
 # --- power and session entries -------------------------------------------------
 # The omarchy-* names are links in /usr/local/bin to /usr/share/omarchy/bin (set at image
 # time), so a link here wins over them in PATH and over any keybinding that calls them.
@@ -223,6 +225,28 @@ else
     done
     python3 "$D/omdroid-chromium-flags.py" remove 2>&1 | tee -a "$LOG"
     say "browser: the image launchers kept (switch)"
+fi
+
+# --- native agent panel and standalone Codex ---------------------------------------
+# Use the panel's own discovery, refresh timer and collectors. No new widget,
+# periodic helper, downloads, sign-in or execution permission is enabled here.
+if [ "$agents" != 0 ]; then
+    link_ours omdroid-codex "$D/bin/omdroid-codex"
+    agents_operation=apply
+else
+    agents_operation=remove
+fi
+if agents_output=$(python3 "$D/agents-override.py" "$agents_operation" --omarchy "$(dirname "$OMARCHY_BIN")" 2>&1); then
+    agents_result=complete
+else
+    agents_result='incomplete; see diagnostics above'
+fi
+if [ -n "$agents_output" ]; then
+    while IFS= read -r line; do say "$line"; done <<< "$agents_output"
+fi
+say "agents: $agents_operation $agents_result"
+if [ "$agents" = 0 ]; then
+    [ "$(readlink "$BIN/omdroid-codex" 2> /dev/null)" = "$D/bin/omdroid-codex" ] && rm -f "$BIN/omdroid-codex"
 fi
 
 exit 0

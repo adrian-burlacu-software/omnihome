@@ -1,0 +1,63 @@
+#!/bin/bash
+# Codex's Linux sandbox cannot run inside Android PRoot. Consent is local to
+# this launcher; never change the user's global Codex permission configuration.
+set -eu
+
+consent_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omdroid"
+consent_file="$consent_dir/codex-full-access"
+
+explain_access() {
+  cat <<'TEXT'
+Codex's Linux sandbox is unavailable inside Omdroid's Android PRoot guest.
+Local execution needs full access to files and services Omdroid can access,
+including shared storage if granted. Android's app permissions still apply;
+this does not grant Android root or access to other apps' private data.
+Approval prompts remain on-request, but do not cover every command.
+TEXT
+}
+
+enabled() { [[ -f $consent_file && $(cat "$consent_file") == enabled ]]; }
+enable() {
+  (umask 077; mkdir -p "$consent_dir"; printf 'enabled\n' > "$consent_file")
+}
+
+case "${1:-}" in
+  --enable-full-access)
+    explain_access
+    enable
+    printf 'Enabled for omdroid-codex. Revoke with omdroid-codex --disable-full-access.\n'
+    exit 0 ;;
+  --disable-full-access)
+    rm -f -- "$consent_file"
+    printf 'Disabled for future launches; exit any running Codex sessions separately.\n'
+    exit 0 ;;
+  --status)
+    if enabled; then printf 'Full access: enabled\n'; else printf 'Full access: disabled\n'; fi
+    exit 0 ;;
+esac
+
+codex_bin=$(command -v codex || true)
+[[ -n $codex_bin ]] || codex_bin="$HOME/.local/bin/codex"
+if [[ ! -x $codex_bin ]]; then
+  printf 'Codex is not installed. See https://chatgpt.com/codex/install.sh and the Omdroid agents guide.\n' >&2
+  exit 127
+fi
+
+if ! enabled; then
+  explain_access >&2
+  if [[ ! -t 0 ]]; then
+    printf 'Opt in first with: omdroid-codex --enable-full-access\n' >&2
+    exit 1
+  fi
+  printf 'Type enable to allow local full access, or press Enter to cancel: ' >&2
+  IFS= read -r answer || exit 1
+  [[ $answer == enable ]] || exit 1
+  enable
+fi
+
+if [[ $PWD == "$HOME" ]]; then
+  mkdir -p "$HOME/Work"
+  cd -- "$HOME/Work"
+fi
+exec "$codex_bin" --no-daemon --sandbox danger-full-access \
+  --ask-for-approval on-request -c 'approvals_reviewer="user"' "$@"
