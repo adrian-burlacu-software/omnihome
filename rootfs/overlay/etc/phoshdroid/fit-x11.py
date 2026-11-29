@@ -17,22 +17,16 @@ usage: fit-x11.py [--wait [max-seconds]] [display] [poll-seconds]
 """
 import ctypes
 import os
+import select
 import sys
 import time
 
-ARGS = sys.argv[1:]
-WAIT = None
-if ARGS and ARGS[0] == "--wait":
-    WAIT = 10.0
-    ARGS = ARGS[1:]
-    if ARGS and ARGS[0].replace(".", "", 1).isdigit():
-        WAIT = float(ARGS[0])
-        ARGS = ARGS[1:]
-
-DISPLAY = ARGS[0] if len(ARGS) > 0 else os.environ.get("DISPLAY", ":0")
-POLL = float(ARGS[1]) if len(ARGS) > 1 else 1.0
 VERBOSE = bool(os.environ.get("FIT_X11_VERBOSE"))
 FIT_OUT = os.environ.get("FIT_X11_OUT", "/tmp/omarchy-fit")
+XEVENTS = os.environ.get("FIT_X11_XEVENTS", "1") != "0"
+
+STRUCTURE_NOTIFY_MASK = 1 << 17       # ConfigureNotify on the root window itself
+RR_SCREEN_CHANGE_NOTIFY_MASK = 1 << 0  # RandR RRScreenChangeNotify on root
 
 x11 = ctypes.CDLL("libX11.so.6")
 Window = ctypes.c_ulong
@@ -57,11 +51,105 @@ x11.XMoveResizeWindow.argtypes = [
 x11.XFetchName.argtypes = [ctypes.c_void_p, Window, ctypes.POINTER(ctypes.c_char_p)]
 x11.XFree.argtypes = [ctypes.c_void_p]
 x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x11.XConnectionNumber.argtypes = [ctypes.c_void_p]
+x11.XConnectionNumber.restype = ctypes.c_int
+x11.XSelectInput.argtypes = [ctypes.c_void_p, Window, ctypes.c_long]
+x11.XSelectInput.restype = ctypes.c_int
+x11.XPending.argtypes = [ctypes.c_void_p]
+x11.XPending.restype = ctypes.c_int
+x11.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+x11.XNextEvent.restype = ctypes.c_int
+x11.XFlush.argtypes = [ctypes.c_void_p]
+x11.XFlush.restype = ctypes.c_int
 x11.XSetErrorHandler.restype = ctypes.c_void_p
 
 # A window can vanish between XQueryTree and the resize; that is not fatal.
 _HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
 x11.XSetErrorHandler(_HANDLER)
+
+_XRANDR = None
+try:
+    _XRANDR = ctypes.CDLL("libXrandr.so.2")
+    _XRANDR.XRRQueryExtension.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+    ]
+    _XRANDR.XRRQueryExtension.restype = ctypes.c_int
+    _XRANDR.XRRSelectInput.argtypes = [ctypes.c_void_p, Window, ctypes.c_int]
+    _XRANDR.XRRSelectInput.restype = None
+except OSError:
+    _XRANDR = None
+
+
+def parse_args(argv):
+    args = list(argv)
+    wait = None
+    if args and args[0] == "--wait":
+        wait = 10.0
+        args = args[1:]
+        if args and args[0].replace(".", "", 1).isdigit():
+            wait = float(args[0])
+            args = args[1:]
+    display = args[0] if len(args) > 0 else os.environ.get("DISPLAY", ":0")
+    poll = float(args[1]) if len(args) > 1 else 1.0
+    return wait, display, poll
+
+
+def subscribe_root_events(dpy):
+    """Ask X for root-only resize events so select() wakes at once.
+
+    Returns the X11 socket fd on success, or None to stay on plain polling.
+    Never selects SubstructureNotifyMask, so our own XMoveResizeWindow calls
+    on cage's child window cannot self-trigger a wakeup loop.
+    """
+    if not XEVENTS:
+        return None
+    try:
+        fd = x11.XConnectionNumber(dpy)
+        if fd < 0:
+            return None
+        root = x11.XDefaultRootWindow(dpy)
+        x11.XSelectInput(dpy, root, STRUCTURE_NOTIFY_MASK)
+        if _XRANDR is not None:
+            ev_base = ctypes.c_int()
+            err_base = ctypes.c_int()
+            if _XRANDR.XRRQueryExtension(dpy, ctypes.byref(ev_base), ctypes.byref(err_base)):
+                _XRANDR.XRRSelectInput(dpy, root, RR_SCREEN_CHANGE_NOTIFY_MASK)
+        x11.XFlush(dpy)
+        return fd
+    except (OSError, AttributeError):
+        return None
+
+
+def drain_events(dpy, limit=256):
+    """Consume all queued X11 events without blocking. Returns count drained."""
+    ev = (ctypes.c_long * 24)()
+    count = 0
+    while count < limit and x11.XPending(dpy) > 0:
+        x11.XNextEvent(dpy, ctypes.byref(ev))
+        count += 1
+    return count
+
+
+def wait_next(dpy, fd, timeout):
+    """Wait up to `timeout` seconds, waking at once on a root resize event."""
+    if timeout <= 0:
+        return False
+    if fd is None or not XEVENTS:
+        time.sleep(timeout)
+        return False
+    if drain_events(dpy) > 0:
+        return True
+    try:
+        ready, _, _ = select.select([fd], [], [], timeout)
+    except (OSError, ValueError):
+        time.sleep(timeout)
+        return False
+    if not ready:
+        return False
+    if drain_events(dpy) > 0:
+        return True
+    time.sleep(min(timeout, 0.05))
+    return False
 
 
 def even(n):
@@ -143,13 +231,13 @@ def fits(dpy, tw, th):
     return all(g == (0, 0, tw, th) for _, g, _ in wins)
 
 
-def open_display(tries=300, delay=0.2):
+def open_display(display, tries=300, delay=0.2):
     for _ in range(tries):
-        dpy = x11.XOpenDisplay(DISPLAY.encode())
+        dpy = x11.XOpenDisplay(display.encode())
         if dpy:
             return dpy
         time.sleep(delay)
-    print(f"fit-x11: cannot open {DISPLAY}", file=sys.stderr, flush=True)
+    print(f"fit-x11: cannot open {display}", file=sys.stderr, flush=True)
     return None
 
 
@@ -185,16 +273,18 @@ def wait_mode(dpy, wait):
         time.sleep(0.05)
 
 
-def main():
-    dpy = open_display(tries=40 if WAIT is not None else 300,
-                       delay=0.05 if WAIT is not None else 0.2)
+def main(argv=None):
+    wait, display, poll = parse_args(sys.argv[1:] if argv is None else argv)
+    dpy = open_display(display, tries=40 if wait is not None else 300,
+                       delay=0.05 if wait is not None else 0.2)
     if not dpy:
         return 1
-    if WAIT is not None:
-        return wait_mode(dpy, WAIT)
+    if wait is not None:
+        return wait_mode(dpy, wait)
+    fd = subscribe_root_events(dpy)
     while True:
         fit_once(dpy)
-        time.sleep(POLL)
+        wait_next(dpy, fd, poll)
 
 
 if __name__ == "__main__":
