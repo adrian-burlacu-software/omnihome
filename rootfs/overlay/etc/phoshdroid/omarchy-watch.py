@@ -46,17 +46,24 @@ Hyprland is queried over its own request socket (`hypr/<signature>/.socket.sock`
 `j/monitors` / `j/layers`), so a poll forks nothing; `hyprctl` stays only for the
 state-changing calls and as the fallback when the socket does not answer. The
 query runs every tick until the marker is written and for 10 s after a size, mode
-or shell change, then once per OMDROID_WATCH_HEARTBEAT (default 2 s).
-OMDROID_WATCH_LEGACY=1 restores the old hyprctl-every-tick behaviour.
+or shell change, then once per OMDROID_WATCH_HEARTBEAT (default 2 s). The loop
+waits on the X11 display socket (root StructureNotify + RandR screen-change
+events) with a 250 ms fallback when idle and drops to 50 ms (`HOT_POLL`) after a
+root-size change or while the monitor disagrees with the root.
+OMDROID_WATCH_LEGACY=1 restores the old hyprctl-every-tick behaviour;
+OMDROID_WATCH_XEVENTS=0 disables X11 event wakeup.
 """
 import ctypes
 import glob
 import json
 import os
+import select
 import shutil
 import socket
 import subprocess
 import time
+
+_REAL_TIME = time
 
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")
 MARKER = os.path.join(RUNTIME, "omarchy-ready")
@@ -68,7 +75,9 @@ FAIL_PATH = os.path.join(os.path.expanduser("~"), ".local", "state", "omdroid", 
 RECOVER_WAIT = 10.0
 # The monitor size whose actions are spent after a lost shell: one-shot, cleared by a new size.
 EXHAUSTED = []
-POLL = 0.25          # seconds between evaluations
+POLL = 0.25          # seconds between evaluations in steady state
+HOT_POLL = 0.05      # seconds between evaluations while a root change is settling
+FAST_S = 2.0         # keep HOT_POLL this long after a root change or monitor fit
 STABLE_S = 1.5       # a new monitor size must hold this long before we act
 # A layer mismatch gets its own, longer grace. The soft keyboard shrinks the X root, the
 # shell's background layer follows the shrink but can lag the growth back, and with the
@@ -90,6 +99,7 @@ def _env_positive(name, default):
 HEARTBEAT = _env_positive("OMDROID_WATCH_HEARTBEAT", 2.0)  # steady-state query interval
 HOT_S = 10.0         # query every tick this long after a size, mode or shell change
 LEGACY = os.environ.get("OMDROID_WATCH_LEGACY") == "1"  # old hyprctl-every-tick path
+XEVENTS = os.environ.get("OMDROID_WATCH_XEVENTS", "1") != "0"  # wake early on X root events
 
 RETRY_CAP = 3        # actions per monitor size, then give up loudly
 OMARCHY = os.environ.get("OMARCHY_PATH", "/usr/share/omarchy")
@@ -135,20 +145,137 @@ x11.XGetGeometry.argtypes = [
     ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
     ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
 ]
+x11.XConnectionNumber.argtypes = [ctypes.c_void_p]
+x11.XConnectionNumber.restype = ctypes.c_int
+x11.XSelectInput.argtypes = [ctypes.c_void_p, Window, ctypes.c_long]
+x11.XSelectInput.restype = ctypes.c_int
+x11.XPending.argtypes = [ctypes.c_void_p]
+x11.XPending.restype = ctypes.c_int
+x11.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+x11.XNextEvent.restype = ctypes.c_int
+x11.XFlush.argtypes = [ctypes.c_void_p]
+x11.XFlush.restype = ctypes.c_int
 x11.XSetErrorHandler.restype = ctypes.c_void_p
 _HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
 x11.XSetErrorHandler(_HANDLER)
+
+STRUCTURE_NOTIFY_MASK = 1 << 17       # ConfigureNotify on the root window itself
+RR_SCREEN_CHANGE_NOTIFY_MASK = 1 << 0  # RandR RRScreenChangeNotify on root
+_XRANDR = None
+try:
+    _XRANDR = ctypes.CDLL("libXrandr.so.2")
+    _XRANDR.XRRQueryExtension.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+    ]
+    _XRANDR.XRRQueryExtension.restype = ctypes.c_int
+    _XRANDR.XRRSelectInput.argtypes = [ctypes.c_void_p, Window, ctypes.c_int]
+    _XRANDR.XRRSelectInput.restype = None
+except OSError:
+    _XRANDR = None
+
 _DPY = None
+_XFD = None
+_X_EVENTS = False
+
+
+def _subscribe_root_events(dpy, root):
+    """Select root-only resize events on the existing X11 connection.
+
+    StructureNotifyMask delivers ConfigureNotify when the root window itself is
+    resized (never child-window traffic). XRandR's RRScreenChangeNotifyMask is
+    added when libXrandr and the RandR extension are present. Returns the X11
+    socket fd on success, or None to stay on plain polling.
+    """
+    if not XEVENTS:
+        return None
+    try:
+        fd = x11.XConnectionNumber(dpy)
+        if fd < 0:
+            return None
+        x11.XSelectInput(dpy, root, STRUCTURE_NOTIFY_MASK)
+        if _XRANDR is not None:
+            ev_base = ctypes.c_int()
+            err_base = ctypes.c_int()
+            if _XRANDR.XRRQueryExtension(dpy, ctypes.byref(ev_base), ctypes.byref(err_base)):
+                _XRANDR.XRRSelectInput(dpy, root, RR_SCREEN_CHANGE_NOTIFY_MASK)
+        x11.XFlush(dpy)
+        return fd
+    except (OSError, AttributeError):
+        return None
+
+
+def _drain_x_events(dpy, limit=256):
+    """Consume all queued X11 events without blocking. Returns count drained."""
+    ev = (ctypes.c_long * 24)()
+    count = 0
+    while count < limit and x11.XPending(dpy) > 0:
+        x11.XNextEvent(dpy, ctypes.byref(ev))
+        count += 1
+    return count
+
+
+def poll_interval(now, fast_until, hot_until=0.0, st=None):
+    """Seconds to wait before the next evaluation.
+
+    Steady state uses POLL (250 ms) so an idle session stays cheap. After a
+    root-size change or monitor fit (until fast_until), or while the monitor
+    still disagrees with the X root inside the hot window, drop to HOT_POLL
+    (50 ms) so the refit and its confirmation do not sit through a 250 ms
+    sleep. Once the size has held and the monitor matches, or once hot_until
+    expires (so an unrecoverable mismatch never spins), return to POLL.
+    """
+    if now < fast_until:
+        return HOT_POLL
+    if (now < hot_until and st and not st.get("missing")
+            and not st.get("mon_is_root")):
+        return HOT_POLL
+    return POLL
+
+
+def wait_for_tick(delay):
+    """Sleep up to `delay` seconds, waking at once on an X root resize event.
+
+    Uses select() on the already-open X11 connection so an idle watcher costs
+    no extra CPU while still reacting immediately when Xlorie resizes the root.
+    Falls back to time.sleep(delay) when no X display is open, when XEVENTS is
+    off, or when a test harness replaces `time` with a simulated clock.
+    Returns True if woken by an X event, False on timeout or plain sleep.
+    """
+    if delay <= 0:
+        return False
+    if (_DPY is None or _XFD is None or not _X_EVENTS
+            or not XEVENTS or time is not _REAL_TIME):
+        time.sleep(delay)
+        return False
+    if _drain_x_events(_DPY) > 0:
+        return True
+    try:
+        ready_fds, _, _ = select.select([_XFD], [], [], delay)
+    except (OSError, ValueError):
+        time.sleep(delay)
+        return False
+    if not ready_fds:
+        return False
+    if _drain_x_events(_DPY) > 0:
+        return True
+    # Readable fd with no complete X event yet: bound any spurious wakeup.
+    time.sleep(min(delay, HOT_POLL))
+    return False
 
 
 def xroot():
     """(width, height) of the X root, or None. Keeps one connection open."""
-    global _DPY
+    global _DPY, _XFD, _X_EVENTS
     if _DPY is None:
         _DPY = x11.XOpenDisplay(os.environ.get("DISPLAY", ":0").encode())
         if not _DPY:
+            _DPY = None
             return None
-    root = x11.XDefaultRootWindow(_DPY)
+        root = x11.XDefaultRootWindow(_DPY)
+        _XFD = _subscribe_root_events(_DPY, root)
+        _X_EVENTS = _XFD is not None
+    else:
+        root = x11.XDefaultRootWindow(_DPY)
     r, x, y = Window(), ctypes.c_int(), ctypes.c_int()
     w, h, bw, depth = (ctypes.c_uint() for _ in range(4))
     ok = x11.XGetGeometry(_DPY, root, ctypes.byref(r), ctypes.byref(x), ctypes.byref(y),
@@ -719,9 +846,9 @@ def mark_exhausted(st):
 
 def main():
     last_ui = ui_mode()
-    log("start pid=%d runtime=%s act=%s ui=%s heartbeat=%.1fs legacy=%s" %
+    log("start pid=%d runtime=%s act=%s ui=%s heartbeat=%.1fs legacy=%s hot_poll=%.0fms xevents=%s" %
         (os.getpid(), RUNTIME, "on" if ACT else "off", last_ui, HEARTBEAT,
-         "on" if LEGACY else "off"))
+         "on" if LEGACY else "off", HOT_POLL * 1000, "on" if XEVENTS else "off"))
     ready = False
     last_missing = None
     exhausted_logged = False
@@ -736,17 +863,21 @@ def main():
     last_sig = None
     last_query = 0.0
     hot_until = 0.0
+    fast_until = 0.0
     hypr_data = None
     while True:
         now = time.monotonic()
         root = xroot()
         if root != last_root:
-            # A rotation, a fold or a dock: ask Hyprland at once and keep asking
-            # every tick while the size settles. The first reading is not a
-            # change; the pre-ready path already queries every tick.
-            if last_root is not None:
+            # A rotation, a fold, a dock or the soft keyboard: ask Hyprland at
+            # once, tick at HOT_POLL while the size settles, and keep querying
+            # Hyprland every tick for HOT_S. The first reading is not a change;
+            # the pre-ready path already queries every tick.
+            if last_root is not None and root is not None:
                 hot_until = now + HOT_S
-            last_root = root
+                fast_until = now + FAST_S
+            if root is not None:
+                last_root = root
         sig = signature()
         if sig != last_sig:
             if last_sig is not None:
@@ -783,7 +914,7 @@ def main():
             if st["missing"] != last_missing:
                 log("waiting: " + st["missing"])
                 last_missing = st["missing"]
-            time.sleep(POLL)
+            wait_for_tick(poll_interval(time.monotonic(), fast_until, hot_until, st))
             continue
         last_missing = None
         # The mobile UI's bottom layer, judged once per pass so the readiness gate,
@@ -867,6 +998,7 @@ def main():
                      fit_monitor(st, scale=want), fits, RETRY_CAP))
                 size_since = time.monotonic()
                 hot_until = size_since + HOT_S
+                fast_until = max(fast_until, size_since + FAST_S)
                 hypr_data = None
         elif not scale_matches(st, want):
             # F6: the host wants another scale (a dock or undock moved the desktop to a
@@ -879,6 +1011,7 @@ def main():
                     (st["scale"], want, fit_monitor(st, scale=want), scale_fits, RETRY_CAP))
                 size_since = time.monotonic()
                 hot_until = size_since + HOT_S
+                fast_until = max(fast_until, size_since + FAST_S)
                 hypr_data = None
         elif problem is not None and EXHAUSTED and EXHAUSTED[0] == key:
             # A restart lost the shell for this size and the one recovery launch did not bring it
@@ -938,7 +1071,7 @@ def main():
             log("the desktop at %dx%d is whole again after %d attempt(s)" %
                 (key[0], key[1], attempts))
             attempts = 0
-        time.sleep(POLL)
+        wait_for_tick(poll_interval(time.monotonic(), fast_until, hot_until, st))
 
 
 if __name__ == "__main__":
