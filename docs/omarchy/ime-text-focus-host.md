@@ -305,16 +305,26 @@ since the dock round, so the product decision is the resize.) Host side, the cha
   the surface the window manager sized *is* the root. On the half-resolution path (`scaled` with
   `displayScale=200`) it halves that measured size, so a software session's root is half the
   *resized* surface and the keyboard still clears the whole desktop.
-- `FullscreenWorkaround` resizes the content view from the window's visible display frame when the
-  IME covers more than a quarter of it. The fullscreen window (`FLAG_FULLSCREEN`, the immersive
-  flags, content `fitsSystemWindows=false`) is exactly the case the platform does not reliably
-  resize by itself (the bug the class exists for, linked at the top of `FullscreenWorkaround`). Its
-  own gates hold in this app — `Reseed` defaults on, the launcher sets `fullscreen=true` — and it
-  stays off under DeX.
-- The extra-keys bar is an Android overlay in the same content view, anchored to its bottom; with the
-  content view shrunk it ends up immediately above the keyboard, still overlaying the desktop's
-  bottom row rather than shrinking it (`adjustHeightForEK` is false, as before). Nothing in the guest
-  pins it: the guest's own bar is Omarchy's, at the top, and sizes itself from the screen.
+- `FullscreenWorkaround` drives the resize at the **start** of the IME inset animation through
+  `ImeResizePolicy`, pairing `ViewCompat.setWindowInsetsAnimationCallback` and
+  `ViewCompat.setOnApplyWindowInsetsListener` for `WindowInsetsCompat.Type.ime()` on the root
+  content view that owns `LorieView` and the extra-keys bar. On `onPrepare` -> end-state
+  `onApplyWindowInsets` -> `onStart` (frame 0, before the ~250-300 ms keyboard slide runs), the
+  root content view applies the animation's final bottom inset as bottom padding so `LorieView`
+  re-measures and sends `sendWindowChange` immediately while the keyboard is still sliding.
+  Per-frame `onProgress` ticks are ignored so the X root is never spammed mid-slide, and `onEnd`
+  reconciles any cancelled or retargeted animation against the settled insets. On an OEM that does
+  not animate (or never delivers `Type.ime()` insets), it fails open to settled
+  `OnApplyWindowInsets` and then to the historical `OnGlobalLayoutListener` visible-frame check
+  (`> rootHeight / 4`). Its gates hold in this app (`ADJUST_RESIZE`, `Reseed` defaults on,
+  `fullscreen=true`) and it stays off under DeX.
+- The extra-keys bar is an Android overlay in the same content view, anchored to its bottom; with
+  the content view's bottom padding matching the keyboard inset it sits immediately above the
+  keyboard, still overlaying the desktop's bottom row rather than shrinking it (`adjustHeightForEK`
+  is false, as before). Keeping the content view `MATCH_PARENT` with bottom padding also keeps its
+  black background behind the sliding IME and avoids stale fixed heights across rotations. Nothing
+  in the guest pins it: the guest's own bar is Omarchy's, at the top, and sizes itself from the
+  screen.
 - Nothing else caches a size. `TouchInputHandler` re-reads both sizes from the same surface callback
   (`handleHostSizeChanged` / `handleClientSizeChanged`), and the launcher's `DisplayGeometry`
   prediction is only the start-time `XLORIE_*` / `OMARCHY_OUTPUT_*` hint — it is never re-sent.
