@@ -53,6 +53,15 @@ def block(wayland: bool) -> list[str]:
         BEGIN,
         "# Chromium reaches the compositor's text-input protocol only this way.",
         "--enable-wayland-ime",
+        # Under proot no Chromium-family browser can sandbox itself: the helper must be
+        # root-owned mode 4755 and the zygote needs user namespaces, neither of which exists
+        # here. `/usr/local/bin/chromium` carries these flags, but a desktop entry runs
+        # `Exec=/usr/bin/chromium` by absolute path and cannot be shadowed from that link —
+        # the same reason setup.sh gives for Brave, whose flags script already writes them.
+        # This file is the one channel that reaches every launch path.
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--password-store=basic",
     ]
     if wayland:
         lines.insert(1, "# --ozone-platform=wayland: this file's x11 lines are parked below.")

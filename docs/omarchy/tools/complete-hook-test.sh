@@ -191,6 +191,21 @@ check "browser: a browser the image lacks is not linked" "[ ! -e $T/bin/vivaldi-
 OMDROID_COMPLETE_CLIPBOARD=0 OMDROID_COMPLETE_BROWSER=0 OMDROID_COMPLETE_USRBIN=$T/usrbin bash "$D/session-start.sh" > /dev/null 2>&1
 check "browser: the switch off removes the links" "[ ! -e $T/bin/brave ] && [ ! -e $T/bin/chromium ]"
 
+# --- chromium flags: the proot sandbox flags reach the desktop-entry launch path too
+# Arch's chromium.desktop runs /usr/bin/chromium by absolute path, so the launcher linked in
+# /usr/local/bin never sees that launch. The user's flags file is the channel that does, and
+# Brave's script already writes the same pair for the same reason.
+unset XDG_CONFIG_HOME
+CF=$HOME/.config/chromium-flags.conf
+printf '%s\n' '--ozone-platform=x11' > "$CF"
+python3 "$D/omdroid-chromium-flags.py" apply > /dev/null 2>&1
+check "chromium flags: the proot sandbox flags are written" "grep -qx -- '--no-sandbox' $CF && grep -qx -- '--disable-dev-shm-usage' $CF && grep -qx -- '--password-store=basic' $CF"
+check "chromium flags: the image's own lines survive" "grep -qx -- '--ozone-platform=x11' $CF"
+python3 "$D/omdroid-chromium-flags.py" apply > /dev/null 2>&1
+check "chromium flags: a second apply adds nothing" "[ \$(grep -c -- '--no-sandbox' $CF) = 1 ]"
+python3 "$D/omdroid-chromium-flags.py" remove > /dev/null 2>&1
+check "chromium flags: remove takes back only our block" "! grep -q -- '--no-sandbox' $CF && grep -qx -- '--ozone-platform=x11' $CF"
+
 rm -rf "$T"
 [ $fail = 0 ] && echo "all passed" || echo FAILED
 exit $fail
