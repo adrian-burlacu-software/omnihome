@@ -55,6 +55,9 @@ jobs:
           python3 docs/omarchy/tools/test_agents.py
           python3 docs/omarchy/tools/test_agent_refresh.py
 
+      - name: Wallpaper startup handoff tests
+        run: python3 docs/omarchy/tools/test_background_startup.py
+
       - name: Completeness hook tests
         run: bash docs/omarchy/tools/complete-hook-test.sh
       - name: Guest audio tests

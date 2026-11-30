@@ -24,6 +24,8 @@ The patch retains the upstream 4.6 UI and command behavior while adapting:
   the layout. Native sessions and custom bars retain eager component loading.
 - Cacheable shared QML modules: Commons and Ui retain their module identifiers
   while loading from the APK's fixed `/usr/share/omarchy` installation path.
+- Initial wallpaper path reuse under PRoot: consume the launcher's resolved
+  path once; later service creation and plugin reload resolve the current link.
 
 The older runtime adaptations originate in BlackFireAlex/omarchy-android
 v0.1.1 (MIT; see `LICENSE.android`). They are rebased here onto 4.6 rather than

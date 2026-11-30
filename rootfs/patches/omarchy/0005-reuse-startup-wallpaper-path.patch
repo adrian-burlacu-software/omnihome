@@ -1,0 +1,39 @@
+--- a/shell/Commons/Startup.qml
++++ b/shell/Commons/Startup.qml
+@@ -1,7 +1,19 @@
+ pragma Singleton
+ import QtQuick
++import Quickshell
+ 
+ // Process-local state: each new shell waits for its own startup cover.
+ QtObject {
+   property bool ready: false
++
++  property bool backgroundSeedUsed: false
++
++  // The launcher resolved this path just before starting this shell. Consume
++  // it once: a later plugin reload must resolve the current wallpaper again.
++  function takeBackgroundPath() {
++    if (ready || backgroundSeedUsed || Quickshell.env("OMARCHY_PROOT") !== "1") return ""
++    backgroundSeedUsed = true
++    var path = Quickshell.env("OMARCHY_STARTUP_BACKGROUND") || ""
++    return path.charAt(0) === "/" ? path : ""
++  }
+ }
+--- a/shell/plugins/background/Background.qml
++++ b/shell/plugins/background/Background.qml
+@@ -386,7 +386,13 @@
+     }
+   }
+ 
+-  Component.onCompleted: refreshBackground()
++  function initializeBackground() {
++    var path = Commons.Startup.takeBackgroundPath()
++    if (path) root.setBackground(path, false)
++    else root.refreshBackground()
++  }
++
++  Component.onCompleted: initializeBackground()
+ 
+   Variants {
+     id: backgrounds
