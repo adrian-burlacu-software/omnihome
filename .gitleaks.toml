@@ -1,0 +1,43 @@
+# Rules for gitleaks, which CI runs on every pull request and once a week on main.
+#
+# The upstream defaults stay on: they already cover service credentials, which is the risk nobody
+# here can see by eye. This file adds the patterns that have actually mattered in this repository,
+# where a careless commit leaks the maintainer's own hardware or network rather than an API key.
+#
+# Deliberately absent: a rule for absolute home paths. gitleaks' own global allowlist contains
+# ^/(?:bin|etc|home|opt|tmp|usr|var)/[\w ./-]+$ and treats any system path as a non-secret, and an
+# [extend] block can add allowlists but never remove one, so such a rule could never fire while the
+# defaults are on. The pre-commit gate and review cover paths; this job covers credentials, device
+# identifiers and network addresses.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "cg-nat-address"
+description = "A carrier-grade NAT address in 100.64.0.0/10: how a phone on a mesh reaches its desktop, and it identifies the owner's network."
+regex = '''\b100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.\d{1,3}\.\d{1,3}\b'''
+tags = ["network", "private"]
+
+[[rules]]
+id = "android-device-serial"
+description = "An Android hardware serial. It identifies the owner's device and has no place in a public tree."
+# RE2 has no lookahead, so "R followed by nine or ten upper-case characters, at least one of them a
+# digit" is written as an alternation over the position of the first digit. Requiring the digit is
+# what separates a serial from a capitalised word of the same length (RESPONSIBLE, RECOMMENDED).
+regex = '''\b(?:R[0-9A-Z]{0}[0-9][0-9A-Z]{8}|R[0-9A-Z]{1}[0-9][0-9A-Z]{7}|R[0-9A-Z]{2}[0-9][0-9A-Z]{6}|R[0-9A-Z]{3}[0-9][0-9A-Z]{5}|R[0-9A-Z]{4}[0-9][0-9A-Z]{4}|R[0-9A-Z]{5}[0-9][0-9A-Z]{3}|R[0-9A-Z]{6}[0-9][0-9A-Z]{2}|R[0-9A-Z]{7}[0-9][0-9A-Z]{1}|R[0-9A-Z]{8}[0-9][0-9A-Z]{0}|R[0-9A-Z]{0}[0-9][0-9A-Z]{9}|R[0-9A-Z]{1}[0-9][0-9A-Z]{8}|R[0-9A-Z]{2}[0-9][0-9A-Z]{7}|R[0-9A-Z]{3}[0-9][0-9A-Z]{6}|R[0-9A-Z]{4}[0-9][0-9A-Z]{5}|R[0-9A-Z]{5}[0-9][0-9A-Z]{4}|R[0-9A-Z]{6}[0-9][0-9A-Z]{3}|R[0-9A-Z]{7}[0-9][0-9A-Z]{2}|R[0-9A-Z]{8}[0-9][0-9A-Z]{1}|R[0-9A-Z]{9}[0-9][0-9A-Z]{0})\b'''
+tags = ["device"]
+
+[[rules]]
+id = "adb-tls-service"
+description = "An adb wireless-debugging service name, whose first field is the device serial."
+regex = '''adb-[A-Za-z0-9_-]{6,}-[A-Za-z0-9_-]{6,}\._adb-tls-connect'''
+tags = ["device"]
+
+[[allowlists]]
+description = "Package notes quote published artifact digests and PGP key IDs for upstream releases. They are public facts about a download, not credentials."
+paths = ['''rootfs/overlay/etc/phoshdroid/packages/README\.md''']
+
+[[allowlists]]
+description = "A CIDR block written in documentation is a range, not an address."
+regexes = ['''100\.64\.0\.0/10''']

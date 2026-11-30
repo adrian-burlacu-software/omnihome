@@ -1,0 +1,57 @@
+name: Security
+
+# The check the lint-and-test job cannot cover: whether a credential, or the maintainer's own
+# hardware, has leaked into a public tree. The schedule matters as much as the pull requests — the
+# patterns here are the repository's own, so they need re-running against a tree that has not
+# changed whenever the rule set does.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"
+  # So the dependency job, which cannot run on a pull request, can be exercised before a merge.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The whole history, not a shallow clone: a secret removed in a later commit is still
+          # published, and this repository has already had near-misses with device serials.
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          version=8.30.1
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${version}"
+          tarball="gitleaks_${version}_linux_x64.tar.gz"
+          curl -sSfL "$base/$tarball" -o "/tmp/$tarball"
+          curl -sSfL "$base/gitleaks_${version}_checksums.txt" -o /tmp/checksums.txt
+          # The checksums file names the archive, so verify it under that name rather than a
+          # convenient one: a mismatch here is the whole point of the check.
+          ( cd /tmp && grep " $tarball\$" checksums.txt | sha256sum -c - )
+          tar xzf "/tmp/$tarball" -C /usr/local/bin gitleaks
+          gitleaks version
+
+      - name: Scan every commit
+        run: gitleaks detect --config .gitleaks.toml --redact --no-banner --verbose
+
+# Not here yet: `gradle/actions/dependency-submission`, which would publish the dependency graph so
+# Dependabot can raise advisories on a build that has no lockfiles. It needs two repository
+# settings that are currently off — Settings -> Code security -> Dependency graph, and
+# Settings -> Actions -> General -> Workflow permissions (currently read-only, which caps any job's
+# `contents: write`) — so it is left out rather than committed as a permanently red job.
