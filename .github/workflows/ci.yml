@@ -7,6 +7,19 @@ on:
     branches: [main]
 
 jobs:
+  # Cheap and first: these exercise the scripts that ship inside the guest (the monitor watcher, the
+  # fit rule, the session environment, the shared-storage bookmark hook) against fakes, with no
+  # device, no Android and no GPU. A regression here used to surface only on hardware, a build and
+  # an install later.
+  guest-scripts:
+    name: Guest script harnesses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Watcher, fit rule, session env, share hook
+        run: bash docs/omarchy/tools/run-guest-tests.sh
+
   lint-and-test:
     runs-on: ubuntu-latest
     steps:
