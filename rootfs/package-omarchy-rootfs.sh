@@ -74,6 +74,9 @@ rm -f "$WORK/rootfs.tar.xz"
 chmod -R u+rwX "$WORK/stage"
 chmod 755 "$WORK/stage"
 
+# Fresh installs and APK updates must use the exact same pinned desktop.
+python3 "$SCRIPT_DIR/package-desktop.py" --cache "$CACHE_DIR" --install-to "$WORK/stage"
+
 echo "Applying overlay (session script, resize helper + fake /proc files only)..."
 mkdir -p "$WORK/stage/etc/phoshdroid"
 cp -a "$OVERLAY_DIR/etc/phoshdroid/start.sh" "$WORK/stage/etc/phoshdroid/start.sh"

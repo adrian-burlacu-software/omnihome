@@ -27,16 +27,15 @@ include `omarchy.agents`, as the bundled desktop layout does. Setting `ui-pin`
 back to `auto` restores automatic selection. The terminal command below also
 works in mobile mode without a panel.
 
-The completeness hook removes the bundled panel's PRoot-only suppression
-and adapts the existing agent launch/selection commands for standalone Codex.
-This targets the Omarchy scripts in the pinned `omarchy-android` v0.1.1 image;
-the adapter records each original file's SHA-256 for compatibility diagnostics.
-An unrecognized file is reported with that reference hash and left untouched.
-The consent-gated launcher must adapt successfully before the panel is enabled;
-if it fails, any matching earlier panel override is removed. Results go through
-the session hook's `complete:` logger into `/tmp/omdroid-complete.log` and the
-session output. It does not update the bundled Omarchy version
-or provide the newer desktop panel's account and local-model controls.
+The pinned Omarchy 4.6.0-rc1 payload includes its native agents panel and
+Android adaptations for standalone Codex. Its Codex action invokes Omdroid's
+consent-gated launcher directly. No runtime patch of the panel is needed.
+
+For older desktops, the completeness hook retains the compatibility adapter
+for the `omarchy-android` v0.1.1 image. It checks original file hashes and only
+enables that panel after adapting the consent-gated launcher successfully.
+Results go through the session hook's `complete:` logger into
+`/tmp/omdroid-complete.log` and the session output.
 
 ## Install and sign in to Codex
 
@@ -91,10 +90,13 @@ To revoke it for future launches (existing sessions must be exited separately):
 omdroid-codex --disable-full-access
 ```
 
-To restore the bundled panel and launchers, set `OMDROID_COMPLETE_AGENTS=0`
-in `~/.config/omdroid/session.env` and start a new guest session. The normal
-`OMDROID_COMPLETE=0` switch also disables this integration. Neither switch
-deletes Codex, its sign-in, or the user's explicit consent record.
+Setting `OMDROID_COMPLETE_AGENTS=0` in `~/.config/omdroid/session.env` removes
+the `omdroid-codex` terminal shortcut on the next guest session. On older
+desktops it also restores the original panel and launchers. On the pinned
+4.6 desktop, the native panel remains available and its Codex action still
+requires the same explicit consent. `OMDROID_COMPLETE=0` also disables the
+shortcut. Neither switch deletes Codex, its sign-in, or the consent record;
+use the revocation command above to disable execution through the launcher.
 
 ## Validation
 

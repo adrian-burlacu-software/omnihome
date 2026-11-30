@@ -95,6 +95,11 @@ def main():
     parser.add_argument("operation", choices=("apply", "remove"))
     parser.add_argument("--omarchy", type=Path, default=Path("/usr/share/omarchy"))
     args = parser.parse_args()
+    # The pinned desktop carries the consent-aware launcher at build time.
+    # Its 4.6 agent service no longer has the old PRoot suppression to undo.
+    if (args.omarchy / "omdroid-platform").is_file():
+        print("agents: using pinned desktop integration")
+        return 0
     failed = False
     launcher_ready = False
     remove = args.operation == "remove"

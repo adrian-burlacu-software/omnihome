@@ -36,10 +36,11 @@ object LaunchReadiness {
         instanceDirAgeMs: Long?,
         elapsedMs: Long,
         sessionAlive: Boolean,
+        requireMarker: Boolean = false,
     ): ReadyDecision {
         if (!sessionAlive) return ReadyDecision.Done(ReadyReason.SESSION_DIED)
         if (markerPresent) return ReadyDecision.Done(ReadyReason.MARKER)
-        if (instanceDirAgeMs != null && instanceDirAgeMs >= FALLBACK_INSTANCE_AGE_MS) {
+        if (!requireMarker && instanceDirAgeMs != null && instanceDirAgeMs >= FALLBACK_INSTANCE_AGE_MS) {
             return ReadyDecision.Done(ReadyReason.FALLBACK)
         }
         if (elapsedMs >= HARD_TIMEOUT_MS) return ReadyDecision.Done(ReadyReason.TIMEOUT)

@@ -8,6 +8,8 @@ A=app/src/main/assets/rootfs.bin
 O=rootfs/overlay/etc/phoshdroid
 APK=app/build/outputs/apk/debug/app-debug.apk
 {
+  echo "== $(date +%T) pinned host runtime"
+  python3 rootfs/fetch-pinned-host.py || exit 1
   if [ "$1" != "--no-repack" ]; then
     echo "== $(date +%T) repack"
     ./rootfs/package-omarchy-rootfs.sh > /tmp/omarchy-repack.log 2>&1

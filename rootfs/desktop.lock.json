@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "version": "4.6.0-rc1",
+  "commit": "745271ccd293fc2e7a233b269004a9926a5c6cb4",
+  "source_url": "https://codeload.github.com/omacom/omarchy/tar.gz/745271ccd293fc2e7a233b269004a9926a5c6cb4",
+  "source_sha256": "3c4fb7c221937d294b8823f658871cb39b6d6473a3d5d94bff005c15d5471c59",
+  "source_date_epoch": 1795734481,
+  "base_bundle": "BlackFireAlex/omarchy-android@v0.1.1",
+  "base_bundle_sha256": "7e9f1cd67533bc0d3988b5cb3831aef52f1527dd90391d9d868ed9345021cdb2",
+  "host_apk_url": "https://github.com/zweck/omdroid/releases/download/v0.0.25-alpha/omdroid-0.0.25-alpha.apk",
+  "host_apk_sha256": "223252365c09b90372306bb87fc1d6acd3fa9df458e41f2389c3850ddef3117d"
+}

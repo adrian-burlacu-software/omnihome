@@ -30,6 +30,8 @@ import com.phoshdroid.app.launch.FailedLaunchScreen
 import com.phoshdroid.app.launch.GpuModeRule
 import com.phoshdroid.app.launch.GuestOverlay
 import com.phoshdroid.app.launch.GuestOverlayAssets
+import com.phoshdroid.app.launch.DesktopUpdate
+import com.phoshdroid.app.launch.ReadyReason
 import com.phoshdroid.app.launch.KeyCapture
 import com.phoshdroid.app.launch.LaunchAction
 import com.phoshdroid.app.launch.LaunchDecision
@@ -553,6 +555,19 @@ class LauncherActivity : AppCompatActivity() {
         }
 
         logLaunch("rootfs-extracted")
+        val desktopUpdate = DesktopUpdate(rootfsDir)
+        statusText.text = getString(R.string.updating_desktop)
+        try {
+            withContext(Dispatchers.IO) {
+                val manifest = assets.open("desktop.properties").use(DesktopUpdate.Manifest::read)
+                val changed = desktopUpdate.install(manifest) { assets.open("desktop.bin") }
+                logLaunch("desktop-update version=${manifest.version} commit=${manifest.commit} changed=$changed rejected=${desktopUpdate.isRejected(manifest)}")
+            }
+        } catch (error: Exception) {
+            android.util.Log.e("Phoshdroid", "Desktop update failed", error)
+            showError(getString(R.string.error_desktop_update))
+            return false
+        }
         // Guest scripts travel with the APK (H13): the packager's overlay files
         // are assets of this build, so rewrite whatever differs under the
         // guest's /etc/phoshdroid before SessionPrep reads the prefix. A failure
@@ -774,9 +789,9 @@ class LauncherActivity : AppCompatActivity() {
         // the ready marker, or the fallback for a guest image that has no marker
         // writer. The old probe treated any `hypr/<instance>` directory as ready,
         // so a leftover from the previous run made it return at once.
-        val decision = waitForDesktopReady(File(prefixDir, "tmp/omarchy-runtime"))
+        val decision = waitForDesktopReady(File(prefixDir, "tmp/omarchy-runtime"), desktopUpdate.pending)
         logLaunch("ready ${decision.reason.name.lowercase()}")
-        if (!decision.ready) {
+        if (!decision.ready || (desktopUpdate.pending && decision.reason != ReadyReason.MARKER)) {
             // A blank display is worse than an error screen: stop the
             // half-started session, say what went wrong and let the user retry.
             // The old path handed over anyway and left the user staring at a
@@ -800,6 +815,8 @@ class LauncherActivity : AppCompatActivity() {
             }
             return false
         }
+
+        withContext(Dispatchers.IO) { desktopUpdate.confirmBoot() }
 
         android.util.Log.e("Phoshdroid", "Launching X11 activity...")
         // Hand over only from RESUMED. A permission dialog pauses the
@@ -906,7 +923,7 @@ class LauncherActivity : AppCompatActivity() {
      * up at once when the session dies, and after 120 s regardless. The rule
      * itself is the pure [LaunchReadiness.decide].
      */
-    private suspend fun waitForDesktopReady(runtimeDir: File): ReadyDecision.Done =
+    private suspend fun waitForDesktopReady(runtimeDir: File, requireMarker: Boolean = false): ReadyDecision.Done =
         withContext(Dispatchers.IO) {
             val marker = File(runtimeDir, "omarchy-ready")
             val hyprDir = File(runtimeDir, "hypr")
@@ -925,6 +942,7 @@ class LauncherActivity : AppCompatActivity() {
                         instanceDirAgeMs = instanceFirstSeen?.let { now - it },
                         elapsedMs = now - startedAt,
                         sessionAlive = ProotService.isRunning(),
+                        requireMarker = requireMarker,
                     )
                 // Retain the old polling bound for session death, old images
                 // and devices where inotify is unavailable. An event wakes early.
