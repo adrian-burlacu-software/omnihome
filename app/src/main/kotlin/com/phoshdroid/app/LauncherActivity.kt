@@ -42,6 +42,7 @@ import com.phoshdroid.app.launch.SoftwareResolution
 import com.phoshdroid.app.launch.UiModeFile
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.launch.UiScaleFile
+import com.phoshdroid.app.launch.X11SocketWaiter
 import com.phoshdroid.app.launch.XGeometry
 import com.phoshdroid.app.proot.ProotCommandBuilder
 import com.phoshdroid.app.proot.ProotDistroManager
@@ -747,13 +748,15 @@ class LauncherActivity : AppCompatActivity() {
         // socket must still be there, and this line is the evidence.
         withContext(Dispatchers.IO) {
             val socketFile = File(prefixDir, "tmp/.X11-unix/X0")
-            var attempts = 0
-            while (!socketFile.exists() && attempts < 20) {
-                Thread.sleep(500)
-                attempts++
-            }
-            android.util.Log.e("Phoshdroid", "X11 socket exists: ${socketFile.exists()}")
-            logLaunch("x11-socket exists=${socketFile.exists()}")
+            val wait = X11SocketWaiter.waitUntilConnectable(socketFile)
+            android.util.Log.e(
+                "Phoshdroid",
+                "X11 socket connectable: ${wait.connectable} (exists=${socketFile.exists()}, attempts=${wait.attempts}, ${wait.elapsedMs}ms)",
+            )
+            logLaunch(
+                "x11-socket exists=${socketFile.exists()} connectable=${wait.connectable} " +
+                    "attempts=${wait.attempts} waitMs=${wait.elapsedMs}",
+            )
         }
 
         // Start the guest while the user still sees this loading screen
