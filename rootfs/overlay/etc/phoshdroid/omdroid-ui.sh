@@ -253,18 +253,14 @@ look_begin='-- >>> omdroid mobile ui >>>'
 look_end='-- <<< omdroid mobile ui <<<'
 
 looknfeel_apply() { # mobile|desktop
-  local mode="$1" tmp
+  local mode="$1" tmp block
   if [ "$mode" = "mobile" ]; then
     if [ ! -f "$looknfeel" ]; then
       log "no $looknfeel; Hyprland gaps left alone"
       return 0
     fi
     tmp="$(mktemp "$state/looknfeel.lua.XXXXXX")" || return 1
-    awk -v begin="$look_begin" -v end="$look_end" '
-      $0 == begin { skip = 1; next }
-      $0 == end { skip = 0; next }
-      !skip { print }
-    ' "$looknfeel" > "$tmp" || return 1
+    block="$(mktemp "$state/looknfeel.block.XXXXXX")" || { rm -f "$tmp"; return 1; }
     {
       printf '%s\n' "$look_begin"
       cat <<'LUA'
@@ -293,7 +289,35 @@ hl.config({ animations = { enabled = false } })
 LUA
       fi
       printf '%s\n' "$look_end"
-    } >> "$tmp"
+    } > "$block" || { rm -f "$tmp" "$block"; return 1; }
+    # Replace an existing mobile block in place instead of moving it to EOF so
+    # sibling blocks (like complete/omdroid-hypr-block.py) never ping-pong order.
+    awk -v begin="$look_begin" -v end="$look_end" -v blockfile="$block" '
+      function emit_block(line) {
+        while ((getline line < blockfile) > 0) print line
+        close(blockfile)
+      }
+      $0 == begin {
+        if (!replaced) {
+          emit_block()
+          replaced = 1
+        }
+        skip = 1
+        next
+      }
+      $0 == end { skip = 0; next }
+      !skip { print }
+      END {
+        if (!replaced) emit_block()
+      }
+    ' "$looknfeel" > "$tmp" || { rm -f "$tmp" "$block"; return 1; }
+    rm -f "$block"
+    if cmp -s "$tmp" "$looknfeel"; then
+      rm -f "$tmp"
+      [ -f "$state/looknfeel.sha256" ] || sha256sum "$looknfeel" | awk '{print $1}' > "$state/looknfeel.sha256" 2>/dev/null
+      return 0
+    fi
+    chmod --reference="$looknfeel" "$tmp" 2>/dev/null || true
     mv -f "$tmp" "$looknfeel"
     log "looknfeel.lua: mobile rules in place"
     sha256sum "$looknfeel" | awk '{print $1}' > "$state/looknfeel.sha256" 2>/dev/null
@@ -311,6 +335,7 @@ LUA
       $0 == end { skip = 0; next }
       !skip { print }
     ' "$looknfeel" > "$tmp" || return 1
+    chmod --reference="$looknfeel" "$tmp" 2>/dev/null || true
     mv -f "$tmp" "$looknfeel"
     rm -f "$state/looknfeel.sha256"
     log "looknfeel.lua: mobile rules removed"
