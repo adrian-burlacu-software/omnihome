@@ -93,6 +93,7 @@ val syncGuestOverlay =
             // /etc/phoshdroid/bin. GuestOverlay only marks .sh and .py files
             // executable, so omdroid-text-focus-run.sh chmods the binary itself.
             include("bin/**")
+            include("packages/**")
             // R11 per-feature trees, each with an optional session-start.sh hook that
             // start.sh runs (mem: memory and software GPU, share: Android storage,
             // complete: Omarchy features under Android, audio: native output controls).

@@ -110,6 +110,9 @@ cp -a "$OVERLAY_DIR/etc/phoshdroid/lib" "$WORK/stage/etc/phoshdroid/lib"
 # The passive text-focus sensor and its supervisor (docs/omarchy/ime-text-focus.md).
 # start.sh runs the supervisor; the binary is built by rootfs/build-text-focus.sh.
 cp -a "$OVERLAY_DIR/etc/phoshdroid/bin" "$WORK/stage/etc/phoshdroid/bin"
+# Apply signed package updates through pacman on the first guest start, using
+# the same payload as an APK update. Keep the package database authoritative.
+cp -a "$OVERLAY_DIR/etc/phoshdroid/packages" "$WORK/stage/etc/phoshdroid/packages"
 cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-text-focus-run.sh" "$WORK/stage/etc/phoshdroid/omdroid-text-focus-run.sh"
 cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-text-focus-a11y-run.sh" "$WORK/stage/etc/phoshdroid/omdroid-text-focus-a11y-run.sh"
 # Per-feature trees (mem, share, complete, audio), each optional; start.sh runs the
