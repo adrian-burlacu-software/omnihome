@@ -79,13 +79,17 @@ do not install Omdroid over Phoshdroid: uninstall it first. Installing over it h
 | The desktop shrinks for the soft keyboard and is ready in 202 ms | a synthetic focus record on the foldable phone (Android 17), with host and guest watcher timestamps on the same kernel clock | resize applied in 133 ms at animation start (`src=anim-start`, was 176 ms after the animation), monitor `1080x1362` (logical `540x681`), desk ready in 202 ms (was 232 ms) | r16 |
 | Toggling the soft keyboard does not restart the shell | soft-keyboard toggle cycles on the foldable phone (Android 17), guest watcher log and Quickshell PID | no shell restart on any toggle (was once per dismissal); the same Quickshell process stayed up | r16 |
 | The shell's layers match the keyboard-shrunk monitor instead of being cropped | guest watcher log and `probe.sh` with the soft keyboard raised on the foldable phone (Android 17) | `layers background=540x681 bar=540x44` on a `540x681` logical screen, laid out for the monitor in ~70 ms instead of cropped off the bottom (`VERDICT: PASS`) | r16 |
+| Android storage mounts at `~/Phone` and is bookmarked in the file manager | host logcat, guest listing and write read back over `adb shell cat`, `~/.config/gtk-3.0/bookmarks` and `/tmp/omarchy-session.log` on the tablet | `share: mode=auto all-files=true -> bind=true`, `/home/omarchy/Phone` (and `/sdcard`) holds 35 top-level entries, guest write read back from `/sdcard`, cold start 10.6-11.2 s on vs 10.3 s off; `file:///home/omarchy/Phone Omdroid Phone` added beside the owner's four bookmarks (`omdroid-share: bookmark added`) and removed when off (`omdroid-share: bookmark removed`, owner's lines untouched) | r11 share |
+| The guest home appears in Android's document picker and supports listing, creating and reading files | DocumentsUI picker on the tablet, `OmdroidDocumentsProvider` logcat, host `run-as` read-back and the bundled document viewer | `Omdroid` root listed in the picker, guest home listed (11 children with sizes and dates), `createDocument` created `Downloads/omdroid-provider-create.txt` (verified on host), and `openDocument` (`mode=r`) served `Downloads/omdroid-read-test.txt` (`hello from the guest side`) to the system viewer | r11 share |
+| Shared storage is on after an update, with the installer granting all-files access | `install.sh` over adb on the phone and on the tablet, then a cold start on each | installer printed `manage_external_storage granted=1` and `MANAGE_EXTERNAL_STORAGE: allow`; host logged `share: mode=auto all-files=true -> bind=true`; the running session's proot command line carried `/sdcard:/home/omarchy/Phone`; guest wrote `omdroid-share: bookmark added: file:///home/omarchy/Phone Omdroid Phone` | r13 |
 
 Rows D2-D7 are in `docs/omarchy/r3-device-report.md`; row G4 is in
 `docs/omarchy/r2-guest-report.md`. The `touch` rows are in `docs/omarchy/r5-touch-device-report.md`,
 the `keys` rows in `docs/omarchy/r4-input-report.md`, and the `mobile` rows in
 `docs/omarchy/r5-mobile-ui-device-report.md`; the `dock` rows are in
 `docs/omarchy/r7-dock-device-report.md`, the `input` rows in `docs/omarchy/r8-dock-input-report.md`,
-the `sudo` row in `docs/omarchy/r6-sudo-report.md`, and the `r16` rows in
+the `sudo` row in `docs/omarchy/r6-sudo-report.md`, the `r11 share` rows in
+`docs/omarchy/r11-shared-drive.md`, and the `r16` rows in
 `docs/omarchy/r16-ime.md` (with the shell relayout detail in `docs/omarchy/r16-shell-monitor.md`). The D rows were measured on the first build that
 combined the rewritten app and the rewritten guest session, made just before the round 3
 host changes listed under "Not verified yet" went in; the later rows come from the round 5
@@ -109,6 +113,15 @@ Not verified yet:
 - **Rotation, fold/unfold geometry, the desktop UI mode and an external docked display** were not
   exercised against round 16's monitor relayout. The keyboard path that shares its mechanism is
   verified; the others are not.
+- **A fresh install where the storage app-op has never been touched.** The 0.0.25 changes were
+  measured on the phone and on the tablet as updates, and both already held the grant: the installer
+  printed `manage_external_storage granted=1` with `MANAGE_EXTERNAL_STORAGE: allow`, the host logged
+  `share: mode=auto all-files=true -> bind=true`, the running session's proot command line carried
+  `/sdcard:/home/omarchy/Phone`, and the guest wrote `omdroid-share: bookmark added:
+  file:///home/omarchy/Phone Omdroid Phone`. What remains untested is a device whose app-op has never
+  been set (the `--uid` retry path), a cold start from a default of `on` rather than a stored `auto`
+  (both devices kept `auto`, because a stored value is treated as a choice), and the Settings summary
+  refreshing after a grant made outside the app. `docs/omarchy/r13-share-default.md`.
 - `sudo` beyond `sudo id`, `sudo pacman -Q` and the AUR install `yay` ran: the interactive
   prompt, Ctrl+C and `omarchy-pkg-add` have not been run on a device; the steps are in
   `docs/omarchy/r6-sudo-report.md`.
@@ -258,6 +271,47 @@ a file the shell re-reads in place.
 
 The interface between the app and the guest (the mode file, the pin, the log lines) is in
 `docs/omarchy/launch-contract.md` §8.
+
+## Shared storage
+
+Files cross between Android and the guest in both directions, through two separate mechanisms.
+
+- **Android to desktop (`~/Phone`).** When storage sharing is on, the host bind-mounts `/sdcard`
+  at `/home/omarchy/Phone` (and at `/sdcard`) in the guest and exports `OMARCHY_SHARE=storage`.
+  At session start, `/etc/phoshdroid/share/session-start.sh` pins `file:///home/omarchy/Phone` in
+  the guest's file manager (`~/.config/gtk-3.0/bookmarks`, read by GTK3 and GTK4) as **Omdroid
+  Phone**, and removes that line when sharing is turned off unless you have edited it. Sharing is
+  **on by default** (`bind_sdcard_mode` = `on`, shown as *Always* in Settings -> Storage ->
+  *Share Android storage*).
+- **Desktop to Android (Files app).** The guest home `/home/omarchy` appears in Android's Files
+  app and any system document picker as a storage root called **Omdroid** (*The Omarchy home
+  inside Omdroid*), served by `OmdroidDocumentsProvider` (authority
+  `com.phoshdroid.app.documents`). It supports reading, writing, creating, deleting (recursive,
+  never following symlinks, with no trash) and renaming files, and resolves symlinks in guest
+  space so nothing outside `/home/omarchy` can be reached. This direction needs no switch and no
+  storage grant, stays available even when `~/Phone` sharing is off, and serves nothing until the
+  guest has finished extracting.
+- **The storage grant and modes.** Full access to `/sdcard` requires Android's
+  `MANAGE_EXTERNAL_STORAGE` app-op. `docs/omarchy/tools/install.sh` grants it over adb
+  (`appops set com.phoshdroid.app MANAGE_EXTERNAL_STORAGE allow`, retrying with `--uid` when a
+  prior deny left a blocking uid mode) and reads the app-op back, so a sideloaded install gets the
+  full tree where the device accepts the app-op. Without that grant — for example when the APK is
+  installed directly on the device or an OEM refuses the app-op — Android 13+ at `targetSdk` 35
+  ignores `READ_EXTERNAL_STORAGE` and no `READ_MEDIA_*` permission is declared: mode `on` still
+  binds `/sdcard`, but the guest sees only the app's own directories plus the `Android/data` and
+  `Android/obb` names, which do not open. To allow the full tree by hand, enable it in Android
+  Settings -> Special app access -> All files access, or open Omdroid's Settings -> Storage ->
+  *Share Android storage* (choosing *Always* or *Automatic* opens that system page when the grant
+  is missing, and never during launch). Two other modes remain explicit choices there: `auto`
+  (*Automatic (only with all-files access)*, which mounts `~/Phone` only while the grant is held)
+  and `off` (*Off*, which omits the bind and removes the bookmark).
+- **Media store caveat.** A file the guest writes into `~/Phone` is not in Android's media store
+  until something scans it, so gallery apps will not show it by themselves.
+
+The binds, the mode rule, the provider's path rules and the log lines are in
+`docs/omarchy/launch-contract.md` §10; the tablet measurements are in
+`docs/omarchy/r11-shared-drive.md`, and the host verification for the `on` default and installer
+grant is in `docs/omarchy/r13-share-default.md`.
 
 ## How it works
 
@@ -562,6 +616,19 @@ and `omdroid-logo.txt`, which is the version for a terminal:
 - The Termux prefix still installs an unused weston and its library closure
   (`rootfs/build-bootstrap.sh`); nothing starts it any more. It is dead weight in the
   APK until the prefix is rebuilt without it.
+- Shared-storage changes from 0.0.25 are host-verified only in `docs/omarchy/r13-share-default.md`:
+  `install.sh`'s `MANAGE_EXTERNAL_STORAGE` grant (and its `--uid` retry) was exercised in a
+  mock-`adb` harness rather than on a live device — including a fresh install on a device whose
+  storage app-op has never been touched — and a fresh-install cold start with the `on` default is
+  unverified on hardware. Whether the Settings summary refreshes on return after a grant made
+  outside the app (`SettingsFragment.onResume`) is likewise unverified on a device, and no
+  shared-storage path has been measured on the phone (only the tablet was measured in
+  `docs/omarchy/r11-shared-drive.md`).
+- An existing install that explicitly stored `auto` from an older build keeps `auto` (*Automatic
+  (only with all-files access)*) rather than switching to `on`. While all-files access is held,
+  the behaviour is identical and only the stored mode and Settings label differ; if the grant is
+  absent or revoked, `auto` stops mounting `/sdcard` instead of binding the restricted view. An
+  older install that never stored a mode flips to `on` on update.
 
 ## Troubleshooting
 
