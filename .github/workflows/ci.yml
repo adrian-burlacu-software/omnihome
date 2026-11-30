@@ -25,6 +25,7 @@ jobs:
         run: |
           python3 rootfs/package-desktop.py
           python3 docs/omarchy/tools/test_desktop_index.py
+          python3 docs/omarchy/tools/test_startup_widgets.py
 
       - name: Lint (app only — submodules carry upstream warnings we don't own)
         run: ./gradlew :app:lintDebug
