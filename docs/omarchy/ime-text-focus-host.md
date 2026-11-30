@@ -116,9 +116,9 @@ install -Dm644 /usr/share/dbus-1/services/org.a11y.Bus.service \
 
 The launcher then owns the private accessibility bus (`$XDG_RUNTIME_DIR/at-spi/bus`) and the
 registry, and `--a11y=1` turns the bus on without the GNOME gsettings key (`--screen-reader=0`
-keeps the extra screen-reader behaviours off). The wrapper logs the session bus address and the a11y
-address it resolved; the watcher logs its own resolved address again, so a device log says which bus
-the events came from.
+keeps the extra screen-reader behaviours off). The wrapper logs the session bus address; the watcher
+resolves and logs the accessibility address asynchronously, so a device log says which bus the events
+came from without a diagnostic query blocking compositor startup.
 
 ### The watcher (guest side)
 

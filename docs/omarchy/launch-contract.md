@@ -41,6 +41,12 @@ on the host (`<prefix>` = `/data/data/com.phoshdroid.app/files/usr`).
 - Host wait rule: hand over when the marker exists. Fallback for a guest image without the
   marker writer: hand over once a `hypr/<instance>` directory has existed for 25 s. Hard cap
   120 s. Give up at once if the session process has died.
+- The service arms its runtime-directory `FileObserver` before starting the guest.
+  The same observer handles keyboard-focus files and signals marker creation/changes
+  to wake the launcher immediately. Sharing avoids Android observers replacing one
+  another for the same path. The existing 200 ms poll remains as a fallback and for
+  session death; elapsed deadlines use the monotonic clock. Events only wake the
+  check: they never bypass the readiness decision above.
 
 ## 3. Live size changes
 
@@ -82,8 +88,15 @@ this Hyprland build accepts.
 
 - Guest: `/tmp/omarchy-session.log` (session), `/tmp/fit-x11.log`, `/tmp/omarchy-watch.log`
   (watcher: one line per state change, with a timestamp). Guest `/tmp` = `<prefix>/tmp`.
+  The startup shell trace includes Bash's `EPOCHREALTIME` before each command,
+  without spawning a timestamp process. This trace ends when `start.sh` execs
+  `dbus-run-session`; neither `PS4` nor `SHELLOPTS` is exported to the child shell.
+  Child processes keep writing ordinary stdout/stderr to the session log, so
+  runtime logs can still grow; timestamping adds no ongoing tracing loop.
 - Host: logcat tag `Phoshdroid`, lines starting `launch:` carry the phase name and milliseconds
-  since process start. Lines starting `gpu:` carry the GPU decision (section 9).
+  since launcher activity creation. Lines starting `gpu:` carry the GPU decision (section 9).
+  `tools/startup-benchmark.py` measures cold starts from those phases; see
+  [startup-performance.md](startup-performance.md) for the method and ownership analysis.
 
 ## 7. Fake root (`sudo`)
 

@@ -45,6 +45,7 @@ APK=app/build/outputs/apk/debug/app-debug.apk
   grep -E "^e: |BUILD (SUCCESSFUL|FAILED)" /tmp/gradle-assemble.log | head -12
   ls -la --time-style=+%T "$APK"
   echo "apk bytes=$(stat -c %s "$APK") assets bytes=$(( $(stat -c %s "$A") + $(stat -c %s app/src/main/assets/bootstrap.bin) ))"
+  python3 docs/omarchy/tools/verify-overlay-apk.py "$APK" || exit 1
   sha256sum "$APK"
   echo "== $(date +%T) unit tests"
   ./gradlew :app:test -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" --console=plain > /tmp/gradle-test.log 2>&1

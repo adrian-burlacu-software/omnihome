@@ -3,8 +3,10 @@ package com.phoshdroid.app.launch
 import android.annotation.SuppressLint
 import android.content.res.AssetManager
 import java.io.File
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
 
 /**
  * Keeps the guest's `/etc/phoshdroid/` identical to the scripts this APK was
@@ -20,6 +22,42 @@ import java.nio.file.attribute.PosixFilePermissions
 object GuestOverlay {
     /** Asset directory the Gradle task fills; the guest paths start after it. */
     const val ASSET_ROOT = "guest-overlay"
+    const val MANIFEST_ASSET = "guest-overlay.manifest"
+
+    data class Entry(val path: String, val size: Long, val sha256: String)
+
+    fun readManifest(input: InputStream): List<Entry> = input.bufferedReader().use { reader ->
+        require(reader.readLine() == "omdroid-overlay-v1") { "Unsupported guest overlay manifest" }
+        val paths = mutableSetOf<String>()
+        reader.lineSequence().map { line ->
+            val fields = line.split('\t')
+            require(fields.size == 3) { "Malformed guest overlay entry" }
+            val (sha, size, path) = fields
+            require(sha.matches(Regex("[0-9a-f]{64}")) && validPath(path) && paths.add(path))
+            Entry(path, size.toLong().also { require(it >= 0) }, sha)
+        }.toList()
+    }
+
+    private fun validPath(path: String): Boolean =
+        path.isNotEmpty() && !path.startsWith('/') && path.split('/').none { it == ".." || it == "." || it.isEmpty() }
+
+    private fun digest(input: InputStream, buffer: ByteArray = ByteArray(65536)): String {
+        val sha = MessageDigest.getInstance("SHA-256")
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            sha.update(buffer, 0, count)
+        }
+        val bytes = sha.digest()
+        val hex = "0123456789abcdef"
+        return CharArray(bytes.size * 2).also { chars ->
+            bytes.forEachIndexed { index, byte ->
+                val value = byte.toInt() and 0xff
+                chars[index * 2] = hex[value ushr 4]
+                chars[index * 2 + 1] = hex[value and 0x0f]
+            }
+        }.concatToString()
+    }
 
     private const val EXECUTABLE = "rwxr-xr-x"
 
@@ -37,28 +75,35 @@ object GuestOverlay {
     fun sync(
         files: Map<String, ByteArray>,
         guestRoot: File,
-    ): List<String> {
+    ): List<String> = sync(
+        files.filterKeys(::validPath).map { (path, bytes) -> Entry(path, bytes.size.toLong(), digest(bytes.inputStream())) },
+        guestRoot,
+    ) { files.getValue(it).inputStream() }
+
+    /** Verify every installed file, but open/decompress APK assets only for repairs. */
+    fun sync(entries: List<Entry>, guestRoot: File, openAsset: (String) -> InputStream): List<String> {
         val changed = mutableListOf<String>()
-        for ((path, content) in files) {
-            // The asset tree is ours, but a path is what decides where bytes
-            // land: refuse anything that could leave the guest root.
-            if (path.contains("..") || path.startsWith("/")) continue
+        val root = guestRoot.canonicalFile.toPath()
+        val buffer = ByteArray(65536)
+        for ((path, size, sha) in entries) {
+            require(validPath(path))
             val target = File(guestRoot, path)
-            if (target.isFile && target.readBytes().contentEquals(content)) continue
+            require(target.canonicalFile.toPath().startsWith(root)) { "Guest overlay path leaves root: $path" }
+            if (target.isFile && target.length() == size && target.inputStream().use { digest(it, buffer) } == sha) continue
 
             val parent = target.parentFile
             parent?.mkdirs()
             // Write beside the target and rename: a session that starts while
             // this runs must never see a half-written script.
             val temp = File(parent, "${target.name}.new")
-            temp.writeBytes(content)
-            if (!temp.renameTo(target)) {
-                // A rename onto an existing file can fail on some filesystems;
-                // fall back to an in-place rewrite rather than skipping the file.
+            try {
+                openAsset(path).use { input -> temp.outputStream().use { input.copyTo(it) } }
+                check(temp.length() == size && temp.inputStream().use { digest(it, buffer) } == sha) { "Guest overlay asset checksum mismatch: $path" }
+                if (isExecutable(path)) setExecutable(temp)
+                check(temp.renameTo(target)) { "Cannot replace guest overlay file: $path" }
+            } finally {
                 temp.delete()
-                target.writeBytes(content)
             }
-            if (isExecutable(path)) setExecutable(target)
             changed.add(path)
         }
         return changed
@@ -91,28 +136,7 @@ object GuestOverlay {
 class GuestOverlayAssets(
     private val assets: AssetManager,
 ) {
-    fun read(): Map<String, ByteArray> {
-        val files = linkedMapOf<String, ByteArray>()
-        walk(GuestOverlay.ASSET_ROOT, files)
-        return files
-    }
+    fun manifest(): List<GuestOverlay.Entry> = assets.open(GuestOverlay.MANIFEST_ASSET).use(GuestOverlay::readManifest)
 
-    private fun walk(
-        assetDir: String,
-        files: MutableMap<String, ByteArray>,
-    ) {
-        val children = assets.list(assetDir) ?: return
-        for (child in children) {
-            val path = "$assetDir/$child"
-            val grandchildren = assets.list(path)
-            if (grandchildren != null && grandchildren.isNotEmpty()) {
-                walk(path, files)
-            } else {
-                // `list` on a file answers an empty array, which is how the
-                // asset API distinguishes a file from a directory.
-                val relative = path.removePrefix("${GuestOverlay.ASSET_ROOT}/")
-                files[relative] = assets.open(path).use { it.readBytes() }
-            }
-        }
-    }
+    fun open(path: String): InputStream = assets.open("${GuestOverlay.ASSET_ROOT}/$path")
 }

@@ -164,6 +164,25 @@ check "clipboard: the switch off stops it" "grep -q 'clipboard: bridge off' $T/h
 tries=0; while kill -0 "$cbpid" 2> /dev/null && [ $tries -lt 20 ]; do sleep 0.1; tries=$((tries+1)); done
 check "clipboard: the process is gone after the switch off" "! kill -0 $cbpid 2> /dev/null"
 
+# A lost pid file still permits cleanup, but a matching filename or a command
+# string mentioning the bridge is not permission to kill another process.
+mkdir -p "$T/bridge path" "$T/unrelated"
+cbpath="$T/bridge path/omdroid-clipboard.py"
+printf 'import time\ntime.sleep(60)\n' > "$cbpath"
+cp "$cbpath" "$T/unrelated/omdroid-clipboard.py"
+python3 "$cbpath" & orphan_pid=$!
+python3 "$T/unrelated/omdroid-clipboard.py" & unrelated_pid=$!
+python3 -c 'import time; time.sleep(60)' "$cbpath" & wrapper_pid=$!
+printf '%s\n' "$wrapper_pid" > "$HOME/.local/state/omdroid/complete/clipboard.pid"
+OMDROID_COMPLETE_CLIPBOARD=0 OMDROID_COMPLETE_CLIPBOARD_CMD="$cbpath" \
+    bash "$D/session-start.sh" > /dev/null 2>&1
+tries=0; while kill -0 "$orphan_pid" 2>/dev/null && [ "$tries" -lt 20 ]; do sleep 0.1; tries=$((tries+1)); done
+check "clipboard: orphan script with spaces in its path is stopped" "! kill -0 $orphan_pid 2>/dev/null"
+check "clipboard: same filename in another directory stays alive" "kill -0 $unrelated_pid 2>/dev/null"
+check "clipboard: reused pid mentioning the script stays alive" "kill -0 $wrapper_pid 2>/dev/null"
+kill "$orphan_pid" "$unrelated_pid" "$wrapper_pid" 2>/dev/null || true
+wait "$orphan_pid" "$unrelated_pid" "$wrapper_pid" 2>/dev/null || true
+
 # --- browsers: one launcher, linked for each family member the image has
 OMDROID_COMPLETE_CLIPBOARD=0 OMDROID_COMPLETE_BROWSER=1 OMDROID_COMPLETE_USRBIN=$T/usrbin bash "$D/session-start.sh" > /dev/null 2>&1
 check "browser: the switch on links an installed browser to the launcher" "[ \"\$(readlink $T/bin/brave)\" = \"$D/bin/chromium-proot\" ] && [ -x $D/bin/chromium-proot ]"
