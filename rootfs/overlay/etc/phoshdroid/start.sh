@@ -139,6 +139,10 @@ bash /etc/phoshdroid/omdroid-ui.sh
 # them from their targets once, then a marker skips the scan on later starts.
 bash /etc/phoshdroid/omdroid-repair-links.sh
 
+# Seed fallback wallpapers when the active theme state has none and fix a
+# dangling current/background symlink before the shell reads it on boot.
+bash /etc/phoshdroid/omdroid-backgrounds.sh
+
 # Build the shell plugin index for this session. In proot mode Quickshell reads
 # this file instead of scanning, and upstream writes it only when uname -r
 # reports PRoot, which proot-distro does not. Without it the shell loads with
