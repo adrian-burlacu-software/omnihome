@@ -107,6 +107,8 @@ cp -a "$OVERLAY_DIR/etc/phoshdroid/lib" "$WORK/stage/etc/phoshdroid/lib"
 # The passive text-focus sensor and its supervisor (docs/omarchy/ime-text-focus.md).
 # start.sh runs the supervisor; the binary is built by rootfs/build-text-focus.sh.
 cp -a "$OVERLAY_DIR/etc/phoshdroid/bin" "$WORK/stage/etc/phoshdroid/bin"
+# Fresh images and existing installs use the same guarded profile migration.
+bash "$WORK/stage/etc/phoshdroid/bin/omdroid-vapoursynth-profile.sh" "$WORK/stage"
 cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-text-focus-run.sh" "$WORK/stage/etc/phoshdroid/omdroid-text-focus-run.sh"
 cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-text-focus-a11y-run.sh" "$WORK/stage/etc/phoshdroid/omdroid-text-focus-a11y-run.sh"
 # Per-feature trees (mem, share, complete, audio), each optional; start.sh runs the
