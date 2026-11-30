@@ -101,6 +101,34 @@ object DockStatusReader {
     }
 
     /**
+     * Temporary diagnostic: lists every `InputDevice` reported by `InputManager`
+     * as `id=<n> name=<name> src=0x<hex> virtual=<bool> external=<bool> kbdType=<int>`,
+     * comma-separated, so device logs show why a keyboard or pointer was rejected.
+     */
+    fun describeInputs(context: Context): String {
+        val parts = mutableListOf<String>()
+        try {
+            val manager = context.getSystemService(InputManager::class.java) ?: return "none"
+            for (id in manager.inputDeviceIds) {
+                val device =
+                    try {
+                        manager.getInputDevice(id)
+                    } catch (e: Exception) {
+                        null
+                    } ?: continue
+                parts +=
+                    "id=${device.id} name=${device.name} " +
+                        "src=0x${Integer.toHexString(device.sources)} " +
+                        "virtual=${device.isVirtual} external=${device.isExternal} " +
+                        "kbdType=${device.keyboardType}"
+            }
+        } catch (e: Exception) {
+            return "unreadable: ${e.message}"
+        }
+        return if (parts.isEmpty()) "none" else parts.joinToString(", ")
+    }
+
+    /**
      * `UI_MODE_TYPE_DESK`. Reported, never acted on by itself (a charging stand
      * sets it too; see [DockStatus]).
      */

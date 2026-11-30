@@ -46,6 +46,7 @@ class DockMonitor(
     private val handler = Handler(Looper.getMainLooper())
     private var last: DockStatus? = null
     private var signature: String? = null
+    private var lastInputsDump: String? = null
 
     private val pending = Runnable { evaluate("change") }
 
@@ -110,10 +111,19 @@ class DockMonitor(
         val first = previous == null
         val displayChanged = previous != null && displaySignatureOf(previous) != displaySignatureOf(status)
         val changed = signature != signatureOf(status)
+        val inputsDump = DockStatusReader.describeInputs(app)
+        val inputsChanged = inputsDump != lastInputsDump
         last = status
         signature = signatureOf(status)
-        if (!first && !changed) return
+        lastInputsDump = inputsDump
+        if (!first && !changed) {
+            if (inputsChanged) {
+                Log.i(TAG, "dock: inputs $inputsDump ($reason)")
+            }
+            return
+        }
         Log.i(TAG, DockState.logLine(status) + if (reason == "start") "" else " ($reason)")
+        Log.i(TAG, "dock: inputs $inputsDump")
         react(status, relaunch = !first, displayChanged = first || displayChanged)
     }
 

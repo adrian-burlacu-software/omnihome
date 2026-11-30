@@ -617,6 +617,7 @@ class LauncherActivity : AppCompatActivity() {
         // prediction below reads back, so the two agree.
         val dock = dockStatus()
         android.util.Log.i("Phoshdroid", DockState.logLine(dock))
+        android.util.Log.i("Phoshdroid", "dock: inputs ${DockStatusReader.describeInputs(this)}")
         // The predicted X root is computed before the Termux:X11 preferences because the
         // software half-resolution rule needs the window the session will be shown in (its
         // scale is resolved from that window). One prediction feeds XLORIE_WIDTH/HEIGHT, the
