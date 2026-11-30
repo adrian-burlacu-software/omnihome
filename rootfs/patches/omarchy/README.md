@@ -19,6 +19,9 @@ The patch retains the upstream 4.6 UI and command behavior while adapting:
 - Agent usage refresh after the startup cover finishes, with at most two
   collectors running concurrently under PRoot. Cached records remain visible;
   explicit refreshes and the normal periodic refresh are retained.
+- On-demand bar-widget components under PRoot: the built-in bar publishes all
+  widget metadata, but imports a widget implementation only when configured in
+  the layout. Native sessions and custom bars retain eager component loading.
 
 The older runtime adaptations originate in BlackFireAlex/omarchy-android
 v0.1.1 (MIT; see `LICENSE.android`). They are rebased here onto 4.6 rather than
