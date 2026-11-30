@@ -64,6 +64,11 @@ def main():
     args = ap.parse_args()
 
     watch = load(args.watch)
+    # evaluate() consults the Hyprland instance dir before it looks at the snapshot it was handed,
+    # so without this the harness only passes on a machine already running Hyprland — it failed on a
+    # headless CI runner with bg_ok=None. This harness is about the fit rule, not about finding a
+    # compositor, so the lookup is stubbed; `hypr()` is never reached because hypr_data is passed in.
+    setattr(watch, "signature", lambda: "stub-instance")
     failed = 0
     for label, root, mon, bg, want in CASES:
         st = watch.evaluate(root, ([monitor(*mon)], layer_tree(bg[0], bg[1], 1600)))
