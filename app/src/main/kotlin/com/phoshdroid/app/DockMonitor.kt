@@ -3,6 +3,7 @@ package com.phoshdroid.app
 import android.app.Application
 import android.content.Intent
 import android.hardware.display.DisplayManager
+import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -22,12 +23,18 @@ import java.io.File
  * UI mode file, and — when a session is already running — the X activity
  * re-launched onto the monitor.
  *
- * A `DisplayManager.DisplayListener` registered for the application's lifetime,
- * so a monitor appearing or disappearing is noticed while the X activity is on
+ * A `DisplayManager.DisplayListener` and an `InputManager.InputDeviceListener`
+ * registered for the application's lifetime, so a monitor or a physical keyboard
+ * and pointer appearing or disappearing is noticed while the X activity is on
  * top (the launcher's own lifecycle callbacks never fire then). Display changes
  * that keep the same shape (refresh rate, HDR, rotation of the phone) are
- * filtered by [signature]; the rest are debounced, because plugging a monitor in
- * produces added + changed + changed.
+ * filtered by [signature]; the rest are debounced, because plugging a monitor or
+ * keyboard case in produces bursts of add/change events.
+ *
+ * Only display changes move the session or rewrite `ui-scale`; an input-only
+ * change (attaching or removing a keyboard+touchpad case) updates only the guest's
+ * UI mode file (`status.desk`), which the guest's `omarchy-watch.py` applies live
+ * by restarting only the shell.
  *
  * The registration call itself only records and logs the state: the launcher owns
  * the launch decision, and re-launching the X activity on a process start would
@@ -39,10 +46,11 @@ class DockMonitor(
     private val handler = Handler(Looper.getMainLooper())
     private var last: DockStatus? = null
     private var signature: String? = null
+    private var lastInputsDump: String? = null
 
     private val pending = Runnable { evaluate("change") }
 
-    private val listener =
+    private val displayListener =
         object : DisplayManager.DisplayListener {
             override fun onDisplayAdded(displayId: Int) = schedule()
 
@@ -51,16 +59,40 @@ class DockMonitor(
             override fun onDisplayChanged(displayId: Int) = schedule()
         }
 
+    private val inputListener =
+        object : InputManager.InputDeviceListener {
+            override fun onInputDeviceAdded(deviceId: Int) = schedule()
+
+            override fun onInputDeviceRemoved(deviceId: Int) = schedule()
+
+            override fun onInputDeviceChanged(deviceId: Int) = schedule()
+        }
+
     fun register() {
         if (registered) return
-        val manager =
+        val displayManager =
             try {
                 app.getSystemService(DisplayManager::class.java)
             } catch (e: Exception) {
                 null
             }
-        if (manager != null) {
-            manager.registerDisplayListener(listener, handler)
+        if (displayManager != null) {
+            displayManager.registerDisplayListener(displayListener, handler)
+        }
+        val inputManager =
+            try {
+                app.getSystemService(InputManager::class.java)
+            } catch (e: Exception) {
+                null
+            }
+        if (inputManager != null) {
+            try {
+                inputManager.registerInputDeviceListener(inputListener, handler)
+            } catch (e: Exception) {
+                Log.w(TAG, "dock: input listener registration failed: ${e.message}")
+            }
+        }
+        if (displayManager != null || inputManager != null) {
             registered = true
         }
         evaluate("start")
@@ -75,13 +107,24 @@ class DockMonitor(
                 Log.w(TAG, "dock: state unreadable: ${e.message}")
                 return
             }
-        val first = last == null
-        last = status
+        val previous = last
+        val first = previous == null
+        val displayChanged = previous != null && displaySignatureOf(previous) != displaySignatureOf(status)
         val changed = signature != signatureOf(status)
+        val inputsDump = DockStatusReader.describeInputs(app)
+        val inputsChanged = inputsDump != lastInputsDump
+        last = status
         signature = signatureOf(status)
-        if (!first && !changed) return
+        lastInputsDump = inputsDump
+        if (!first && !changed) {
+            if (inputsChanged) {
+                Log.i(TAG, "dock: inputs $inputsDump ($reason)")
+            }
+            return
+        }
         Log.i(TAG, DockState.logLine(status) + if (reason == "start") "" else " ($reason)")
-        react(status, relaunch = !first)
+        Log.i(TAG, "dock: inputs $inputsDump")
+        react(status, relaunch = !first, displayChanged = first || displayChanged)
     }
 
     /** The dock state as last observed, or a fresh read when nothing was observed yet. */
@@ -94,18 +137,24 @@ class DockMonitor(
 
     /**
      * [relaunch] is false for the first observation of a process: the launcher is
-     * about to decide the launch itself and must not be raced.
+     * about to decide the launch itself and must not be raced. [displayChanged] is
+     * true on first observation and whenever the display shape changed; an input-only
+     * change rewrites only the UI mode file (which the guest watcher applies live by
+     * restarting the shell alone) without rewriting `ui-scale` or moving the session.
      */
     private fun react(
         status: DockStatus,
         relaunch: Boolean,
+        displayChanged: Boolean,
     ) {
         // F6: the scale first, then the mode, so a guest that reacts to the mode change
         // already finds the scale of the same display and restarts its shell once.
-        applyUiScale(status)
+        if (displayChanged) {
+            applyUiScale(status)
+        }
         applyUiMode(status)
 
-        if (!relaunch) return
+        if (!relaunch || !displayChanged) return
         if (!ProotService.isRunning()) return
         if (status.docked) {
             moveSession(status)
@@ -117,7 +166,7 @@ class DockMonitor(
         }
     }
 
-    /** a2/b2: the guest's `~/.config/omdroid/ui` for the current dock state, with the pin rule. */
+    /** a2/b2: the guest's `~/.config/omdroid/ui` for the current desk state, with the pin rule. */
     private fun applyUiMode(status: DockStatus) {
         val rootfs = guestRootfs()
         if (rootfs == null) {
@@ -126,13 +175,17 @@ class DockMonitor(
         }
         val outcome =
             try {
-                UiModeFile(rootfs).apply(status.docked)
+                UiModeFile(rootfs).apply(status.desk)
             } catch (e: Exception) {
                 Log.w(TAG, "dock: ui write failed: ${e.message}")
                 return
             }
         val verb = if (outcome.written != null) "written" else "kept"
-        Log.i(TAG, "dock: ui ${outcome.effective} $verb (${outcome.reason})")
+        Log.i(
+            TAG,
+            "dock: ui ${outcome.effective} $verb (${outcome.reason}) " +
+                "desk=${if (status.desk) 1 else 0} kbd=${if (status.keyboard) 1 else 0} mouse=${if (status.mouse) 1 else 0}",
+        )
     }
 
     /**
@@ -206,7 +259,7 @@ class DockMonitor(
         return if (dir.isDirectory) dir else null
     }
 
-    private fun signatureOf(status: DockStatus): String =
+    private fun displaySignatureOf(status: DockStatus): String =
         listOf(
             status.docked,
             status.displayId,
@@ -214,9 +267,10 @@ class DockMonitor(
             status.display?.width,
             status.display?.height,
             status.display?.densityDpi,
-            status.keyboard,
-            status.mouse,
         ).joinToString("|")
+
+    private fun signatureOf(status: DockStatus): String =
+        "${displaySignatureOf(status)}|${status.keyboard}|${status.mouse}"
 
     companion object {
         private const val TAG = "Phoshdroid"
