@@ -4,10 +4,10 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
+import android.hardware.input.InputManager
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
-import android.view.InputDevice
 
 /**
  * The Android edge of the dock decision (a1): reads the displays, the input
@@ -18,10 +18,12 @@ import android.view.InputDevice
  * from `DISPLAY_CATEGORY_PRESENTATION`, its real pixel size and its own density
  * (`createDisplayContext` so a DeX density override is what the desktop sees).
  *
- * Inputs: physical only — `isExternal && !isVirtual`, an alphabetic keyboard for
- * `keyboard`, `SOURCE_MOUSE` for `mouse`. The same alphabetic-keyboard rule
- * Termux:X11's own external-keyboard detection uses
- * (`TouchInputHandler.java`), so the phone's gpio-keys volume buttons never count.
+ * Inputs: extracted as pure [InputDeviceInfo] snapshots and classified by
+ * [DockState.readInputs] — physical external devices only (`isExternal &&
+ * !isVirtual`), an alphabetic keyboard for `keyboard`, `SOURCE_MOUSE` or
+ * `SOURCE_TOUCHPAD` for `mouse`. The same alphabetic-keyboard rule Termux:X11's
+ * own external-keyboard detection uses (`TouchInputHandler.java`), so the
+ * phone's gpio-keys volume buttons and the on-screen IME never count.
  */
 object DockStatusReader {
     private const val TAG = "Phoshdroid"
@@ -74,10 +76,9 @@ object DockStatusReader {
     }
 
     fun readInputs(context: Context): InputPresence {
-        var keyboard = false
-        var mouse = false
+        val devices = mutableListOf<InputDeviceInfo>()
         try {
-            val manager = context.getSystemService(android.hardware.input.InputManager::class.java)
+            val manager = context.getSystemService(InputManager::class.java) ?: return InputPresence()
             for (id in manager.inputDeviceIds) {
                 val device =
                     try {
@@ -85,18 +86,18 @@ object DockStatusReader {
                     } catch (e: Exception) {
                         null
                     } ?: continue
-                if (device.isVirtual || !device.isExternal) continue
-                if (device.supportsSource(InputDevice.SOURCE_KEYBOARD) &&
-                    device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
-                ) {
-                    keyboard = true
-                }
-                if (device.supportsSource(InputDevice.SOURCE_MOUSE)) mouse = true
+                devices +=
+                    InputDeviceInfo(
+                        isVirtual = device.isVirtual,
+                        isExternal = device.isExternal,
+                        sources = device.sources,
+                        keyboardType = device.keyboardType,
+                    )
             }
         } catch (e: Exception) {
             Log.w(TAG, "dock: input devices unreadable: ${e.message}")
         }
-        return InputPresence(keyboard = keyboard, mouse = mouse)
+        return DockState.readInputs(devices)
     }
 
     /**

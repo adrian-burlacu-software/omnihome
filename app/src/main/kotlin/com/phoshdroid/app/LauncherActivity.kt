@@ -759,10 +759,15 @@ class LauncherActivity : AppCompatActivity() {
         // (logo + "Starting desktop…").
         android.util.Log.e("Phoshdroid", "Starting ProotService...")
         // a2: the guest UI mode for this session, written before start.sh reads it
-        // (omdroid-ui.sh runs once per session). The pin rule lives in UiMode: a
+        // (omdroid-ui.sh runs once per session). Uses desk (external display, or a
+        // physical keyboard + pointer) rather than plain docked, while display
+        // selection and scaling stay display-only. The pin rule lives in UiMode: a
         // pinned mode is never overwritten.
-        val ui = UiModeFile(rootfsDir).apply(dock.docked)
-        logLaunch("ui ${ui.effective} ${ui.reason}")
+        val ui = UiModeFile(rootfsDir).apply(dock.desk)
+        logLaunch(
+            "ui ${ui.effective} ${ui.reason} " +
+                "desk=${if (dock.desk) 1 else 0} kbd=${if (dock.keyboard) 1 else 0} mouse=${if (dock.mouse) 1 else 0}",
+        )
         // The scale of the display the desktop will be on (a3) unless the user chose one
         // (contract section 4). Software half resolution keeps the same desktop and runs the
         // guest at scale 1 (SoftwareResolution), so OMARCHY_SCALE, this file and the Xlorie
