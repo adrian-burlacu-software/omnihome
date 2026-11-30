@@ -101,7 +101,7 @@ toml_set() { # section key value
         print key " = " value
       }
     }
-  ' "$theme_file" > "$tmp" && mv -f "$tmp" "$theme_file"
+  ' "$theme_file" > "$tmp" && { chmod --reference="$theme_file" "$tmp" 2>/dev/null || true; mv -f "$tmp" "$theme_file"; }
 }
 
 toml_unset() { # section key expected — remove the key only while it holds expected
@@ -117,7 +117,7 @@ toml_unset() { # section key expected — remove the key only while it holds exp
       if (v == expected) next
     }
     { print }
-  ' "$theme_file" > "$tmp" && mv -f "$tmp" "$theme_file"
+  ' "$theme_file" > "$tmp" && { chmod --reference="$theme_file" "$tmp" 2>/dev/null || true; mv -f "$tmp" "$theme_file"; }
   # Drop section headers this left empty, then an empty file.
   tmp="$(mktemp "$state/theme.toml.XXXXXX")" || return 1
   awk '
@@ -135,7 +135,7 @@ toml_unset() { # section key expected — remove the key only while it holds exp
         print lines[i]
       }
     }
-  ' "$theme_file" > "$tmp" && mv -f "$tmp" "$theme_file"
+  ' "$theme_file" > "$tmp" && { chmod --reference="$theme_file" "$tmp" 2>/dev/null || true; mv -f "$tmp" "$theme_file"; }
   if [ -f "$theme_file" ] && [ -z "$(tr -d '[:space:]' < "$theme_file")" ]; then
     rm -f "$theme_file"
     log "removed empty $theme_file"
@@ -216,8 +216,14 @@ shell_json_apply() { # mobile|desktop
       .version = (.version // 1)
       | .bar = ((.bar // {}) + {id: $bar, quickSettings: $qs})
       | .plugins = (((.plugins // []) + ($panels | map({id: .}))) | unique_by(.id))
-    ' "$shell_json" > "$tmp" && mv -f "$tmp" "$shell_json" || return 1
-    log "shell.json: bar.id=omamobile.bar, four panels enabled"
+    ' "$shell_json" > "$tmp" || { rm -f "$tmp"; return 1; }
+    if cmp -s "$tmp" "$shell_json"; then
+      rm -f "$tmp"
+    else
+      chmod --reference="$shell_json" "$tmp" 2>/dev/null || true
+      mv -f "$tmp" "$shell_json" || return 1
+      log "shell.json: bar.id=omamobile.bar, four panels enabled"
+    fi
   else
     local prior
     if [ -f "$state/prior.shell-json" ]; then
@@ -239,9 +245,15 @@ shell_json_apply() { # mobile|desktop
          else . end)
       | (if .bar == {} then del(.bar) else . end)
       | .plugins = ((.plugins // []) | map(select((.id as $i | $panels | index($i)) | not)))
-    ' "$shell_json" > "$tmp" && mv -f "$tmp" "$shell_json" || return 1
+    ' "$shell_json" > "$tmp" || { rm -f "$tmp"; return 1; }
+    if cmp -s "$tmp" "$shell_json"; then
+      rm -f "$tmp"
+    else
+      chmod --reference="$shell_json" "$tmp" 2>/dev/null || true
+      mv -f "$tmp" "$shell_json" || return 1
+      log "shell.json: stock bar and plugin list restored"
+    fi
     rm -f "$state/prior.shell-json"
-    log "shell.json: stock bar and plugin list restored"
   fi
 }
 
@@ -497,9 +509,192 @@ screensaver_off() {
   fi
 }
 
+# -------------------------------------------------------------- state cache --
+# Record the applied mode, pin and a digest of inputs + owned files/links in
+# ~/.local/state/omdroid/setup-ui.json so an unchanged repeat boot exits early
+# in one pass using only stat + sha256sum (no python3/jq/awk/readlink forks).
+# --force or OMDROID_UI_CACHE=0 bypasses the cache.
+
+ui_cache="$home/.local/state/omdroid/setup-ui.json"
+
+emit_looknfeel_without_complete() {
+  local line buf="" in_blk=0 has_mob=0
+  printf 'LOOKNFEEL_BEGIN\n'
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ "$in_blk" = 0 ]; then
+      if [ "$line" = "-- >>> omdroid complete >>>" ]; then
+        in_blk=1
+        has_mob=0
+        buf="$line"$'\n'
+      else
+        printf '%s\n' "$line"
+      fi
+    else
+      buf+="$line"$'\n'
+      if [ "$line" = "$look_begin" ] || [ "$line" = "$look_end" ]; then
+        has_mob=1
+      elif [ "$line" = "-- <<< omdroid complete <<<" ]; then
+        [ "$has_mob" = 1 ] && printf '%s' "$buf"
+        in_blk=0
+        buf=""
+      fi
+    fi
+  done < "$looknfeel"
+  [ "$in_blk" = 1 ] && printf '%s' "$buf"
+  printf 'LOOKNFEEL_END\n'
+}
+
+ui_cache_digest() {
+  (
+    shopt -s nullglob
+    local p id name entry stem line
+    local -a stat_paths=()
+    local -a hash_paths=()
+
+    printf 'v1|mode=%s|pin=%s|anim=%s|root=%s|home=%s|omarchy=%s|etc=%s|bin=%s\n' \
+      "$mode" "$pin" "${OMDROID_ANIMATIONS:-0}" "$root" "$home" "$omarchy_path" "$etc" "$local_bin"
+
+    for p in "$0" "$mode_file" "$pin_file" "$theme_file" "$shell_json" \
+             "$state/theme.keys" "$state/prior.shell-json" "$state/screensaver-off.ours"; do
+      if [ -L "$p" ]; then
+        stat_paths+=("$p")
+        [ -f "$p" ] && hash_paths+=("$p") || printf 'LBAD:%s\n' "$p"
+      elif [ -f "$p" ]; then
+        stat_paths+=("$p")
+        hash_paths+=("$p")
+      elif [ -e "$p" ]; then
+        stat_paths+=("$p")
+      else
+        printf 'MISS:%s\n' "$p"
+      fi
+    done
+
+    if [ -L "$looknfeel" ]; then
+      stat_paths+=("$looknfeel")
+      if [ -f "$looknfeel" ]; then
+        emit_looknfeel_without_complete
+      else
+        printf 'LBAD:%s\n' "$looknfeel"
+      fi
+    elif [ -f "$looknfeel" ]; then
+      stat_paths+=("$looknfeel")
+      emit_looknfeel_without_complete
+    elif [ -e "$looknfeel" ]; then
+      stat_paths+=("$looknfeel")
+    else
+      printf 'MISS:%s\n' "$looknfeel"
+    fi
+
+    for p in "$toggles/screensaver-off" "$vendor/plugins/omdroid.android" "$plugin_dir/omdroid.android"; do
+      if [ -L "$p" ]; then
+        stat_paths+=("$p")
+        [ -e "$p" ] && printf 'LOK:%s\n' "$p" || printf 'LBAD:%s\n' "$p"
+      elif [ -e "$p" ]; then
+        stat_paths+=("$p")
+      else
+        printf 'MISS:%s\n' "$p"
+      fi
+    done
+
+    for id in $plugin_ids; do
+      for p in "$vendor/plugins/$id/manifest.json" "$plugin_dir/$id"; do
+        if [ -L "$p" ]; then
+          stat_paths+=("$p")
+          [ -e "$p" ] && printf 'LOK:%s\n' "$p" || printf 'LBAD:%s\n' "$p"
+        elif [ -e "$p" ]; then
+          stat_paths+=("$p")
+        else
+          printf 'MISS:%s\n' "$p"
+        fi
+      done
+    done
+
+    for name in $helper_names; do
+      for p in "$vendor/bin/$name" "$local_bin/$name"; do
+        if [ -L "$p" ]; then
+          stat_paths+=("$p")
+          [ -e "$p" ] && printf 'LOK:%s\n' "$p" || printf 'LBAD:%s\n' "$p"
+        elif [ -e "$p" ]; then
+          stat_paths+=("$p")
+        else
+          printf 'MISS:%s\n' "$p"
+        fi
+      done
+    done
+
+    if [ -d "$apps_dir/icons" ]; then
+      for entry in "$apps_dir"/*.desktop; do
+        [ -f "$entry" ] || continue
+        stem="${entry##*/}"
+        stem="${stem%.desktop}"
+        [ -f "$apps_dir/icons/$stem.png" ] || continue
+        while IFS= read -r line || [ -n "$line" ]; do
+          case "$line" in
+            Icon=*)
+              printf 'APP:%s:%s\n' "$stem" "${line#Icon=}"
+              break
+              ;;
+          esac
+        done < "$entry"
+      done
+    fi
+
+    if [ -d "$icon_links" ]; then
+      for p in "$icon_links"/*.png; do
+        if [ -L "$p" ]; then
+          stat_paths+=("$p")
+          [ -e "$p" ] && printf 'LOK:%s\n' "$p" || printf 'LBAD:%s\n' "$p"
+        elif [ -e "$p" ]; then
+          stat_paths+=("$p")
+        fi
+      done
+    fi
+
+    if [ "${#stat_paths[@]}" -gt 0 ]; then
+      LC_ALL=C stat -c '%n|%F|%a|%N' "${stat_paths[@]}" 2>/dev/null
+    fi
+    if [ "${#hash_paths[@]}" -gt 0 ]; then
+      sha256sum "${hash_paths[@]}" 2>/dev/null
+    fi
+  ) | sha256sum | { IFS=' ' read -r digest _; printf '%s\n' "$digest"; }
+}
+
+ui_cache_payload() { # digest
+  printf '{"version":1,"mode":"%s","pin":"%s","digest":"%s"}' "$mode" "$pin" "$1"
+}
+
+ui_cache_check() {
+  [ -f "$ui_cache" ] && [ -r "$ui_cache" ] || return 1
+  local saved digest expected
+  saved="$(<"$ui_cache")"
+  digest="$(ui_cache_digest)" || return 1
+  [ "${#digest}" -eq 64 ] || return 1
+  expected="$(ui_cache_payload "$digest")"
+  [ "$saved" = "$expected" ]
+}
+
+ui_cache_write() {
+  local digest tmp
+  digest="$(ui_cache_digest)" || return 1
+  [ "${#digest}" -eq 64 ] || return 1
+  mkdir -p "${ui_cache%/*}" 2>/dev/null || return 1
+  tmp="$ui_cache.tmp.$$"
+  printf '%s\n' "$(ui_cache_payload "$digest")" > "$tmp" && mv -f "$tmp" "$ui_cache" || {
+    rm -f "$tmp" 2>/dev/null
+    return 1
+  }
+}
+
 # --------------------------------------------------------------------- main --
 
-mkdir -p "$state" "$config/omdroid" 2>/dev/null
+force=0
+for arg in "$@"; do
+  case "$arg" in
+    --force) force=1 ;;
+  esac
+done
+
+[ -d "$state" ] && [ -d "$config/omdroid" ] || mkdir -p "$state" "$config/omdroid" 2>/dev/null
 
 # The session environment block in start.sh sits just before the watcher, after
 # this script has run, so the animation switch read here (OMDROID_ANIMATIONS)
@@ -516,8 +711,9 @@ if [ -z "${OMDROID_SESSION_ENV_READ:-}" ] && [ -f "$session_env" ]; then
 fi
 
 mode="mobile"
-if [ -f "$mode_file" ]; then
-  mode="$(tr -d '[:space:]' < "$mode_file" 2>/dev/null)"
+if [ -f "$mode_file" ] && [ -r "$mode_file" ]; then
+  raw_mode="$(<"$mode_file")"
+  mode="${raw_mode//[[:space:]]/}"
   case "$mode" in
     mobile | desktop) ;;
     "")
@@ -535,34 +731,47 @@ fi
 # defers to the ui file.
 pin_file="$config/omdroid/ui-pin"
 pin="auto"
-if [ -f "$pin_file" ]; then
-  pin="$(tr -d '[:space:]' < "$pin_file" 2>/dev/null)"
+if [ -f "$pin_file" ] && [ -r "$pin_file" ]; then
+  raw_pin="$(<"$pin_file")"
+  pin="${raw_pin//[[:space:]]/}"
   case "$pin" in
     mobile | desktop) mode="$pin" ;;
     *) pin="auto" ;;
   esac
 fi
 
+if [ "$force" = 0 ] && [ "${OMDROID_UI_CACHE:-1}" != "0" ] && ui_cache_check; then
+  log "mode ${mode} unchanged (pin ${pin}, cached)"
+  exit 0
+fi
+
 log "mode ${mode} (${mode_file}, pin ${pin})"
 
+failed=0
 case "$mode" in
   mobile)
-    theme_apply mobile
-    shell_json_apply mobile
-    looknfeel_apply mobile
-    link_plugins
-    link_helpers
-    link_app_icons
-    screensaver_off
+    theme_apply mobile || failed=1
+    shell_json_apply mobile || failed=1
+    looknfeel_apply mobile || failed=1
+    link_plugins || failed=1
+    link_helpers || failed=1
+    link_app_icons || failed=1
+    screensaver_off || failed=1
     ;;
   desktop)
-    theme_apply desktop
-    shell_json_apply desktop
-    looknfeel_apply desktop
-    unlink_plugins
-    unlink_app_icons
-    screensaver_off
+    theme_apply desktop || failed=1
+    shell_json_apply desktop || failed=1
+    looknfeel_apply desktop || failed=1
+    unlink_plugins || failed=1
+    unlink_app_icons || failed=1
+    screensaver_off || failed=1
     ;;
 esac
+
+if [ "$failed" = 0 ] && [ "${OMDROID_UI_CACHE:-1}" != "0" ]; then
+  ui_cache_write || true
+else
+  rm -f "$ui_cache" 2>/dev/null || true
+fi
 
 exit 0

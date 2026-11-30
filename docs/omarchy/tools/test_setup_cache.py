@@ -47,11 +47,11 @@ class SetupCacheTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def run_setup(self, kind="complete", **env):
+    def run_setup(self, kind="complete", args=(), **env):
         script = self.directory / "setup.sh" if kind == "complete" else self.directory.parent / "omdroid-ui.sh"
         if kind == "ui":
             env["OMDROID_ROOT"] = str(self.root)
-        command = ["bash", str(script)] if kind == "ui" else ["python3", str(self.directory / "setup-cache.py"), kind, str(script)]
+        command = ["bash", str(script), *args] if kind == "ui" else ["python3", str(self.directory / "setup-cache.py"), kind, str(script)]
         return subprocess.run(command,
                               env=dict(self.env, **env), text=True, capture_output=True, timeout=15)
 
@@ -222,6 +222,67 @@ class SetupCacheTest(unittest.TestCase):
         self.assertNotIn("setup: complete unchanged", repaired.stdout)
         self.assertIn("looknfeel.lua (was ", repaired.stdout)
         self.assertIn("disable_hyprland_guiutils_check = true", look.read_text())
+
+    def test_omdroid_ui_caches_unchanged_run_and_invalidates_on_mode_pin_file_or_force(self):
+        shutil.copytree(SOURCE / "omamobile", self.directory.parent / "omamobile")
+        (self.home / ".config/omdroid/ui").write_text("mobile\n")
+
+        first = self.run_setup("ui")
+        self.assertEqual(0, first.returncode, first.stderr)
+        self.assertNotIn("unchanged", first.stdout)
+        ui_cache = self.home / ".local/state/omdroid/setup-ui.json"
+        self.assertTrue(ui_cache.is_file())
+        saved = json.loads(ui_cache.read_text())
+        self.assertEqual("mobile", saved["mode"])
+        self.assertEqual("auto", saved["pin"])
+
+        # Second unchanged mobile run exits early with a single line and leaves mtimes intact.
+        toml = self.home / ".config/omarchy/shell.toml"
+        shell_json = self.home / ".config/omarchy/shell.json"
+        look = self.home / ".config/hypr/looknfeel.lua"
+        mtimes = (toml.stat().st_mtime_ns, shell_json.stat().st_mtime_ns, look.stat().st_mtime_ns)
+        second = self.run_setup("ui")
+        self.assertEqual(0, second.returncode, second.stderr)
+        self.assertEqual(["omdroid-ui: mode mobile unchanged (pin auto, cached)"], second.stdout.splitlines())
+        self.assertEqual(mtimes, (toml.stat().st_mtime_ns, shell_json.stat().st_mtime_ns, look.stat().st_mtime_ns))
+
+        # Running complete/setup.sh (adds complete block to looknfeel.lua) must not invalidate ui cache.
+        self.assertEqual(0, self.run_setup().returncode)
+        after_complete = self.run_setup("ui")
+        self.assertEqual(["omdroid-ui: mode mobile unchanged (pin auto, cached)"], after_complete.stdout.splitlines())
+
+        # Changing ui-pin (even to the same effective mode) bypasses the cache.
+        (self.home / ".config/omdroid/ui-pin").write_text("mobile\n")
+        pinned = self.run_setup("ui")
+        self.assertEqual(0, pinned.returncode, pinned.stderr)
+        self.assertNotIn("unchanged", pinned.stdout)
+        self.assertEqual(["omdroid-ui: mode mobile unchanged (pin mobile, cached)"], self.run_setup("ui").stdout.splitlines())
+
+        # Deleting an owned file or breaking a plugin link bypasses the cache and repairs it.
+        toml.unlink()
+        bar_link = self.home / ".config/omarchy/plugins/omamobile.bar"
+        bar_link.unlink()
+        repaired = self.run_setup("ui")
+        self.assertNotIn("unchanged", repaired.stdout)
+        self.assertTrue(toml.is_file())
+        self.assertTrue(bar_link.is_symlink())
+        self.assertEqual(["omdroid-ui: mode mobile unchanged (pin mobile, cached)"], self.run_setup("ui").stdout.splitlines())
+
+        # Explicit --force bypasses the cache.
+        forced = self.run_setup("ui", args=("--force",))
+        self.assertEqual(0, forced.returncode, forced.stderr)
+        self.assertNotIn("unchanged", forced.stdout)
+        self.assertIn("mode mobile (", forced.stdout)
+
+        # Changing mode bypasses the cache and restores desktop, then caches desktop too.
+        (self.home / ".config/omdroid/ui-pin").write_text("desktop\n")
+        desktop = self.run_setup("ui")
+        self.assertEqual(0, desktop.returncode, desktop.stderr)
+        self.assertNotIn("unchanged", desktop.stdout)
+        self.assertNotIn("omamobile.bar", shell_json.read_text())
+        self.assertFalse(bar_link.exists() or bar_link.is_symlink())
+        desktop2 = self.run_setup("ui")
+        self.assertEqual(["omdroid-ui: mode desktop unchanged (pin desktop, cached)"], desktop2.stdout.splitlines())
 
 
 if __name__ == "__main__":
