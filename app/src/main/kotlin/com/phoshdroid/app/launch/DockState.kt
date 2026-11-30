@@ -24,7 +24,6 @@ data class InputPresence(
  */
 data class InputDeviceInfo(
     val isVirtual: Boolean,
-    val isExternal: Boolean,
     val sources: Int,
     val keyboardType: Int,
 )
@@ -116,20 +115,21 @@ object DockState {
     /**
      * Classifies connected input devices into [InputPresence].
      *
-     * Physical external devices only (`!isVirtual && isExternal`): virtual
-     * keyboards (including the on-screen IME) never count, and built-in
-     * non-external devices (gpio-keys volume/power buttons, or a permanently
-     * registered internal cover stub) are excluded.
+     * Non-virtual devices only (`!isVirtual`): virtual devices (including the
+     * on-screen IME, `id=-1 Virtual`) never count, and button-only key devices
+     * (`gpio-keys`, `pmic_pwrkey`, non-alphabetic) are excluded. A tablet
+     * keyboard case is reported by Android as a built-in (non-external) device,
+     * so `isExternal` is deliberately not consulted.
      *
-     * - `keyboard`: `SOURCE_KEYBOARD` with [KEYBOARD_TYPE_ALPHABETIC].
-     * - `mouse`: `SOURCE_MOUSE` or `SOURCE_TOUCHPAD` (so a touchpad-only case
-     *   counts as a pointer alongside a traditional mouse).
+     * - `keyboard`: `!isVirtual && SOURCE_KEYBOARD && KEYBOARD_TYPE_ALPHABETIC`.
+     * - `mouse`: `!isVirtual && (SOURCE_MOUSE || SOURCE_TOUCHPAD)`, so a
+     *   touchpad-only case counts as a pointer alongside a traditional mouse.
      */
     fun readInputs(devices: List<InputDeviceInfo>): InputPresence {
         var keyboard = false
         var mouse = false
         for (device in devices) {
-            if (device.isVirtual || !device.isExternal) continue
+            if (device.isVirtual) continue
             if (hasSource(device.sources, SOURCE_KEYBOARD) &&
                 device.keyboardType == KEYBOARD_TYPE_ALPHABETIC
             ) {

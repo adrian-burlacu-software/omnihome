@@ -31,10 +31,8 @@ class DockStateTest {
         sources: Int,
         keyboardType: Int = InputDevice.KEYBOARD_TYPE_NONE,
         isVirtual: Boolean = false,
-        isExternal: Boolean = true,
     ) = InputDeviceInfo(
         isVirtual = isVirtual,
-        isExternal = isExternal,
         sources = sources,
         keyboardType = keyboardType,
     )
@@ -322,7 +320,6 @@ class DockStateTest {
                         sources = DockState.SOURCE_KEYBOARD,
                         keyboardType = DockState.KEYBOARD_TYPE_ALPHABETIC,
                         isVirtual = true,
-                        isExternal = true,
                     ),
                     input(DockState.SOURCE_MOUSE),
                 ),
@@ -345,8 +342,8 @@ class DockStateTest {
             DockState.readInputs(
                 listOf(
                     input(DockState.SOURCE_KEYBOARD, DockState.KEYBOARD_TYPE_ALPHABETIC),
-                    input(DockState.SOURCE_MOUSE, isVirtual = true, isExternal = true),
-                    input(DockState.SOURCE_TOUCHPAD, isVirtual = true, isExternal = true),
+                    input(DockState.SOURCE_MOUSE, isVirtual = true),
+                    input(DockState.SOURCE_TOUCHPAD, isVirtual = true),
                 ),
             )
         val status =
@@ -362,12 +359,13 @@ class DockStateTest {
     }
 
     @Test
-    fun `non-alphabetic keyboard with a physical mouse is not desk`() {
+    fun `internal non-alphabetic key device with a physical pointer is not desk`() {
+        // gpio-keys / pmic_pwrkey: SOURCE_KEYBOARD, KEYBOARD_TYPE_NON_ALPHABETIC (1)
         val inputs =
             DockState.readInputs(
                 listOf(
                     input(DockState.SOURCE_KEYBOARD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC),
-                    input(DockState.SOURCE_MOUSE),
+                    input(DockState.SOURCE_MOUSE or DockState.SOURCE_TOUCHPAD),
                 ),
             )
         val status =
@@ -383,7 +381,9 @@ class DockStateTest {
     }
 
     @Test
-    fun `internal alphabetic keyboard with a physical mouse is not desk`() {
+    fun `internal non-virtual alphabetic keyboard and internal touchpad count as desk`() {
+        // Tablet keyboard case: Xiaomi Keyboard (src=0x101, kbdType=2) +
+        // Xiaomi Touch (src=0x10200a = MOUSE | TOUCHPAD), both non-virtual built-in.
         val inputs =
             DockState.readInputs(
                 listOf(
@@ -391,9 +391,11 @@ class DockStateTest {
                         sources = DockState.SOURCE_KEYBOARD,
                         keyboardType = DockState.KEYBOARD_TYPE_ALPHABETIC,
                         isVirtual = false,
-                        isExternal = false,
                     ),
-                    input(DockState.SOURCE_MOUSE),
+                    input(
+                        sources = DockState.SOURCE_MOUSE or DockState.SOURCE_TOUCHPAD,
+                        isVirtual = false,
+                    ),
                 ),
             )
         val status =
@@ -402,10 +404,12 @@ class DockStateTest {
                 inputs = inputs,
             )
 
-        assertFalse(status.keyboard)
+        assertTrue(status.keyboard)
         assertTrue(status.mouse)
-        assertFalse(status.desk)
+        assertTrue(status.desk)
         assertFalse(status.docked)
+        assertEquals(DockState.DEFAULT_DISPLAY, status.displayId)
+        assertNull(status.launchDisplayId)
     }
 
     @Test

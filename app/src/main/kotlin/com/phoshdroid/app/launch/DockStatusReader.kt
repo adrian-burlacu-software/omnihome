@@ -19,11 +19,11 @@ import android.view.Display
  * (`createDisplayContext` so a DeX density override is what the desktop sees).
  *
  * Inputs: extracted as pure [InputDeviceInfo] snapshots and classified by
- * [DockState.readInputs] — physical external devices only (`isExternal &&
- * !isVirtual`), an alphabetic keyboard for `keyboard`, `SOURCE_MOUSE` or
- * `SOURCE_TOUCHPAD` for `mouse`. The same alphabetic-keyboard rule Termux:X11's
- * own external-keyboard detection uses (`TouchInputHandler.java`), so the
- * phone's gpio-keys volume buttons and the on-screen IME never count.
+ * [DockState.readInputs] — non-virtual devices only (`!isVirtual`), an
+ * alphabetic keyboard for `keyboard`, `SOURCE_MOUSE` or `SOURCE_TOUCHPAD` for
+ * `mouse`. A tablet keyboard case is reported as a built-in device rather than
+ * external, while gpio-keys/pmic_pwrkey are non-alphabetic and the on-screen
+ * IME is virtual, so those stay excluded without consulting `isExternal`.
  */
 object DockStatusReader {
     private const val TAG = "Phoshdroid"
@@ -89,7 +89,6 @@ object DockStatusReader {
                 devices +=
                     InputDeviceInfo(
                         isVirtual = device.isVirtual,
-                        isExternal = device.isExternal,
                         sources = device.sources,
                         keyboardType = device.keyboardType,
                     )
