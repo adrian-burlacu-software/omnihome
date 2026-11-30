@@ -17,6 +17,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # name:command. Ordered cheapest-first so a quick failure surfaces before the slow ones.
 tests=(
   "session-env:bash $here/session-env-test.sh"
+  "backgrounds:bash $here/backgrounds-test.sh"
   "complete-hook:bash $here/complete-hook-test.sh"
   "share-hook:python3 $here/share-hook-test.py"
   "watch-bgfit:python3 $here/watch-bgfit-test.py"
