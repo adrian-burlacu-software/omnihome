@@ -1,37 +1,34 @@
-# Avoid eager VapourSynth imports at login
+# Upgrade VapourSynth to the mainline package
 
-The bundled Arch ARM profile hook runs `vapoursynth get-vsscript` whenever a login shell starts. This imports Python and VapourSynth just to print the VSScript library path. In the startup scheduler audit, two such children consumed about 492 ms of CPU before the desktop cover disappeared; this was CPU time, not a measured wall-time saving.
+The pinned Android base has VapourSynth `77-2`. Its profile launches Python with `vapoursynth get-vsscript` whenever a login shell initializes. The native Omarchy host has `81-1`, whose official package already exports a literal library path. Both original profile files match their package-recorded SHA-256. Updating `/usr/share/omarchy` alone leaves this older package hook in `/etc/profile.d` untouched.
 
-The device has VapourSynth `77-2`. The native Omarchy host checked alongside it has `81-1`, whose package profile already exports a literal library path without running Python. Both original profile files match their package-recorded SHA-256. This change backports that no-probe behavior to the pinned Android image; it does not upgrade VapourSynth. Updating the Omarchy desktop source alone does not update package-owned files in `/etc/profile.d`, which explains why the newer desktop still incurs the older hook's cost on Omdroid.
+Omdroid now bundles the unmodified **Arch Linux ARM VapourSynth 81-1 package and signature**, and upgrades through pacman. This adopts the official implementation without rewriting the profile or removing multimedia functionality. The installed glibc, libgcc, libstdc++, zimg and Python satisfy its dependencies; the tested transaction upgraded only VapourSynth.
 
-Omdroid now migrates the exact stock hook to a shell-only default for `VSSCRIPT_PATH`, using the existing `/usr/lib/libvapoursynth-script.so` link. The link resolves to the same library reported by the CLI on the tested image. This exports a path without importing Python or loading VapourSynth. Applications initialize it when they actually use it.
+## Delivery
 
-The migration preserves an already supplied nonempty `VSSCRIPT_PATH`, the profile's file mode, custom profile contents, user-managed profile symlinks, and newer package hooks. It skips missing profiles or missing library links. The replacement is atomic and repeat runs leave it untouched. A package reinstall that restores the known old hook is handled at the next session start.
+The signed 1.6 MiB archive lives under `rootfs/overlay/etc/phoshdroid/packages/`, with provenance and SHA-256 in its README. Both the image packager and APK overlay include that directory. The startup helper checks the package database before the first session login shell, verifies the bundled archive checksum, and invokes the existing fake-root broker to run pacman. Pacman verifies the signature and maintains package ownership, dependencies and installed-version records.
 
-The same helper runs during image packaging and before the first guest session login shell. It ships through the existing `bin/**` APK overlay rule, so an update reaches an existing guest without replacing its user configuration. Internal and user commands retain their existing login-shell behavior.
+Fresh and existing guests apply this once on their first session after the update; **that first session includes the package transaction**. It requires no network download. Subsequent starts find the target pacman record and skip all subprocesses inside the helper. A removed package or a newer installed version is respected. The broker wait is bounded to five seconds when an upgrade is needed. Upgrade failures are logged, the session proceeds, and the next start can retry. The helper's optional root prefix is used to exercise the real transaction in an isolated guest fixture.
 
-## Validation
+## Functional validation
 
-- Host tests cover migration, no CLI invocation from Bash or POSIX sh, custom environment preservation, file mode, idempotence, custom/new package profiles, symlink profiles, and missing files.
-- On the tablet, the package-owned stable link and `vapoursynth get-vsscript` resolve to the same library. After migration, `vspipe --version` succeeds and a one-frame 16×16 YUV420P8 script renders 384 bytes successfully. Explicitly loading the exported path with `ctypes.CDLL` succeeds and exposes `getVSScriptAPI`.
-- Required `:app:lintDebug` and `:app:test` gates pass: 682 tests, zero failures/errors, two skipped.
-- The generated APK overlay contains the migration helper and the startup call.
+- The downloaded archive's signature verifies against the pinned base image's pacman public keyring: Arch Linux ARM Build System key `68B3537F39A313B3E574D06777193F152BDBE6A6`.
+- The tablet upgraded `77-2 → 81-1` through pacman, with **no other packages upgraded**. Its profile is now the exact upstream literal-path file.
+- `vspipe --version` reports R81/API R4.3. Explicit Python import, VSScript library loading and filtering succeed; a one-frame 16×16 YUV420P8 script renders 384 bytes. Existing mpv and FFmpeg start successfully.
+- The exact installer upgrades a separate copy of the old package database and files through real pacman, and subsequent invocation takes the installed-version fast path. The live package remains R81 throughout that fixture test.
+- Six host tests cover the pinned payload/profile, real script control flow, repeated-start fast path, removal/newer-version preservation, corrupt payload refusal, failed-install retry and bounded broker absence.
+- Required `:app:lintDebug`, `:app:test`, and `:app:syncGuestOverlay` pass: 682 JVM test executions, zero failures/errors, two skipped. The generated APK overlay includes byte-identical package, signature, helper and startup call.
 
-## Device timing
+## Startup evidence and limits
 
-The comparison uses the same Samsung SM-X800 tablet, Qt 6.11.2 / Quickshell 0.3.1 and combined PR 53–56 shell candidate, changing only the profile hook. Timing logs remain enabled in both variants. The startup migration entry point is validated separately; no rebuilt APK was installed for the profile-only timing comparison, so the extra migration helper invocation is not included in these timings.
+Samsung SM-X800, Android 16, Qt 6.11.2, Quickshell 0.3.1, combined PR 53–56 shell candidate. The display is woken and asserted Awake before each launch. Two R81 groups each have one excluded warmup followed by two measurements. Activity-to-cover-hidden results are **7.984, 8.257, 7.942 and 8.179 seconds**, median **8.082 seconds**. Last configured-widget readiness has a median of **6.082 seconds**; all four launches create 14 configured widgets and 11 services, with all widgets ready before reveal.
 
-An initial timing batch was discarded after `dumpsys power` showed `mWakefulness=Dozing`. Subsequent measurements wake the display and assert `mWakefulness=Awake` before every launch. Each group has one excluded warmup followed by two measured launches; order is control, candidate, candidate, control.
+A separate official-Perfetto scheduler capture records **zero VapourSynth path-discovery processes**, versus two processes / **476.844 ms CPU** in the earlier R77 control capture. The R81 trace lasts 8.111 seconds from Activity to reveal and reports no positive error/data-loss statistics. CPU is clipped to the startup window using `SPAN_JOIN` and process identity uses `upid`.
 
-| Activity to cover hidden | Stock hook | No-probe hook |
-| --- | ---: | ---: |
-| First pair, median | 7.506 s | 7.248 s |
-| Reverse-order pair, median | 7.539 s | 7.872 s |
-| All four measured launches, median | 7.506 s | 7.634 s |
-| Last configured widget ready, median | 6.083 s | 5.837 s |
+There is **no demonstrated startup wall-time improvement**. Earlier R77 control medians were 7.506 seconds; R77 with a profile-only backport had 7.634 seconds and opposite-signed paired differences. The R81 launches were collected afterward, not in a fresh counterbalanced package comparison, so the apparent 576 ms difference from the earlier control cannot be attributed to the package alone. Eliminated probe CPU is not equivalent to reveal-time savings. Wallpaper readiness remains a separate investigation.
 
-There is **no demonstrated wall-time improvement**: the two pair differences have opposite signs, and the pooled candidate median is 129 ms slower. All measured launches created 14 configured widgets and 11 services, with the last widget ready before cover removal. One candidate run lacks the intermediate host `session-started` log line; its Activity anchor and cover-hidden endpoint are present, so it remains in the end-to-end comparison without a fabricated intermediate phase.
+No rebuilt APK was installed during these measurements: they exercise the official installed package on the same combined shell candidate. The one-time installer was tested separately, so package-transaction time and the new startup helper invocation are excluded from the launch figures. An integrated APK first-start test remains for the next combined build.
 
-A separate scheduler capture per variant confirms two Python path-discovery processes consuming **476.844 ms CPU** in the control and **zero** in the candidate. Neither trace reports positive error/data-loss statistics. The traced launches themselves were 7.515 s and 8.072 s; 506 ms of their 557 ms difference lies between the size-probe exit callback and wallpaper readiness. This identifies where the variation occurred, not its cause. Reduced probe CPU must not be presented as an equivalent reveal-time saving or a demonstrated reduction in total application CPU.
+Temporary shell instrumentation is restored: all 319 shell files match their backups. Of 634 configuration files, 633 are unchanged; R81's explicit-use validation adds a numeric cache field to `~/.config/vapoursynth/vapoursynth.toml` while preserving its existing Python/library paths. User autostarts are unchanged. The official R81 package and stock profile remain installed.
 
-The raw logs, traces, rerunnable SQL, package provenance and full report are retained in the local `omdroid-shell-profile/vapoursynth-startup-fix/` directory. Temporary shell instrumentation is restored after validation; only the migrated VapourSynth profile is retained on the tablet. Package upgrades that replace the hook with a newer implementation are left untouched by the migration.
+Raw logs, backups, trace, rerunnable SQL and `perfetto_analysis_report.md` are retained locally under `omdroid-shell-profile/vapoursynth-upgrade/`. The earlier profile-only experiment remains in `vapoursynth-startup-fix/` as historical evidence, superseded by this package update.
