@@ -22,6 +22,8 @@ The patch retains the upstream 4.6 UI and command behavior while adapting:
 - On-demand bar-widget components under PRoot: the built-in bar publishes all
   widget metadata, but imports a widget implementation only when configured in
   the layout. Native sessions and custom bars retain eager component loading.
+- Cacheable shared QML modules: Commons and Ui retain their module identifiers
+  while loading from the APK's fixed `/usr/share/omarchy` installation path.
 
 The older runtime adaptations originate in BlackFireAlex/omarchy-android
 v0.1.1 (MIT; see `LICENSE.android`). They are rebased here onto 4.6 rather than
