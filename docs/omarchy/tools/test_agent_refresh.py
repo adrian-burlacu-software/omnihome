@@ -117,11 +117,15 @@ class AgentRefreshTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("quickshell"), "QML gate tests require Quickshell")
 class RefreshGateTest(unittest.TestCase):
-    def run_gate(self, hosted=True, manual=False, periodic=False):
+    def run_gate(self, hosted=True, manual=False, periodic=False, warm_cache=False):
         with tempfile.TemporaryDirectory(prefix="omdroid-gate-") as temporary:
             root = Path(temporary)
             with tarfile.open(PAYLOAD) as archive:
                 archive.extractall(root, members=[m for m in archive if m.name.startswith("shell/")], filter="data")
+            # The APK installs at /usr/share/omarchy; this isolated runtime uses
+            # its own tree, including the preferred module source paths.
+            for module in (root / "shell").rglob("qmldir"):
+                module.write_text(module.read_text().replace("prefer /usr/share/omarchy/", f"prefer {root}/"))
             (root / "shell/shell.qml").write_text('''//@ pragma OmarchyLoadPatch
 import QtQuick
 import Quickshell
@@ -163,11 +167,25 @@ with open(os.environ["GATE_RECORD"],"a") as out:
                        GATE_PERIODIC="1" if periodic else "0",
                        GATE_RECORD=str(root / "updates.jsonl"), PATH=str(binary) + ":" + os.environ["PATH"])
             env.pop("WAYLAND_DISPLAY", None)
+            if warm_cache:
+                # The host's newer Omarchy-patched Quickshell recognizes this
+                # pragma; the pinned Android 0.3.1 runtime does not.
+                entry = root / "shell/shell.qml"
+                entry.write_text(entry.read_text().replace("//@ pragma OmarchyLoadPatch\n", ""))
+                env["QT_LOGGING_RULES"] = "qt.qml.diskcache.debug=true"
+                first = subprocess.run(["quickshell", "-p", str(root / "shell")], env=env,
+                                       capture_output=True, text=True, timeout=15)
+                self.assertEqual(0, first.returncode, first.stdout + first.stderr)
+                (root / "updates.jsonl").unlink()
             result = subprocess.run(["quickshell", "-p", str(root / "shell")], env=env,
                                     capture_output=True, text=True, timeout=15)
             log = result.stdout + result.stderr
             self.assertEqual(0, result.returncode, log)
             self.assertNotIn("Failed to load configuration", log)
+            if warm_cache:
+                startup_url = (root / "shell/Commons/Startup.qml").as_uri()
+                self.assertIn(f'QUrl("{startup_url}")', log)
+                self.assertNotRegex(log, r'Error (?:loading|saving cached version of)[^\n]*Startup\.qml')
             closed = int(re.search(r"GATE-CLOSED (\d+)", log)[1])
             opened = int(re.search(r"GATE-OPEN (\d+)", log)[1])
             updates = [json.loads(line) for line in (root / "updates.jsonl").read_text().splitlines()]
@@ -175,6 +193,10 @@ with open(os.environ["GATE_RECORD"],"a") as out:
             if periodic:
                 self.assertGreaterEqual(updates[1]["time"] - updates[0]["time"], 900)
             return closed, opened, updates[0]
+
+    def test_shared_readiness_uses_disk_cache_across_processes(self):
+        closed, opened, update = self.run_gate(warm_cache=True)
+        self.assertGreaterEqual(update["time"], opened)
 
     def test_android_automatic_refresh_waits_for_readiness(self):
         closed, opened, update = self.run_gate()

@@ -1,0 +1,16 @@
+--- a/shell/Commons/qmldir
++++ b/shell/Commons/qmldir
+@@ -1,4 +1,5 @@
+ module qs.Commons
++prefer /usr/share/omarchy/shell/Commons/
+ singleton AudioNodes 1.0 AudioNodes.qml
+ singleton Border 1.0 Border.qml
+ singleton Color 1.0 Color.qml
+--- a/shell/Ui/qmldir
++++ b/shell/Ui/qmldir
+@@ -1,4 +1,5 @@
+ module qs.Ui
++prefer /usr/share/omarchy/shell/Ui/
+ 
+ BarIndicator 1.0 BarIndicator.qml
+ BarIconButton 1.0 BarIconButton.qml
