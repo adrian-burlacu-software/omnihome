@@ -138,3 +138,18 @@ assert.equal(connectedRows[0].security, 3);
 assert.equal(model.networkObjects(scans, {networkName: 'Current'}, 'wifi', 2000, securityTypes, true)[0].name, 'Current');
 assert.equal(model.parseNetworks('x'.repeat(32769)).networks, undefined);
 console.log('Android scan model checks passed');
+
+const volume = read({schema: 2, timestamp: 2000,
+  observed: {mediaVolume: 1000, mediaMuted: 1000, mediaVolumeFixed: 1000},
+  mediaVolume: 33, mediaMuted: false, mediaVolumeFixed: false});
+assert.equal(volume.mediaVolume, 33);
+assert.equal(volume.mediaMuted, false);
+assert.equal(volume.mediaVolumeFixed, false);
+assert.equal(model.fresh(volume, 'mediaVolume', 2000), true);
+assert.equal(model.fresh(volume, 'mediaVolume', 11000), false);
+for (const invalid of [-1, 101, 33.5, '33', null]) {
+  const parsed = read({schema: 2, timestamp: 2000, observed: {mediaVolume: 1000}, mediaVolume: invalid});
+  assert.equal(parsed.mediaVolume, undefined);
+  assert.equal(model.fresh(parsed, 'mediaVolume', 2000), false);
+}
+console.log('Android audio state: validated volume/mute/fixed observations and expiry passed');

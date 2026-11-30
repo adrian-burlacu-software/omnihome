@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="updating_desktop">Updating desktop…</string>
+    <string name="error_desktop_update">The desktop update could not be installed. Your files are safe. Retry to restore the previous desktop and try again.</string>
     <string name="app_name">Omdroid</string>
     <string name="notification_title">Omarchy desktop is running</string>
     <string name="notification_text">Hyprland session active</string>

@@ -719,3 +719,24 @@ application) are invisible to the sensor; GTK3/GTK4 entries, Qt 6 Wayland widget
 text fields are. The accessibility file covers the XWayland side of that gap; a client with no
 accessibility tree at all (foot is one) stays invisible to both.
 
+
+## 16. Versioned desktop payload
+
+Before syncing guest-overlay or starting any guest process, the launcher reads
+`desktop.properties`, verifies `desktop.bin`, and uses `DesktopUpdate` to install
+the pinned `/usr/share/omarchy` tree. The payload SHA is its identity, recorded in
+`.omdroid-desktop-id`; unchanged payloads are skipped. Home directories, Android
+preferences and the guest package database are not part of the replacement.
+
+A sibling staging directory, previous directory and transaction marker protect
+the directory swap. Until `omarchy-ready` confirms the desktop has drawn, a cold
+start records the attempted payload SHA in `.omdroid-desktop-rejected`, restores
+the previous tree and boots it. That rejected SHA is skipped on later starts;
+a different payload remains eligible. The normal
+25-second compositor-only fallback cannot confirm an update. The launcher keeps
+waiting up to the existing 120-second cap, then reports a failed launch.
+
+The 4.6 registry reads a length-framed plugin index. Android adapters are built
+into their first-party source directories, since runtime copies outside the
+Omarchy tree no longer qualify as trusted first-party plugins. See
+[pinned-desktop-updates.md](pinned-desktop-updates.md) for build and recovery details.
