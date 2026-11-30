@@ -9,21 +9,106 @@
 #   --title=T   / --title T     foot --title T
 #   --dir=D     / --dir D       foot --working-directory D (ignored when empty)
 #   --hold                      foot --hold
+#   --print-id                  print Desktop Entry ID (foot.desktop) and exit 0
+#   --print-path                print Desktop Entry path and exit 0
+#   --print-content             print Desktop Entry content and exit 0
+#   --print-cmd[=DELIM]         print the foot command line and exit 0
+#   --print-delimiter=DELIM     delimiter between multiple --print-* outputs (default \n)
+#   --test                      print the foot command line in test format and exit 0
+#   -h / --help                 print usage and exit 0
 #   -e / --exec / --            the command follows; without one the first non-option starts it
+
+find_desktop_path() {
+    local d
+    for d in "${XDG_DATA_HOME:-${HOME:-}/.local/share}" /usr/local/share /usr/share; do
+        if [ -r "$d/applications/foot.desktop" ]; then
+            printf '%s' "$d/applications/foot.desktop"
+            return 0
+        fi
+    done
+    printf '%s' "/usr/share/applications/foot.desktop"
+}
+
 args=()
+print_id=0
+print_path=0
+print_content=0
+print_cmd=0
+print_any=0
+print_delim='\n'
+print_cmd_delim='\n'
+test_mode=0
+
 while [ $# -gt 0 ]; do
     case "$1" in
+        -h | --help)
+            printf 'Usage: xdg-terminal-exec [options] [--] [command [arguments ...]]\n'
+            exit 0
+            ;;
         --app-id=*) args+=(--app-id "${1#*=}") ;;
-        --app-id) args+=(--app-id "$2"); shift ;;
+        --app-id) [ $# -ge 2 ] && { args+=(--app-id "$2"); shift; } ;;
         --title=*) args+=(--title "${1#*=}") ;;
-        --title) args+=(--title "$2"); shift ;;
+        --title) [ $# -ge 2 ] && { args+=(--title "$2"); shift; } ;;
         --dir=*) [ -n "${1#*=}" ] && args+=(--working-directory "${1#*=}") ;;
-        --dir) [ -n "$2" ] && args+=(--working-directory "$2"); shift ;;
+        --dir) [ $# -ge 2 ] && { [ -n "$2" ] && args+=(--working-directory "$2"); shift; } ;;
         --hold) args+=(--hold) ;;
+        --print-id) print_id=1; print_any=1 ;;
+        --print-path) print_path=1; print_any=1 ;;
+        --print-content) print_content=1; print_any=1 ;;
+        --print-cmd) print_cmd=1; print_any=1 ;;
+        --print-cmd=*) print_cmd=1; print_any=1; print_cmd_delim=${1#*=} ;;
+        --print-delimiter=*) print_delim=${1#*=} ;;
+        --test) test_mode=1 ;;
         -e | --exec | --) shift; break ;;
         -*) ;;
         *) break ;;
     esac
     shift
 done
+
+if [ "$print_any" = 1 ]; then
+    first=1
+    if [ "$print_id" = 1 ]; then
+        printf '%s' "foot.desktop"
+        first=0
+    fi
+    if [ "$print_path" = 1 ]; then
+        [ "$first" = 0 ] && printf '%b' "$print_delim"
+        find_desktop_path
+        first=0
+    fi
+    if [ "$print_content" = 1 ]; then
+        [ "$first" = 0 ] && printf '%b' "$print_delim"
+        desktop_path=$(find_desktop_path)
+        [ -r "$desktop_path" ] && cat "$desktop_path"
+        first=0
+    fi
+    if [ "$print_cmd" = 0 ]; then
+        if [ "$print_content" = 0 ] && [ "$print_delim" = '\n' ]; then
+            printf '\n'
+        fi
+        exit 0
+    fi
+fi
+
+if [ "$test_mode" = 1 ]; then
+    printf '%s\n' 'Command and arguments:'
+    printf '  >%s<\n' foot "${args[@]}" "$@"
+    exit 0
+fi
+
+if [ "$print_cmd" = 1 ]; then
+    [ "$first" = 0 ] && printf '%b' "$print_delim"
+    cmd_first=1
+    for arg in foot "${args[@]}" "$@"; do
+        [ "$cmd_first" = 0 ] && printf '%b' "${print_cmd_delim:-\n}"
+        printf '%s' "$arg"
+        cmd_first=0
+    done
+    if [ "$print_cmd_delim" = '\n' ] || { [ "$first" = 0 ] && [ "$print_delim" = '\n' ]; }; then
+        printf '\n'
+    fi
+    exit 0
+fi
+
 exec foot "${args[@]}" "$@"

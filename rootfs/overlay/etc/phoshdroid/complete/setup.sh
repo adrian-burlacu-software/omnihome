@@ -12,6 +12,9 @@
 #   OMDROID_COMPLETE_MENU=0    leave the System menu as Omarchy ships it
 #   OMDROID_COMPLETE_TERMINAL=0  no xdg-terminal-exec shim (the image has none, so every
 #                              script that opens a terminal through it fails)
+#   OMDROID_COMPLETE_TERMINAL_QUERY=0  keep the image's omarchy-default-terminal link
+#                              (in Omarchy 4.6.0-rc1 bare palette queries fall back to
+#                              xdg-terminal-exec --print-id and launch foot)
 #   OMDROID_COMPLETE_EDITOR=0  keep Omarchy default editor (nvim, which the image lacks)
 #   OMDROID_COMPLETE_BANNERS=0 keep Hyprland start-up warning banners
 #   OMDROID_COMPLETE_CLIPBOARD=0  no clipboard bridge between the guest Wayland
@@ -45,13 +48,14 @@ power=${OMDROID_COMPLETE_POWER:-1}
 idle=${OMDROID_COMPLETE_IDLE:-android}
 menu=${OMDROID_COMPLETE_MENU:-1}
 terminal=${OMDROID_COMPLETE_TERMINAL:-1}
+terminal_query=${OMDROID_COMPLETE_TERMINAL_QUERY:-1}
 editor=${OMDROID_COMPLETE_EDITOR:-1}
 banners=${OMDROID_COMPLETE_BANNERS:-1}
 brave=${OMDROID_COMPLETE_BRAVE:-1}
 clipboard=${OMDROID_COMPLETE_CLIPBOARD:-1}
 browser=${OMDROID_COMPLETE_BROWSER:-1}
 agents=${OMDROID_COMPLETE_AGENTS:-1}
-[ "$all" = 0 ] && { power=0; idle=guest; menu=0; terminal=0; editor=0; banners=0; clipboard=0; browser=0; agents=0; }
+[ "$all" = 0 ] && { power=0; idle=guest; menu=0; terminal=0; terminal_query=0; editor=0; banners=0; clipboard=0; browser=0; agents=0; }
 # --- power and session entries -------------------------------------------------
 # The omarchy-* names are links in /usr/local/bin to /usr/share/omarchy/bin (set at image
 # time), so a link here wins over them in PATH and over any keybinding that calls them.
@@ -127,6 +131,34 @@ if [ "$terminal" != 0 ] && [ ! -x "$real_xte" ]; then
     say "terminal: xdg-terminal-exec runs foot"
 else
     [ "$(readlink "$BIN/xdg-terminal-exec" 2> /dev/null)" = "$D/bin/xdg-terminal-exec" ] && { rm -f "$BIN/xdg-terminal-exec" || setup_failed=1; }
+fi
+
+# omarchy-default-terminal: the palette's GUARD_READERS runs it bare and expects the
+# default terminal name on stdout, but in Omarchy 4.6.0-rc1 bare calls fall back to
+# xdg-terminal-exec --print-id (which our shim runs as foot) when xdg-terminals.list is
+# absent. Only replace an empty slot, our own link, or the image-time link into
+# $OMARCHY_BIN; never overwrite a file or custom link the owner put in /usr/local/bin.
+tq_link=$BIN/omarchy-default-terminal
+tq_ours=$D/bin/omarchy-default-terminal-query
+tq_real=$OMARCHY_BIN/omarchy-default-terminal
+tq_cur=$(readlink "$tq_link" 2> /dev/null || true)
+if [ "$terminal_query" != 0 ]; then
+    if { [ ! -e "$tq_link" ] && [ ! -L "$tq_link" ]; } || [ "$tq_cur" = "$tq_ours" ] || [ "$tq_cur" = "$tq_real" ]; then
+        link_ours omarchy-default-terminal "$tq_ours"
+        say "terminal-query: omarchy-default-terminal answers bare queries without launching foot"
+    else
+        say "terminal-query: kept existing $tq_link (foreign)"
+    fi
+else
+    if [ "$tq_cur" = "$tq_ours" ]; then
+        if [ -e "$tq_real" ]; then
+            ln -sfn "$tq_real" "$tq_link" || setup_failed=1
+            say "terminal-query: restored original omarchy-default-terminal link (switch off)"
+        else
+            rm -f "$tq_link" || setup_failed=1
+            say "terminal-query: removed stub link (switch off)"
+        fi
+    fi
 fi
 
 # Default editor: Omarchy launches nvim unless ~/.local/state/omarchy/defaults/editor names
