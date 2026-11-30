@@ -2,7 +2,7 @@
 
 `../../desktop.lock.json` pins Omarchy **v4.6.0-rc1**, resolved commit
 `745271ccd293fc2e7a233b269004a9926a5c6cb4`, and its source archive checksum.
-`package-desktop.py` applies this patch with `git apply --check`, copies the
+`package-desktop.py` applies these patches with `git apply --check`, copies the
 maintained Android bridge from the overlay, and builds a deterministic payload.
 Neither a moving branch nor `latest` selects the desktop source.
 
@@ -16,6 +16,9 @@ The patch retains the upstream 4.6 UI and command behavior while adapting:
 - Display controls to the nested output, and services without guest hardware.
 - Codex launch to Omdroid's existing explicit consent wrapper.
 - Version reporting and desktop updates to the APK's pinned release.
+- Agent usage refresh after the startup cover finishes, with at most two
+  collectors running concurrently under PRoot. Cached records remain visible;
+  explicit refreshes and the normal periodic refresh are retained.
 
 The older runtime adaptations originate in BlackFireAlex/omarchy-android
 v0.1.1 (MIT; see `LICENSE.android`). They are rebased here onto 4.6 rather than
