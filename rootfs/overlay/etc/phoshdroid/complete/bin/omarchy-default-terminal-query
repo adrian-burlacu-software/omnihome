@@ -1,0 +1,53 @@
+#!/bin/bash
+# Query-safe stub for omarchy-default-terminal, linked into /usr/local/bin by
+# complete/setup.sh (ahead of /usr/share/omarchy/bin on PATH, so a desktop-tree
+# update cannot remove it; OMDROID_COMPLETE_TERMINAL_QUERY=0 turns it off).
+#
+# Why this exists (Omarchy 4.6.0-rc1):
+#   /usr/share/omarchy/shell/plugins/menu/MenuModel.js line 452 defines
+#   `var GUARD_READERS = [` and includes `"omarchy-default-terminal"` (line 463).
+#   Each palette evaluation runs `exec {fd}< <(omarchy-default-terminal 2>/dev/null)`
+#   with no arguments and expects the current default terminal name on stdout.
+#   In 4.6.0-rc1, /usr/share/omarchy/bin/omarchy-default-terminal falls back to
+#   `xdg-terminal-exec --print-id` whenever ~/.config/xdg-terminals.list is absent
+#   (the stock guest has none). Omdroid's xdg-terminal-exec shim used to drop
+#   unknown options and exec foot, so opening the command palette and typing
+#   spawned foot windows on every guard batch. Keeping this stub alongside
+#   complete/bin/xdg-terminal-exec's --print-* handling also avoids forking
+#   xdg-terminal-exec on every palette guard batch.
+#
+# Revisit this stub when the desktop pin in rootfs/desktop.lock.json moves past
+# 4.6.0-rc1.
+
+if [ "$#" -gt 0 ]; then
+    exec "${OMDROID_REAL_DEFAULT_TERMINAL:-/usr/share/omarchy/bin/omarchy-default-terminal}" "$@"
+fi
+
+# Zero arguments: read xdg-terminals.list in pure bash if present, never
+# launching anything, and fall back to foot (the terminal this image ships).
+list="${XDG_CONFIG_HOME:-${HOME:-}/.config}/xdg-terminals.list"
+if [ -r "$list" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        line=${line#"${line%%[![:space:]]*}"}
+        line=${line%"${line##*[![:space:]]}"}
+        [ -z "$line" ] && continue
+        case "$line" in
+            \#* | [/+~-]*) continue ;;
+        esac
+        case "${line%%:*}" in
+            Alacritty.desktop) term=alacritty ;;
+            foot.desktop) term=foot ;;
+            com.mitchellh.ghostty.desktop) term=ghostty ;;
+            kitty.desktop) term=kitty ;;
+            *) continue ;;
+        esac
+        if type -P "$term" > /dev/null 2>&1; then
+            printf '%s\n' "$term"
+            exit 0
+        fi
+    done < "$list"
+fi
+
+printf '%s\n' foot
+exit 0

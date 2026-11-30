@@ -12,6 +12,9 @@
 #   OMDROID_COMPLETE_MENU=0    leave the System menu as Omarchy ships it
 #   OMDROID_COMPLETE_TERMINAL=0  no xdg-terminal-exec shim (the image has none, so every
 #                              script that opens a terminal through it fails)
+#   OMDROID_COMPLETE_TERMINAL_QUERY=0  keep the image's omarchy-default-terminal link
+#                              (in Omarchy 4.6.0-rc1 bare palette queries fall back to
+#                              xdg-terminal-exec --print-id and launch foot)
 #   OMDROID_COMPLETE_EDITOR=0  keep Omarchy default editor (nvim, which the image lacks)
 #   OMDROID_COMPLETE_BANNERS=0 keep Hyprland start-up warning banners
 #   OMDROID_COMPLETE_CLIPBOARD=0  no clipboard bridge between the guest Wayland
