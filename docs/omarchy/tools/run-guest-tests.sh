@@ -18,6 +18,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 tests=(
   "session-env:bash $here/session-env-test.sh"
   "backgrounds:bash $here/backgrounds-test.sh"
+  "setup-cache:python3 -m unittest $here/test_setup_cache.py"
   "complete-hook:bash $here/complete-hook-test.sh"
   "share-hook:python3 $here/share-hook-test.py"
   "watch-bgfit:python3 $here/watch-bgfit-test.py"
