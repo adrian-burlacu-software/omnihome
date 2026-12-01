@@ -17,6 +17,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.phoshdroid.app.extraction.AssetExtractor
@@ -158,12 +160,22 @@ class LauncherActivity : AppCompatActivity() {
         }
         showingSettings = false
         setContentView(R.layout.activity_launcher)
+        val launcher = findViewById<View>(R.id.launcherScroll)
+        // Target 35 draws behind Android's bars. Keep retry controls outside
+        // the taskbar/cutout, including when a long session log needs scrolling.
+        ViewCompat.setOnApplyWindowInsetsListener(launcher) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(launcher)
         statusText = findViewById(R.id.statusText)
         progressBar = findViewById(R.id.progressBar)
         errorText = findViewById(R.id.errorText)
         startAgainButton = findViewById(R.id.startAgainButton)
         startAgainButton.setOnClickListener {
             if (!bootstrapInProgress) {
+                logLaunch("explicit retry requested")
                 GuestRuntimeAccess.requestRetry()
                 startBootstrap()
             }
@@ -1117,6 +1129,7 @@ class LauncherActivity : AppCompatActivity() {
         }
 
     private fun showProgress(message: String) {
+        statusText.visibility = View.VISIBLE
         statusText.text = message
         progressBar.visibility = View.VISIBLE
         progressBar.progress = 0
