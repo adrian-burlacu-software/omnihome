@@ -6,7 +6,14 @@ in a terminal. Background and measurements: [`../../tech-demo-qwen35.md`](../../
 ## Run it
 
 1. Open Omdroid and start a terminal (`foot`).
-2. Run the launcher:
+2. Put the two files in the guest if they are not there yet:
+   ```sh
+   # from the repo checkout, on the host
+   docs/omarchy/tools/gpush.sh docs/omarchy/tech-demos/qwen/start-demo.sh          /home/omarchy/qwen-demo/start-demo.sh
+   docs/omarchy/tools/gpush.sh docs/omarchy/tech-demos/qwen/qwen-demo-server.py   /home/omarchy/qwen-demo/qwen-demo-server.py
+   ```
+   and `chmod +x ~/qwen-demo/start-demo.sh` in the guest.
+3. Run the launcher:
    ```sh
    ~/qwen-demo/start-demo.sh
    ```
