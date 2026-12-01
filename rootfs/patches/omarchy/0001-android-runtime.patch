@@ -179,7 +179,7 @@ index e74aa53..95cf15f 100755
    ;;
  esac
 diff --git a/bin/omarchy-launch-files b/bin/omarchy-launch-files
-index 203fd1a..1a04ad8 100755
+index 203fd1a..98f4b35 100755
 --- a/bin/omarchy-launch-files
 +++ b/bin/omarchy-launch-files
 @@ -2,4 +2,11 @@
@@ -195,7 +195,7 @@ index 203fd1a..1a04ad8 100755
 +
  exec setsid uwsm-app -- folio
 diff --git a/bin/omarchy-launch-files-cwd b/bin/omarchy-launch-files-cwd
-index feb09a0..21e50d9 100755
+index feb09a0..9796add 100755
 --- a/bin/omarchy-launch-files-cwd
 +++ b/bin/omarchy-launch-files-cwd
 @@ -2,4 +2,11 @@
@@ -211,7 +211,7 @@ index feb09a0..21e50d9 100755
 +
  exec setsid uwsm-app -- folio "$(omarchy-cmd-terminal-cwd)"
 diff --git a/bin/omarchy-launch-shell b/bin/omarchy-launch-shell
-index e5e0426..d10a4f9 100755
+index 57e44fa..5aefc69 100755
 --- a/bin/omarchy-launch-shell
 +++ b/bin/omarchy-launch-shell
 @@ -24,13 +24,32 @@
@@ -248,10 +248,10 @@ index e5e0426..d10a4f9 100755
    shell_pid=$!
 
    local status
-@@ -84,7 +103,7 @@ trap stop HUP INT TERM
- session_marker=$HOME/.local/state/omarchy/background-intro.session-id
+@@ -96,7 +115,7 @@ rm -f "$setup_cover"
  if [[ ! -f $session_marker || $(<"$session_marker") != "${OMARCHY_SESSION_ID:-$HYPRLAND_INSTANCE_SIGNATURE}" ]]; then
-   QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 QS_DISABLE_CRASH_HANDLER=1 \
+   OMARCHY_STARTUP_COVER_IMAGE="$setup_picture" \
+     QS_DISABLE_FILE_WATCHER=1 QS_NO_RELOAD_POPUP=1 QS_DISABLE_CRASH_HANDLER=1 \
 -    systemd-cat -t omarchy-startup-cover -- quickshell -n -p "$OMARCHY_PATH/shell/startup-cover.qml" &
 +    launch_shell omarchy-startup-cover quickshell -n -p "$OMARCHY_PATH/shell/startup-cover.qml" &
  fi
@@ -364,7 +364,7 @@ index 9548b0e..c424eb3 100755
  fi
 
 diff --git a/bin/omarchy-update b/bin/omarchy-update
-index f8dcdda..4c00023 100755
+index 7b56ff2..179784a 100755
 --- a/bin/omarchy-update
 +++ b/bin/omarchy-update
 @@ -6,6 +6,12 @@
@@ -396,7 +396,7 @@ index 40b10a3..a7e1ae8 100755
    hash=$(git -C "$omarchy_path" rev-parse --short HEAD 2>/dev/null || true)
 
 diff --git a/default/hypr/autostart.lua b/default/hypr/autostart.lua
-index 8f93079..9a6f040 100644
+index 8251353..0da8687 100644
 --- a/default/hypr/autostart.lua
 +++ b/default/hypr/autostart.lua
 @@ -1,4 +1,8 @@

@@ -1,7 +1,7 @@
 # Pinned Omarchy Android adaptations
 
-`../../desktop.lock.json` pins Omarchy **quattro**, resolved commit
-`fa3c833238fa55042d6f10a4d59d33d51aea6381`, and its source archive checksum.
+`../../desktop.lock.json` pins Omarchy **4.6.0-rc2**, resolved commit
+`c3bc97e5a35245fc57e81048227e214a1ca64ee5`, and its source archive checksum.
 `package-desktop.py` applies these patches with `git apply --check`, copies the
 maintained Android bridge from the overlay, and builds a deterministic payload.
 Neither a moving branch nor `latest` selects the desktop source.

@@ -7,8 +7,9 @@ cursor-plugin fix; its experimental code and binary are not included.
 ## What changes
 
 The frozen Android guest moves to a locked, signed full package transaction
-with 655 packages (654 official packages plus the owned Android graphics
-runtime). The selected Omarchy source is `fa3c833238fa55042d6f10a4d59d33d51aea6381`.
+with 656 packages (655 official packages plus the owned Android graphics
+runtime). The selected Omarchy release is **4.6.0-rc2**, source
+`c3bc97e5a35245fc57e81048227e214a1ca64ee5`.
 The cohort includes Qt 6.12.1, current Quickshell, FFmpeg 9.1, mpv 0.42,
 VapourSynth R81, Hyprland 0.57.2, aquamarine 0.16, and Android Mesa 27/LLVM 23.
 
@@ -39,7 +40,45 @@ Settings return, mode-000 reset traversal, and repeated mobile setup-cache churn
 
 86 additional eligible default packages and two font/JACK provider transitions
 were tested in a separate 869-package guest. Those optional applications are not
-all included in the 655-package image or claimed to work on Android.
+all included in the core image or claimed to work on Android.
+
+## RC2 update
+
+The desktop advances 51 upstream commits from the preceding `fa3c833` pin.
+The RC ARM repositories replace the earlier edge snapshot; all unchanged
+packages match the RC snapshot by both version and archive checksum. Five
+packages advance: alsa-ucm-conf `1.2.16.1.r45.gd260eed-10`, aquamarine
+`0.16.0-1.3`, Folio `0.7.6-1`, Hyprland `0.57.2-11`, and Omawrite `0.7.9-1`.
+RC2's new `maplemono-nf-cn-basic` default font is included without changing
+user font selection. The Android graphics package remains `20261130-4`.
+
+Only the startup-cover hunk of the Android runtime patch needed a rebase;
+it preserves RC2's setup-cover image handoff and Omdroid's shared rendering
+and portal environment. The remaining Android/performance patches apply
+cleanly, including RC2's idle-priority collector work. Clipboard, dock,
+Game Vibes Studio and battery changes are included in the pinned payload.
+
+Native boot, NVIDIA, power-profile and browser-prewarm systemd migrations do
+not run in the Android guest. Existing browser choices, app launchers, dock
+placement and user autostarts remain preserved. This update does not claim
+Android browser prewarming or native first-login provisioning. New source
+commands and shell behavior are included; APK updates do not blindly replay
+native home/config migrations.
+
+### Cursor findings from RC1 to RC2
+
+RC2 does **not** fix the deferred Omdroid cursor-plugin crash. The Omarchy
+shell pointer fixes since RC1 were already in our previous `fa3c833` pin.
+The official aquamarine package now deduplicates DRM plane modifiers, fixing
+hardware cursors on pre-Vega AMD GPUs with Linux 7.3. That code is outside
+Omdroid's nested Android display path; the owned aquamarine binary retains its
+previously tested Android source. Hyprland's `-11` is a dependency rebuild
+without a new source patch. Omdroid's local text-focus plugin still needs its
+separate SHM length/stride repair; the XWayland routing and cursor bounds defects remain open and deferred.
+
+Sources: [Aquamarine package change](https://github.com/omacom/omarchy-pkgs/commit/43d59acb9b5c3d59ff9cfeda4ac19e88864a728f),
+[DRM modifier fix](https://github.com/hyprwm/aquamarine/commit/d2aca076f2b1938347bb42ed972b01e3e24ce5d3),
+[Hyprland rebuild](https://github.com/omacom/omarchy-pkgs/commit/153dbe20789dffb73ae1760613a4c280d4f3eb5c).
 
 ## Regression assessment against Omdroid
 
@@ -96,8 +135,10 @@ still need the full upgraded-stack device checks.
 
 ## Validation scope
 
-Reconciliation checks pass: lint; 435 app tests (one existing skip), 145
-terminal-emulator tests, 41 X11 tests, and all 32 combined guest CI commands.
+RC2 checks pass: lint, 435 app tests (one existing skip), all 32 combined
+guest CI commands, and focused upstream clipboard, dock, Game Vibes Studio
+and battery suites. The prior reconciliation additionally passed 145 terminal
+and 41 X11 tests; those host sources are unchanged by this RC2 update.
 The guest command set includes nine script harnesses and the actual packaged
 widget, agent-refresh and wallpaper tests. New tests cover a verified-cache mode
 repair and preservation of legacy finger-mouse taps alongside classified scrolls.
@@ -105,6 +146,8 @@ The CI pipeline does not build the large APK or prove a boot.
 
 | Artifact/test | Evidence established | Limits |
 |---|---|---|
+| RC2 signed host migration | Old-image fixture upgrades from 556 to 656 packages; dependency/graphics/user-ELF checks, browser/GTK defaults and user-file preservation pass | Emulated fixture; normal Android RC2 migration and lifecycle gates remain |
+| APK38 RC2 fresh image | New isolated guest extracts and boots; exact 656-package/hash/provider checks, GTK, PRoot, WebGL1/2 and close, terminal, Omaview and apps pass; shell PID stable throughout | Normal Android migration/cancellation/reset and physical input gates remain; fresh launch is not a benchmark |
 | APK37 reconciled build | Existing disposable guest boots; 655-package/hash/provider checks, GTK settings/render/close, PRoot, browser WebGL1/2 and close, terminal, Omaview and applications pass; shell PID remains stable | Fresh extraction, migration and physical input coverage remain separate; this launch is not a benchmark |
 | APK36 | Android ClipboardManager ↔ Wayland Unicode/multiline; GTK and Qt 6.12.1 Wayland paste/key input and normal/password/button focus | Actual IME composition/visibility untested; XWayland crashes as above |
 | APK36 mobile startup | Same-guest ABBA mean 19.774 → 17.546 s; complete hook 1.576 → 0.365 s | About 1.2 s directly attributable; remaining observed difference not credited without more samples; not an old/new full-stack comparison |
@@ -112,6 +155,14 @@ The CI pipeline does not build the large APK or prove a boot.
 | APK25 fresh install | Isolated extraction and desktop, browser first-page WebGL and titlebar close | Latest image/overlay still needs final fresh-install validation |
 | APK24 normal migration | Signed 556 → 655 upgrade after real boot boundary; confirmed desktop, preserved documents/autostarts and unchanged source home/package DB; subsequent relaunch | Latest bundle/host needs final lifecycle test |
 | Host migration fixtures | Protected packages/providers, user files/ELFs and staged failure recovery | Not a substitute for Android cancellation/reset/document-handle tests |
+
+APK38 SHA256:
+`6bdae52f9e72fffe98911abc67422e87872de92abb8af988149ec888df7e65df`.
+Image11 SHA256:
+`45aa03dfafc3b902aae9a1507f94a3e1ee302d8da4716f756b64b315dfe85381`.
+After APK38, the exact reference APK reached fresh readiness and all 634
+checked original configurations were unchanged. Desktop and browser screenshots
+were reviewed. This test used a new isolated guest and did not reboot the tablet.
 
 APK37 SHA256:
 `24c31fc1989d7394061eb40b390aef6e20ff856706d3e2a36ce6ab2118c9edfc`.
@@ -137,8 +188,8 @@ clipboard were restored; all 634 checked original config files were unchanged.
 3. Complete Android Cancel/retry, persisted document-URI saves across migration,
    and disposable factory-reset/recovery. A new tablet restart/reset approval
    remains pending; neither prior consumed approval is reusable.
-4. Validate final fresh extraction and normal migration on the same final source
-   and package cohort. Complete the remaining input/dock/storage/audio/radio gates.
+4. Fresh RC2 extraction is validated. Complete normal Android migration with
+   the RC2 package cohort and the remaining input/dock/storage/audio/radio gates.
 5. Revisit deferred the XWayland routing and cursor bounds defects before claiming XWayland support is validated.
 6. Review signing/distribution inputs and controlled full-stack startup results
    before considering release readiness.
