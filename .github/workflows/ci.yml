@@ -20,6 +20,9 @@ jobs:
       - name: Watcher, fit rule, session env, share hook
         run: bash docs/omarchy/tools/run-guest-tests.sh
 
+      - name: Cursor SHM bounds (ASan and UBSan)
+        run: bash rootfs/test-text-focus-cursor.sh
+
   lint-and-test:
     runs-on: ubuntu-latest
     steps:

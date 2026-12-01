@@ -61,7 +61,8 @@ done
 say() { printf '\n=== %s ===\n' "$*"; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-for f in cursor_focus_core.hpp cursor_focus_core.cpp xfixes_watcher.hpp xfixes_watcher.cpp \
+for f in cursor_focus_core.hpp cursor_focus_core.cpp cursor_buffer_access.hpp \
+         xfixes_watcher.hpp xfixes_watcher.cpp \
          omdroid-text-focus-cursor.cpp selftest.cpp; do
     [ -f "$SRC_DIR/$f" ] || fail "missing $SRC_DIR/$f"
 done

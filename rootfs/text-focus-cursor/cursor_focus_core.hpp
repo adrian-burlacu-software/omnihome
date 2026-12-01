@@ -69,6 +69,8 @@ CursorClass classify_cursor_name(std::string_view name);
 /*
  * Computes a 64-bit FNV-1a hash of an ARGB8888 pixel image (handling padded
  * row strides) and reports whether every pixel has zero alpha.
+ * The caller must provide readable pixels through the last row; SHM mappings
+ * are validated by visit_shm_cursor_pixels() before reaching this core.
  */
 uint64_t hash_argb8888_buffer(uint32_t w, uint32_t h, size_t stride, const uint8_t* pixels,
                               bool* all_transparent_out);
