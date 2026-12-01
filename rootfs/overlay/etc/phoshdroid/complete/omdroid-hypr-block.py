@@ -15,6 +15,7 @@ missing (Hyprland then keeps its defaults and shows the banners).
 """
 import argparse
 import os
+import stat
 import sys
 
 BEGIN = "-- >>> omdroid complete >>>"
@@ -41,6 +42,26 @@ def strip(lines):
     return out
 
 
+def replace_in_place(lines, block):
+    """Update the existing block in place so sibling blocks never ping-pong file order."""
+    out, skip, replaced = [], False, False
+    for line in lines:
+        if line == BEGIN:
+            if not replaced:
+                out.extend(block)
+                replaced = True
+            skip = True
+            continue
+        if line == END:
+            skip = False
+            continue
+        if not skip:
+            out.append(line)
+    if not replaced:
+        out.extend(block)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("verb", choices=["apply", "remove"])
@@ -56,15 +77,23 @@ def main():
     had_nl = lines and lines[-1] == ""
     if had_nl:
         lines = lines[:-1]
-    kept = strip(lines)
-    new = kept + [BEGIN] + BODY + [END] if a.verb == "apply" else kept
+    new = replace_in_place(lines, [BEGIN] + BODY + [END]) if a.verb == "apply" else strip(lines)
     out = "\n".join(new) + ("\n" if had_nl or a.verb == "apply" else "")
     if out == text:
         print("complete: banners: block already %s" % ("current" if a.verb == "apply" else "absent"))
         return 0
+    try:
+        orig_mode = stat.S_IMODE(os.stat(a.file).st_mode)
+    except OSError:
+        orig_mode = None
     tmp = a.file + ".omdroid.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.write(out)
+    if orig_mode is not None:
+        try:
+            os.chmod(tmp, orig_mode)
+        except OSError:
+            pass
     os.replace(tmp, a.file)
     print("complete: banners: block %s" % ("written" if a.verb == "apply" else "removed"))
     return 0

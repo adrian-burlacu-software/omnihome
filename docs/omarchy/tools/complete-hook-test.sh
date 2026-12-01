@@ -86,6 +86,22 @@ bash "$D/bin/xdg-terminal-exec" --app-id=org.omarchy.terminal --title=Omarchy --
 check "the shim maps app-id, title and the command onto foot (empty --dir ignored)" "[ \"\$(cat $T/foot-args)\" = '--app-id|org.omarchy.terminal|--title|Omarchy|bash|-c|echo hi|' ]"
 bash "$D/bin/xdg-terminal-exec" --dir="$T" btop
 check "the shim passes --dir and a bare command" "[ \"\$(cat $T/foot-args)\" = '--working-directory|$T|btop|' ]"
+check "the shim is executable and syntactically valid" "[ -x $D/bin/xdg-terminal-exec ] && bash -n $D/bin/xdg-terminal-exec"
+rm -f "$T/foot-args"
+xte_out=$(bash "$D/bin/xdg-terminal-exec" --print-id 2>"$T/xte.err"); xte_rc=$?
+check "the shim handles --print-id without launching foot" "[ $xte_rc = 0 ] && [ \"$xte_out\" = foot.desktop ] && [ ! -s $T/xte.err ] && [ ! -e $T/foot-args ] && ! pgrep -P $$ foot > /dev/null 2>&1"
+rm -f "$T/foot-args"
+xte_combo=$(bash "$D/bin/xdg-terminal-exec" --app-id=org.omarchy.terminal --title=Omarchy --dir="$T" --print-id -e bash -c 'echo hi' 2>"$T/xte.err"); xte_combo_rc=$?
+check "the shim handles --print-id combined with other options without launching foot" "[ $xte_combo_rc = 0 ] && [ \"$xte_combo\" = foot.desktop ] && [ ! -s $T/xte.err ] && [ ! -e $T/foot-args ] && ! pgrep -P $$ foot > /dev/null 2>&1"
+rm -f "$T/foot-args"
+xte_path=$(bash "$D/bin/xdg-terminal-exec" --print-path 2>"$T/xte.err"); xte_path_rc=$?
+xte_cmd=$(bash "$D/bin/xdg-terminal-exec" --app-id=org.omarchy.terminal --print-cmd -e btop 2>>"$T/xte.err"); xte_cmd_rc=$?
+xte_test=$(bash "$D/bin/xdg-terminal-exec" --test --dir="$T" btop 2>>"$T/xte.err"); xte_test_rc=$?
+xte_help=$(bash "$D/bin/xdg-terminal-exec" --help 2>>"$T/xte.err"); xte_help_rc=$?
+check "the shim handles --print-path, --print-cmd, --test and --help without launching foot" "[ $xte_path_rc = 0 ] && [[ \"$xte_path\" == */foot.desktop ]] && [ $xte_cmd_rc = 0 ] && [ \"$xte_cmd\" = \$'foot\\n--app-id\\norg.omarchy.terminal\\nbtop' ] && [ $xte_test_rc = 0 ] && [[ \"$xte_test\" == *'>foot<'* ]] && [ $xte_help_rc = 0 ] && [[ \"$xte_help\" == Usage:* ]] && [ ! -s $T/xte.err ] && [ ! -e $T/foot-args ]"
+rm -f "$T/foot-args"
+bash "$D/bin/xdg-terminal-exec" --app-id=org.omarchy.terminal --dir="$T" -e mycmd --print-id
+check "the shim still launches foot normally and passes --print-id after -e to the command" "[ \"\$(cat $T/foot-args)\" = '--app-id|org.omarchy.terminal|--working-directory|$T|mycmd|--print-id|' ]"
 hook OMDROID_X=1
 
 
@@ -102,6 +118,7 @@ hook OMDROID_X=1
 hook OMDROID_COMPLETE=0
 check "COMPLETE=0: everything is undone" "[ ! -e $FLAG ] && [ ! -e $BIN/systemctl ] && ! grep -q 'omdroid:begin' $EXTF && [ \"\$(readlink $BIN/omarchy-system-reboot)\" = $T/omarchy-bin/omarchy-system-reboot ]"
 check "COMPLETE=0: agent launcher is removed" "[ ! -L $BIN/omdroid-codex ]"
+check "COMPLETE=0: terminal-query stub link is removed" "[ ! -e $BIN/omarchy-default-terminal ] && [ ! -L $BIN/omarchy-default-terminal ]"
 
 # a flag the user already had is theirs: the guest switch must leave it
 mkdir -p "$(dirname $FLAG)"; : > "$FLAG"
@@ -190,6 +207,56 @@ check "browser: the second family member shares that launcher" "[ \"\$(readlink 
 check "browser: a browser the image lacks is not linked" "[ ! -e $T/bin/vivaldi-stable ]"
 OMDROID_COMPLETE_CLIPBOARD=0 OMDROID_COMPLETE_BROWSER=0 OMDROID_COMPLETE_USRBIN=$T/usrbin bash "$D/session-start.sh" > /dev/null 2>&1
 check "browser: the switch off removes the links" "[ ! -e $T/bin/brave ] && [ ! -e $T/bin/chromium ]"
+
+# --- chromium flags: the proot sandbox flags reach the desktop-entry launch path too
+# Arch's chromium.desktop runs /usr/bin/chromium by absolute path, so the launcher linked in
+# /usr/local/bin never sees that launch. The user's flags file is the channel that does, and
+# Brave's script already writes the same pair for the same reason.
+unset XDG_CONFIG_HOME
+CF=$HOME/.config/chromium-flags.conf
+printf '%s\n' '--ozone-platform=x11' > "$CF"
+python3 "$D/omdroid-chromium-flags.py" apply > /dev/null 2>&1
+check "chromium flags: the proot sandbox flags are written" "grep -qx -- '--no-sandbox' $CF && grep -qx -- '--disable-dev-shm-usage' $CF && grep -qx -- '--password-store=basic' $CF"
+check "chromium flags: the image's own lines survive" "grep -qx -- '--ozone-platform=x11' $CF"
+python3 "$D/omdroid-chromium-flags.py" apply > /dev/null 2>&1
+check "chromium flags: a second apply adds nothing" "[ \$(grep -c -- '--no-sandbox' $CF) = 1 ]"
+python3 "$D/omdroid-chromium-flags.py" remove > /dev/null 2>&1
+check "chromium flags: remove takes back only our block" "! grep -q -- '--no-sandbox' $CF && grep -qx -- '--ozone-platform=x11' $CF"
+
+# --- omarchy-default-terminal query stub: bare palette reads must never launch foot
+check "terminal-query: stub is executable and syntactically valid" "[ -x $D/bin/omarchy-default-terminal-query ] && bash -n $D/bin/omarchy-default-terminal-query"
+hook OMDROID_COMPLETE_TERMINAL_QUERY=1
+check "terminal-query: default links omarchy-default-terminal to the stub" "[ \"\$(readlink $BIN/omarchy-default-terminal)\" = $D/bin/omarchy-default-terminal-query ]"
+hook OMDROID_COMPLETE_TERMINAL_QUERY=1
+check "terminal-query: second setup run is idempotent" "[ \"\$(readlink $BIN/omarchy-default-terminal)\" = $D/bin/omarchy-default-terminal-query ]"
+hook OMDROID_COMPLETE_TERMINAL=0
+check "terminal-query: TERMINAL=0 leaves omarchy-default-terminal linked" "[ \"\$(readlink $BIN/omarchy-default-terminal)\" = $D/bin/omarchy-default-terminal-query ]"
+printf '#!/bin/bash\nprintf "REAL %%s\\n" "$*" > "%s/tq-real.out"\n' "$T" > "$T/real-default-terminal"; chmod 755 "$T/real-default-terminal"
+rm -f "$T/foot-args" "$T/tq-real.out"
+tq_out=$(OMDROID_REAL_DEFAULT_TERMINAL="$T/real-default-terminal" "$BIN/omarchy-default-terminal" 2>"$T/tq.err"); tq_rc=$?
+check "terminal-query: bare call prints foot with no stderr and spawns no process" "[ $tq_rc = 0 ] && [ \"$tq_out\" = foot ] && [ ! -s $T/tq.err ] && [ ! -e $T/foot-args ] && [ ! -e $T/tq-real.out ] && ! pgrep -P $$ foot > /dev/null 2>&1"
+printf '#!/bin/bash\n: > "%s/kitty-called"\n' "$T" > "$T/stubs/kitty"; chmod 755 "$T/stubs/kitty"
+printf '# preference\nkitty.desktop\n' > "$HOME/.config/xdg-terminals.list"
+tq_pref=$(OMDROID_REAL_DEFAULT_TERMINAL="$T/real-default-terminal" "$BIN/omarchy-default-terminal" 2>"$T/tq.err"); tq_pref_rc=$?
+check "terminal-query: bare call honors installed xdg-terminals.list entry without launching it" "[ $tq_pref_rc = 0 ] && [ \"$tq_pref\" = kitty ] && [ ! -s $T/tq.err ] && [ ! -e $T/kitty-called ] && [ ! -e $T/foot-args ]"
+rm -f "$HOME/.config/xdg-terminals.list" "$T/stubs/kitty"
+OMDROID_REAL_DEFAULT_TERMINAL="$T/real-default-terminal" "$BIN/omarchy-default-terminal" --install kitty
+check "terminal-query: arguments delegate to the real omarchy-default-terminal" "[ \"\$(cat $T/tq-real.out)\" = 'REAL --install kitty' ] && grep -q '/usr/share/omarchy/bin/omarchy-default-terminal' $D/bin/omarchy-default-terminal-query"
+hook OMDROID_COMPLETE_TERMINAL_QUERY=0
+check "terminal-query: toggle off removes our link" "[ ! -e $BIN/omarchy-default-terminal ] && [ ! -L $BIN/omarchy-default-terminal ]"
+printf '#!/bin/bash\necho custom-owner\n' > "$BIN/omarchy-default-terminal"; chmod 755 "$BIN/omarchy-default-terminal"
+hook OMDROID_COMPLETE_TERMINAL_QUERY=1
+check "terminal-query: a foreign file at that path is left alone" "[ ! -L $BIN/omarchy-default-terminal ] && [ \"\$($BIN/omarchy-default-terminal)\" = custom-owner ]"
+hook OMDROID_COMPLETE_TERMINAL_QUERY=0
+check "terminal-query: toggle off leaves a foreign file untouched" "[ ! -L $BIN/omarchy-default-terminal ] && [ \"\$($BIN/omarchy-default-terminal)\" = custom-owner ]"
+rm -f "$BIN/omarchy-default-terminal"
+printf '#!/bin/bash\necho image-real\n' > "$T/omarchy-bin/omarchy-default-terminal"; chmod 755 "$T/omarchy-bin/omarchy-default-terminal"
+ln -s "$T/omarchy-bin/omarchy-default-terminal" "$BIN/omarchy-default-terminal"
+hook OMDROID_COMPLETE_TERMINAL_QUERY=1
+check "terminal-query: replaces the image-time omarchy link" "[ \"\$(readlink $BIN/omarchy-default-terminal)\" = $D/bin/omarchy-default-terminal-query ]"
+hook OMDROID_COMPLETE_TERMINAL_QUERY=0
+check "terminal-query: toggle off restores the image-time omarchy link when present" "[ \"\$(readlink $BIN/omarchy-default-terminal)\" = $T/omarchy-bin/omarchy-default-terminal ]"
+rm -f "$BIN/omarchy-default-terminal" "$T/omarchy-bin/omarchy-default-terminal"
 
 rm -rf "$T"
 [ $fail = 0 ] && echo "all passed" || echo FAILED

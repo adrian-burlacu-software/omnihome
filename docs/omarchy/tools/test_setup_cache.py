@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise cached setup against a disposable guest, never the host desktop."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -46,11 +47,11 @@ class SetupCacheTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def run_setup(self, kind="complete", **env):
+    def run_setup(self, kind="complete", args=(), **env):
         script = self.directory / "setup.sh" if kind == "complete" else self.directory.parent / "omdroid-ui.sh"
         if kind == "ui":
             env["OMDROID_ROOT"] = str(self.root)
-        command = ["bash", str(script)] if kind == "ui" else ["python3", str(self.directory / "setup-cache.py"), kind, str(script)]
+        command = ["bash", str(script), *args] if kind == "ui" else ["python3", str(self.directory / "setup-cache.py"), kind, str(script)]
         return subprocess.run(command,
                               env=dict(self.env, **env), text=True, capture_output=True, timeout=15)
 
@@ -188,6 +189,148 @@ class SetupCacheTest(unittest.TestCase):
         self.assertNotIn("setup: complete unchanged", result.stdout)
         self.run_setup("ui", OMDROID_ANIMATIONS="1")
         self.assertIn("setup: complete unchanged", self.run_setup(OMDROID_ANIMATIONS="1").stdout)
+    def test_miss_diagnostics_name_culprit_and_bound_entries(self):
+        self.assertEqual(0, self.run_setup().returncode)
+        cache = self.home / ".local/state/omdroid/setup-complete.sha256"
+        payload = json.loads(cache.read_text())
+        self.assertEqual(2, payload["version"])
+        self.assertEqual(64, len(payload["digest"]))
+        self.assertEqual(5, len(payload["snapshot"]))
+
+        target = self.home / ".config/hypr/looknfeel.lua"
+        target.write_text(target.read_text().replace("user content", "diag content"))
+        result = self.run_setup()
+        self.assertEqual(0, result.returncode, result.stderr)
+        miss_lines = [line for line in result.stdout.splitlines() if line.startswith("setup: complete miss:")]
+        self.assertEqual(1, len(miss_lines), result.stdout)
+        self.assertIn("looknfeel.lua (was ", miss_lines[0])
+        self.assertIn(", now ", miss_lines[0])
+
+        # Break 10 tracked entries at once and confirm the single diagnostic line stays bounded to 8.
+        for name in ("omarchy-system-lock", "omarchy-system-logout", "omarchy-system-reboot",
+                     "omarchy-system-shutdown", "systemctl", "omdroid-session",
+                     "xdg-terminal-exec", "omarchy-default-terminal", "omdroid-codex"):
+            link = self.binary / name
+            if link.exists() or link.is_symlink():
+                link.unlink()
+            link.symlink_to("/wrong-" + name)
+        (self.home / ".config/omarchy/extensions/omarchy-menu.jsonc").unlink()
+        many = self.run_setup()
+        self.assertEqual(0, many.returncode, many.stderr)
+        many_lines = [line for line in many.stdout.splitlines() if line.startswith("setup: complete miss:")]
+        self.assertEqual(1, len(many_lines), many.stdout)
+        self.assertIn("; +2 more", many_lines[0])
+
+    def test_legacy_digest_only_cache_misses_once_then_rewrites_snapshot(self):
+        self.assertEqual(0, self.run_setup().returncode)
+        cache = self.home / ".local/state/omdroid/setup-complete.sha256"
+        digest = json.loads(cache.read_text())["digest"]
+        cache.write_text(digest + "\n")
+        first = self.run_setup()
+        self.assertEqual(0, first.returncode, first.stderr)
+        self.assertNotIn("setup: complete unchanged", first.stdout)
+        self.assertIn("digest-only:", first.stdout)
+        rewritten = json.loads(cache.read_text())
+        self.assertEqual(2, rewritten["version"])
+        self.assertEqual(digest, rewritten["digest"])
+        second = self.run_setup()
+        self.assertIn("setup: complete unchanged", second.stdout)
+
+    def test_mobile_ui_and_complete_do_not_ping_pong_or_miss_on_mode_switch(self):
+        (self.home / ".config/omdroid/ui").write_text("mobile\n")
+        self.assertEqual(0, self.run_setup("ui").returncode)
+        self.assertEqual(0, self.run_setup().returncode)
+        look = self.home / ".config/hypr/looknfeel.lua"
+        after_boot1 = look.read_text()
+        mtime_boot1 = look.stat().st_mtime_ns
+
+        # Boot 2 in mobile mode: omdroid-ui.sh must leave looknfeel.lua intact and complete must hit.
+        self.assertEqual(0, self.run_setup("ui").returncode)
+        self.assertEqual(after_boot1, look.read_text())
+        self.assertEqual(mtime_boot1, look.stat().st_mtime_ns)
+        boot2 = self.run_setup()
+        self.assertEqual(0, boot2.returncode, boot2.stderr)
+        self.assertIn("setup: complete unchanged", boot2.stdout)
+
+        # Switching to desktop and back to mobile must not invalidate complete.
+        (self.home / ".config/omdroid/ui").write_text("desktop\n")
+        self.assertEqual(0, self.run_setup("ui").returncode)
+        self.assertNotIn("omdroid mobile ui", look.read_text())
+        self.assertIn("omdroid complete >>>", look.read_text())
+        self.assertIn("setup: complete unchanged", self.run_setup().stdout)
+
+        (self.home / ".config/omdroid/ui").write_text("mobile\n")
+        self.assertEqual(0, self.run_setup("ui").returncode)
+        self.assertIn("omdroid mobile ui", look.read_text())
+        self.assertIn("setup: complete unchanged", self.run_setup().stdout)
+
+        # Editing the complete block itself still invalidates and repairs it.
+        look.write_text(look.read_text().replace("disable_hyprland_guiutils_check = true", "disable_hyprland_guiutils_check = false"))
+        repaired = self.run_setup()
+        self.assertNotIn("setup: complete unchanged", repaired.stdout)
+        self.assertIn("looknfeel.lua (was ", repaired.stdout)
+        self.assertIn("disable_hyprland_guiutils_check = true", look.read_text())
+
+    def test_omdroid_ui_caches_unchanged_run_and_invalidates_on_mode_pin_file_or_force(self):
+        shutil.copytree(SOURCE / "omamobile", self.directory.parent / "omamobile")
+        (self.home / ".config/omdroid/ui").write_text("mobile\n")
+
+        first = self.run_setup("ui")
+        self.assertEqual(0, first.returncode, first.stderr)
+        self.assertNotIn("unchanged", first.stdout)
+        ui_cache = self.home / ".local/state/omdroid/setup-ui.json"
+        self.assertTrue(ui_cache.is_file())
+        saved = json.loads(ui_cache.read_text())
+        self.assertEqual("mobile", saved["mode"])
+        self.assertEqual("auto", saved["pin"])
+
+        # Second unchanged mobile run exits early with a single line and leaves mtimes intact.
+        toml = self.home / ".config/omarchy/shell.toml"
+        shell_json = self.home / ".config/omarchy/shell.json"
+        look = self.home / ".config/hypr/looknfeel.lua"
+        mtimes = (toml.stat().st_mtime_ns, shell_json.stat().st_mtime_ns, look.stat().st_mtime_ns)
+        second = self.run_setup("ui")
+        self.assertEqual(0, second.returncode, second.stderr)
+        self.assertEqual(["omdroid-ui: mode mobile unchanged (pin auto, cached)"], second.stdout.splitlines())
+        self.assertEqual(mtimes, (toml.stat().st_mtime_ns, shell_json.stat().st_mtime_ns, look.stat().st_mtime_ns))
+
+        # Running complete/setup.sh (adds complete block to looknfeel.lua) must not invalidate ui cache.
+        self.assertEqual(0, self.run_setup().returncode)
+        after_complete = self.run_setup("ui")
+        self.assertEqual(["omdroid-ui: mode mobile unchanged (pin auto, cached)"], after_complete.stdout.splitlines())
+
+        # Changing ui-pin (even to the same effective mode) bypasses the cache.
+        (self.home / ".config/omdroid/ui-pin").write_text("mobile\n")
+        pinned = self.run_setup("ui")
+        self.assertEqual(0, pinned.returncode, pinned.stderr)
+        self.assertNotIn("unchanged", pinned.stdout)
+        self.assertEqual(["omdroid-ui: mode mobile unchanged (pin mobile, cached)"], self.run_setup("ui").stdout.splitlines())
+
+        # Deleting an owned file or breaking a plugin link bypasses the cache and repairs it.
+        toml.unlink()
+        bar_link = self.home / ".config/omarchy/plugins/omamobile.bar"
+        bar_link.unlink()
+        repaired = self.run_setup("ui")
+        self.assertNotIn("unchanged", repaired.stdout)
+        self.assertTrue(toml.is_file())
+        self.assertTrue(bar_link.is_symlink())
+        self.assertEqual(["omdroid-ui: mode mobile unchanged (pin mobile, cached)"], self.run_setup("ui").stdout.splitlines())
+
+        # Explicit --force bypasses the cache.
+        forced = self.run_setup("ui", args=("--force",))
+        self.assertEqual(0, forced.returncode, forced.stderr)
+        self.assertNotIn("unchanged", forced.stdout)
+        self.assertIn("mode mobile (", forced.stdout)
+
+        # Changing mode bypasses the cache and restores desktop, then caches desktop too.
+        (self.home / ".config/omdroid/ui-pin").write_text("desktop\n")
+        desktop = self.run_setup("ui")
+        self.assertEqual(0, desktop.returncode, desktop.stderr)
+        self.assertNotIn("unchanged", desktop.stdout)
+        self.assertNotIn("omamobile.bar", shell_json.read_text())
+        self.assertFalse(bar_link.exists() or bar_link.is_symlink())
+        desktop2 = self.run_setup("ui")
+        self.assertEqual(["omdroid-ui: mode desktop unchanged (pin desktop, cached)"], desktop2.stdout.splitlines())
 
 
 if __name__ == "__main__":

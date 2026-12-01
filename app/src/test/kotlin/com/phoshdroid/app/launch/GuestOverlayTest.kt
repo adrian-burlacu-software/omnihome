@@ -52,6 +52,24 @@ class GuestOverlayTest {
     }
 
     @Test
+    fun `cached script repairs lost execute permission without hashing or asset read`() {
+        val target = File(guestRoot, "session-child.sh").apply {
+            writeText("#!/bin/sh\nexit 0\n")
+            setExecutable(true)
+        }
+        val entries = listOf(entry("session-child.sh", target.readText()))
+        GuestOverlay.sync(entries, guestRoot) { error("No asset read expected") }
+        val mtime = target.lastModified()
+        target.setExecutable(false, false)
+        val changed = GuestOverlay.sync(entries, guestRoot,
+            { error("Cached mode repair should not read assets") },
+            { _, _ -> error("Cached mode repair should not hash content") })
+        assertEquals(listOf("session-child.sh"), changed)
+        assertEquals("rwxr-xr-x", permissions(target))
+        assertEquals(mtime, target.lastModified())
+    }
+
+    @Test
     fun `repairs edited bytes even when size and mtime match and also restores missing files`() {
         val target = File(guestRoot, "start.sh").apply { writeText("wrong!!"); setLastModified(1234000) }
         val entries = listOf(entry("start.sh", "correct"), entry("missing.py", "correct"))
@@ -151,5 +169,152 @@ class GuestOverlayTest {
 
         assertTrue(changed.isEmpty())
         assertEquals(0, guestRoot.listFiles()?.size ?: 0)
+    }
+
+    @Test
+    fun `unchanged file with matching size and mtime is not hashed on repeat sync`() {
+        val entries = listOf(entry("etc/phoshdroid/start.sh", "content-v1"))
+        val initial = GuestOverlay.sync(entries, guestRoot) { "content-v1".byteInputStream() }
+        assertEquals(listOf("etc/phoshdroid/start.sh"), initial)
+
+        var hashCalls = 0
+        val repeat =
+            GuestOverlay.sync(
+                entries = entries,
+                guestRoot = guestRoot,
+                openAsset = { error("Unchanged APK asset was opened") },
+                hashFile = { _, _ ->
+                    hashCalls++
+                    error("Unchanged file with matching size and mtime was hashed")
+                },
+            )
+
+        assertTrue(repeat.isEmpty())
+        assertEquals(0, hashCalls)
+    }
+
+    @Test
+    fun `changed file or manifest falls back to content check and is repaired`() {
+        val entries = listOf(entry("etc/phoshdroid/start.sh", "correct"))
+        GuestOverlay.sync(entries, guestRoot) { "correct".byteInputStream() }
+        val target = File(guestRoot, "etc/phoshdroid/start.sh")
+
+        fun realHash(file: File): String =
+            MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+
+        // 1. Mtime-only touch (same bytes): falls back to hash once, does not rewrite, re-caches mtime.
+        target.setLastModified(target.lastModified() + 5_000L)
+        var hashCalls = 0
+        val afterTouch =
+            GuestOverlay.sync(
+                entries = entries,
+                guestRoot = guestRoot,
+                openAsset = { error("Identical touched file should not open APK asset") },
+                hashFile = { file, _ ->
+                    hashCalls++
+                    realHash(file)
+                },
+            )
+        assertTrue(afterTouch.isEmpty())
+        assertEquals(1, hashCalls)
+
+        // Next sync after mtime refresh skips hashing again.
+        hashCalls = 0
+        GuestOverlay.sync(
+            entries = entries,
+            guestRoot = guestRoot,
+            openAsset = { error("Unchanged APK asset was opened") },
+            hashFile = { file, _ ->
+                hashCalls++
+                realHash(file)
+            },
+        )
+        assertEquals(0, hashCalls)
+
+        // 2. Same-size edit with updated mtime: falls back to hash and repairs bytes.
+        target.writeText("wrong!!")
+        target.setLastModified(target.lastModified() + 10_000L)
+        hashCalls = 0
+        val repairedSameSize =
+            GuestOverlay.sync(
+                entries = entries,
+                guestRoot = guestRoot,
+                openAsset = { "correct".byteInputStream() },
+                hashFile = { file, _ ->
+                    hashCalls++
+                    realHash(file)
+                },
+            )
+        assertEquals(listOf("etc/phoshdroid/start.sh"), repairedSameSize)
+        assertEquals(1, hashCalls)
+        assertEquals("correct", target.readText())
+
+        // 3. Size change: repaired without even needing to hash the wrong file.
+        target.writeText("short")
+        hashCalls = 0
+        val repairedDifferentSize =
+            GuestOverlay.sync(
+                entries = entries,
+                guestRoot = guestRoot,
+                openAsset = { "correct".byteInputStream() },
+                hashFile = { file, _ ->
+                    hashCalls++
+                    realHash(file)
+                },
+            )
+        assertEquals(listOf("etc/phoshdroid/start.sh"), repairedDifferentSize)
+        assertEquals(0, hashCalls)
+        assertEquals("correct", target.readText())
+
+        // 4. New APK build manifest (same size on disk, different expected sha): detected and updated.
+        val updatedEntries = listOf(entry("etc/phoshdroid/start.sh", "updated"))
+        hashCalls = 0
+        val updated =
+            GuestOverlay.sync(
+                entries = updatedEntries,
+                guestRoot = guestRoot,
+                openAsset = { "updated".byteInputStream() },
+                hashFile = { file, _ ->
+                    hashCalls++
+                    realHash(file)
+                },
+            )
+        assertEquals(listOf("etc/phoshdroid/start.sh"), updated)
+        assertEquals(1, hashCalls)
+        assertEquals("updated", target.readText())
+    }
+
+    @Test
+    fun `corrupt overlay state falls back to hashing and rewrites valid state`() {
+        val entries = listOf(entry("etc/phoshdroid/start.sh", "correct"))
+        GuestOverlay.sync(entries, guestRoot) { "correct".byteInputStream() }
+        File(guestRoot, GuestOverlay.STATE_FILE).writeText("corrupt-header\n")
+
+        var hashCalls = 0
+        val changed =
+            GuestOverlay.sync(
+                entries = entries,
+                guestRoot = guestRoot,
+                openAsset = { error("Unchanged file after corrupt state should not open APK asset") },
+                hashFile = { file, _ ->
+                    hashCalls++
+                    MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+                },
+            )
+        assertTrue(changed.isEmpty())
+        assertEquals(1, hashCalls)
+
+        // State was rewritten, so the following sync skips hashing again.
+        hashCalls = 0
+        GuestOverlay.sync(
+            entries = entries,
+            guestRoot = guestRoot,
+            openAsset = { error("Unchanged APK asset was opened") },
+            hashFile = { _, _ ->
+                hashCalls++
+                error("Should have used refreshed state")
+            },
+        )
+        assertEquals(0, hashCalls)
     }
 }

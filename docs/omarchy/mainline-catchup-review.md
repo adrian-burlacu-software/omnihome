@@ -43,21 +43,29 @@ all included in the 655-package image or claimed to work on Android.
 
 ## Regression assessment against Omdroid
 
-The reference was refreshed to Omdroid main
-`7736d666499d32e5aab42bbd678c379977506348` during draft preparation. This candidate
-predates several fixes on that branch. Passing its existing tests does not prove
-those missing fixes are preserved. Reconcile these before merging:
+Omdroid main `7736d666499d32e5aab42bbd678c379977506348` is now reconciled into
+this draft. The source omissions are resolved; final hardware validation
+remains separate. Both parent histories are retained, including the X11 fixes
+ported into the newer `lorie/` module layout.
 
-| Existing mainline fix | Candidate checkpoint | Required follow-up |
-|---|---|---|
-| X11 hardware touchpad two-finger wheel routing (`87e9b93` in termux-x11) | Missing from the selected embedded commit | Port to the newer upstream X11 layout and run policy/device tests |
-| Keep key filtering active with the desktop surface (`8214e9c` in termux-x11) | Missing from the selected embedded commit | Preserve active-surface behavior and test preferences/focus transitions |
-| Keyboard/pointer-driven desktop UI, including built-in keyboard cases (`fe1d95e`, `a86c0d7`) | InputManager listener and selection changes absent | Integrate with shared migrated-root selection; verify input-only changes retain the session |
-| Missing/dangling wallpaper recovery (`40dccb2`) | New recovery helper/fallback assets absent | Carry forward while preserving custom backgrounds |
-| Query-safe terminal and command-palette handling (`50c6b59`) | Updated query shim absent | Reconcile against the newer Omarchy menu and test that queries do not launch terminals |
-| Chromium menu sandbox flags (`a34d232`) | Candidate stock defaults contain the flags, but the managed helper lacks main's added lines | Verify preservation/custom-config paths; stock browser success does not prove every menu path |
-| New start-path optimizations (`37b2323`, `268da74`, `42d39f4`) | Independent mobile block-order fix exists; new caches/socket checks are not integrated | Reconcile implementations and remeasure; do not overwrite either cache's preservation guarantees |
-| New upstream CI/security workflows | Branch predates the additional coverage | Preserve these when reconciling main |
+| Existing mainline fix | Reconciled behavior and regression coverage |
+|---|---|
+| X11 touchpad wheel routing (`87e9b93`) | Imported routing/gesture policy and tests; preserved newer coordinate transforms, batched motion and legacy finger-mouse taps |
+| Active-surface key filter (`8214e9c`) | Imported lifecycle/focus policy and tests; direct input now observes the new LorieView; preferences/PiP cleanup and newer server watchdog retained |
+| Keyboard/pointer-driven desktop UI (`fe1d95e`, `a86c0d7`) | InputManager listeners and built-in keyboard-case recognition retained alongside migrated-root selection |
+| Wallpaper recovery (`40dccb2`) | Helper and fallback assets included in both image and APK-overlay packaging; recovery harness passes |
+| Terminal query (`50c6b59`) | Query-safe shim, setup links and collector behavior retained; completeness harness passes |
+| Chromium menu flags (`a34d232`) | Managed helper includes sandbox flags while stock-default preservation policy remains; browser/default suites pass |
+| Start-path caches (`37b2323`, `268da74`, `42d39f4`) | Both cache test sets retained, stable managed-block ordering, socket connectability and cached overlay verification; new test proves cached executable-mode repair without hashing |
+| CI/security | Guest-script job, performance tests and security workflow retained |
+
+The older performance patches are rebased onto the newer Omarchy source, not
+applied blindly. Current Omarchy's lazy built-in widgets and two-worker collector
+limit remain in effect for native sessions too. Custom bars retain access to
+all widget components. PRoot defers automatic agent refresh until the cover
+finishes; manual and periodic refresh remain functional. Shared QML module
+caching and one-use startup wallpaper handoff are retained. Actual packaged
+JavaScript, collector-process and offscreen QML tests cover these behaviors.
 
 Existing Android controls, timezone/rotation policy, scale preservation, sharing,
 audio state and IME focus logic have passing source-level regression checks.
@@ -88,20 +96,28 @@ still need the full upgraded-stack device checks.
 
 ## Validation scope
 
-Draft-preparation lint and existing tests pass: 411 app tests (one existing skip),
-145 terminal-emulator tests, and 13 embedded X11 tests. All 28 guest commands
-in this branch's CI workflow pass; two required rerunning with Unix-socket access
-after sandbox permission failures. This does not include the missing tests on
-newer Omdroid main. The CI pipeline does not build the large APK or prove a boot.
+Reconciliation checks pass: lint; 435 app tests (one existing skip), 145
+terminal-emulator tests, 41 X11 tests, and all 32 combined guest CI commands.
+The guest command set includes nine script harnesses and the actual packaged
+widget, agent-refresh and wallpaper tests. New tests cover a verified-cache mode
+repair and preservation of legacy finger-mouse taps alongside classified scrolls.
+The CI pipeline does not build the large APK or prove a boot.
 
 | Artifact/test | Evidence established | Limits |
 |---|---|---|
+| APK37 reconciled build | Existing disposable guest boots; 655-package/hash/provider checks, GTK settings/render/close, PRoot, browser WebGL1/2 and close, terminal, Omaview and applications pass; shell PID remains stable | Fresh extraction, migration and physical input coverage remain separate; this launch is not a benchmark |
 | APK36 | Android ClipboardManager ↔ Wayland Unicode/multiline; GTK and Qt 6.12.1 Wayland paste/key input and normal/password/button focus | Actual IME composition/visibility untested; XWayland crashes as above |
 | APK36 mobile startup | Same-guest ABBA mean 19.774 → 17.546 s; complete hook 1.576 → 0.365 s | About 1.2 s directly attributable; remaining observed difference not credited without more samples; not an old/new full-stack comparison |
 | APK32 integrated suite | GTK settings/render/close, PRoot lifecycle/root paths, browser WebGL1/2 and close, terminal/Omaview/app checks; stable shell PID | Earlier artifact than APK36 |
 | APK25 fresh install | Isolated extraction and desktop, browser first-page WebGL and titlebar close | Latest image/overlay still needs final fresh-install validation |
 | APK24 normal migration | Signed 556 → 655 upgrade after real boot boundary; confirmed desktop, preserved documents/autostarts and unchanged source home/package DB; subsequent relaunch | Latest bundle/host needs final lifecycle test |
 | Host migration fixtures | Protected packages/providers, user files/ELFs and staged failure recovery | Not a substitute for Android cancellation/reset/document-handle tests |
+
+APK37 SHA256:
+`24c31fc1989d7394061eb40b390aef6e20ff856706d3e2a36ce6ab2118c9edfc`.
+After APK37, the exact reference APK was restored and reached fresh readiness;
+all 634 checked original configuration files were unchanged. Desktop and browser
+screenshots were reviewed. No tablet reboot was performed for this reconciliation.
 
 APK36 SHA256:
 `b4b7b1d2a5676f56435f399e3a1f39df5a12b58e4b1f29c105719edd4e3ba18a`.
@@ -112,8 +128,8 @@ clipboard were restored; all 634 checked original config files were unchanged.
 
 ## Review order and remaining gates
 
-1. **Source reconciliation:** reconcile Omdroid main and the missing fixes above first. This is
-   the next tracker item after the explicitly deferred cursor work.
+1. **Source reconciliation is complete.** Preserve these fixes through
+   the remaining hardware and lifecycle checks; keep the PR in draft.
 2. Review the package/source locks and Android adaptations; see
    [graphics build](../../rootfs/graphics-runtime/README.md),
    [PRoot build](../../rootfs/proot-runtime/README.md), and
@@ -136,11 +152,11 @@ published with this draft.
 
 The draft pins the tested embedded commits in the author's public forks:
 Termux app `c8e3f7a8fa531399e34d6579d58120b6a361f4e1` and Termux X11
-`4a91296255e9c4c1ad6e2d5030a9bb00cb540e23`, branch
+`f5e10e44e9a6d10094924be332085d99322fefd7`, branch
 `feat/omdroid-mainline-catchup` in each. These remain review branches; no embedded
 upstream PR or release is implied. Restore project-owned URLs after the reviewed
 integration commits are available there.
 
-The published embedded commits change only author/committer email metadata from
-the originally tested local commits; Git tree identity was verified. No source
-change or new device validation is implied by these new commit IDs.
+The initial published embedded commits changed only private email metadata,
+with identical Git trees to the tested local commits. The subsequent X11 merge
+adds the newer Omdroid input fixes and is covered by the reconciliation tests.

@@ -1,5 +1,6 @@
 package com.phoshdroid.app.launch
 
+import android.view.InputDevice
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -24,6 +25,16 @@ class DockStateTest {
         width = width,
         height = height,
         densityDpi = dpi,
+    )
+
+    private fun input(
+        sources: Int,
+        keyboardType: Int = InputDevice.KEYBOARD_TYPE_NONE,
+        isVirtual: Boolean = false,
+    ) = InputDeviceInfo(
+        isVirtual = isVirtual,
+        sources = sources,
+        keyboardType = keyboardType,
     )
 
     @Test
@@ -164,7 +175,296 @@ class DockStateTest {
         val status = DockState.decide(emptyList())
 
         assertFalse(status.docked)
+        assertFalse(status.desk)
         assertEquals(DockState.DEFAULT_DISPLAY, status.displayId)
         assertEquals("dock: undocked", DockState.logLine(status))
+    }
+
+    @Test
+    fun `keyboard and mouse with no external display is desk but not docked`() {
+        val inputs =
+            DockState.readInputs(
+                listOf(
+                    input(DockState.SOURCE_KEYBOARD, DockState.KEYBOARD_TYPE_ALPHABETIC),
+                    input(DockState.SOURCE_MOUSE),
+                ),
+            )
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 3200, 1970, 320, isDefault = true)),
+                inputs = inputs,
+            )
+
+        assertTrue(status.desk)
+        assertFalse(status.docked)
+        assertEquals(DockState.DEFAULT_DISPLAY, status.displayId)
+        assertNull(status.launchDisplayId)
+        assertTrue(status.keyboard)
+        assertTrue(status.mouse)
+    }
+
+    @Test
+    fun `keyboard and touchpad with no external display is desk but not docked`() {
+        val inputs =
+            DockState.readInputs(
+                listOf(
+                    input(DockState.SOURCE_KEYBOARD, DockState.KEYBOARD_TYPE_ALPHABETIC),
+                    input(DockState.SOURCE_TOUCHPAD),
+                ),
+            )
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 3200, 1970, 320, isDefault = true)),
+                inputs = inputs,
+            )
+
+        assertTrue(status.desk)
+        assertFalse(status.docked)
+        assertEquals(DockState.DEFAULT_DISPLAY, status.displayId)
+        assertNull(status.launchDisplayId)
+    }
+
+    @Test
+    fun `combined keyboard and touchpad device is desk without a display`() {
+        val inputs =
+            DockState.readInputs(
+                listOf(
+                    input(
+                        sources = DockState.SOURCE_KEYBOARD or DockState.SOURCE_TOUCHPAD,
+                        keyboardType = DockState.KEYBOARD_TYPE_ALPHABETIC,
+                    ),
+                ),
+            )
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 3200, 1970, 320, isDefault = true)),
+                inputs = inputs,
+            )
+
+        assertTrue(status.desk)
+        assertFalse(status.docked)
+    }
+
+    @Test
+    fun `keyboard only with no external display is not desk and not docked`() {
+        val inputs =
+            DockState.readInputs(
+                listOf(input(DockState.SOURCE_KEYBOARD, DockState.KEYBOARD_TYPE_ALPHABETIC)),
+            )
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 3200, 1970, 320, isDefault = true)),
+                inputs = inputs,
+            )
+
+        assertFalse(status.desk)
+        assertFalse(status.docked)
+        assertTrue(status.keyboard)
+        assertFalse(status.mouse)
+    }
+
+    @Test
+    fun `mouse only with no external display is not desk and not docked`() {
+        val inputs = DockState.readInputs(listOf(input(DockState.SOURCE_MOUSE)))
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 3200, 1970, 320, isDefault = true)),
+                inputs = inputs,
+            )
+
+        assertFalse(status.desk)
+        assertFalse(status.docked)
+        assertFalse(status.keyboard)
+        assertTrue(status.mouse)
+    }
+
+    @Test
+    fun `touchpad only with no external display is not desk and not docked`() {
+        val inputs = DockState.readInputs(listOf(input(DockState.SOURCE_TOUCHPAD)))
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 3200, 1970, 320, isDefault = true)),
+                inputs = inputs,
+            )
+
+        assertFalse(status.desk)
+        assertFalse(status.docked)
+        assertFalse(status.keyboard)
+        assertTrue(status.mouse)
+    }
+
+    @Test
+    fun `external display alone is desk and docked`() {
+        val status =
+            DockState.decide(
+                displays =
+                    listOf(
+                        display(0, 1080, 2400, 420, isDefault = true),
+                        display(2, 1920, 1080, 213),
+                    ),
+                inputs = InputPresence(),
+            )
+
+        assertTrue(status.desk)
+        assertTrue(status.docked)
+        assertEquals(2, status.displayId)
+        assertEquals(2, status.launchDisplayId)
+    }
+
+    @Test
+    fun `virtual keyboard with a physical mouse is not desk and not docked`() {
+        val inputs =
+            DockState.readInputs(
+                listOf(
+                    input(
+                        sources = DockState.SOURCE_KEYBOARD,
+                        keyboardType = DockState.KEYBOARD_TYPE_ALPHABETIC,
+                        isVirtual = true,
+                    ),
+                    input(DockState.SOURCE_MOUSE),
+                ),
+            )
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 3200, 1970, 320, isDefault = true)),
+                inputs = inputs,
+            )
+
+        assertFalse(status.keyboard)
+        assertTrue(status.mouse)
+        assertFalse(status.desk)
+        assertFalse(status.docked)
+    }
+
+    @Test
+    fun `virtual pointer with a physical keyboard is not desk and not docked`() {
+        val inputs =
+            DockState.readInputs(
+                listOf(
+                    input(DockState.SOURCE_KEYBOARD, DockState.KEYBOARD_TYPE_ALPHABETIC),
+                    input(DockState.SOURCE_MOUSE, isVirtual = true),
+                    input(DockState.SOURCE_TOUCHPAD, isVirtual = true),
+                ),
+            )
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 3200, 1970, 320, isDefault = true)),
+                inputs = inputs,
+            )
+
+        assertTrue(status.keyboard)
+        assertFalse(status.mouse)
+        assertFalse(status.desk)
+        assertFalse(status.docked)
+    }
+
+    @Test
+    fun `internal non-alphabetic key device with a physical pointer is not desk`() {
+        // gpio-keys / pmic_pwrkey: SOURCE_KEYBOARD, KEYBOARD_TYPE_NON_ALPHABETIC (1)
+        val inputs =
+            DockState.readInputs(
+                listOf(
+                    input(DockState.SOURCE_KEYBOARD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC),
+                    input(DockState.SOURCE_MOUSE or DockState.SOURCE_TOUCHPAD),
+                ),
+            )
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 3200, 1970, 320, isDefault = true)),
+                inputs = inputs,
+            )
+
+        assertFalse(status.keyboard)
+        assertTrue(status.mouse)
+        assertFalse(status.desk)
+        assertFalse(status.docked)
+    }
+
+    @Test
+    fun `internal non-virtual alphabetic keyboard and internal touchpad count as desk`() {
+        // Tablet keyboard case: Xiaomi Keyboard (src=0x101, kbdType=2) +
+        // Xiaomi Touch (src=0x10200a = MOUSE | TOUCHPAD), both non-virtual built-in.
+        val inputs =
+            DockState.readInputs(
+                listOf(
+                    input(
+                        sources = DockState.SOURCE_KEYBOARD,
+                        keyboardType = DockState.KEYBOARD_TYPE_ALPHABETIC,
+                        isVirtual = false,
+                    ),
+                    input(
+                        sources = DockState.SOURCE_MOUSE or DockState.SOURCE_TOUCHPAD,
+                        isVirtual = false,
+                    ),
+                ),
+            )
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 3200, 1970, 320, isDefault = true)),
+                inputs = inputs,
+            )
+
+        assertTrue(status.keyboard)
+        assertTrue(status.mouse)
+        assertTrue(status.desk)
+        assertFalse(status.docked)
+        assertEquals(DockState.DEFAULT_DISPLAY, status.displayId)
+        assertNull(status.launchDisplayId)
+    }
+
+    @Test
+    fun `touchscreen and stylus do not count as a pointer for desk`() {
+        val inputs =
+            DockState.readInputs(
+                listOf(
+                    input(DockState.SOURCE_KEYBOARD, DockState.KEYBOARD_TYPE_ALPHABETIC),
+                    input(InputDevice.SOURCE_TOUCHSCREEN),
+                    input(InputDevice.SOURCE_STYLUS or InputDevice.SOURCE_TOUCHSCREEN),
+                ),
+            )
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 3200, 1970, 320, isDefault = true)),
+                inputs = inputs,
+            )
+
+        assertTrue(status.keyboard)
+        assertFalse(status.mouse)
+        assertFalse(status.desk)
+        assertFalse(status.docked)
+    }
+
+    @Test
+    fun `charging stand desk mode alone is neither docked nor desk`() {
+        val status =
+            DockState.decide(
+                displays = listOf(display(0, 1080, 2400, 420, isDefault = true)),
+                inputs = InputPresence(),
+                deskMode = true,
+            )
+
+        assertFalse(status.docked)
+        assertFalse(status.desk)
+        assertTrue(status.deskMode)
+    }
+
+    @Test
+    fun `pure desk predicate matches truth table`() {
+        assertFalse(DockState.desk(docked = false, keyboard = false, mouse = false))
+        assertFalse(DockState.desk(docked = false, keyboard = true, mouse = false))
+        assertFalse(DockState.desk(docked = false, keyboard = false, mouse = true))
+        assertTrue(DockState.desk(docked = false, keyboard = true, mouse = true))
+        assertTrue(DockState.desk(docked = true, keyboard = false, mouse = false))
+        assertTrue(DockState.desk(docked = true, keyboard = true, mouse = false))
+        assertTrue(DockState.desk(docked = true, keyboard = false, mouse = true))
+        assertTrue(DockState.desk(docked = true, keyboard = true, mouse = true))
+    }
+
+    @Test
+    fun `mirrored input constants match Android InputDevice`() {
+        assertEquals(InputDevice.SOURCE_KEYBOARD, DockState.SOURCE_KEYBOARD)
+        assertEquals(InputDevice.SOURCE_MOUSE, DockState.SOURCE_MOUSE)
+        assertEquals(InputDevice.SOURCE_TOUCHPAD, DockState.SOURCE_TOUCHPAD)
+        assertEquals(InputDevice.KEYBOARD_TYPE_ALPHABETIC, DockState.KEYBOARD_TYPE_ALPHABETIC)
     }
 }

@@ -7,6 +7,19 @@ on:
     branches: [main]
 
 jobs:
+  # Cheap and first: these exercise the scripts that ship inside the guest (the monitor watcher, the
+  # fit rule, the session environment, the shared-storage bookmark hook) against fakes, with no
+  # device, no Android and no GPU. A regression here used to surface only on hardware, a build and
+  # an install later.
+  guest-scripts:
+    name: Guest script harnesses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Watcher, fit rule, session env, share hook
+        run: bash docs/omarchy/tools/run-guest-tests.sh
+
   lint-and-test:
     runs-on: ubuntu-latest
     steps:
@@ -34,6 +47,7 @@ jobs:
           python3 docs/omarchy/tools/test_session_portals.py
           python3 docs/omarchy/tools/test_gtk_defaults.py
           python3 docs/omarchy/tools/test_shell_portal_environment.py
+          python3 docs/omarchy/tools/test_startup_widgets.py
 
       - name: Lint (app only — submodules carry upstream warnings we don't own)
         run: ./gradlew :app:lintDebug
@@ -60,7 +74,12 @@ jobs:
           node docs/omarchy/tools/test-bluetooth-model.cjs
           python3 docs/omarchy/tools/test_bluetooth_panel.py
       - name: Agent integration tests
-        run: python3 docs/omarchy/tools/test_agents.py
+        run: |
+          python3 docs/omarchy/tools/test_agents.py
+          python3 docs/omarchy/tools/test_agent_refresh.py
+
+      - name: Wallpaper startup handoff tests
+        run: python3 docs/omarchy/tools/test_background_startup.py
 
       - name: Completeness hook tests
         run: |

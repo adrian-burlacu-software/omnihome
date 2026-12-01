@@ -5,6 +5,8 @@ import android.content.res.AssetManager
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 
@@ -23,8 +25,29 @@ object GuestOverlay {
     /** Asset directory the Gradle task fills; the guest paths start after it. */
     const val ASSET_ROOT = "guest-overlay"
     const val MANIFEST_ASSET = "guest-overlay.manifest"
+    const val STATE_FILE = ".guest-overlay-state"
+    private const val STATE_HEADER = "omdroid-overlay-state-v1"
 
     data class Entry(val path: String, val size: Long, val sha256: String)
+
+    private data class FileStamp(val size: Long, val mtimeSec: Long, val mtimeNano: Int)
+
+    private data class RecordedEntry(
+        val path: String,
+        val size: Long,
+        val mtimeSec: Long,
+        val mtimeNano: Int,
+        val sha256: String,
+    )
+
+    private fun isHexSha256(value: String): Boolean {
+        if (value.length != 64) return false
+        for (i in 0 until 64) {
+            val c = value[i]
+            if (c !in '0'..'9' && c !in 'a'..'f') return false
+        }
+        return true
+    }
 
     fun readManifest(input: InputStream): List<Entry> = input.bufferedReader().use { reader ->
         require(reader.readLine() == "omdroid-overlay-v1") { "Unsupported guest overlay manifest" }
@@ -33,7 +56,7 @@ object GuestOverlay {
             val fields = line.split('\t')
             require(fields.size == 3) { "Malformed guest overlay entry" }
             val (sha, size, path) = fields
-            require(sha.matches(Regex("[0-9a-f]{64}")) && validPath(path) && paths.add(path))
+            require(isHexSha256(sha) && validPath(path) && paths.add(path))
             Entry(path, size.toLong().also { require(it >= 0) }, sha)
         }.toList()
     }
@@ -59,6 +82,67 @@ object GuestOverlay {
         }.concatToString()
     }
 
+    private fun digestFile(file: File, buffer: ByteArray): String =
+        file.inputStream().use { digest(it, buffer) }
+
+    private fun statRegularFile(file: File): FileStamp? =
+        try {
+            val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            if (!attrs.isRegularFile) {
+                null
+            } else {
+                val instant = attrs.lastModifiedTime().toInstant()
+                FileStamp(attrs.size(), instant.epochSecond, instant.nano)
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+    private fun readState(stateFile: File): Map<String, RecordedEntry> {
+        if (!stateFile.isFile) return emptyMap()
+        return try {
+            stateFile.bufferedReader().use { reader ->
+                if (reader.readLine() != STATE_HEADER) return emptyMap()
+                val entries = LinkedHashMap<String, RecordedEntry>()
+                reader.lineSequence().forEach { line ->
+                    if (line.isEmpty()) return@forEach
+                    val fields = line.split('\t')
+                    if (fields.size != 5) return emptyMap()
+                    val (path, sizeText, secText, nanoText, sha) = fields
+                    val size = sizeText.toLongOrNull() ?: return emptyMap()
+                    val sec = secText.toLongOrNull() ?: return emptyMap()
+                    val nano = nanoText.toIntOrNull() ?: return emptyMap()
+                    if (!validPath(path) || size < 0 || !isHexSha256(sha)) return emptyMap()
+                    entries[path] = RecordedEntry(path, size, sec, nano, sha)
+                }
+                entries
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun writeState(stateFile: File, entries: Collection<RecordedEntry>) {
+        val parent = stateFile.parentFile ?: return
+        parent.mkdirs()
+        val temp = File(parent, "${stateFile.name}.new")
+        try {
+            temp.bufferedWriter().use { writer ->
+                writer.appendLine(STATE_HEADER)
+                for (entry in entries) {
+                    writer.appendLine(
+                        "${entry.path}\t${entry.size}\t${entry.mtimeSec}\t${entry.mtimeNano}\t${entry.sha256}",
+                    )
+                }
+            }
+            if (!temp.renameTo(stateFile)) {
+                temp.delete()
+            }
+        } catch (_: Exception) {
+            temp.delete()
+        }
+    }
+
     private const val EXECUTABLE = "rwxr-xr-x"
 
     /**
@@ -81,38 +165,87 @@ object GuestOverlay {
         guestRoot,
     ) { files.getValue(it).inputStream() }
 
-    /** Verify every installed file, but open/decompress APK assets only for repairs. */
-    fun sync(entries: List<Entry>, guestRoot: File, openAsset: (String) -> InputStream): List<String> {
+    /**
+     * Verify every installed file, skipping content hashing when size, mtime and
+     * manifest digest match the last verified state, and opening APK assets only
+     * for repairs or updates.
+     */
+    fun sync(entries: List<Entry>, guestRoot: File, openAsset: (String) -> InputStream): List<String> =
+        sync(entries, guestRoot, openAsset, ::digestFile)
+
+    internal fun sync(
+        entries: List<Entry>,
+        guestRoot: File,
+        openAsset: (String) -> InputStream,
+        hashFile: (File, ByteArray) -> String,
+    ): List<String> {
+        if (entries.isEmpty()) return emptyList()
         val changed = mutableListOf<String>()
         val root = guestRoot.canonicalFile.toPath()
+        val stateFile = File(guestRoot, STATE_FILE)
+        val previousState = readState(stateFile)
+        val nextState = LinkedHashMap<String, RecordedEntry>(entries.size)
+        val verifiedParents = HashSet<File>()
         val buffer = ByteArray(65536)
         for ((path, size, sha) in entries) {
             require(validPath(path))
             val target = File(guestRoot, path)
-            require(target.canonicalFile.toPath().startsWith(root)) { "Guest overlay path leaves root: $path" }
-            if (target.isFile && target.length() == size && target.inputStream().use { digest(it, buffer) } == sha) {
-                if (isExecutable(path) && !target.canExecute()) {
-                    setExecutable(target)
-                    check(target.canExecute()) { "Cannot make guest overlay executable: $path" }
-                    changed.add(path)
+            val parent = target.parentFile
+            if (parent != null && parent !in verifiedParents) {
+                require(parent.canonicalFile.toPath().startsWith(root)) { "Guest overlay path leaves root: $path" }
+                verifiedParents.add(parent)
+            }
+            // NOFOLLOW_LINKS ensures a symlink at target cannot bypass the root check
+            // or spoof size+mtime; a regular file under a verified parent stays inside root.
+            val stamp = statRegularFile(target)
+            if (stamp == null) {
+                require(target.canonicalFile.toPath().startsWith(root)) { "Guest overlay path leaves root: $path" }
+            }
+            // A mode-only change does not invalidate the size/mtime cache.
+            // Preserve executable repair even when content hashing is skipped.
+            if (stamp != null && isExecutable(path) && !target.canExecute()) {
+                setExecutable(target)
+                check(target.canExecute()) { "Cannot make guest overlay executable: $path" }
+                changed.add(path)
+            }
+            val recorded = previousState[path]
+            if (stamp != null && stamp.size == size) {
+                if (recorded != null &&
+                    recorded.sha256 == sha &&
+                    recorded.size == size &&
+                    recorded.mtimeSec == stamp.mtimeSec &&
+                    recorded.mtimeNano == stamp.mtimeNano
+                ) {
+                    nextState[path] = recorded
+                    continue
                 }
-                continue
+                if (hashFile(target, buffer) == sha) {
+                    nextState[path] = RecordedEntry(path, stamp.size, stamp.mtimeSec, stamp.mtimeNano, sha)
+                    continue
+                }
             }
 
-            val parent = target.parentFile
             parent?.mkdirs()
             // Write beside the target and rename: a session that starts while
             // this runs must never see a half-written script.
             val temp = File(parent, "${target.name}.new")
             try {
                 openAsset(path).use { input -> temp.outputStream().use { input.copyTo(it) } }
-                check(temp.length() == size && temp.inputStream().use { digest(it, buffer) } == sha) { "Guest overlay asset checksum mismatch: $path" }
+                check(temp.length() == size && digestFile(temp, buffer) == sha) {
+                    "Guest overlay asset checksum mismatch: $path"
+                }
                 if (isExecutable(path)) setExecutable(temp)
                 check(temp.renameTo(target)) { "Cannot replace guest overlay file: $path" }
             } finally {
                 temp.delete()
             }
-            changed.add(path)
+            statRegularFile(target)?.let { written ->
+                nextState[path] = RecordedEntry(path, written.size, written.mtimeSec, written.mtimeNano, sha)
+            }
+            if (path !in changed) changed.add(path)
+        }
+        if (nextState != previousState) {
+            writeState(stateFile, nextState.values)
         }
         return changed
     }
