@@ -147,8 +147,20 @@ class LauncherActivity : AppCompatActivity() {
     private fun showSettings() {
         showingSettings = true
         setContentView(R.layout.activity_launcher)
+        applySystemBarInsets()
         supportFragmentManager.beginTransaction()
             .replace(android.R.id.content, SettingsFragment()).commitNow()
+    }
+
+    /** Protect both launcher controls and the Settings fragment from Android's bars. */
+    private fun applySystemBarInsets() {
+        val content = findViewById<View>(android.R.id.content)
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(content)
     }
 
     private fun showLauncher() {
@@ -160,15 +172,9 @@ class LauncherActivity : AppCompatActivity() {
         }
         showingSettings = false
         setContentView(R.layout.activity_launcher)
-        val launcher = findViewById<View>(R.id.launcherScroll)
         // Target 35 draws behind Android's bars. Keep retry controls outside
         // the taskbar/cutout, including when a long session log needs scrolling.
-        ViewCompat.setOnApplyWindowInsetsListener(launcher) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            WindowInsetsCompat.CONSUMED
-        }
-        ViewCompat.requestApplyInsets(launcher)
+        applySystemBarInsets()
         statusText = findViewById(R.id.statusText)
         progressBar = findViewById(R.id.progressBar)
         errorText = findViewById(R.id.errorText)
