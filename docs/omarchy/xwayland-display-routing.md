@@ -42,8 +42,22 @@ backups, no-op starts, custom settings, comments/strings, line endings,
 permissions, symlinks, failure/retry, concurrent edits, and the startup call.
 Lua is optional for standalone host runs and installed by CI for this check.
 
-Tablet validation remains pending: launch the Qt X11 fixture through the
-compositor without a per-application DISPLAY override, require its window to
-appear in Hyprland's clients, and repeat after a config reload. Exercise
-cursor focus with the SHM bounds fix, plus Android clipboard and resize
-behavior. No device installation or restart was performed for this change.
+Tablet validation passed on 2026-12-01 with main's Hyprland 0.56.1 and the
+exact API 0.1 cursor plugin in a disposable guest. A direct X11 fixture launched
+through Hyprland inherited `DISPLAY=:2`, appeared in its clients, accepted
+Android-injected text, and repeated three cursor/config-reload/close-and-relaunch
+cycles without a per-application display override or a compositor crash.
+Text/nontext focus records also passed.
+
+Actual Android↔Wayland Unicode/multiline clipboard transfer passed in both
+directions. Portrait and landscape rotations kept the compositor dimensions
+matched to the outer Android X root with the same compositor PID/start time.
+Bidirectional shared-storage writes passed with a disposable test file. The
+original clipboard, Android rotation settings and exact reference APK were
+restored; all 634 original configuration files matched their pre-test hashes.
+
+See [cursor validation](cursor-shm-bounds.md) for the tested APK and binary
+identities, and the checksum-verified XWayland executable-mode preparation used
+by the older-image fixture. The separate extraction fix belongs to PR #71.
+These results cover the display/cursor repair on the older runtime; no release
+has been made.

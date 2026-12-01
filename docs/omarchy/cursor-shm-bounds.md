@@ -52,7 +52,26 @@ libraries. SHA-256:
 path. The RC2 branch needs its own ABI-matched binary when applying this source
 fix; the 0.56.1 overlay binary must not be copied into that graphics cohort.
 
-Tablet validation remains pending. Before release, repeat the XWayland cursor
-reproducer in a disposable guest, exercise text/nontext and hidden cursors, and
-verify compositor stability and focus records. This change has not been
-packaged into an APK, installed on the tablet, or released.
+Tablet validation passed on 2026-12-01 in a newly extracted disposable guest
+using the exact 0.56.1/API 0.1 binary above. A compositor-launched X11 fixture
+mapped on Hyprland's selected `:2` without a display override. Three cycles of
+text/arrow theme cursors, explicit 24×24 ARGB and transparent cursors, text
+input, config reload and close/relaunch retained the same compositor PID and
+start time with no new crash report. The loaded plugin hash and full compositor
+ABI were checked on the device. A separate run also verified text/nontext
+focus records, actual Android/Wayland clipboard transfer and rotation; see
+[display routing validation](xwayland-display-routing.md).
+
+The local test APK was built from `33e447a370c4c152f7e63f42287fbabcf4979cb6`;
+its only source adjustment selected an isolated guest name. APK SHA-256:
+
+```text
+39f5742ddb446f3ea106efe3129077b166c322fa275a9adb53dcf17fd2b7c67c
+```
+
+The old image's two XWayland executables were checksum-verified against the
+image and given their declared execute bits (0700 → 0711) before the test.
+Their contents were unchanged. This fixture preparation does not establish
+fresh-extraction permission correctness; PR #71 fixes and tests that separately.
+The exact reference APK was restored afterward, and all 634 original
+configuration files matched their pre-test hashes. No release has been made.
