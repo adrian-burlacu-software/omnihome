@@ -13,8 +13,8 @@ android {
         applicationId = "com.phoshdroid.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.0.27-alpha"
+        versionCode = 28
+        versionName = "0.0.28-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
