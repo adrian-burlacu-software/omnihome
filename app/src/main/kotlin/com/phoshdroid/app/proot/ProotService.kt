@@ -19,6 +19,7 @@ import com.phoshdroid.app.launch.DockStatusReader
 import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
 import com.phoshdroid.app.launch.GuestTimezone
+import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.launch.MemorySignals
 import com.phoshdroid.app.launch.ProcessLimits
 import com.phoshdroid.app.launch.SessionAction
@@ -45,13 +46,15 @@ import java.util.concurrent.TimeUnit
  */
 class ProotService : Service() {
     private var prootProcess: Process? = null
+        set(value) { value?.let { managedProcesses.add(it) }; field = value }
     private var nativeAudio: NativeAudio? = null
     private var brokerProcess: Process? = null
+        set(value) { value?.let { managedProcesses.add(it) }; field = value }
     private var commandBuilder: ProotCommandBuilder? = null
     private var manager: ProotDistroManager? = null
     private var androidControls: AndroidControls? = null
 
-    private var stopping = false
+    @Volatile private var stopping = false
 
     // The guest's own request to end, restart or leave the session (launch contract,
     // section 11). Set before the guest process is destroyed so the monitor thread
@@ -86,14 +89,14 @@ class ProotService : Service() {
             ProotCommandBuilder(
                 nativeLibDir = nativeLibDir,
                 prefixDir = prefixDir,
-                distroName = DISTRO_NAME,
+                distroName = GuestRuntimeAccess.selectedRoot(this).name,
             )
         commandBuilder = builder
         manager =
             ProotDistroManager(
                 commandBuilder = builder,
                 installedRootfsDir = File(prefixDir, "var/lib/proot-distro/installed-rootfs"),
-                distroName = DISTRO_NAME,
+                distroName = GuestRuntimeAccess.selectedRoot(this).name,
             )
     }
 
@@ -121,6 +124,13 @@ class ProotService : Service() {
             )
             stopSession()
             stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (!GuestRuntimeAccess.canStartSession(this)) {
+            android.util.Log.e("ProotService", "Desktop packages are not ready; open the launcher to update")
+            stopSession()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -203,7 +213,7 @@ class ProotService : Service() {
 
         try {
             GuestTimezone.sync(
-                File(prefixDir, "var/lib/proot-distro/installed-rootfs/$DISTRO_NAME"),
+                GuestRuntimeAccess.selectedRoot(this),
                 TimeZone.getDefault().id,
             )
         } catch (e: Exception) {
@@ -216,7 +226,10 @@ class ProotService : Service() {
             AndroidControls(applicationContext, File(prefixDir), sessionDisplayId).also { it.start() }
 
         startBroker()
-        nativeAudio = NativeAudio(File(prefixDir)) { android.util.Log.i("ProotService", it) }.also { it.start() }
+        val hostManifest = assets.open(com.phoshdroid.app.launch.HostRuntimeUpdate.MANIFEST_ASSET)
+            .use(com.phoshdroid.app.launch.HostRuntimeUpdate.Manifest::read)
+        val hostRuntime = com.phoshdroid.app.launch.HostRuntimeUpdate(File(filesDir, "host-runtime")).installed(hostManifest)
+        nativeAudio = NativeAudio(hostRuntime, File(filesDir, "audio")) { android.util.Log.i("ProotService", it) }.also { it.start() }
         startProot()
     }
 
@@ -503,7 +516,7 @@ class ProotService : Service() {
         if (wait) done.await(GUEST_STOP_WAIT_S * 2 + 1, java.util.concurrent.TimeUnit.SECONDS)
     }
 
-    private fun startProot() {
+    @Synchronized private fun startProot() {
         val prefs = PhoshdroidPreferences(this)
         val startupScript = prefs.customStartupScript ?: DEFAULT_STARTUP_SCRIPT
         android.util.Log.i("ProotService", "Starting proot with script: $startupScript")
@@ -538,8 +551,8 @@ class ProotService : Service() {
             val ranForMs = SystemClock.elapsedRealtime() - startedAtMs
             val finalCode =
                 if (SessionExit.shouldRetry(firstCode, ranForMs) && prootProcess != null) {
-                    prootProcess =
-                        manager?.login(
+                    val retry = synchronized(this@ProotService) {
+                        if (stopping) null else manager?.login(
                             startupScript = startupScript,
                             bindSdcard = bindSdcard,
                             width = width,
@@ -548,8 +561,10 @@ class ProotService : Service() {
                             refreshMhz = refreshMhz,
                             gpu = gpu,
                             gpuSource = gpuSource,
-                        )
-                    runProcess(prootProcess, "proot retry").first
+                        ).also { prootProcess = it }
+                    }
+                    if (retry == null && stopping) return@Thread
+                    runProcess(retry, "proot retry").first
                 } else {
                     firstCode
                 }
@@ -681,7 +696,7 @@ class ProotService : Service() {
         }
     }
 
-    private fun stopSession() {
+    @Synchronized private fun stopSession() {
         stopping = true
         active = false
         stopRequestWatcher()
@@ -710,7 +725,7 @@ class ProotService : Service() {
     private fun writeResolvConf() {
         try {
             val resolv =
-                File(prefixDir, "var/lib/proot-distro/installed-rootfs/$DISTRO_NAME/etc/resolv.conf")
+                File(GuestRuntimeAccess.selectedRoot(this), "etc/resolv.conf")
             resolv.parentFile?.mkdirs()
             resolv.writeText(
                 "# Managed by ProotService; overwritten on every launch.\n" +
@@ -782,7 +797,7 @@ class ProotService : Service() {
     companion object {
         const val NOTIFICATION_ID = 1
         const val ACTION_STOP = "com.phoshdroid.app.STOP"
-        const val DISTRO_NAME = "omarchy"
+        const val DISTRO_NAME = com.phoshdroid.app.BuildConfig.GUEST_DISTRO
         const val DEFAULT_STARTUP_SCRIPT = "/etc/phoshdroid/start.sh"
         private const val EXTRA_WIDTH = "width"
         private const val EXTRA_HEIGHT = "height"
@@ -813,6 +828,7 @@ class ProotService : Service() {
             private set
 
         private val readyEvents = Semaphore(0)
+        private val managedProcesses = java.util.concurrent.ConcurrentHashMap.newKeySet<Process>()
 
         /** An event only wakes the launcher; LaunchReadiness still decides when to hand over. */
         fun awaitReadyEvent(timeoutMs: Long) {
@@ -820,6 +836,21 @@ class ProotService : Service() {
         }
 
         fun isRunning(): Boolean = active
+
+        /** Unlike the UI flag, this also covers children still stopping asynchronously. */
+        fun hasLiveProcesses(): Boolean {
+            managedProcesses.removeAll { !it.isAlive }
+            return active || managedProcesses.isNotEmpty()
+        }
+
+        /** Worker only. Never copy or delete a guest merely because its UI flag was cleared. */
+        fun stopAndAwait(context: Context, timeoutMs: Long = 10_000) {
+            if (!hasLiveProcesses()) return
+            stop(context)
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            while (hasLiveProcesses() && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
+            check(!hasLiveProcesses()) { "The desktop is still stopping; try again shortly" }
+        }
 
         fun start(
             context: Context,

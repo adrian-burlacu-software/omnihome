@@ -8,7 +8,8 @@
 #
 # Output: app/src/main/assets/rootfs.bin
 #
-# Usage: ./rootfs/package-omarchy-rootfs.sh [--bundle PATH]
+# Usage: set OMDROID_GRAPHICS_PACKAGE, OMDROID_GRAPHICS_KEY and
+# OMDROID_GRAPHICS_FINGERPRINT, then run this script [--bundle PATH].
 # Requires ~6 GB free (staging copy + compressed output).
 
 set -euo pipefail
@@ -35,6 +36,10 @@ if [ "${1:-}" = "--bundle" ]; then
     BUNDLE="$2"
 fi
 
+: "${OMDROID_GRAPHICS_PACKAGE:?Set the signed current graphics package path}"
+: "${OMDROID_GRAPHICS_KEY:?Set its public signing-key path}"
+: "${OMDROID_GRAPHICS_FINGERPRINT:?Set its reviewed public-key fingerprint}"
+
 echo "=== Omarchy rootfs packager ==="
 
 if [ ! -f "$BUNDLE" ]; then
@@ -57,6 +62,10 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/omarchy-rootfs.XXXXXX")"
 cleanup() {
     # The rootfs contains read-only directories and setuid binaries; make the
     # staging tree writable for the current user before deleting it.
+    if [ "${OMDROID_KEEP_STAGE:-0}" = "1" ]; then
+        echo "Retained disposable image stage: $WORK"
+        return
+    fi
     chmod -R u+rwX "$WORK" 2>/dev/null || true
     rm -rf "$WORK"
 }
@@ -142,6 +151,7 @@ chmod 644 "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus-cursor.so"
 # bar and the launcher find them by bare name. The symlinks are image-time; the
 # scripts they point at are APK-synced into /etc/phoshdroid every start.
 chmod 755 "$WORK/stage/etc/phoshdroid/omamobile/bin"/*
+python3 "$SCRIPT_DIR/package-desktop.py" --prepare-overlay "$WORK/stage"
 mkdir -p "$WORK/stage/usr/local/bin"
 for helper in omamobile-launch omamobile-home omamobile-browser-setup \
     omamobile-cell-watch omamobile-call-watch; do
@@ -156,48 +166,30 @@ ln -sfn "/etc/phoshdroid/sudo" "$WORK/stage/usr/local/bin/sudo"
 ln -sfn "/etc/phoshdroid/fakeroot" "$WORK/stage/usr/local/bin/fakeroot"
 ln -sfn "/etc/phoshdroid/yay" "$WORK/stage/usr/local/bin/yay"
 
-# The nested parent compositor. The bundle ships weston 14's patched x11 module
-# for the Termux host, but this project runs the parent INSIDE the guest, and
-# stock weston's x11 backend dies against Xlorie ("x11shm: failed to allocate
-# SHM segment") because Android blocks SysV SHM. cage/wlroots presents through
-# the same X11 path phoc used, so it is the parent here.
-echo "Installing guest compositor packages (cage + wlroots + libliftoff)..."
-GUEST_PKG_CACHE="$CACHE_DIR/guest-packages"
-mkdir -p "$GUEST_PKG_CACHE"
-install_guest_package() {
-    local url="$1" sha="$2" file actual
-    file="$GUEST_PKG_CACHE/${url##*/}"
-    if [ ! -f "$file" ]; then
-        curl -L --fail --retry 3 "$url" -o "$file"
-    fi
-    actual="$(sha256sum "$file" | awk '{print $1}')"
-    if [ "$actual" != "$sha" ]; then
-        echo "ERROR: checksum mismatch for $file" >&2
-        echo "  expected $sha" >&2
-        echo "  actual   $actual" >&2
-        exit 1
-    fi
-    tar -xJf "$file" -C "$WORK/stage" usr
-}
-# cage 0.3.1-1 and libliftoff 0.5.0-1 are the versions the device bring-up used.
-install_guest_package \
-    "http://mirror.archlinuxarm.org/aarch64/extra/cage-0.3.1-1-aarch64.pkg.tar.xz" \
-    "7487c2d69503f6b0384181231902b02f0b18469ef61894cd316d8bf167d4e4e0"
-install_guest_package \
-    "http://mirror.archlinuxarm.org/aarch64/extra/wlroots0.20-0.20.2-1-aarch64.pkg.tar.xz" \
-    "31bf5f2ea29001643fffd3df21930e4254e51f30bc1a1684c476449d4ebdedc3"
-install_guest_package \
-    "http://mirror.archlinuxarm.org/aarch64/extra/libliftoff-0.5.0-1-aarch64.pkg.tar.xz" \
-    "77c8cf79c256c0b118ee14250ba16b7e322525566daa16a9fcf048153a1214df"
+# Apply the frozen official cohort and the Android graphics package through
+# pacman. This replaces the former raw extraction of unregistered compositor
+# libraries and makes the new image match the audited runtime.
+python3 "$SCRIPT_DIR/upgrade-guest.py" \
+    --root "$WORK/stage" \
+    --cache "${OMDROID_PACKAGE_CACHE:-$CACHE_DIR/locked-guest-packages}" \
+    --graphics-package "$OMDROID_GRAPHICS_PACKAGE" \
+    --graphics-key "$OMDROID_GRAPHICS_KEY" \
+    --graphics-fingerprint "$OMDROID_GRAPHICS_FINGERPRINT" \
+    --manifest-out "$PROJECT_DIR/app/src/main/assets/guest-runtime.properties"
+rm -f "$WORK/stage/etc/phoshdroid/guest-packages.txt"
 
-# These are extracted, not registered with pacman (an unprivileged repack cannot
-# run pacman -U), so record them for anyone auditing the image later.
-cat > "$WORK/stage/etc/phoshdroid/guest-packages.txt" <<'EOF'
-Extracted from Arch Linux ARM extra; not registered with the guest pacman db.
-cage 0.3.1-1            http://mirror.archlinuxarm.org/aarch64/extra/cage-0.3.1-1-aarch64.pkg.tar.xz
-wlroots0.20 0.20.2-1    http://mirror.archlinuxarm.org/aarch64/extra/wlroots0.20-0.20.2-1-aarch64.pkg.tar.xz
-libliftoff 0.5.0-1      http://mirror.archlinuxarm.org/aarch64/extra/libliftoff-0.5.0-1-aarch64.pkg.tar.xz
-EOF
+# Existing installs need the same signed cohort as a complete package update;
+# replacing desktop.bin alone cannot migrate their system libraries.
+python3 "$SCRIPT_DIR/guest-update/bundle.py" \
+    --cache "${OMDROID_PACKAGE_CACHE:-$CACHE_DIR/locked-guest-packages}" \
+    --output "$WORK/guest-update" \
+    --graphics-package "$OMDROID_GRAPHICS_PACKAGE" \
+    --graphics-key "$OMDROID_GRAPHICS_KEY" \
+    --graphics-fingerprint "$OMDROID_GRAPHICS_FINGERPRINT"
+for update_asset in guest-update.bin guest-update.properties; do
+    install -m 644 "$WORK/guest-update/$update_asset" "$PROJECT_DIR/app/src/main/assets/$update_asset.new"
+    mv "$PROJECT_DIR/app/src/main/assets/$update_asset.new" "$PROJECT_DIR/app/src/main/assets/$update_asset"
+done
 
 # The pmOS-era overlay pieces (bwrap shim, pmroot, gschema override, Firefox
 # prefs) are Phosh-specific and are deliberately not installed here.
@@ -247,20 +239,13 @@ awk -v line="$NOEXTRACT" '
 ' "$WORK/stage/etc/pacman.conf" > "$WORK/stage/etc/pacman.conf.new"
 mv "$WORK/stage/etc/pacman.conf.new" "$WORK/stage/etc/pacman.conf"
 
-# Numeric root ownership in every tar header: a plain tar -cf records the
-# user and group name of the builder on each of the ~70,000 members, and the
-# extractor never applies owners anyway (an Android app cannot chown).
-if [ "$IMAGE_CODEC" = "zstd" ]; then
-    echo "Repacking to zstd -$ZSTD_LEVEL (this takes a few minutes)..."
-    mkdir -p "$(dirname "$OUTPUT")"
-    ( cd "$WORK/stage" && tar --owner=0 --group=0 --numeric-owner -cf - . ) | zstd -"$ZSTD_LEVEL" $ZSTD_EXTRA -T8 -q --force -o "$OUTPUT"
-    TAR_CODEC="--zstd"
-else
-    echo "Repacking to gzip (this takes a few minutes)..."
-    mkdir -p "$(dirname "$OUTPUT")"
-    ( cd "$WORK/stage" && tar --owner=0 --group=0 --numeric-owner -cf - . ) | gzip > "$OUTPUT"
-    TAR_CODEC="-z"
-fi
+# Archive original modes, omit runtime/cache state, and publish only a complete
+# compressed payload. Some current package helpers are deliberately execute-only.
+echo "Archiving validated, pruned stage..."
+python3 "$SCRIPT_DIR/package-image.py" \
+    --root "$WORK/stage" --output "$OUTPUT" --codec "$IMAGE_CODEC" \
+    --zstd-level "$ZSTD_LEVEL" --zstd-extra="$ZSTD_EXTRA"
+if [ "$IMAGE_CODEC" = "zstd" ]; then TAR_CODEC="--zstd"; else TAR_CODEC="-z"; fi
 
 echo "Wrote $OUTPUT"
 ls -lh "$OUTPUT"

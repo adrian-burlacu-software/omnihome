@@ -421,7 +421,7 @@ class AssetExtractorTest {
         val imagePath = System.getenv("OMDROID_IMAGE")
         assumeTrue(imagePath != null && File(imagePath).isFile, "OMDROID_IMAGE not set")
         val target = File(System.getenv("OMDROID_IMAGE_TARGET") ?: tempDir.path)
-        val image = File(imagePath)
+        val image = File(requireNotNull(imagePath))
 
         val extractor = newExtractor()
         image.inputStream().use { input ->

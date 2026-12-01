@@ -1,10 +1,9 @@
 package com.phoshdroid.app
 
-import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 
-class PhoshdroidApp : Application() {
+class PhoshdroidApp : com.termux.x11.LorieApp() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()

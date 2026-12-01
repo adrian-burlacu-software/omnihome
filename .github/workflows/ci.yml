@@ -25,6 +25,15 @@ jobs:
         run: |
           python3 rootfs/package-desktop.py
           python3 docs/omarchy/tools/test_desktop_index.py
+          python3 docs/omarchy/tools/test_file_manager_migration.py
+          python3 docs/omarchy/tools/test_desktop_defaults.py
+          python3 docs/omarchy/tools/test_browser_defaults.py
+          python3 docs/omarchy/tools/test_browser_frames.py
+          python3 docs/omarchy/tools/test_package_providers.py
+          python3 docs/omarchy/tools/test_launcher_metadata_migration.py
+          python3 docs/omarchy/tools/test_session_portals.py
+          python3 docs/omarchy/tools/test_gtk_defaults.py
+          python3 docs/omarchy/tools/test_shell_portal_environment.py
 
       - name: Lint (app only — submodules carry upstream warnings we don't own)
         run: ./gradlew :app:lintDebug
@@ -36,6 +45,7 @@ jobs:
         run: |
           python3 docs/omarchy/tools/complete-scale-test.py
           python3 docs/omarchy/tools/watch-ipc-test.py
+          python3 docs/omarchy/tools/watch-layer-grace-test.py
 
       - name: Fullscreen device-tool tests
         run: python3 docs/omarchy/tools/test_fullscreen.py
@@ -53,8 +63,17 @@ jobs:
         run: python3 docs/omarchy/tools/test_agents.py
 
       - name: Completeness hook tests
-        run: bash docs/omarchy/tools/complete-hook-test.sh
+        run: |
+          bash docs/omarchy/tools/complete-hook-test.sh
+          python3 docs/omarchy/tools/test_setup_cache.py
       - name: VapourSynth package update tests
         run: python3 docs/omarchy/tools/test_vapoursynth_package.py
       - name: Guest audio tests
         run: python3 docs/omarchy/tools/test_audio.py
+
+      - name: Guest package and image tests
+        run: |
+          python3 docs/omarchy/tools/test_package_upgrade.py
+          python3 docs/omarchy/tools/test_image_packaging.py
+          python3 docs/omarchy/tools/test_guest_update_plan.py
+          python3 docs/omarchy/tools/test_user_elf_migration.py

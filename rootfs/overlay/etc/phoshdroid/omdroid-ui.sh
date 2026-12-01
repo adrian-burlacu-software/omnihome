@@ -246,25 +246,21 @@ shell_json_apply() { # mobile|desktop
 }
 
 # ----------------------------------------------------------- Hyprland rules --
-# One marked block appended to the user's looknfeel.lua (additive, never a
-# rewrite of existing lines) and removed whole on desktop.
+# One marked block in the user's looknfeel.lua: append on first use, update
+# in place thereafter, and remove whole on desktop. Keep other rules in order.
 
 look_begin='-- >>> omdroid mobile ui >>>'
 look_end='-- <<< omdroid mobile ui <<<'
 
 looknfeel_apply() { # mobile|desktop
-  local mode="$1" tmp
+  local mode="$1" tmp block
   if [ "$mode" = "mobile" ]; then
     if [ ! -f "$looknfeel" ]; then
       log "no $looknfeel; Hyprland gaps left alone"
       return 0
     fi
     tmp="$(mktemp "$state/looknfeel.lua.XXXXXX")" || return 1
-    awk -v begin="$look_begin" -v end="$look_end" '
-      $0 == begin { skip = 1; next }
-      $0 == end { skip = 0; next }
-      !skip { print }
-    ' "$looknfeel" > "$tmp" || return 1
+    block="$(mktemp "$state/looknfeel-block.XXXXXX")" || { rm -f "$tmp"; return 1; }
     {
       printf '%s\n' "$look_begin"
       cat <<'LUA'
@@ -293,8 +289,22 @@ hl.config({ animations = { enabled = false } })
 LUA
       fi
       printf '%s\n' "$look_end"
-    } >> "$tmp"
-    mv -f "$tmp" "$looknfeel"
+    } > "$block"
+    # Reappending this block after the completeness block makes that helper
+    # move its own block back again, invalidating setup-cache on every launch.
+    # Replace only our block at its existing location, preserving later rules.
+    awk -v begin="$look_begin" -v end="$look_end" '
+      NR == FNR { body[++lines] = $0; next }
+      $0 == begin {
+        if (!written) { for (i = 1; i <= lines; i++) print body[i]; written = 1 }
+        skip = 1; next
+      }
+      $0 == end { skip = 0; next }
+      !skip { print }
+      END { if (!written) for (i = 1; i <= lines; i++) print body[i] }
+    ' "$block" "$looknfeel" > "$tmp" || { rm -f "$block" "$tmp"; return 1; }
+    rm -f "$block"
+    if cmp -s "$tmp" "$looknfeel"; then rm -f "$tmp"; else mv -f "$tmp" "$looknfeel"; fi
     log "looknfeel.lua: mobile rules in place"
     sha256sum "$looknfeel" | awk '{print $1}' > "$state/looknfeel.sha256" 2>/dev/null
   else

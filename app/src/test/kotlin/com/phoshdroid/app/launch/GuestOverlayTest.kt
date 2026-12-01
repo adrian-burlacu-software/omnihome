@@ -28,11 +28,27 @@ class GuestOverlayTest {
 
     @Test
     fun `unchanged overlay verifies disk without opening APK assets`() {
-        File(guestRoot, "start.sh").writeText("correct")
+        File(guestRoot, "start.sh").apply { writeText("correct"); setExecutable(true) }
         val changed = GuestOverlay.sync(listOf(entry("start.sh", "correct")), guestRoot) {
             error("Unchanged APK asset was opened")
         }
         assertTrue(changed.isEmpty())
+    }
+
+    @Test
+    fun `unchanged script with lost execute permission is repaired without asset read or content rewrite`() {
+        val target = File(guestRoot, "session-child.sh").apply {
+            writeText("#!/bin/sh\nexit 0\n")
+            setExecutable(false, false)
+            setLastModified(1234000)
+        }
+        val originalMtime = target.lastModified()
+        val changed = GuestOverlay.sync(listOf(entry("session-child.sh", target.readText())), guestRoot) {
+            error("Mode repair should not open the APK asset")
+        }
+        assertEquals(listOf("session-child.sh"), changed)
+        assertEquals("rwxr-xr-x", permissions(target))
+        assertEquals(originalMtime, target.lastModified())
     }
 
     @Test
@@ -88,6 +104,7 @@ class GuestOverlayTest {
         val target = File(guestRoot, "etc/phoshdroid/fit-x11.py").apply {
             parentFile!!.mkdirs()
             writeBytes(content)
+            setExecutable(true)
             setLastModified(1_700_000_000_000L)
         }
 
