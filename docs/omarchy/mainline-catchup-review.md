@@ -1,8 +1,9 @@
 # Mainline catch-up: draft review checkpoint
 
 Updated 2026-11-30. This is the current tested development checkpoint, not a
-release candidate. Keep the PR in draft. The user explicitly deferred the
-cursor-plugin fix; its experimental code and binary are not included.
+release candidate. Keep the PR in draft while the remaining device gates are
+open. PR #72 is integrated; merge #72 before this PR so the crash and display
+repairs reach the existing runtime independently of the desktop upgrade.
 
 ## What changes
 
@@ -50,7 +51,8 @@ packages match the RC snapshot by both version and archive checksum. Five
 packages advance: alsa-ucm-conf `1.2.16.1.r45.gd260eed-10`, aquamarine
 `0.16.0-1.3`, Folio `0.7.6-1`, Hyprland `0.57.2-11`, and Omawrite `0.7.9-1`.
 RC2's new `maplemono-nf-cn-basic` default font is included without changing
-user font selection. The Android graphics package remains `20261130-4`.
+user font selection. The Android graphics package is now `20261130-6`, including the cursor fix
+rebuilt against Hyprland 0.57.2; the other 14 graphics binaries are unchanged.
 
 Only the startup-cover hunk of the Android runtime patch needed a rebase;
 it preserves RC2's setup-cover image handoff and Omdroid's shared rendering
@@ -67,14 +69,14 @@ native home/config migrations.
 
 ### Cursor findings from RC1 to RC2
 
-RC2 does **not** fix the deferred Omdroid cursor-plugin crash. The Omarchy
+RC2 itself does **not** fix the Omdroid cursor-plugin crash. The Omarchy
 shell pointer fixes since RC1 were already in our previous `fa3c833` pin.
 The official aquamarine package now deduplicates DRM plane modifiers, fixing
 hardware cursors on pre-Vega AMD GPUs with Linux 7.3. That code is outside
 Omdroid's nested Android display path; the owned aquamarine binary retains its
 previously tested Android source. Hyprland's `-11` is a dependency rebuild
-without a new source patch. Omdroid's local text-focus plugin still needs its
-separate SHM length/stride repair; the XWayland routing and cursor bounds defects remain open and deferred.
+without a new source patch. The separate Omdroid repairs are now included from
+[PR #72](https://github.com/zweck/omdroid/pull/72), with an ABI-matched RC2 plugin.
 
 Sources: [Aquamarine package change](https://github.com/omacom/omarchy-pkgs/commit/43d59acb9b5c3d59ff9cfeda4ac19e88864a728f),
 [DRM modifier fix](https://github.com/hyprwm/aquamarine/commit/d2aca076f2b1938347bb42ed972b01e3e24ce5d3),
@@ -114,24 +116,22 @@ GTK/Qt native Wayland focus/input. Docking, touchpad gestures, actual IME
 composition/keyboard visibility, audio audibility and radio join/pair behavior
 still need the full upgraded-stack device checks.
 
-## Deferred defects
+## Integrated cursor and XWayland repairs
 
-- **X11 display routing.** The inherited stock `looknfeel.lua` sets
-  `DISPLAY=:0`, selecting the outer Android X server instead of Hyprland's
-  XWayland server. Qt X11 rendered outside Hyprland in test36d. A preservation-safe
-  config migration has not been implemented. Do not hardcode `:1`: test36e's
-  detected XWayland server was `:2`.
-- **cursor-plugin SHM bounds, deferred by the user.** Routing only the
-  synthetic Qt fixture to XWayland caused Hyprland SIGSEGV in
-  `CursorHashTable::classify_buffer`. `beginDataPtr()` returns total mapped bytes
-  as its third member; the plugin incorrectly uses that value as row stride.
-  Current Hyprland provides the row stride through `shm().stride`. An isolated
-  AddressSanitizer reproducer confirms an out-of-bounds read. The same faulty
-  source exists in Omdroid v0.0.25, so this is not established as a newly introduced
-  upgrade regression. The proposed fix passed host bounds tests and ARM build/
-  self-tests, but was set aside before device validation. No fixed binary is
-  packaged. Earlier pure state-machine/plugin-load checks did not exercise this
-  mapping boundary.
+- **X11 display routing:** startup removes only the standalone stock
+  `hl.env("DISPLAY", ":0")` override, preserving customized settings and a
+  content-addressed backup. Applications inherit Hyprland's selected display;
+  the outer Android server remains available to cage and the clipboard bridge.
+  See [display migration](xwayland-display-routing.md).
+- **Cursor shared-memory reads:** use `shm().stride` and validate every read
+  against the mapped byte length. The 24×24 reproducer, invalid/truncated
+  mappings, padded rows and cleanup paths pass ASan/UBSan. The rebuilt AArch64
+  plugin passes full self-tests and the Hyprland 0.57.2 API/ABI probe.
+  See [cursor bounds](cursor-shm-bounds.md).
+
+Both fixes predate the RC2 upgrade as defects. The integrated package replaces
+only the cursor binary; the remaining graphics payload is unchanged. Device
+validation uses compositor-launched X11 applications without a DISPLAY override.
 
 ## Validation scope
 
@@ -179,18 +179,17 @@ clipboard were restored; all 634 checked original config files were unchanged.
 
 ## Review order and remaining gates
 
-1. **Source reconciliation is complete.** Preserve these fixes through
+1. **Merge PR #72 first. Source reconciliation is complete.** Preserve these fixes through
    the remaining hardware and lifecycle checks; keep the PR in draft.
 2. Review the package/source locks and Android adaptations; see
    [graphics build](../../rootfs/graphics-runtime/README.md),
    [PRoot build](../../rootfs/proot-runtime/README.md), and
    [migration design](../../rootfs/guest-update/README.md).
 3. Complete Android Cancel/retry, persisted document-URI saves across migration,
-   and disposable factory-reset/recovery. A new tablet restart/reset approval
-   remains pending; neither prior consumed approval is reusable.
+   and disposable factory-reset/recovery on the final package cohort.
 4. Fresh RC2 extraction is validated. Complete normal Android migration with
    the RC2 package cohort and the remaining input/dock/storage/audio/radio gates.
-5. Revisit deferred the XWayland routing and cursor bounds defects before claiming XWayland support is validated.
+5. Complete the integrated XWayland routing, reload, cursor and focus checks.
 6. Review signing/distribution inputs and controlled full-stack startup results
    before considering release readiness.
 

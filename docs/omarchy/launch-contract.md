@@ -82,7 +82,8 @@ this Hyprland build accepts.
    start the proot guest with `/etc/phoshdroid/start.sh` (its environment
    carries the GPU mode, section 9), and alongside it the fake-root broker proot (section 7). No host-side Wayland compositor is started (weston
    is gone; cage inside the guest is the parent).
-3. Guest `start.sh`: build the plugin index, remove a stale ready marker, start the resize helper,
+3. Guest `start.sh`: migrate the inherited stock `DISPLAY=:0` override in `looknfeel.lua`
+   before UI setup, build the plugin index, remove a stale ready marker, start the resize helper,
    the ready/resize watcher and the text-focus sensor (section 15), exec
    `dbus-run-session ... cage -- session-child.sh`.
 4. Guest `session-child.sh`: wait (bounded, no fixed sleep) until cage's window equals the X root,

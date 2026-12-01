@@ -132,7 +132,8 @@ signing step. `--nodeps` avoids asking the x86 build host to install ARM runtime
 libraries; a signed ARM pacman transaction must validate the resulting package.
 
 All five separately rebuilt components assemble into a package with the same
-55 dependency constraints as the tablet-tested build. The source repository now selects rebuilt package 20261130-4, with identical
-binary payload to package 3 and corrected titlebars provider metadata. Signed
-host installation and ABI checks pass; Android device gates remain required
-before accepting it for the review artifact.
+55 dependency constraints as the tablet-tested build. Package 20261130-4 corrected titlebars provider metadata without changing the
+binary payload. The current package, 20261130-6, adds the bounds-checked cursor
+plugin rebuilt against the RC2 ABI; the other 14 ELF payloads remain identical.
+Its signed host installation, full ARM self-test and ABI probe pass. See the
+[catch-up review](../../docs/omarchy/mainline-catchup-review.md) for device evidence.

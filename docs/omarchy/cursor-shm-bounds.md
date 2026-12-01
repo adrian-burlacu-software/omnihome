@@ -1,0 +1,62 @@
+# Cursor SHM stride and bounds
+
+The cursor-focus plugin used the third return value of `beginDataPtr()` as
+the row stride. That value is the mapped byte length. For a 24×24 ARGB8888
+cursor, it advanced 2,304 bytes per row instead of 96, reading outside the
+image on the second row and potentially crashing Hyprland.
+
+`cursor_buffer_access.hpp` now reads `shm().stride`, rejects invalid dimensions
+and strides, and checks that every pixel fits inside the returned byte length
+before invoking the classifier. The check uses subtraction and division to
+avoid overflow; it permits padding between rows without requiring padding
+after the final row. An RAII guard pairs every successful `beginDataPtr()` call
+with `endDataPtr()`, including early returns and consumer exceptions. Rejected
+mappings do not enter the focus tracker.
+
+Run the host regression suite with:
+
+```sh
+bash rootfs/test-text-focus-cursor.sh
+```
+
+CI runs this suite with AddressSanitizer and UndefinedBehaviorSanitizer. It
+covers the reported 24×24 layout, padded and unaligned rows, missing final-row
+padding, truncated mappings, null pointers, invalid strides and dimensions,
+overflow, maximum dimensions, transparency, and mapping cleanup. The same
+tests run in the existing guest builder's full `--self-test` mode.
+
+Validated locally on 2026-11-30:
+
+- Original length-as-stride reproducer: ASan reports heap-buffer-overflow.
+- Fixed host bounds suite and full cursor/theme/focus self-test: pass with
+  ASan/UBSan. Leak detection was disabled because the execution environment
+  uses tracing, which LeakSanitizer does not support.
+- AArch64 build and full self-test under QEMU: pass against main's Hyprland
+  0.56.1 headers and runtime. Plugin API 0.1 and the full ABI string match
+  `Hyprland --version`; all 101 required dynamic symbols resolve, and required
+  GLIBC/GLIBCXX symbol versions are present.
+- Separate AArch64 build against the RC2 branch's Hyprland 0.57.2: full self-test
+  and API 0.2/full ABI probe pass. Only the generated RC2 probe's expected API
+  version was adjusted, matching that branch's existing self-test.
+
+The integrated RC2 overlay binary targets Hyprland 0.57.2, patched commit
+`7cbca81a6eb5f81c0867d29ed59886b50e82b584`, with plugin API 0.2. It was
+cross-built with Clang 23.1.5 and the matching RC2 headers and runtime. SHA-256:
+
+```text
+d03bd792732d6ab6e82ee75d97fc495648d62bbf6b01f948e2f1f252196a60cd
+```
+
+It is registered in graphics package `20261130-6`. The remaining 14 graphics
+ELFs match the preceding package. The package, image and APK overlay must all
+contain this binary and matching runtime requirements. PR #72 carries a separate
+API 0.1 build for main's Hyprland 0.56.1; merge it first, then this ABI update.
+
+Rebuild the RC2 plugin with `rootfs/graphics-runtime/build.py --component cursor`
+and its locked RC2 sysroot. The builder runs full ARM self-tests and the exact
+compositor ABI probe. `rootfs/build-text-focus-cursor.sh` remains the guest
+container rebuild path for the runtime installed in that container.
+
+Integrated tablet validation is recorded in
+[the catch-up review](mainline-catchup-review.md). Host and QEMU results alone
+do not establish device compositor stability.

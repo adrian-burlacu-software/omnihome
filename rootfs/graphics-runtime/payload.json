@@ -1,8 +1,8 @@
 {
   "format": 1,
-  "sha256": "900d777929037ec91b470786d9b25744847598bb5c05d006f5687b0eb2041172",
-  "bytes": 63956390,
-  "graphics_manifest_sha256": "b359163a0482d145c2089ece188c7f7845dc338d6e544182fea5139bfe335fb9",
+  "sha256": "b02e4675d254151833c54563c6a38bdfc5a03425e925f9083c4a7f8451cae738",
+  "bytes": 63957253,
+  "graphics_manifest_sha256": "7a552ec9e97f303caa745dbcef6ff4a65025ab064dd1ff91df497e91b234e3ed",
   "build_inputs": {
     "format": 1,
     "source": {
@@ -48,13 +48,28 @@
           "version": "27.0.0-devel",
           "sha256": "e1860daf3c9521eafbeedef3c0b3d2737ff32f4693089bc07c0587f883189cfc",
           "url": "https://codeload.github.com/lfdevs/mesa-for-android-container/tar.gz/02f1b6a44612f40ef40329476edf5e35b344e5ee"
+        },
+        "cursor": {
+          "fix_commit": "81dcfe6bdf5f9e859dd2f5815bbc6a3b6b5d274f",
+          "pull_request": "https://github.com/zweck/omdroid/pull/72",
+          "api": "0.2",
+          "hyprland_patched_sha": "7cbca81a6eb5f81c0867d29ed59886b50e82b584",
+          "files": {
+            "cursor_buffer_access.hpp": "043b118cbc94560bf58dc331a4f77c6d37b531606faaef6e49789be5e34c718e",
+            "cursor_focus_core.cpp": "47cc7845558a579f868db38f6fce221d1c066c58b1fc5ea2dc8f97b6f122b483",
+            "cursor_focus_core.hpp": "bbae149b3a9f71b3c3010df90db82064a1dd83cc27e1f5b4dd7f4c89cab465f4",
+            "omdroid-text-focus-cursor.cpp": "29a130419416df4b8b2bfe6e11971a47f79e9013eadc60f65824453b4553b50b",
+            "selftest.cpp": "3ceaa4a2a28e753582a8f53a0a6b37c93cc1156ede1abae948db6371cdce2fc1",
+            "xfixes_watcher.cpp": "9427b9e998d46770a7a00f279ab7d309d58d88cf79bc0c15f6af3b0270b217de",
+            "xfixes_watcher.hpp": "c7e771751678579ed0aed48d8abf2673cedcabf7796165aa82f713874539419e"
+          }
         }
       }
     },
     "artifacts": [
       {
         "path": "etc/phoshdroid/bin/omdroid-text-focus-cursor.so",
-        "sha256": "07426f293b8f67f0e0777b333511341579747c914bc2466967c09762a1b232f1",
+        "sha256": "d03bd792732d6ab6e82ee75d97fc495648d62bbf6b01f948e2f1f252196a60cd",
         "needed": [
           "libxcb-xfixes.so.0",
           "libxcb.so.1",
