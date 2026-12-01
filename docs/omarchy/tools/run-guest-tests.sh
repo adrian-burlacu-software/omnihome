@@ -2,6 +2,8 @@
 # The guest-side harnesses, runnable on any Linux box with python3 and bash: no device, no Android,
 # no GPU. CI runs this as the "guest script harnesses" job, so a change to the overlay scripts is
 # caught before an APK is ever built.
+# Lua enables the XWayland config-reload check; CI installs it, and bare hosts
+# without Lua still run the remaining migration/preservation checks.
 #
 # A harness belongs here when it exercises real shipped logic (the watcher, the fit rule, the
 # session environment, the bookmark hook) against fakes — not when it needs a device or a live
@@ -17,6 +19,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # name:command. Ordered cheapest-first so a quick failure surfaces before the slow ones.
 tests=(
   "session-env:bash $here/session-env-test.sh"
+  "xwayland-display:python3 $here/test_xwayland_display.py"
   "backgrounds:bash $here/backgrounds-test.sh"
   "setup-cache:python3 -m unittest $here/test_setup_cache.py"
   "complete-hook:bash $here/complete-hook-test.sh"
