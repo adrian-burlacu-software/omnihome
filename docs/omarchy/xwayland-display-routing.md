@@ -54,3 +54,23 @@ Hyprland version uses the other-execute bit to discover XWayland. The APK
 extractor now preserves those bits, with host archive tests and an Android
 instrumentation check. See [the catch-up review](mainline-catchup-review.md)
 for artifact identity, fixture preparation and remaining device gates.
+
+Separately, PR #72 passed tablet validation on 2026-12-01 with main's Hyprland 0.56.1 and the
+exact API 0.1 cursor plugin in a disposable guest. A direct X11 fixture launched
+through Hyprland inherited `DISPLAY=:2`, appeared in its clients, accepted
+Android-injected text, and repeated three cursor/config-reload/close-and-relaunch
+cycles without a per-application display override or a compositor crash.
+Text/nontext focus records also passed.
+
+Actual Android↔Wayland Unicode/multiline clipboard transfer passed in both
+directions. Portrait and landscape rotations kept the compositor dimensions
+matched to the outer Android X root with the same compositor PID/start time.
+Bidirectional shared-storage writes passed with a disposable test file. The
+original clipboard, Android rotation settings and exact reference APK were
+restored; all 634 original configuration files matched their pre-test hashes.
+
+See [cursor validation](cursor-shm-bounds.md) for the tested APK and binary
+identities, and the checksum-verified XWayland executable-mode preparation used
+by the older-image fixture. The extraction fix in this branch is validated separately.
+These results cover the display/cursor repair on the older runtime; no release
+has been made.
