@@ -60,3 +60,9 @@ container rebuild path for the runtime installed in that container.
 Integrated tablet validation is recorded in
 [the catch-up review](mainline-catchup-review.md). Host and QEMU results alone
 do not establish device compositor stability.
+
+The integrated RC2 tablet regression passes three text/hidden/arrow/default
+cursor cycles, application relaunches and configuration reloads. Hyprland keeps
+the same PID and start time, and no new crash report appears. X11 paste/key
+input and normal/password/nontext focus also pass. This validates the API 0.2
+RC2 binary; PR #72's separate API 0.1 binary retains its own validation scope.

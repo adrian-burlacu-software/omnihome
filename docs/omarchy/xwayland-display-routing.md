@@ -42,8 +42,15 @@ backups, no-op starts, custom settings, comments/strings, line endings,
 permissions, symlinks, failure/retry, concurrent edits, and the startup call.
 Lua is optional for standalone host runs and installed by CI for this check.
 
-Tablet validation remains pending: launch the Qt X11 fixture through the
-compositor without a per-application DISPLAY override, require its window to
-appear in Hyprland's clients, and repeat after a config reload. Exercise
-cursor focus with the SHM bounds fix, plus Android clipboard and resize
-behavior. No device installation or restart was performed for this change.
+RC2 tablet validation passes with the Qt X11 fixture launched through the
+compositor without a DISPLAY override. Its window appears in Hyprland's clients;
+applications inherit the actual server on `:2`, including after three config
+reloads. Cursor hide/show and app relaunches retain the same compositor without
+new crashes. Unicode/multiline Android clipboard transfer, X11 paste/key input,
+and normal/password/nontext focus checks pass.
+
+Fresh extraction also needs the archive's group/other execute bits: this
+Hyprland version uses the other-execute bit to discover XWayland. The APK
+extractor now preserves those bits, with host archive tests and an Android
+instrumentation check. See [the catch-up review](mainline-catchup-review.md)
+for artifact identity, fixture preparation and remaining device gates.

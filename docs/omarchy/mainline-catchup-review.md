@@ -38,6 +38,10 @@ preservation of customized files, links, modes and package protection. Browser
 window composition uses software while FD730 WebGL remains hardware-backed.
 The candidate also fixes portal activation order, transient shell-layer recovery,
 Settings return, mode-000 reset traversal, and repeated mobile setup-cache churn.
+Image extraction now retains each permission class's execute bit, including
+on hard-link copies. Hyprland checks the other-execute bit when discovering
+XWayland; the former owner-only extraction left fresh guests without a server.
+Read/write permissions and private Android parent directories are unchanged.
 
 86 additional eligible default packages and two font/JACK provider transitions
 were tested in a separate 869-package guest. Those optional applications are not
@@ -112,8 +116,10 @@ Existing Android controls, timezone/rotation policy, scale preservation, sharing
 audio state and IME focus logic have passing source-level regression checks.
 That is narrower than complete device coverage. APK32 passed GTK/PRoot/browser
 and application checks; APK36 passed actual Android text clipboard transfer and
-GTK/Qt native Wayland focus/input. Docking, touchpad gestures, actual IME
-composition/keyboard visibility, audio audibility and radio join/pair behavior
+GTK/Qt native Wayland focus/input. APK43 additionally passes X11 input, Android
+keyboard visibility/dismissal, shared storage, portrait/landscape rotation and
+the broader application regression. Docking, touchpad gestures, actual IME
+composition, audio audibility and radio join/pair behavior
 still need the full upgraded-stack device checks.
 
 ## Integrated cursor and XWayland repairs
@@ -132,29 +138,53 @@ still need the full upgraded-stack device checks.
 Both fixes predate the RC2 upgrade as defects. The integrated package replaces
 only the cursor binary; the remaining graphics payload is unchanged. Device
 validation uses compositor-launched X11 applications without a DISPLAY override.
+The extraction repair is independently exercised on Android through the actual
+APK's `AssetExtractor`, including executable hard-link copies and a private
+executable that must not gain group or other execute permission.
 
 ## Validation scope
 
-RC2 checks pass: lint, 435 app tests (one existing skip), all 32 combined
+Integrated checks pass: lint, 437 app tests (one existing skip), all 32 combined
 guest CI commands, and focused upstream clipboard, dock, Game Vibes Studio
 and battery suites. The prior reconciliation additionally passed 145 terminal
 and 41 X11 tests; those host sources are unchanged by this RC2 update.
-The guest command set includes nine script harnesses and the actual packaged
+The guest command set includes ten script harnesses and the actual packaged
 widget, agent-refresh and wallpaper tests. New tests cover a verified-cache mode
 repair and preservation of legacy finger-mouse taps alongside classified scrolls.
 The CI pipeline does not build the large APK or prove a boot.
 
 | Artifact/test | Evidence established | Limits |
 |---|---|---|
+| Integrated APK43 cursor/input | Qt 6.12.1 X11 maps inside Hyprland on its selected `:2`, without a per-app DISPLAY override; three cursor hide/show, relaunch and config-reload cycles retain the same compositor and create no crash report; Android↔Wayland Unicode/multiline clipboard, X11 paste/key input, normal/password/nontext focus pass | Existing disposable RC2 guest; actual IME composition and physical input remain separate |
+| Integrated APK43 applications | Exact 656-package/hash/provider checks, stock GTK portals/Papers rendering and close, PRoot paths/lifecycle, browser WebGL1/2 shaders and close, terminal input, Omaview and application launches pass; shell PID remains stable; Android keyboard is visible and Back dismisses it, restoring the usable viewport | Existing disposable guest; keyboard composition and physical hardware remain separate |
+| Integrated APK43 platform | Bidirectional guest/Android shared-storage writes pass; portrait and landscape compositor dimensions follow the outer Android X root while preserving compositor PID/start time; original rotation settings restored | Existing disposable guest; dock, pointing hardware and physical sensor behavior remain separate |
+| Android extractor probe | Actual APK43 `AssetExtractor` preserves archive execute classes and executable hard-link copies, keeps private executables private, and writes completion marker | Small archive fixture; final full-image fresh extraction remains a separate gate |
 | RC2 signed host migration | Old-image fixture upgrades from 556 to 656 packages; dependency/graphics/user-ELF checks, browser/GTK defaults and user-file preservation pass | Emulated fixture; normal Android RC2 migration and lifecycle gates remain |
 | APK38 RC2 fresh image | New isolated guest extracts and boots; exact 656-package/hash/provider checks, GTK, PRoot, WebGL1/2 and close, terminal, Omaview and apps pass; shell PID stable throughout | Normal Android migration/cancellation/reset and physical input gates remain; fresh launch is not a benchmark |
 | APK37 reconciled build | Existing disposable guest boots; 655-package/hash/provider checks, GTK settings/render/close, PRoot, browser WebGL1/2 and close, terminal, Omaview and applications pass; shell PID remains stable | Fresh extraction, migration and physical input coverage remain separate; this launch is not a benchmark |
-| APK36 | Android ClipboardManager ↔ Wayland Unicode/multiline; GTK and Qt 6.12.1 Wayland paste/key input and normal/password/button focus | Actual IME composition/visibility untested; XWayland crashes as above |
+| APK36 | Android ClipboardManager ↔ Wayland Unicode/multiline; GTK and Qt 6.12.1 Wayland paste/key input and normal/password/button focus | Earlier artifact; actual IME composition/visibility untested, XWayland crash subsequently repaired |
 | APK36 mobile startup | Same-guest ABBA mean 19.774 → 17.546 s; complete hook 1.576 → 0.365 s | About 1.2 s directly attributable; remaining observed difference not credited without more samples; not an old/new full-stack comparison |
 | APK32 integrated suite | GTK settings/render/close, PRoot lifecycle/root paths, browser WebGL1/2 and close, terminal/Omaview/app checks; stable shell PID | Earlier artifact than APK36 |
 | APK25 fresh install | Isolated extraction and desktop, browser first-page WebGL and titlebar close | Latest image/overlay still needs final fresh-install validation |
 | APK24 normal migration | Signed 556 → 655 upgrade after real boot boundary; confirmed desktop, preserved documents/autostarts and unchanged source home/package DB; subsequent relaunch | Latest bundle/host needs final lifecycle test |
 | Host migration fixtures | Protected packages/providers, user files/ELFs and staged failure recovery | Not a substitute for Android cancellation/reset/document-handle tests |
+
+APK43 SHA256:
+`14b7e0796bc278a807fd6d4d4826b0578108b639b48ad868784874f38cd72c0e`.
+Integrated image SHA256:
+`c7936a230f4f102d38d2be58eacc18656ed71aca94846c7319e8eb63fe3f7644`.
+
+The retained RC2 fixture was originally extracted by the old code. Its two
+XWayland executables were checksum-verified and given the execute bits produced
+by the newly tested extractor; their contents were unchanged. This preparation
+is distinct from a new full-image extraction. The actual Android extractor was
+verified separately using an instrumentation probe against the installed APK.
+The cursor/input run restored the original clipboard. The cursor/input,
+application and platform runs each restored the exact reference APK; all 634
+checked original configuration files were unchanged. Desktop, browser and application captures
+were reviewed. The platform run also verified guest-to-Android and Android-to-guest
+shared-storage writes with a uniquely named disposable text file and both
+portrait/landscape geometries. Original Android rotation settings were restored.
 
 APK38 SHA256:
 `6bdae52f9e72fffe98911abc67422e87872de92abb8af988149ec888df7e65df`.
@@ -179,19 +209,26 @@ clipboard were restored; all 634 checked original config files were unchanged.
 
 ## Review order and remaining gates
 
-1. **Merge PR #72 first. Source reconciliation is complete.** Preserve these fixes through
-   the remaining hardware and lifecycle checks; keep the PR in draft.
-2. Review the package/source locks and Android adaptations; see
+Merge [PR #72](https://github.com/zweck/omdroid/pull/72) first, then this PR.
+Both repair commits are ancestors of this branch. Source reconciliation,
+ABI-matched integration and the RC2 XWayland cursor/input regression are complete.
+Keep the PR in draft for the remaining gates:
+
+1. Review the package/source locks and Android adaptations; see
    [graphics build](../../rootfs/graphics-runtime/README.md),
    [PRoot build](../../rootfs/proot-runtime/README.md), and
    [migration design](../../rootfs/guest-update/README.md).
-3. Complete Android Cancel/retry, persisted document-URI saves across migration,
-   and disposable factory-reset/recovery on the final package cohort.
-4. Fresh RC2 extraction is validated. Complete normal Android migration with
-   the RC2 package cohort and the remaining input/dock/storage/audio/radio gates.
-5. Complete the integrated XWayland routing, reload, cursor and focus checks.
-6. Review signing/distribution inputs and controlled full-stack startup results
-   before considering release readiness.
+2. Complete final-cohort Android migration, Cancel/retry, persisted document-URI
+   saves, and disposable factory-reset/recovery. The final migration-test APK
+   is built and host-validated; its Android lifecycle run remains pending. APK44
+   SHA256: `723d1c53e05f71329038ebe47e1572af955e97bcb74fdb83143efcc82410861f`.
+3. Repeat full-image fresh extraction with the final extractor. RC2 extraction
+   previously passed on APK38; the new Android archive fixture verifies the
+   execute-bit repair independently.
+4. Complete actual IME composition, dock/pointing-device, audible
+   audio and radio join/pair checks on the upgraded stack.
+5. Review production signing/distribution inputs and controlled full-stack
+   startup results before release readiness. No full-stack speedup is claimed.
 
 Large generated rootfs/bootstrap/desktop/update archives and local signing keys
 are not in Git. Rebuild with the documented package/image tools and reviewed

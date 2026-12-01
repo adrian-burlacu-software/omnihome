@@ -118,7 +118,7 @@ Assemble a new package input directory after the builds finish:
 python3 rootfs/graphics-runtime/package.py \
   --stage /path/to/new-graphics-build/stage \
   --sysroot /path/to/locked-runtime-root \
-  --output /path/to/new-package --version 20261130 --release 3
+  --output /path/to/new-package --version 20261130 --release 6
 cd /path/to/new-package
 makepkg --config makepkg-aarch64.conf --nodeps --nocheck
 ```
