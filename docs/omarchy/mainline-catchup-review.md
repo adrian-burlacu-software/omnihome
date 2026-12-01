@@ -1,6 +1,6 @@
 # Mainline catch-up: draft review checkpoint
 
-Updated 2026-11-30. This is the current tested development checkpoint, not a
+Updated 2026-12-01. This is the current tested development checkpoint, not a
 release candidate. Keep the PR in draft while the remaining device gates are
 open. PR #72 is integrated; merge #72 before this PR so the crash and display
 repairs reach the existing runtime independently of the desktop upgrade.
@@ -42,6 +42,14 @@ Image extraction now retains each permission class's execute bit, including
 on hard-link copies. Hyprland checks the other-execute bit when discovering
 XWayland; the former owner-only extraction left fresh guests without a server.
 Read/write permissions and private Android parent directories are unchanged.
+
+Launcher and Settings controls now respect Android system bars and display
+cutouts. Long startup errors can scroll, and retry restores the progress label.
+The device test exposed a retry tap landing on Samsung's taskbar instead of the
+button; a separate Settings row had the same overlap. The final Android test
+scrolls an 80-line error, verifies the whole retry button is above the taskbar,
+and confirms an actual touch reaches the retry handler. This is a layout repair;
+the migration retry policy is unchanged.
 
 86 additional eligible default packages and two font/JACK provider transitions
 were tested in a separate 869-package guest. Those optional applications are not
@@ -153,19 +161,36 @@ widget, agent-refresh and wallpaper tests. New tests cover a verified-cache mode
 repair and preservation of legacy finger-mouse taps alongside classified scrolls.
 The CI pipeline does not build the large APK or prove a boot.
 
+The final input audit checks all 655 official package pins, 74 bootstrap
+package pins, the native-host package pins, graphics/PRoot patch hashes, and
+the updater's exact target/cohort identity. Of the official packages, 644 have
+signatures embedded in the locked repository metadata; the remaining 11
+detached signatures verify against the official public keyrings. The signed
+graphics package verifies with its declared public test key. All 21 updater
+bundle files, both archived symlinks, the prepared APK's assets, and all 133
+packaged overlay manifest entries verify. This completes the input-consistency
+review; maintainers still need to select the distribution signing key and
+regenerate release inputs before publication.
+
 | Artifact/test | Evidence established | Limits |
 |---|---|---|
+| PR #72 older-runtime device checks | Exact Hyprland 0.56.1/API 0.1 plugin loads; direct X11 fixture maps on the compositor-selected display; 24×24/transparent/theme cursor cycles, config reload/relaunch, text/nontext focus, actual Android↔Wayland clipboard, shared storage and rotation pass with a stable compositor | Independently built older-runtime APK; two old-image XWayland execute modes aligned after byte-hash verification; [artifact details](cursor-shm-bounds.md) |
+| Full-stack startup comparison | Six samples per stack in older/candidate/candidate/older order; same geometry, real readiness and thermal status 0 at block checkpoints; median 13.720 s older → 20.682 s RC2 | RC2 is 50.7% slower in this run; see [method, samples and limitations](mainline-startup-comparison.md); no full-stack speedup claim |
+| APK48 fresh cursor/input | After production reset and full extraction, Qt X11 maps without a DISPLAY override; three cursor hide/show, reload and relaunch cycles retain the same compositor with no new crash; Android↔Wayland Unicode/multiline clipboard, paste/key input and normal/password/nontext focus pass | Actual IME composition and physical input remain separate; the original clipboard and reference APK were restored, with all 634 original configurations unchanged |
+| APK48 launcher and fresh reset | Actual launcher scroll/insets/touch regression passes; production Settings confirmation resets only the new disposable guest; the complete final image re-extracts and boots; exact package/provider checks pass and other guest directories are unchanged; both XWayland executables retain their image execute bits without manual repair | Reset of an already migrated guest and its retained old versions remains a separate lifecycle gate |
+| APK47 full fresh image and applications | Complete final image extracts and boots; exact 656-package/hash/provider and defaults checks, GTK/Papers, PRoot, browser WebGL1/2 and close, terminal, Omaview and app checks pass; same shell process throughout the app sequence; desktop and shader captures reviewed | APK48 changes only Android inset placement; guest image, overlay, native libraries and updater inputs are identical |
 | Integrated APK43 cursor/input | Qt 6.12.1 X11 maps inside Hyprland on its selected `:2`, without a per-app DISPLAY override; three cursor hide/show, relaunch and config-reload cycles retain the same compositor and create no crash report; Android↔Wayland Unicode/multiline clipboard, X11 paste/key input, normal/password/nontext focus pass | Existing disposable RC2 guest; actual IME composition and physical input remain separate |
 | Integrated APK43 applications | Exact 656-package/hash/provider checks, stock GTK portals/Papers rendering and close, PRoot paths/lifecycle, browser WebGL1/2 shaders and close, terminal input, Omaview and application launches pass; shell PID remains stable; Android keyboard is visible and Back dismisses it, restoring the usable viewport | Existing disposable guest; keyboard composition and physical hardware remain separate |
 | Integrated APK43 platform | Bidirectional guest/Android shared-storage writes pass; portrait and landscape compositor dimensions follow the outer Android X root while preserving compositor PID/start time; original rotation settings restored | Existing disposable guest; dock, pointing hardware and physical sensor behavior remain separate |
-| Android extractor probe | Actual APK43 `AssetExtractor` preserves archive execute classes and executable hard-link copies, keeps private executables private, and writes completion marker | Small archive fixture; final full-image fresh extraction remains a separate gate |
+| Android extractor probe | Actual APK43 `AssetExtractor` preserves archive execute classes and executable hard-link copies, keeps private executables private, and writes completion marker | Small archive fixture; the later APK47/48 runs establish full-image extraction separately |
+| Final-bundle migration APK44/46 | Existing document URI acquired; incompatible-root document access rejected; restart gate survives an app force-stop/relaunch; after real Android reboot, cancelling the copy durably rejects the clone, stops workers, preserves source hashes and prevents automatic retry | The run stopped at the retry UI automation. Package-install cancellation, successful migration retry, the persisted-URI save and migrated-version reset are still unverified for this final bundle |
 | RC2 signed host migration | Old-image fixture upgrades from 556 to 656 packages; dependency/graphics/user-ELF checks, browser/GTK defaults and user-file preservation pass | Emulated fixture; normal Android RC2 migration and lifecycle gates remain |
 | APK38 RC2 fresh image | New isolated guest extracts and boots; exact 656-package/hash/provider checks, GTK, PRoot, WebGL1/2 and close, terminal, Omaview and apps pass; shell PID stable throughout | Normal Android migration/cancellation/reset and physical input gates remain; fresh launch is not a benchmark |
 | APK37 reconciled build | Existing disposable guest boots; 655-package/hash/provider checks, GTK settings/render/close, PRoot, browser WebGL1/2 and close, terminal, Omaview and applications pass; shell PID remains stable | Fresh extraction, migration and physical input coverage remain separate; this launch is not a benchmark |
 | APK36 | Android ClipboardManager ↔ Wayland Unicode/multiline; GTK and Qt 6.12.1 Wayland paste/key input and normal/password/button focus | Earlier artifact; actual IME composition/visibility untested, XWayland crash subsequently repaired |
 | APK36 mobile startup | Same-guest ABBA mean 19.774 → 17.546 s; complete hook 1.576 → 0.365 s | About 1.2 s directly attributable; remaining observed difference not credited without more samples; not an old/new full-stack comparison |
 | APK32 integrated suite | GTK settings/render/close, PRoot lifecycle/root paths, browser WebGL1/2 and close, terminal/Omaview/app checks; stable shell PID | Earlier artifact than APK36 |
-| APK25 fresh install | Isolated extraction and desktop, browser first-page WebGL and titlebar close | Latest image/overlay still needs final fresh-install validation |
+| APK25 fresh install | Isolated extraction and desktop, browser first-page WebGL and titlebar close | Earlier image; final-image evidence is in APK47/48 above |
 | APK24 normal migration | Signed 556 → 655 upgrade after real boot boundary; confirmed desktop, preserved documents/autostarts and unchanged source home/package DB; subsequent relaunch | Latest bundle/host needs final lifecycle test |
 | Host migration fixtures | Protected packages/providers, user files/ELFs and staged failure recovery | Not a substitute for Android cancellation/reset/document-handle tests |
 
@@ -173,6 +198,20 @@ APK43 SHA256:
 `14b7e0796bc278a807fd6d4d4826b0578108b639b48ad868784874f38cd72c0e`.
 Integrated image SHA256:
 `c7936a230f4f102d38d2be58eacc18656ed71aca94846c7319e8eb63fe3f7644`.
+
+APK48 SHA256:
+`b72079551fef473ac04baa808073789bdf35614d8c232017e3731b9050f6a4d4`.
+APK47 SHA256:
+`0cad479aa236bf6f924647d3033aa80c7d32fb436d5649f49db54a7ac7850601`.
+These local review APKs use an isolated guest name. Both carry the integrated
+image above and the same nine verified payload assets as the migration-test
+APK46 (`2ce10498c9d117f7d846c37633d1b6fa6df214a7cbbd0ce61a6be627476de7b2`).
+The fresh-image and reset runs each restored the exact reference APK and
+verified all 634 original configuration files unchanged.
+
+The next migration candidate, APK49, contains both inset fixes and is built,
+signed and host-validated, but has not been installed for a migration run.
+SHA256: `c1d37f074f92bccdd34b8e19957d4fda6b7a0511cf6c7d4d38cc6cb6e0b8a114`.
 
 The retained RC2 fixture was originally extracted by the old code. Its two
 XWayland executables were checksum-verified and given the execute bits produced
@@ -212,23 +251,28 @@ clipboard were restored; all 634 checked original config files were unchanged.
 Merge [PR #72](https://github.com/zweck/omdroid/pull/72) first, then this PR.
 Both repair commits are ancestors of this branch. Source reconciliation,
 ABI-matched integration and the RC2 XWayland cursor/input regression are complete.
-Keep the PR in draft for the remaining gates:
+Keep the PR in draft for the remaining device gates:
 
-1. Review the package/source locks and Android adaptations; see
-   [graphics build](../../rootfs/graphics-runtime/README.md),
-   [PRoot build](../../rootfs/proot-runtime/README.md), and
-   [migration design](../../rootfs/guest-update/README.md).
-2. Complete final-cohort Android migration, Cancel/retry, persisted document-URI
-   saves, and disposable factory-reset/recovery. The final migration-test APK
-   is built and host-validated; its Android lifecycle run remains pending. APK44
-   SHA256: `723d1c53e05f71329038ebe47e1572af955e97bcb74fdb83143efcc82410861f`.
-3. Repeat full-image fresh extraction with the final extractor. RC2 extraction
-   previously passed on APK38; the new Android archive fixture verifies the
-   execute-bit repair independently.
-4. Complete actual IME composition, dock/pointing-device, audible
-   audio and radio join/pair checks on the upgraded stack.
-5. Review production signing/distribution inputs and controlled full-stack
-   startup results before release readiness. No full-stack speedup is claimed.
+1. Complete final-cohort Android package-install cancellation, successful
+   migration retry, persisted document-URI saves, and reset/recovery of a
+   migrated guest with retained old versions. Restart exclusion and copy
+   cancellation pass. Further migration validation requires an attended
+   Android reboot after installing the next test APK.
+2. Complete actual IME composition, dock/pointing-device, audible
+   audio and radio join/pair checks on the upgraded stack. These results are
+   not inferred from injected keys or source-level tests.
+The controlled full-stack comparison is complete and exposes a startup
+regression: median 13.720 → 20.682 s (50.7% slower). This remains a known
+limitation for review; the measurements do not identify a single cause.
+See [the full method and samples](mainline-startup-comparison.md).
+
+Input consistency and final full-image extraction/fresh-guest reset are now
+verified. Review the implementation in the
+[graphics build](../../rootfs/graphics-runtime/README.md),
+[PRoot build](../../rootfs/proot-runtime/README.md), and
+[migration design](../../rootfs/guest-update/README.md).
+Production signing-key selection and regenerated distribution inputs remain
+release requirements; the local test key is not a distribution approval.
 
 Large generated rootfs/bootstrap/desktop/update archives and local signing keys
 are not in Git. Rebuild with the documented package/image tools and reviewed
