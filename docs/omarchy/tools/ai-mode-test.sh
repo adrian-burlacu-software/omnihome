@@ -317,14 +317,17 @@ else
 fi
 
 # 11. Packager syntax and ai/ install block verification in a scratch staging dir.
+# The ai/ staging lives in install_ai_overlay (both variants call it), so run that
+# function against a scratch staging dir and assert the tree and modes it leaves.
 if bash -n "$packager"; then
     stage_out="$(
         OVERLAY_DIR="$root/rootfs/overlay"
         WORK="$work/packager"
         mkdir -p "$WORK/stage/etc/phoshdroid"
-        block="$(awk '/^# Headless TensorFold session tree/ { on = 1 } on { print } on && /^fi$/ { exit }' "$packager")"
+        block="$(awk '/^install_ai_overlay\(\) \{/ { on = 1 } on { print } on && /^\}$/ { exit }' "$packager")"
         [ -n "$block" ] || exit 1
         eval "$block"
+        install_ai_overlay
     )"
     stage_ai="$work/packager/stage/etc/phoshdroid/ai"
     if [ -x "$stage_ai/omdroid-ai.sh" ] &&

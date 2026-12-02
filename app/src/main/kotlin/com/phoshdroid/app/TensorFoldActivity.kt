@@ -1569,13 +1569,13 @@ class TensorFoldActivity : AppCompatActivity() {
                 detail = getString(R.string.tf_progress_extracting_rootfs),
             )
             val availableBytes = StatFs(filesDir.absolutePath).availableBytes
-            if (availableBytes < REQUIRED_EXTRACT_BYTES) {
+            if (availableBytes < BuildConfig.GUEST_IMAGE_REQUIRED_BYTES) {
                 showFailure(
                     status = getString(R.string.tf_status_stopped),
                     detail =
                         getString(
                             R.string.error_no_space,
-                            formatSize(REQUIRED_EXTRACT_BYTES),
+                            formatSize(BuildConfig.GUEST_IMAGE_REQUIRED_BYTES),
                             formatSize(availableBytes),
                         ),
                 )
@@ -1584,7 +1584,10 @@ class TensorFoldActivity : AppCompatActivity() {
             rootfsDir.mkdirs()
             val extracted =
                 withContext(Dispatchers.IO) {
-                    assets.open("rootfs.bin").use { input ->
+                    // The flavour names its guest image (rootfs.bin for the desktop APK,
+                    // rootfs-agent.bin for Omdroid Agent); the extractor takes the stream
+                    // and sniffs the codec, so nothing below depends on the name.
+                    assets.open(BuildConfig.GUEST_IMAGE_ASSET).use { input ->
                         extractor.extract(input, -1, rootfsDir)
                     }
                 }
@@ -1830,7 +1833,6 @@ class TensorFoldActivity : AppCompatActivity() {
         private const val KEY_DOWNLOAD_CONFIRMED = "download_confirmed_once"
         private const val PREVIOUS_SESSION_STOP_TIMEOUT_MS = 5_000L
         private const val READY_POLL_INTERVAL_MS = 400L
-        private const val REQUIRED_EXTRACT_BYTES = 6_500_000_000L
 
         @Volatile
         private var startInProgress = false

@@ -75,8 +75,45 @@ proot cannot run systemd (no PID 1, no cgroup delegation). Therefore:
 | `app/.../LauncherActivity.kt` | readiness probe on `$XDG_RUNTIME_DIR/hypr/*` instead of the phosh log line; drop phoc.ini/phosh gsettings; keep display-shift restart and gaps |
 | `app/.../settings/*` | GPU mode (kgsl/virgl), scale, refresh, audio; drop Phosh-only keys |
 | `app/.../extraction/AssetExtractor.kt` | add XZ support (upstream guest ships `rootfs.tar.xz`) |
-| assets | `rootfs.bin` = Omarchy guest (~1.3-1.5 GB gz), `bootstrap.bin` gains weston + helpers + Termux audio/virgl packages |
+| assets | `rootfs.bin` = Omarchy desktop guest, `rootfs-agent.bin` = headless agent guest (both from `rootfs/package-omarchy-rootfs.sh`; see "Guest images"), `bootstrap.bin` = Termux prefix |
 | naming | keep `com.phoshdroid.app` until the stack boots; rename is a separate, upgrade-breaking change |
+
+## Guest images: desktop and agent
+
+One packager builds both guest images from the same pinned bundle and overlay
+(`rootfs/package-omarchy-rootfs.sh`, `--variant full|agent`):
+
+| Image | Built with | Ships in | Contains |
+|---|---|---|---|
+| `rootfs.bin` (~920 MB zstd, ~3.4 GB extracted, 72,575 members) | `--variant full` (default) | `omdroid` flavour | the Omarchy desktop guest: cage + wlroots + libliftoff, Hyprland, Quickshell and the Omarchy shell, Chromium, fonts, GTK/Qt and the desktop userland |
+| `rootfs-agent.bin` (~194 MB zstd, ~978 MB extracted, 24,773 members) | `--variant agent` | `tensorfold` flavour (Omdroid Agent) | the headless TensorFold guest: bash, coreutils, Python 3, the bundled `vulkan_tf` engine, the Vulkan loader plus the patched freedreno ICD under `/opt/omarchy-android/mesa`, and `/etc/phoshdroid/{ai,fake-proc}` |
+
+The agent image exists because the agent session never loads most of the desktop
+image. It is `/etc/phoshdroid/ai/omdroid-ai.sh` under proot: no compositor, no
+shell, no browser, and no font at all in the guest, because the chat UI is HTML
+drawn by Android's WebView on the host side and the inference engine is headless.
+`AGENT_EXCLUDE_PATHS` in the packager is the explicit list of what the agent
+image leaves out (desktop compositor and shell, browsers, fonts, GTK/Qt and GIR
+data, documents and media, build-time headers and static libraries, systemd/udev,
+and the guest distro's software GL/LLVM stack).
+
+`rootfs/verify-agent-image.sh` asserts both halves of the contract: python3, the
+`ai` tree, the fake `/proc` files, the Vulkan loader and the freedreno ICD (with
+every one of its 24 shared-library dependencies resolved inside the image) are
+present, and no `cage`, `Hyprland`, `quickshell`, `chromium` or `noto-cjk` path
+survives. The packager runs it before it reports success and
+`:app:assembleTensorfoldDebug` runs it before it merges assets, so a missing or
+wrong image fails the build instead of the phone.
+
+Each APK carries exactly one image. `app/build.gradle.kts` stages the assets each
+flavour ships — `rootfs.bin` for `omdroid`, `rootfs-agent.bin` for `tensorfold`
+(the agent APK also leaves `desktop.bin`/`desktop.properties` out, because only
+`LauncherActivity` installs them and the tensorfold manifest removes that
+activity) — and the launchers read the name from `BuildConfig.GUEST_IMAGE_ASSET`,
+with `GUEST_IMAGE_REQUIRED_BYTES` as the matching free-space precheck.
+`AssetExtractor` is unchanged: it sniffs zstd/gzip from the stream. Both images
+share the same overlay files, so an APK update reaches either guest through the
+same `GuestOverlay` cold-start sync.
 
 ## Milestones
 
