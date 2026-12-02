@@ -1,7 +1,10 @@
 package com.phoshdroid.app.launch
 
 import android.content.Context
+import android.os.StatFs
 import android.provider.Settings
+import com.phoshdroid.app.BuildConfig
+import com.phoshdroid.app.extraction.AssetExtractor
 import com.phoshdroid.app.proot.ProotService
 import java.io.File
 import java.security.MessageDigest
@@ -76,6 +79,30 @@ object GuestRuntimeAccess {
         action(root)
     }
 
+    /** Worker-only: initialize a fresh image before launch or the first model download. */
+    fun prepareFreshRoot(context: Context, expectedRoot: File, extraRequiredBytes: Long = 0): Boolean {
+        val state = state(context)
+        GuestFreshRootPreparation(accessGate).prepare(
+            expectedRoot,
+            isAvailable = {
+                !state.roots.pending && state.roots.activeRoot() == expectedRoot && matchesTarget(context)
+            },
+            canInitialize = {
+                !state.roots.pending && !state.roots.resetPending &&
+                    state.roots.activeRoot() == expectedRoot && !ProotService.hasLiveProcesses()
+            },
+        ) { root ->
+            val free = StatFs(context.filesDir.absolutePath).availableBytes
+            check(free >= BuildConfig.GUEST_IMAGE_REQUIRED_BYTES + extraRequiredBytes) {
+                "Not enough free space for the guest image and model download"
+            }
+            context.assets.open(BuildConfig.GUEST_IMAGE_ASSET).use { input ->
+                check(AssetExtractor().extract(input, -1, root)) { "Could not extract the guest image" }
+            }
+        }
+        return true
+    }
+
     fun canStartSession(context: Context): Boolean = !accessGate.mutating && matchesTarget(context)
 
     fun bootReady(context: Context): Boolean {
@@ -148,6 +175,7 @@ object GuestRuntimeAccess {
 
     /** A failed first boot cannot be retried automatically against a partial session. */
     fun rejectUnconfirmed(context: Context) {
+        check(!accessGate.mutating) { "The guest is being prepared, updated or reset" }
         check(!ProotService.hasLiveProcesses()) { "Stop the desktop before recovering its root" }
         state(context).roots.recover()
     }

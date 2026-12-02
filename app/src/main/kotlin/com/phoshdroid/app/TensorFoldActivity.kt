@@ -1605,9 +1605,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     // The flavour names its guest image (rootfs.bin for the desktop APK,
                     // rootfs-agent.bin for Omdroid Agent); the extractor takes the stream
                     // and sniffs the codec, so nothing below depends on the name.
-                    assets.open(BuildConfig.GUEST_IMAGE_ASSET).use { input ->
-                        extractor.extract(input, -1, rootfsDir)
-                    }
+                    GuestRuntimeAccess.prepareFreshRoot(this@TensorFoldActivity, rootfsDir)
                 }
             if (!extracted) {
                 showFailure(

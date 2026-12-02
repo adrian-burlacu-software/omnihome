@@ -610,12 +610,10 @@ class LauncherActivity : AppCompatActivity() {
                 withContext(Dispatchers.IO) {
                     // GUEST_IMAGE_ASSET is rootfs.bin in every flavour that has desktop
                     // mode (the tensorfold APK removes LauncherActivity from its manifest).
-                    assets.open(BuildConfig.GUEST_IMAGE_ASSET).use { input ->
-                        extractor.extract(input, -1, rootfsDir)
-                    }
+                    GuestRuntimeAccess.prepareFreshRoot(this@LauncherActivity, rootfsDir)
                 }
             if (!extracted) {
-                showError("Failed to extract postmarketOS.")
+                showError("Failed to extract the guest image.")
                 return false
             }
         }

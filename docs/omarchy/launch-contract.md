@@ -935,6 +935,11 @@ layouts. The desktop and Agent APKs retain their separate image assets and
 upstream release versions.
 
 Model downloads, deletion and staging cleanup use the selected, confirmed root.
+Before the first model download on a fresh install, the foreground download
+worker extracts and validates the flavor's guest image. Both launchers use the
+same initialization gate, so extraction excludes another extraction, model
+writer, migration or reset. Interrupted first extractions can retry; an already
+extracted incompatible or unconfirmed root still requires explicit migration.
 An active model-file operation prevents migration or reset; an update or reset
 rejects new model writers. A failed operation releases its access gate. Session
 switching keeps upstream's generation checks, with live child tracking and a

@@ -226,6 +226,11 @@ class ModelDownloadService : Service() {
                     )
                     val result =
                         try {
+                            if (!cancelled.get()) {
+                                GuestRuntimeAccess.prepareFreshRoot(
+                                    this@ModelDownloadService, rootfsDir, checkNotNull(model.download).totalBytes,
+                                )
+                            }
                             GuestRuntimeAccess.withWritableRoot(this@ModelDownloadService) { selectedRoot ->
                                 check(selectedRoot == rootfsDir) { "The selected runtime changed; retry the download" }
                                 downloader.downloadAndInstall(
@@ -270,7 +275,8 @@ class ModelDownloadService : Service() {
                                 )
                             }
                         } catch (e: Exception) {
-                            ModelDownloadResult.Failed(null, e.message ?: e.javaClass.simpleName)
+                            if (cancelled.get()) ModelDownloadResult.Cancelled
+                            else ModelDownloadResult.Failed(null, e.message ?: e.javaClass.simpleName)
                         }
 
                     val now = System.currentTimeMillis()
