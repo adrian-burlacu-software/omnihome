@@ -13,6 +13,7 @@ export type NormalizedStreamEvent =
       cwd?: string;
       why?: string;
       autoRun?: boolean;
+      root?: boolean;
       step?: number;
       protocolViolation?: string;
     }
@@ -27,6 +28,7 @@ export type NormalizedStreamEvent =
       exitCode: number | null;
       output: string;
       approval?: ToolApproval;
+      root?: boolean;
       protocolViolation?: string;
     }
   | { kind: 'notice'; text: string }
@@ -111,6 +113,7 @@ export function normalizeSsePayload(obj: unknown): NormalizedStreamEvent | null 
       cwd: asOptionalString(rec.cwd),
       why: asOptionalString(rec.why) ?? asOptionalString(rec.reason),
       autoRun: typeof rec.auto_run === 'boolean' ? rec.auto_run : undefined,
+      root: typeof rec.root === 'boolean' ? rec.root : undefined,
       step: asOptionalNumber(rec.step),
       protocolViolation: asOptionalString(rec.protocol_violation),
     };
@@ -145,6 +148,7 @@ export function normalizeSsePayload(obj: unknown): NormalizedStreamEvent | null 
       exitCode,
       output: typeof rec.output === 'string' ? rec.output : '',
       approval: normalizeToolApproval(rec.approval),
+      root: typeof rec.root === 'boolean' ? rec.root : undefined,
       protocolViolation: asOptionalString(rec.protocol_violation),
     };
   }

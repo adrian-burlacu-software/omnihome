@@ -2521,6 +2521,50 @@ else
     bad "32. bytecode survived into the staged overlay: [$strip_out]"
 fi
 
+# 33. root: true parses and streams a command_request carrying root: true.
+root_cases="$here/ai-root-cases.py"
+if HOME="$work/root-parse-home" "$host_python" "$root_cases" parse --proxy "$proxy_copy" --models "$models_json" &&
+   HOME="$work/root-events-home" "$host_python" "$root_cases" events --proxy "$proxy_copy" --models "$models_json"; then
+    pass "33. root: true parses (root defaults false) and its command_request and command_result carry root: true"
+else
+    bad "33. root tool-call parse or root command_request/result check failed"
+fi
+
+# 34. A root call always asks, even in a chat with auto-run on.
+if HOME="$work/root-autorun-home" "$host_python" "$root_cases" autorun --proxy "$proxy_copy" --models "$models_json"; then
+    pass "34. root: true is never auto-run even with auto-run enabled for the chat"
+else
+    bad "34. root auto-run suppression check failed"
+fi
+
+# 35. sudo or /etc/phoshdroid without root: true stays a policy denial.
+if HOME="$work/root-policy-home" "$host_python" "$root_cases" policy --proxy "$proxy_copy" --models "$models_json"; then
+    pass "35. sudo and /etc/phoshdroid without root: true are denied with approval=policy"
+else
+    bad "35. non-root sudo policy denial check failed"
+fi
+
+# 36. A root call with no usable broker fails in one line instead of hanging.
+if HOME="$work/root-missing-home" "$host_python" "$root_cases" missing --proxy "$proxy_copy" --models "$models_json"; then
+    pass "36. root call with a stopped broker or no sudo client yields tool_result status=error with a named reason, no hang"
+else
+    bad "36. root helper unavailable check failed"
+fi
+
+# 37. root must be a JSON boolean.
+if HOME="$work/root-badroot-home" "$host_python" "$root_cases" badroot --proxy "$proxy_copy" --models "$models_json"; then
+    pass '37. root must be a boolean: "root": "yes", 1 and null are all parse rejections'
+else
+    bad "37. non-boolean root rejection check failed"
+fi
+
+# 38. The persisted tool message records root: true (and a plain message has no root key).
+if HOME="$work/root-persist-home" "$host_python" "$root_cases" persisted --proxy "$proxy_copy" --models "$models_json"; then
+    pass "38. the persisted tool message carries root: true and plain tool messages stay root-free"
+else
+    bad "38. persisted root provenance check failed"
+fi
+
 if [ "$fail" -eq 0 ]; then
     echo "VERDICT: PASS"
     exit 0

@@ -18,6 +18,7 @@ import mimetypes
 import os
 import re
 import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -46,21 +47,24 @@ AGENT_COMMAND_TIMEOUT_S = 60.0
 AGENT_DECISION_TIMEOUT_S = 300.0
 AGENT_OUTPUT_MAX_BYTES = 8 * 1024
 AGENT_DECISIONS = ("approve", "deny", "auto")
+AGENT_ROOT_PREFLIGHT_TIMEOUT_S = 5.0
+ROOT_HELPER_HINT = "the guest sudo helper (/etc/phoshdroid/sudo, normally linked at /usr/local/bin/sudo)"
 NOTICE_PROSE_AND_COMMAND = "the model replied with text and a command; nothing was run"
 NOTICE_MULTIPLE_FENCES = "the model replied with multiple fenced blocks; nothing was run"
 AGENT_SYSTEM_PROMPT = (
     "You have access to one tool: a local Arch Linux shell as an unprivileged user (omarchy) in their home directory.\n"
     "\n"
     "Tool schema:\n"
-    '{"tool": "shell", "command": "<one shell command>", "why": "<short reason>"}\n'
+    '{"tool": "shell", "command": "<one shell command>", "root": true, "why": "<short reason>"}\n'
     '- tool: must be "shell".\n'
     "- command: required non-empty string with one shell command (or short script).\n"
+    '- root: optional boolean, normally omitted. Set true only for a command that needs administrator rights (installing packages, writing outside your home, system services). A root command always asks the user first and can never be auto-run.\n'
     "- why: optional short reason.\n"
     "\n"
     "Rules:\n"
     "- Never run a command to answer a greeting, casual chat, or a question about yourself; the shell is only for inspecting or changing the machine.\n"
     "- To call the shell tool, reply with ONLY ONE ```json fenced block containing that JSON object, and NO other text before or after it and NO second fence. Any prose outside the fence causes nothing to be run.\n"
-    "- Never use sudo, never try to become root, and never touch /etc/phoshdroid.\n"
+    "- Never write sudo inside command: a command containing sudo or touching /etc/phoshdroid without \"root\": true is blocked. Ask with \"root\": true instead, and keep the command itself free of sudo.\n"
     "- Command output is returned to you; do not repeat it verbatim, act on it.\n"
     "- When no command is needed or the task is finished, reply normally in plain prose with NO fenced tool block.\n"
     "\n"
@@ -105,6 +109,11 @@ POLICY_SUDO_RE = re.compile(
     r"(?:^|[;&|(`'\"\n])\s*(?:(?:env|command|exec|nohup)\s+)*"
     r"(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
     r"(?:/[^\s'\"`;&|]*/)?sudo(?:\s|$|[;&|)'\"])"
+)
+# A command that itself starts with sudo (after any VAR=value prefixes) is run
+# as written for a root call; otherwise the proxy wraps it in the sudo client.
+SUDO_LEAD_RE = re.compile(
+    r"^\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:env\s+)?(?:/[^\s'\";&|]*/)?sudo(?:\s|$)"
 )
 
 
@@ -163,12 +172,12 @@ def _parse_json_tool_call(body):
     """Strictly parse a ```json fence body as a v2 shell tool call.
 
     Accepts only a strict JSON object with keys {"tool", "command"} (optional
-    "why" string or null), tool == "shell", and a non-empty string command.
-    Returns (status, command, reason).
+    "why" string or null, optional "root" boolean), tool == "shell", and a
+    non-empty string command. Returns (status, command, reason, root).
     """
     raw = str(body or "").strip()
     if not raw:
-        return "invalid_json", None, None
+        return "invalid_json", None, None, False
     try:
         obj = json.loads(
             raw,
@@ -176,24 +185,29 @@ def _parse_json_tool_call(body):
             parse_constant=_reject_json_constant,
         )
     except Exception:
-        return "invalid_json", None, None
+        return "invalid_json", None, None, False
     if not isinstance(obj, dict):
-        return "not_object", None, None
+        return "not_object", None, None, False
     keys = set(obj.keys())
-    if not ({"tool", "command"} <= keys <= {"tool", "command", "why"}):
-        return "invalid_keys", None, None
+    if not ({"tool", "command"} <= keys <= {"tool", "command", "why", "root"}):
+        return "invalid_keys", None, None, False
     tool = obj.get("tool")
     if not isinstance(tool, str) or tool != "shell":
-        return "wrong_tool", None, None
+        return "wrong_tool", None, None, False
     cmd = obj.get("command")
     if not isinstance(cmd, str) or not cmd.strip():
-        return "empty_command", None, None
+        return "empty_command", None, None, False
     reason = None
     if "why" in obj and obj["why"] is not None:
         if not isinstance(obj["why"], str):
-            return "invalid_why", None, None
+            return "invalid_why", None, None, False
         reason = obj["why"].strip() or None
-    return "ok", cmd.strip(), reason
+    root = False
+    if "root" in obj:
+        if not isinstance(obj["root"], bool):
+            return "invalid_root", None, None, False
+        root = obj["root"]
+    return "ok", cmd.strip(), reason, root
 
 
 def parse_agent_reply(text):
@@ -203,7 +217,7 @@ def parse_agent_reply(text):
     - 0 closed fences (plain prose, empty, or unclosed fence):
         -> command=None, protocol=None, notice=None (plain chat)
     - 1 closed ```json fence, NO prose outside, strict schema match:
-        -> command=<cmd>, protocol="json_tool", reason=<why|None>, notice=None
+        -> command=<cmd>, protocol="json_tool", reason=<why|None>, root=<bool>, notice=None
     - 1 closed ```json fence, NO prose outside, invalid JSON / wrong tool / bad keys / empty command:
         -> command=None, protocol=None, notice=None (plain chat, not a tool call)
     - 1 closed ```sh fence, NO prose outside, non-empty body (backwards tolerance):
@@ -257,11 +271,12 @@ def parse_agent_reply(text):
 
     has_prose = any(line.strip() for line in outside_lines)
 
-    def _result(command=None, protocol=None, reason=None, notice=None, reject_reason=None, protocol_violation=None):
+    def _result(command=None, protocol=None, reason=None, notice=None, reject_reason=None, protocol_violation=None, root=False):
         return {
             "command": command,
             "protocol": protocol,
             "reason": reason,
+            "root": bool(root),
             "notice": notice,
             "fence_count": len(fences),
             "has_prose": has_prose,
@@ -271,24 +286,24 @@ def parse_agent_reply(text):
 
     def _classify_fence(fence):
         if fence["info_extra"]:
-            return None, None, None, "info_extra"
+            return None, None, None, False, "info_extra"
         if fence["lang"] == "json":
-            st, cmd, why = _parse_json_tool_call(fence["body"])
+            st, cmd, why, root = _parse_json_tool_call(fence["body"])
             if st == "ok":
-                return "json_tool", cmd, why, None
-            return None, None, None, st
+                return "json_tool", cmd, why, root, None
+            return None, None, None, False, st
         if fence["lang"] == "sh":
             cmd = fence["body"].strip()
             if cmd:
-                return "sh_fence", cmd, None, None
-            return None, None, None, "empty_sh"
-        return None, None, None, "non_tool_lang"
+                return "sh_fence", cmd, None, False, None
+            return None, None, None, False, "empty_sh"
+        return None, None, None, False, "non_tool_lang"
 
     if not fences:
         return _result()
 
     classified = [_classify_fence(f) for f in fences]
-    has_command_fence = any(proto is not None for proto, _, _, _ in classified)
+    has_command_fence = any(proto is not None for proto, _, _, _, _ in classified)
 
     if len(fences) >= 2:
         if has_command_fence:
@@ -299,7 +314,7 @@ def parse_agent_reply(text):
             )
         return _result(reject_reason="multiple_non_tool_fences")
 
-    proto, cmd, why, rej = classified[0]
+    proto, cmd, why, root, rej = classified[0]
     if proto is None:
         return _result(reject_reason=rej)
     if has_prose:
@@ -308,22 +323,83 @@ def parse_agent_reply(text):
             reject_reason="prose_with_command",
             protocol_violation="prose_with_command",
         )
-    return _result(command=cmd, protocol=proto, reason=why)
+    return _result(command=cmd, protocol=proto, reason=why, root=root)
 
 
 extract_shell_command = parse_agent_reply
 
 
-def validate_agent_command(command):
-    """Return a denial reason string if a command violates guest safety policy, else None."""
+def validate_agent_command(command, root=False):
+    """Return a denial reason string if a command violates guest safety policy, else None.
+
+    A `root: true` call is the model asking to run through the guest sudo client; the
+    owner's approval is the authorisation, so sudo and /etc/phoshdroid are allowed there.
+    Without it the call is an ordinary unprivileged command and both stay hard-denied.
+    """
     cmd = str(command or "").strip()
     if not cmd:
         return "Blocked by policy: empty command."
+    if root:
+        return None
     if POLICY_PHOSHDROID_RE.search(cmd):
-        return "Blocked by policy: model commands may not touch /etc/phoshdroid."
+        return "Blocked by policy: model commands may not touch /etc/phoshdroid without root."
     if POLICY_SUDO_RE.search(cmd):
-        return "Blocked by policy: sudo is not permitted in model commands."
+        return "Blocked by policy: sudo is not permitted without an explicit root request."
     return None
+
+
+def resolve_sudo_path(sudo_path=None):
+    """The guest sudo client to use for root calls, or None when it is not installed."""
+    candidate = sudo_path if sudo_path else shutil.which("sudo")
+    if not candidate:
+        return None
+    if not (os.path.isfile(candidate) and os.access(candidate, os.X_OK)):
+        return None
+    return candidate
+
+
+def check_root_helper(sudo_path=None, timeout=AGENT_ROOT_PREFLIGHT_TIMEOUT_S):
+    """Probe the guest sudo client and its broker. Returns (ok, reason).
+
+    A missing client, a broker that is not running and a broker that never answers all
+    end with a one-line reason, so a root call fails cleanly instead of hanging.
+    """
+    path = resolve_sudo_path(sudo_path)
+    if path is None:
+        return False, "not installed (%s)" % ROOT_HELPER_HINT
+    try:
+        proc = subprocess.run(
+            [path, "-n", "/bin/true"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=max(0.5, float(timeout)),
+            start_new_session=True,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "the root broker did not answer within %gs" % float(timeout)
+    except Exception as error:
+        return False, "could not start %s: %s" % (ROOT_HELPER_HINT, error)
+    output = ""
+    if proc.stdout is not None:
+        output = proc.stdout.decode("utf-8", "replace").strip()
+    if proc.returncode != 0:
+        reason = output.splitlines()[-1].strip() if output else ""
+        if not reason:
+            reason = "the sudo client exited %s" % (proc.returncode,)
+        return False, reason
+    return True, None
+
+
+def build_root_argv(command, sudo_path):
+    """argv that runs `command` as fake root through the guest sudo client."""
+    cmd = str(command or "").strip()
+    if SUDO_LEAD_RE.match(cmd):
+        # The model asked for sudo itself; run it as written so the client keeps
+        # its own option parsing (a second sudo layer would route through the
+        # broker again from inside root).
+        return ["/bin/bash", "-lc", cmd]
+    return [sudo_path, "-n", "/bin/bash", "-lc", cmd]
 
 
 def _trim_utf8_end(buf):
@@ -484,10 +560,17 @@ def run_shell_command(
     max_output_bytes=AGENT_OUTPUT_MAX_BYTES,
     cancel_event=None,
     allow_root=False,
+    root=False,
+    sudo_path=None,
 ):
-    """Run a single command in /bin/bash -lc with process-group isolation, timeout, and 8 KB cap."""
+    """Run a single command with process-group isolation, timeout, and an 8 KB cap.
+
+    Unprivileged calls run in /bin/bash -lc. A root call is executed through the guest
+    sudo client (the fake-root broker) after a short probe, so a missing client or a
+    stopped broker fails in one line instead of hanging.
+    """
     run_cwd = cwd if cwd is not None else os.path.expanduser("~")
-    if not allow_root and hasattr(os, "geteuid") and os.geteuid() == 0:
+    if not (allow_root or root) and hasattr(os, "geteuid") and os.geteuid() == 0:
         return {
             "status": "denied",
             "exit_code": None,
@@ -496,7 +579,7 @@ def run_shell_command(
             "cancelled": False,
             "cwd": run_cwd,
         }
-    policy_err = validate_agent_command(command)
+    policy_err = validate_agent_command(command, root=root)
     if policy_err is not None:
         return {
             "status": "denied",
@@ -516,9 +599,34 @@ def run_shell_command(
             "cwd": run_cwd,
         }
 
+    if root:
+        sudo = resolve_sudo_path(sudo_path)
+        if sudo is None:
+            return {
+                "status": "error",
+                "exit_code": None,
+                "output": "Root command was not run: not installed (%s)" % ROOT_HELPER_HINT,
+                "timed_out": False,
+                "cancelled": False,
+                "cwd": run_cwd,
+            }
+        helper_ok, helper_why = check_root_helper(sudo)
+        if not helper_ok:
+            return {
+                "status": "error",
+                "exit_code": None,
+                "output": "Root command was not run: %s" % helper_why,
+                "timed_out": False,
+                "cancelled": False,
+                "cwd": run_cwd,
+            }
+        argv = build_root_argv(command, sudo)
+    else:
+        argv = ["/bin/bash", "-lc", command]
+
     try:
         proc = subprocess.Popen(
-            ["/bin/bash", "-lc", command],
+            argv,
             cwd=run_cwd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -652,6 +760,8 @@ def format_tool_result_for_model(item):
 
     if violation == "multiple_sh_blocks":
         body += "\nNote: your reply contained multiple sh blocks; only the first was considered. Reply with at most one ```sh block per turn."
+    if item.get("root") is True and status in ("ok", "error", "stopped"):
+        body += "\nNote: this command ran with root privileges through the guest sudo helper."
     return body
 
 
@@ -834,6 +944,8 @@ class ChatStore:
             violation = item.get("protocol_violation")
             if isinstance(violation, str) and violation:
                 msg["protocol_violation"] = violation
+            if item.get("root") is True:
+                msg["root"] = True
             return msg
         msg = {
             "type": mtype,
@@ -992,6 +1104,7 @@ class ChatStore:
         protocol=None,
         reason=None,
         protocol_violation=None,
+        root=None,
     ):
         with self._lock:
             chat = self.get(chat_id)
@@ -1033,6 +1146,8 @@ class ChatStore:
                     msg["reason"] = str(reason)
                 if protocol_violation:
                     msg["protocol_violation"] = str(protocol_violation)
+                if root is True:
+                    msg["root"] = True
             else:
                 msg = {
                     "type": role,
@@ -4107,6 +4222,7 @@ class Handler(BaseHTTPRequestHandler):
     agent_command_timeout_s = AGENT_COMMAND_TIMEOUT_S
     agent_decision_timeout_s = AGENT_DECISION_TIMEOUT_S
     agent_output_max_bytes = AGENT_OUTPUT_MAX_BYTES
+    agent_sudo_path = None  # defaults to the first executable sudo on PATH
 
     def log_message(self, fmt, *args):  # keep the guest log readable
         print("demo: " + (fmt % args), flush=True)
@@ -4174,6 +4290,8 @@ class Handler(BaseHTTPRequestHandler):
                 call_obj = {"tool": "shell", "command": cmd}
                 if item.get("reason"):
                     call_obj["why"] = item["reason"]
+                if item.get("root") is True:
+                    call_obj["root"] = True
                 msgs.append({
                     "role": "assistant",
                     "content": "```json\n%s\n```" % json.dumps(call_obj, ensure_ascii=False),
@@ -4226,11 +4344,12 @@ class Handler(BaseHTTPRequestHandler):
     #      * `delta`:           {step, content}                                (contract: `token`/`text`)
     #      * `step_done`:       {step, has_command, content?, protocol?, reason?, stats} (not in contract table)
     #      * `notice`:          {step, text, reason?}                          (matches contract `notice`)
-    #      * `command_request`: {id, run_id, chat_id, step, command, cwd, auto_run, protocol, reason?, timeout_s?}
-    #                           (contract: `tool_request`; protocol in json_tool|sh_fence)
+    #      * `command_request`: {id, run_id, chat_id, step, command, cwd, auto_run, protocol, reason?, timeout_s?, root?}
+    #                           (contract: `tool_request`; protocol in json_tool|sh_fence; root: true only
+    #                            for an explicit root request, which always waits for approval)
     #      * `chat_updated`:    {chat_id, auto_run}                            (not in contract table)
     #      * `command_status`:  {id, step, status: "approved", approval}       (not in contract table)
-    #      * `command_result`:  {id, run_id, chat_id, step, command, cwd, status, approval, exit_code, output, timed_out, protocol, reason?}
+    #      * `command_result`:  {id, run_id, chat_id, step, command, cwd, status, approval, exit_code, output, timed_out, protocol, reason?, root?}
     #                           (contract: `tool_result`; approval also includes `stopped`)
     #      * `agent_error`:     {step, error, detail?}                         (not in contract table)
     #      * `agent_done`:      {run_id, reason, steps, message?}
@@ -4435,6 +4554,7 @@ class Handler(BaseHTTPRequestHandler):
                 command = extracted["command"]
                 protocol = extracted["protocol"]
                 reason = extracted["reason"]
+                root = bool(extracted.get("root"))
                 notice = extracted["notice"]
                 violation = extracted["protocol_violation"]
 
@@ -4479,7 +4599,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
 
                 run_cwd = os.path.expanduser("~")
-                policy_err = validate_agent_command(command)
+                policy_err = validate_agent_command(command, root=root)
                 if policy_err is not None:
                     cmd_id = uuid.uuid4().hex[:12]
                     self.store.append_message(
@@ -4494,6 +4614,7 @@ class Handler(BaseHTTPRequestHandler):
                         protocol=protocol,
                         reason=reason,
                         protocol_violation=violation,
+                        root=root,
                     )
                     policy_ev = {
                         "type": "command_result",
@@ -4532,7 +4653,8 @@ class Handler(BaseHTTPRequestHandler):
                 cur_chat = self.store.get(chat_id) or cur_chat
                 auto_run = bool(cur_chat.get("auto_run", False))
 
-                if auto_run:
+                # A root request always asks, even in an auto-run chat.
+                if auto_run and not root:
                     cmd_id = uuid.uuid4().hex[:12]
                     approval = "auto"
                     req_ev = {
@@ -4575,6 +4697,8 @@ class Handler(BaseHTTPRequestHandler):
                         "protocol": protocol,
                         "protocol_violation": violation,
                     }
+                    if root:
+                        req_ev["root"] = True
                     if reason:
                         req_ev["reason"] = reason
                     if not self._send_sse_json(req_ev, run):
@@ -4624,6 +4748,7 @@ class Handler(BaseHTTPRequestHandler):
                             protocol=protocol,
                             reason=reason,
                             protocol_violation=violation,
+                            root=root,
                         )
                         stopped_ev = {
                             "type": "command_result",
@@ -4641,6 +4766,8 @@ class Handler(BaseHTTPRequestHandler):
                             "protocol": protocol,
                             "protocol_violation": violation,
                         }
+                        if root:
+                            stopped_ev["root"] = True
                         if reason:
                             stopped_ev["reason"] = reason
                         self._send_sse_json(stopped_ev, run)
@@ -4667,6 +4794,7 @@ class Handler(BaseHTTPRequestHandler):
                             protocol=protocol,
                             reason=reason,
                             protocol_violation=violation,
+                            root=root,
                         )
                         deny_ev = {
                             "type": "command_result",
@@ -4684,6 +4812,8 @@ class Handler(BaseHTTPRequestHandler):
                             "protocol": protocol,
                             "protocol_violation": violation,
                         }
+                        if root:
+                            deny_ev["root"] = True
                         if reason:
                             deny_ev["reason"] = reason
                         if not self._send_sse_json(deny_ev, run):
@@ -4702,7 +4832,11 @@ class Handler(BaseHTTPRequestHandler):
                             return
                         continue
 
-                    if decision == "auto":
+                    if decision == "auto" and root:
+                        # A root card has no auto-run option, so an "auto" answer can
+                        # only approve this one command; it never enables auto-run.
+                        approval = "approve"
+                    elif decision == "auto":
                         approval = "auto"
                         self.store.update(chat_id, {"auto_run": True})
                         if not self._send_sse_json({
@@ -4736,6 +4870,8 @@ class Handler(BaseHTTPRequestHandler):
                             timeout=cmd_timeout,
                             max_output_bytes=max_out_bytes,
                             cancel_event=run.cancel_event,
+                            root=root,
+                            sudo_path=self.agent_sudo_path,
                         )
                     finally:
                         exec_done.set()
@@ -4774,6 +4910,7 @@ class Handler(BaseHTTPRequestHandler):
                     protocol=protocol,
                     reason=reason,
                     protocol_violation=violation,
+                    root=root,
                 )
 
                 result_ev = {
@@ -4792,6 +4929,8 @@ class Handler(BaseHTTPRequestHandler):
                     "protocol": protocol,
                     "protocol_violation": violation,
                 }
+                if root:
+                    result_ev["root"] = True
                 if reason:
                     result_ev["reason"] = reason
                 self._send_sse_json(result_ev, run)

@@ -76,6 +76,7 @@ export function buildTimelineFromServerMessages(
         cwd?: string;
         why?: string;
         reason?: string;
+        root?: boolean;
         protocol_violation?: string;
         ts?: string;
       };
@@ -89,6 +90,7 @@ export function buildTimelineFromServerMessages(
         exitCode: typeof t.exit_code === 'number' ? t.exit_code : null,
         output: String(t.output ?? ''),
         approval: normalizeToolApproval(t.approval),
+        root: t.root === true,
         protocolViolation: t.protocol_violation,
         autoRun: t.approval === 'auto',
         ts: t.ts,
@@ -258,6 +260,7 @@ export function reduceLiveTurn(
         cwd: event.cwd,
         why: event.why,
         autoRun: event.autoRun,
+        root: event.root,
         step: event.step,
         protocolViolation: event.protocolViolation,
       });
@@ -305,6 +308,7 @@ export function reduceLiveTurn(
         exitCode: event.exitCode,
         output: event.output,
         approval: event.approval,
+        root: event.root,
         protocolViolation: event.protocolViolation,
       });
       if (idx >= 0) {
