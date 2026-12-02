@@ -22,7 +22,7 @@ class ModelCatalogueTest {
         val catalogue = bundledCatalogueFile.inputStream().use(ModelCatalogue::parse)
 
         assertEquals(1, catalogue.version)
-        assertEquals(3, catalogue.models.size)
+        assertEquals(2, catalogue.models.size)
 
         val qwen2b = catalogue.models[0]
         assertEquals("qwen35-2b-mlx4", qwen2b.id)
@@ -42,20 +42,9 @@ class ModelCatalogueTest {
         assertEquals(ModelEntry.STATUS_VERIFIED_ADRENO_840, qwen9b.status)
         assertEquals("Apache-2.0", qwen9b.licence)
 
-        // Gemma 4 E4B: the engine's gemma4_unified family. Six sharded-gigabyte weights, so it is
-        // offered but never the default, and nothing claims it runs until it is measured on device.
-        val gemma = catalogue.models[2]
-        assertEquals("gemma4-e4b-mlx4", gemma.id)
-        assertEquals("Gemma 4 E4B", gemma.name)
-        assertEquals("gemma4_unified_text", gemma.arch)
-        assertEquals(6.36, gemma.weightsGib, 0.0001)
-        assertEquals("gemma-4-E4B-it-MLX-4bit", gemma.path)
-        assertEquals(ModelEntry.STATUS_EXPECTED, gemma.status)
-        assertEquals("Apache-2.0", gemma.licence)
 
         assertEquals(qwen2b, catalogue.defaultModel())
         assertEquals(qwen9b, catalogue.byId("qwen35-9b-mlx4"))
-        assertEquals(gemma, catalogue.byId("gemma4-e4b-mlx4"))
         assertEquals(qwen9b, catalogue.byPath("Qwen3.5-9B-MLX-4bit"))
         assertNull(catalogue.byId("missing"))
         assertEquals(

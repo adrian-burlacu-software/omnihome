@@ -115,58 +115,6 @@
           "bytes": 385
         }
       ]
-    },
-    {
-      "id": "gemma4-e4b-mlx4",
-      "name": "Gemma 4 E4B",
-      "arch": "gemma4_unified_text",
-      "weights_gib": 6.36,
-      "path": "gemma-4-E4B-it-MLX-4bit",
-      "status": "expected",
-      "licence": "Apache-2.0",
-      "repo": "lmstudio-community/gemma-4-E4B-it-MLX-4bit",
-      "revision": "ce713a0013bb7090305edfb8e3773a07ccae35c1",
-      "files": [
-        {
-          "path": "model-00001-of-00002.safetensors",
-          "bytes": 4280494809,
-          "sha256": "e58e5ed66324cdc0ce22f51d4d71a9b2db8c24f666278d1b71c3440a18c0f163"
-        },
-        {
-          "path": "model-00002-of-00002.safetensors",
-          "bytes": 2548805689,
-          "sha256": "5ae9ab6d6e86dd4d8f7eb6957eb7ad151121431df3855516e89c185824d640cf"
-        },
-        {
-          "path": "model.safetensors.index.json",
-          "bytes": 295363
-        },
-        {
-          "path": "tokenizer.json",
-          "bytes": 32169626,
-          "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
-        },
-        {
-          "path": "tokenizer_config.json",
-          "bytes": 21700
-        },
-        {
-          "path": "chat_template.jinja",
-          "bytes": 16317
-        },
-        {
-          "path": "config.json",
-          "bytes": 36493
-        },
-        {
-          "path": "generation_config.json",
-          "bytes": 208
-        },
-        {
-          "path": "processor_config.json",
-          "bytes": 902
-        }
-      ]
     }
   ]
 }
