@@ -1,47 +1,81 @@
-# Omdroid Agent Local Chat Frontend
+# Omdroid Agent chat frontend
 
-Offline static chat frontend for Omdroid Agent, served over loopback (`127.0.0.1:8081`) by
-`rootfs/overlay/etc/phoshdroid/ai/qwen-demo-server.py`.
+The offline chat UI that `../qwen-demo-server.py` serves at `/` once `web/index.html` exists
+(the proxy keeps its built-in page otherwise; a proxy older than the v2 tool protocol has no
+`web/` route and always serves its built-in page). No accounts, no network: the page talks only to
+the proxy on loopback, and the proxy owns every chat (`/api/chats`).
 
-## Committed stack & versions
+## What is committed
 
-- `@assistant-ui/react`: `0.15.38` (MIT) — `useExternalStoreRuntime` + `AssistantRuntimeProvider`, `ThreadPrimitive`, `MessagePrimitive`, `ComposerPrimitive`, `ActionBarPrimitive`
-- `react` / `react-dom`: `19.x` (MIT)
-- `react-markdown` + `remark-gfm`: pure React Markdown rendering without `dangerouslySetInnerHTML`
-- `lucide-react`: inline tree-shaken SVG icons (zero external icon fonts or CDNs)
-- `vite` + `typescript`: static bundle built with `vite build --base=/`
+`index.html` and `assets/` are the output of `npm run build` from `src/` in this directory, built
+with Node 26 and the exact versions pinned in `package-lock.json`:
 
-No login, account, telemetry, remote font, CDN, or service worker machinery is included.
-Chat history is owned exclusively by the local proxy (`/api/chats`); only the desktop
-sidebar open state may use `localStorage` (guarded for Android WebView's `domStorageEnabled = false`).
+| package | version | role |
+|---|---|---|
+| `@assistant-ui/react` (MIT) | 0.15.38 | thread, message, composer and action-bar primitives on `useExternalStoreRuntime` |
+| `react` / `react-dom` | 19.3.1 | UI |
+| `react-markdown` + `remark-gfm` | 10.1.0 / 4.0.1 | assistant Markdown, rendered as React elements (no raw HTML) |
+| `lucide-react` | 0.511.0 | inline SVG icons, tree-shaken |
+| `vite` / `typescript` | 6.4.6 / 5.9.3 | build (`vite build --base=/`) and type check |
 
-## How to rebuild
+The bundle is about 255 KB gzipped (script) plus 5 KB (stylesheet). It loads no font, CDN,
+analytics or service worker. `localStorage` holds one UI preference, the docked sidebar's open
+state, and nothing else; chat content stays on the proxy.
 
-Run inside `rootfs/overlay/etc/phoshdroid/ai/web/`:
+Asset names carry a content hash because the proxy serves `/assets/*` as immutable. The APK's
+guest overlay sync never deletes files, so an updated install keeps the previous build's
+`assets/index-*.js` next to the new one; `index.html` only names the current pair.
+
+## Rebuild
 
 ```bash
+cd rootfs/overlay/etc/phoshdroid/ai/web
 npm ci
 npm run typecheck
-npm run build
+npm run build      # clears assets/, writes index.html + assets/ here
 ```
 
-`npm run build` cleans stale files in `assets/` and runs `vite build --base=/`, writing
-`index.html` and `assets/*` directly into `rootfs/overlay/etc/phoshdroid/ai/web/`.
-Commit the rebuilt `index.html`, `assets/*`, and `package-lock.json` (never commit `node_modules/`).
+Commit `index.html`, `assets/` and any `package-lock.json` change; `node_modules/` is ignored.
 
-## Local dev preview against the proxy
+## Verify without a device
 
 ```bash
-# Terminal 1: start the local proxy
-python3 ../qwen-demo-server.py --port 8081 --engine http://127.0.0.1:8080
-
-# Terminal 2: start Vite dev server (proxies /api to 127.0.0.1:8081)
-npm run dev
+npm run verify                                    # the repo proxy (qwen-demo-server.py)
+node verify/drive.mjs --proxy <other proxy.py>    # e.g. a newer proxy from another branch
+node verify/drive.mjs --tool-style sh             # force the older ```sh tool fence (auto-picked)
+npm run verify:screens -- --out /tmp/shots        # headless Chromium screenshots
+bash verify/static-checks.sh                      # bundle size, forbidden strings, URLs
 ```
 
-## APK & rootfs packaging
+`verify/drive.mjs` starts `verify/stub-engine.py` (a scripted OpenAI-compatible engine), the
+real proxy with `HOME` in a throwaway directory, and `python3 -m http.server` on the bundle, all
+on 127.0.0.1. It then runs the UI's own `src/lib` modules (API client, SSE normaliser, live-turn
+reducer, tool-card state machine, export) against them and prints a PASS/FAIL table.
 
-Both `app/build.gradle.kts` (`syncGuestOverlay`) and `rootfs/package-omarchy-rootfs.sh`
-exclude `node_modules/` and build-time sources (`src/`, `scripts/`, `package*.json`,
-`tsconfig.json`, `vite.config.ts`), shipping only `index.html`, `assets/*`, and `README.md`
-into `/etc/phoshdroid/ai/web/` on device.
+## Stream shapes the UI reads
+
+`src/lib/sse.ts` maps every frame to one internal event, so the UI works with either name set:
+
+| shown as | proxy frame (agent mode) | contract v2 name |
+|---|---|---|
+| chat id, run id, auto-run flag | `agent_start` (+ `x-chat-id`, `x-agent-run-id` headers) | `chat` |
+| text delta | `delta` (`content`); plain mode passes OpenAI `choices[0].delta.content` chunks | `token` (`text`) |
+| approval card | `command_request` (`reason` is the "why") | `tool_request` |
+| card running | `command_status` (`approved`) | - |
+| card result | `command_result` | `tool_result` |
+| quiet note | `notice` | `notice` |
+| auto-run banner | `chat_updated` (`auto_run`) | - |
+| end of turn | `agent_done` (`completed`, `stopped`, `step_limit`, `decision_timeout`, `error`), then `[DONE]` | `done` |
+
+## Development
+
+```bash
+python3 ../qwen-demo-server.py --port 8081 --engine http://127.0.0.1:8080
+npm run dev        # Vite on 127.0.0.1:5173, /api proxied to 8081
+```
+
+## Packaging
+
+Only `index.html`, `assets/` and this README ship. `syncGuestOverlay` in `app/build.gradle.kts`
+excludes `node_modules/`, `src/`, `scripts/`, `verify/` and the build configs from the APK, and
+`rootfs/package-omarchy-rootfs.sh` removes the same paths from the guest image.

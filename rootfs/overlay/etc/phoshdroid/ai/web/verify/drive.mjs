@@ -54,7 +54,8 @@ const opt = (name, fallback) => {
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : fallback;
 };
 const proxySrc = resolve(opt('--proxy', join(aiDir, 'qwen-demo-server.py')));
-const toolStyle = opt('--tool-style', 'json');
+// A proxy that documents the v2 tool schema gets ```json tool calls; an older one gets ```sh.
+const toolStyle = opt('--tool-style', readFileSync(proxySrc, 'utf8').includes('"tool": "shell"') ? 'json' : 'sh');
 const keep = argv.includes('--keep');
 const GREETING = 'Hello! How can I help today?';
 
