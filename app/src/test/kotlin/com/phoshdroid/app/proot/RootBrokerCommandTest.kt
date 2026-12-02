@@ -15,8 +15,11 @@ class RootBrokerCommandTest {
      * the broker. Anything else differing means the two proots are not looking
      * at the same guest.
      */
-    private fun loginAsBroker(): MutableList<String> {
-        val expected = builder().buildLoginCommand("/etc/phoshdroid/start.sh").toMutableList()
+    private fun loginAsBroker(): MutableList<String> = sessionAsBroker(builder().buildLoginCommand("/etc/phoshdroid/start.sh"))
+
+    /** [session] (a desktop or headless session command) with the three documented differences applied. */
+    private fun sessionAsBroker(session: List<String>): MutableList<String> {
+        val expected = session.toMutableList()
         val identity = expected.indexOf("-i")
         expected[identity] = "-0"
         expected.removeAt(identity + 1)
@@ -30,6 +33,19 @@ class RootBrokerCommandTest {
     @Test
     fun `root broker command is the login command with fake root, a root workdir and the broker program`() {
         assertEquals(loginAsBroker(), builder().buildRootBrokerCommand())
+    }
+
+    @Test
+    fun `agent session broker is the headless session command with the same three differences`() {
+        // ProotService starts this broker for the headless session too: same rootfs, binds and
+        // shared /tmp as that session, so its sudo reaches /tmp/omdroid-root/sock.
+        for (share in listOf(false, true)) {
+            val headless = builder().buildHeadlessCommand(bindSdcard = share)
+            val broker = builder().buildRootBrokerCommand(bindSdcard = share)
+
+            assertEquals(sessionAsBroker(headless), broker)
+            assertTrue(headless.contains("/prefix/tmp:/tmp") && broker.contains("/prefix/tmp:/tmp"))
+        }
     }
 
     @Test

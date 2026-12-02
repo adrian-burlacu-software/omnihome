@@ -13,6 +13,20 @@ export LC_ALL="${LC_ALL:-C.UTF-8}"
 
 AI_BIN_DIR="/etc/phoshdroid/ai/bin"
 export PATH="$AI_BIN_DIR:$HOME/.local/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
+
+# Fake root: /etc/phoshdroid/sudo is the client of the root broker, the second
+# proot (-0) the host app starts next to this session (launch contract section 7).
+# Relink it on every start, as the desktop session does, because an updated
+# install only rewrites /etc/phoshdroid. chmod because the overlay sync only
+# marks .sh and .py files executable and the client has no suffix. Nothing is
+# linked when the client is absent, so a dangling sudo never appears on PATH.
+if [ -f /etc/phoshdroid/sudo ]; then
+    chmod 755 /etc/phoshdroid/sudo 2>/dev/null
+    mkdir -p /usr/local/bin 2>/dev/null
+    ln -sfn /etc/phoshdroid/sudo /usr/local/bin/sudo 2>/dev/null ||
+        echo "omdroid-ai: could not link /usr/local/bin/sudo; root commands are unavailable" >&2
+fi
+
 # Honour OMDROID_GPU from the host instead of silently overriding the Vulkan ICD.
 # Software mode drops the KGSL ICD; kgsl or an unset value keeps any caller-supplied
 # VK_ICD_FILENAMES and otherwise defaults to the bundled freedreno ICD.

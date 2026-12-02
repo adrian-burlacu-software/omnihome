@@ -59,6 +59,24 @@ class SessionPrepTest {
     }
 
     @Test
+    fun `removes the previous root broker socket on both launch paths but keeps its request log`() {
+        // A plain file stands in for the socket a killed broker leaves: the unit tests compile
+        // against android.jar, which has no Unix-socket API, and the removal is by path anyway.
+        for (keepXServer in listOf(false, true)) {
+            val brokerDir = File(tmpDir, "omdroid-root").apply { mkdirs() }
+            val socket = File(tmpDir, SessionPrep.ROOT_BROKER_SOCKET).apply { writeText("stale") }
+            val log = File(brokerDir, "rootd.log").apply { writeText("2026-12-02T15:00:00 id exit=0\n") }
+
+            val removed = SessionPrep(tmpDir).prepare(keepXServer = keepXServer)
+
+            assertFalse(socket.exists())
+            assertTrue(removed.contains(socket.absolutePath))
+            assertTrue(log.isFile)
+            assertTrue(brokerDir.isDirectory)
+        }
+    }
+
+    @Test
     fun `keepXServer leaves the live X socket and lock alone`() {
         val x0 = File(tmpDir, ".X11-unix/X0").apply { parentFile!!.mkdirs(); writeText("x") }
         val xLock = File(tmpDir, ".X0-lock").apply { writeText("1") }
