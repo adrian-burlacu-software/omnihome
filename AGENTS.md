@@ -57,7 +57,7 @@ CI (`.github/workflows/ci.yml`) is the gate — checkout `--recursive`, Temurin 
 ./gradlew :app:test
 ```
 
-`docs/omarchy/tools/build-chain.sh` is the local build: repack unless `--no-repack`, verify the overlay inside the image, delete the old APK, `:app:assembleDebug`, `:app:test`; log `/tmp/omarchy-build-chain.log`. By hand:
+`docs/omarchy/tools/build-chain.sh` is the local desktop build: repack unless `--no-repack`, verify the overlay inside the image, delete the old APK, `:app:assembleOmdroidDebug`, `:app:test`; log `/tmp/omarchy-build-chain.log`. The APK is `app/build/outputs/apk/omdroid/debug/app-omdroid-debug.apk`. By hand:
 
 ```bash
 # First set OMDROID_GRAPHICS_PACKAGE, OMDROID_GRAPHICS_KEY and
