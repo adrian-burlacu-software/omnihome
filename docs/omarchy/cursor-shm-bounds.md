@@ -44,11 +44,11 @@ The integrated RC2 overlay binary targets Hyprland 0.57.2, patched commit
 cross-built with Clang 23.1.5 and the matching RC2 headers and runtime. SHA-256:
 
 ```text
-d03bd792732d6ab6e82ee75d97fc495648d62bbf6b01f948e2f1f252196a60cd
+4990c168a57229576cd9152fb18245fb2de4284e68954966f2b057c3a9b9a8dd
 ```
 
-It is registered in graphics package `20261130-6`. The remaining 14 graphics
-ELFs match the preceding package. The package, image and APK overlay must all
+It is registered in graphics package `20261202-1`. Aquamarine is also rebuilt with neutral diagnostic paths; the other 12 graphics
+ELFs match package `20261130-6`. The package, image and APK overlay must all
 contain this binary and matching runtime requirements. PR #72 carries a separate
 API 0.1 build for main's Hyprland 0.56.1; merge it first, then this ABI update.
 Its path-remapped review rebuild is `a4a8866aa7c35e47b78f8591d7ff6cc70a368aa02857d8c703f7abcf6ab9f8c0`;
@@ -64,11 +64,13 @@ Integrated tablet validation is recorded in
 [the catch-up review](mainline-catchup-review.md). Host and QEMU results alone
 do not establish device compositor stability.
 
-The integrated RC2 tablet regression passes three text/hidden/arrow/default
+The preceding RC2 binary (`d03bd792732d6ab6e82ee75d97fc495648d62bbf6b01f948e2f1f252196a60cd`) passed the integrated tablet regression: three text/hidden/arrow/default
 cursor cycles, application relaunches and configuration reloads. Hyprland keeps
 the same PID and start time, and no new crash report appears. X11 paste/key
 input and normal/password/nontext focus also pass. This validates the API 0.2
-RC2 binary; PR #72's separate API 0.1 binary retains its own validation scope.
+RC2 binary. The current path-remapped artifact passes full QEMU self-tests and
+API/ABI probing with no new dynamic-symbol requirements or home-directory strings.
+Its device run has not been repeated for this metadata-only rebuild. PR #72's separate API 0.1 binary retains its own validation scope.
 
 Separately, PR #72 passed tablet validation on 2026-12-01 in a newly
 extracted disposable guest using its Hyprland 0.56.1/API 0.1 binary

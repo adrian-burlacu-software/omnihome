@@ -1,6 +1,7 @@
 # Mainline catch-up: draft review checkpoint
 
-Updated 2026-12-01. This is the current tested development checkpoint, not a
+Updated 2026-12-02. Device evidence below describes the December 1 artifacts;
+review changes since then are listed separately. This is a development checkpoint, not a
 release candidate. Keep the PR in draft while the remaining device gates are
 open. PR #72 is integrated; merge #72 before this PR so the crash and display
 repairs reach the existing runtime independently of the desktop upgrade.
@@ -96,8 +97,8 @@ Sources: [Aquamarine package change](https://github.com/omacom/omarchy-pkgs/comm
 
 ## Regression assessment against Omdroid
 
-Omdroid main `7736d666499d32e5aab42bbd678c379977506348` is now reconciled into
-this draft. The source omissions are resolved; final hardware validation
+Omdroid main `89db063c27530d0f3ead1ecd2069c5e4040af1f8` is now reconciled into
+this draft. Release 0.0.29, TensorFold flavors and IME resize coalescing are retained; final hardware validation
 remains separate. Both parent histories are retained, including the X11 fixes
 ported into the newer `lorie/` module layout.
 
@@ -291,3 +292,25 @@ integration commits are available there.
 The initial published embedded commits changed only private email metadata,
 with identical Git trees to the tested local commits. The subsequent X11 merge
 adds the newer Omdroid input fixes and is covered by the reconciliation tests.
+
+## Review follow-up
+
+See [toolchain and dependency review](mainline-toolchain.md) for the explicit
+Gradle/AGP/Kotlin/NDK update, upstream submodule PRs and their remaining landing
+gate. Both current application flavors pass lint and 491 tests each (one skip
+each), X11 passes 53 tests, and the terminal emulator passes 145 tests.
+
+The AT-SPI launcher uses its supported `--launch-immediately` argument and
+explicitly selects dbus-daemon so registry activation does not require systemd.
+A real private-bus test verifies registration enables accessibility on AT-SPI
+2.62.2. Removed flags and the obsolete screen-reader property are documented in
+[the accessibility startup contract](ime-text-focus-host.md).
+
+Graphics package `20261202-1` removes personal source paths from aquamarine
+and the RC2 cursor without changing their source behavior. The latest hashes
+are in the graphics manifest and runtime properties; the package `20261130-6`
+and APK identities above remain the historical device-tested artifacts.
+Full host/QEMU tests and API/ABI probes pass for the rebuilt binaries.
+The current source has not yet produced another device-tested complete APK.
+The new headless integration fails closed for incompatible/unconfirmed roots;
+standalone TensorFold migration and headless device validation remain open.

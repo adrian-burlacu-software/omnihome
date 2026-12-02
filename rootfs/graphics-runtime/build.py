@@ -126,6 +126,13 @@ def main():
                QEMU_LD_PREFIX=str(sysroot), PKG_CONFIG_SYSROOT_DIR=str(sysroot),
                PKG_CONFIG_LIBDIR=':'.join(str(sysroot / p) for p in ['opt/omarchy-android/hyprland/share/pkgconfig', 'opt/omarchy-android/aquamarine/lib/pkgconfig', 'usr/lib/pkgconfig', 'usr/share/pkgconfig']),
                PYTHONPATH=':'.join(map(str, sorted((host / 'usr/lib').glob('python*/site-packages')) + sorted((sysroot / 'usr/lib').glob('python*/site-packages')))))
+    # Diagnostics and assert strings must not embed the builder's home path.
+    # Clang uses the last matching map: broad home first, specific roots last.
+    path_maps = [(Path.home(), '/usr/src/builder'), (REPO, '/usr/src/omdroid'),
+                 (work, '/usr/src/omdroid-build'), (host, '/usr/src/toolchain'),
+                 (sysroot, '')]
+    path_flags = [f'-f{kind}-prefix-map={path}={mapped}'
+                  for path, mapped in path_maps for kind in ['file', 'macro']]
     toolchain = work / 'arm.cmake'
     def cmake_string(s):
         return '"' + str(s).replace('\\', '\\\\').replace('"', '\\"') + '"'
@@ -136,6 +143,8 @@ def main():
                   CMAKE_FIND_ROOT_PATH=sysroot, CMAKE_FIND_ROOT_PATH_MODE_PROGRAM='NEVER',
                   CMAKE_FIND_ROOT_PATH_MODE_LIBRARY='ONLY', CMAKE_FIND_ROOT_PATH_MODE_INCLUDE='ONLY', CMAKE_FIND_ROOT_PATH_MODE_PACKAGE='ONLY',
                   CMAKE_CROSSCOMPILING_EMULATOR=f'/usr/bin/qemu-aarch64-static;-L;{sysroot}')
+    for language in ['C', 'CXX']:
+        values[f'CMAKE_{language}_FLAGS_INIT'] = shlex.join(path_flags)
     for kind in ['EXE', 'SHARED', 'MODULE']:
         values[f'CMAKE_{kind}_LINKER_FLAGS_INIT'] = '-fuse-ld=' + str(host / 'usr/bin/ld.lld')
     toolchain.write_text(''.join(f'set({key} {cmake_string(value)})\n' for key, value in values.items()))
@@ -144,7 +153,9 @@ def main():
         if name in ['aquamarine', 'hyprland', 'titlebars']:
             prefix = '/opt/omarchy-android/' + name if name != 'titlebars' else '/usr'
             command = ['cmake', '-S', trees[name], '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
-                       '-DCMAKE_TOOLCHAIN_FILE=' + str(toolchain), '-DCMAKE_INSTALL_PREFIX=' + prefix]
+                       '-DCMAKE_TOOLCHAIN_FILE=' + str(toolchain), '-DCMAKE_INSTALL_PREFIX=' + prefix,
+                       '-DCMAKE_C_FLAGS=' + shlex.join(path_flags),
+                       '-DCMAKE_CXX_FLAGS=' + shlex.join(path_flags)]
             if name == 'hyprland':
                 command += ['-DCMAKE_PREFIX_PATH=' + str(sysroot / 'opt/omarchy-android/aquamarine')]
             run(command, env=env)
@@ -160,7 +171,7 @@ def main():
             build.mkdir(parents=True, exist_ok=True)
             source = REPO / 'rootfs/text-focus-cursor'
             compiler = ['/usr/bin/clang++', '--target=aarch64-unknown-linux-gnu', '--sysroot=' + str(sysroot),
-                        '--gcc-toolchain=' + str(sysroot / 'usr'), '-std=c++26', '-O2', '-fPIC', '-Wall', '-Wextra']
+                        '--gcc-toolchain=' + str(sysroot / 'usr'), '-std=c++26', '-O2', '-fPIC', '-Wall', '-Wextra'] + path_flags
             def pkg(*arguments):
                 return shlex.split(subprocess.check_output(['pkgconf', *arguments], env=env, text=True))
             run(compiler + ['-Werror', '-c', source / 'cursor_focus_core.cpp', '-o', build / 'core.o'], env=env)
@@ -186,7 +197,7 @@ def main():
             run(qemu + [build / 'selftest', '--probe-plugin', output, expected_abi], env=env)
         else:
             cross = work / 'arm-meson.ini'
-            flags = ['--target=aarch64-unknown-linux-gnu', '--sysroot=' + str(sysroot), '--gcc-toolchain=' + str(sysroot / 'usr')]
+            flags = ['--target=aarch64-unknown-linux-gnu', '--sysroot=' + str(sysroot), '--gcc-toolchain=' + str(sysroot / 'usr')] + path_flags
             cross.write_text('[binaries]\nc = \'/usr/bin/clang\'\ncpp = \'/usr/bin/clang++\'\nar = \'/usr/bin/llvm-ar\'\nstrip = \'/usr/bin/llvm-strip\'\npkg-config = \'/usr/bin/pkgconf\'\n'
                 + 'llvm-config = ' + repr(str(wrappers / 'llvm-config')) + '\nexe_wrapper = ' + repr(['/usr/bin/qemu-aarch64-static', '-L', str(sysroot)])
                 + '\n[host_machine]\nsystem = \'linux\'\ncpu_family = \'aarch64\'\ncpu = \'aarch64\'\nendian = \'little\'\n[properties]\nneeds_exe_wrapper = true\nsys_root = ' + repr(str(sysroot))

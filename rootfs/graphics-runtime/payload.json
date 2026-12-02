@@ -1,8 +1,8 @@
 {
   "format": 1,
-  "sha256": "b02e4675d254151833c54563c6a38bdfc5a03425e925f9083c4a7f8451cae738",
-  "bytes": 63957253,
-  "graphics_manifest_sha256": "7a552ec9e97f303caa745dbcef6ff4a65025ab064dd1ff91df497e91b234e3ed",
+  "sha256": "e12c051d8ed86c8eb4d288964e233100c64b44a22acf8728e854893f9c008e48",
+  "bytes": 63950387,
+  "graphics_manifest_sha256": "7787bbb9bbe38f6d6345dfd343d473ec7bb620262655e4606f52a54a89396749",
   "build_inputs": {
     "format": 1,
     "source": {
@@ -64,12 +64,23 @@
             "xfixes_watcher.hpp": "c7e771751678579ed0aed48d8abf2673cedcabf7796165aa82f713874539419e"
           }
         }
+      },
+      "path_remapping": {
+        "builder": "rootfs/graphics-runtime/build.py",
+        "components": [
+          "aquamarine",
+          "cursor"
+        ],
+        "flags": [
+          "-ffile-prefix-map",
+          "-fmacro-prefix-map"
+        ]
       }
     },
     "artifacts": [
       {
         "path": "etc/phoshdroid/bin/omdroid-text-focus-cursor.so",
-        "sha256": "d03bd792732d6ab6e82ee75d97fc495648d62bbf6b01f948e2f1f252196a60cd",
+        "sha256": "4990c168a57229576cd9152fb18245fb2de4284e68954966f2b057c3a9b9a8dd",
         "needed": [
           "libxcb-xfixes.so.0",
           "libxcb.so.1",
@@ -83,7 +94,7 @@
       },
       {
         "path": "etc/phoshdroid/lib/libaquamarine.so.15",
-        "sha256": "2908997d27d88af2dac182ca6d6722ed5b6c5f9b0c94fb4ce6ee3388f18ecbac",
+        "sha256": "23b8a849b88cdfbdcfeb9da30a7087c0cc26b812ac36236f2e1b0695fdf2a001",
         "needed": [
           "libEGL.so.1",
           "libGLESv2.so.2",
@@ -109,7 +120,7 @@
       },
       {
         "path": "opt/omarchy-android/aquamarine/lib/libaquamarine.so.0.16.0",
-        "sha256": "2908997d27d88af2dac182ca6d6722ed5b6c5f9b0c94fb4ce6ee3388f18ecbac",
+        "sha256": "23b8a849b88cdfbdcfeb9da30a7087c0cc26b812ac36236f2e1b0695fdf2a001",
         "needed": [
           "libEGL.so.1",
           "libGLESv2.so.2",

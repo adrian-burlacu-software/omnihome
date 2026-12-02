@@ -118,7 +118,7 @@ Assemble a new package input directory after the builds finish:
 python3 rootfs/graphics-runtime/package.py \
   --stage /path/to/new-graphics-build/stage \
   --sysroot /path/to/locked-runtime-root \
-  --output /path/to/new-package --version 20261130 --release 6
+  --output /path/to/new-package --version 20261202 --release 1
 cd /path/to/new-package
 makepkg --config makepkg-aarch64.conf --nodeps --nocheck
 ```
@@ -133,7 +133,18 @@ libraries; a signed ARM pacman transaction must validate the resulting package.
 
 All five separately rebuilt components assemble into a package with the same
 55 dependency constraints as the tablet-tested build. Package 20261130-4 corrected titlebars provider metadata without changing the
-binary payload. The current package, 20261130-6, adds the bounds-checked cursor
+binary payload. Package 20261130-6 adds the bounds-checked cursor
 plugin rebuilt against the RC2 ABI; the other 14 ELF payloads remain identical.
 Its signed host installation, full ARM self-test and ABI probe pass. See the
 [catch-up review](../../docs/omarchy/mainline-catchup-review.md) for device evidence.
+
+Review package `20261202-1` rebuilds aquamarine and the RC2 cursor from the
+same sources with `-ffile-prefix-map` and `-fmacro-prefix-map`. Source, build,
+sysroot and toolchain paths map to neutral names. Both aquamarine copies and
+the cursor contain no home-directory strings and add no dynamic-symbol
+requirements; the other 12 ELF files are unchanged. The three aquamarine
+unit tests and cursor full self-test/API/ABI probe pass under ARM emulation.
+Earlier device results belong to the preceding package; this metadata-only
+rebuild has not repeated them. New package and migration hashes are recorded
+in `payload.json` and the APK runtime/update properties. A distribution APK
+still requires regeneration of the full image and package inputs together.

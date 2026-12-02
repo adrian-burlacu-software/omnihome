@@ -1,7 +1,7 @@
 # Generated from a reviewed source build; sign and test before distribution.
 pkgname=omdroid-graphics-runtime
-pkgver=20261130
-pkgrel=6
+pkgver=20261202
+pkgrel=1
 pkgdesc='Omdroid Android graphics runtime with explicit ABI requirements'
 arch=('aarch64')
 url='https://github.com/zweck/omdroid'
@@ -67,7 +67,7 @@ depends=(
   'xcb-util-wm=0.4.2-2'
 )
 source=('omdroid-graphics-runtime.tar.gz')
-sha256sums=('b02e4675d254151833c54563c6a38bdfc5a03425e925f9083c4a7f8451cae738')
+sha256sums=('e12c051d8ed86c8eb4d288964e233100c64b44a22acf8728e854893f9c008e48')
 package() {
   cp -a opt etc usr "$pkgdir/"
 }
