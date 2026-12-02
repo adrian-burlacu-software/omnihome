@@ -1433,6 +1433,11 @@ textarea:focus-visible {
   max-height: 150px;
 }
 
+/* The box shows focus (:focus-within); a ring on the bare textarea draws a square inside it. */
+.composer-input:focus-visible {
+  outline: none;
+}
+
 .composer-input::placeholder {
   color: var(--on-surface-variant);
 }
@@ -1743,5 +1748,24 @@ textarea:focus-visible {
     max-height: 88dvh;
     border-radius: 18px 18px 0 0;
     padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* Soft keyboard open on a phone: one header row, so the thread keeps the height. */
+@media (max-width: 640px) and (max-height: 600px) {
+  .topbar {
+    flex-wrap: nowrap;
+  }
+
+  .topbar__left {
+    flex-basis: 0;
+  }
+
+  .topbar__status {
+    display: none;
+  }
+
+  .model-select {
+    max-width: 128px;
   }
 }

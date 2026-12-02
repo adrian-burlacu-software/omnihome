@@ -110,16 +110,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           {extraActive && (
             <option value={extraActive}>● {extraActive} (Active)</option>
           )}
-          {catalogue.map((m) => {
-            const tag = m.installed ? 'Installed' : 'Not installed';
-            const prefix = m.installed ? '● ' : '○ ';
-            return (
-              <option key={m.id} value={m.id}>
-                {prefix}
-                {m.name} · {tag}
-              </option>
-            );
-          })}
+          {catalogue.map((m) => (
+            // Short label for installed models so the closed picker fits a phone header.
+            <option key={m.id} value={m.id}>
+              {m.installed ? `● ${m.name}` : `○ ${m.name} (not installed)`}
+            </option>
+          ))}
         </select>
 
         <button

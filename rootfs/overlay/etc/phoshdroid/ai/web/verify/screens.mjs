@@ -152,8 +152,10 @@ await new Promise((res, rej) => {
 });
 let seq = 0;
 const waiting = new Map();
+const requests = [];
 ws.onmessage = (m) => {
   const msg = JSON.parse(m.data);
+  if (msg.method === 'Network.requestWillBeSent') requests.push(msg.params.request.url);
   const w = msg.id && waiting.get(msg.id);
   if (!w) return;
   waiting.delete(msg.id);
@@ -200,6 +202,7 @@ async function shot(name) {
 }
 
 await cdp('Page.enable');
+await cdp('Network.enable');
 await cdp('Runtime.enable');
 await viewport(412, 892, 'dark');
 await cdp('Page.navigate', { url: `${origin}/` });
@@ -212,6 +215,15 @@ await viewport(412, 892, 'dark');
 await click('button[aria-label="Toggle conversations sidebar"]');
 await sleep(400);
 await shot('03-sidebar-open-dark');
+await click('button[aria-label="Close sidebar"]');
+await sleep(300);
+await click('button[aria-label="Chat settings"]');
+await until(`!!document.querySelector('[aria-labelledby="settings-dialog-title"]')`, 'settings sheet');
+await shot('03b-settings-sheet-dark');
+await click('button[aria-label="Close settings"]');
+await sleep(300);
+await click('button[aria-label="Toggle conversations sidebar"]');
+await sleep(400);
 await click('.sidebar__new-btn');
 await sleep(400);
 if (await js(`!!document.querySelector('button[aria-label="Close sidebar"]') && getComputedStyle(document.querySelector('button[aria-label="Close sidebar"]')).display !== 'none' && !!document.querySelector('.sidebar--open')`)) {
@@ -252,6 +264,8 @@ await shot('10-desktop-docked-light');
 await viewport(1280, 800, 'dark');
 await shot('11-desktop-docked-dark');
 
+const offBox = requests.filter((u) => !u.startsWith(origin) && !u.startsWith('data:') && !u.startsWith('about:'));
+console.log(`page requests: ${requests.length}, outside ${origin}: ${offBox.length ? offBox.join(' ') : 'none'}`);
 console.log(`origin ${origin} (${servesWeb ? 'proxy web/ route' : 'front server'})`);
 console.log(`composer box top/bottom/innerHeight with keyboard open: ${composer.join('/')}`);
 for (const f of shots) console.log(f);

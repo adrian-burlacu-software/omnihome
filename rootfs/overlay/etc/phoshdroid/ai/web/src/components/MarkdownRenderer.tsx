@@ -87,6 +87,19 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ text }) => {
               </a>
             );
           },
+          img({ src, alt }) {
+            // A model-written image would make the page fetch a remote URL; offer a link instead.
+            const label = `[image: ${alt?.trim() || 'untitled'}]`;
+            const href = typeof src === 'string' ? src : undefined;
+            if (!isSafeHref(href)) {
+              return <span className="md-unsafe-link">{label}</span>;
+            }
+            return (
+              <a href={href} target="_blank" rel="noopener noreferrer">
+                {label}
+              </a>
+            );
+          },
           table({ children }) {
             return (
               <div className="md-table-wrap">

@@ -37,7 +37,8 @@ MARKDOWN = (
     "2. `du -sh ~/*` finds the biggest folders\n\n"
     "| Mount | Size | Used |\n|---|---|---|\n| / | 64G | 41% |\n| /sdcard | 256G | 73% |\n\n"
     "```bash\ndf -h / /sdcard\ndu -sh ~/* | sort -h | tail -5\n```\n\n"
-    "**Tip:** sort by size before deleting anything."
+    "**Tip:** sort by size before deleting anything.\n\n"
+    "![usage chart](https://example.com/chart.png)"
 )
 
 SCRIPTS = {

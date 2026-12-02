@@ -367,9 +367,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
           <ComposerPrimitive.Input
             className="composer-input"
             placeholder={
-              agentMode
-                ? 'Ask Omdroid Agent (shell commands ask for approval)…'
-                : 'Message Omdroid Agent…'
+              agentMode ? 'Ask the agent…' : 'Message Omdroid Agent…'
             }
             rows={1}
             maxRows={6}
