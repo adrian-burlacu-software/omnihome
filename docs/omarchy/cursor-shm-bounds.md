@@ -45,15 +45,24 @@ GCC 16.1.1 C++ headers, and the matching 0.56.1 guest headers and runtime
 libraries. SHA-256:
 
 ```text
-7388b2fe6e84dc4bc48bf24d8571d9d106a7f4a78f820cdafc1727611d895686
+a4a8866aa7c35e47b78f8591d7ff6cc70a368aa02857d8c703f7abcf6ab9f8c0
 ```
 
 `rootfs/build-text-focus-cursor.sh` remains the standard guest-container rebuild
 path. The RC2 branch needs its own ABI-matched binary when applying this source
 fix; the 0.56.1 overlay binary must not be copied into that graphics cohort.
 
+The review rebuild maps source, sysroot and compiler paths to neutral names
+with `-ffile-prefix-map` and `-fmacro-prefix-map`. No home-directory strings
+remain in the artifact. Full AArch64 self-tests and the exact API/ABI probe pass;
+there are no new dynamic-symbol requirements. The standard container builder
+applies these flags to every compilation as well.
+
 Tablet validation passed on 2026-12-01 in a newly extracted disposable guest
-using the exact 0.56.1/API 0.1 binary above. A compositor-launched X11 fixture
+using the preceding 0.56.1/API 0.1 build
+`7388b2fe6e84dc4bc48bf24d8571d9d106a7f4a78f820cdafc1727611d895686`.
+The path-remapped rebuild above has not repeated that device run; classifier,
+bounds and mapping-cleanup source is unchanged. A compositor-launched X11 fixture
 mapped on Hyprland's selected `:2` without a display override. Three cycles of
 text/arrow theme cursors, explicit 24×24 ARGB and transparent cursors, text
 input, config reload and close/relaunch retained the same compositor PID and
