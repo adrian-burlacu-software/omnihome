@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, FileJson, FileText, PanelLeft, SlidersHorizontal } from 'lucide-react';
+import { Copy, Download, FileJson, FileText, PanelLeft, SlidersHorizontal } from 'lucide-react';
 import type { ModelsResponse } from '../lib/types.ts';
 
 interface HeaderBarProps {
@@ -16,6 +16,8 @@ interface HeaderBarProps {
   onOpenSettings: () => void;
   onExportMarkdown: () => void;
   onExportJson: () => void;
+  onCopyMarkdown: () => Promise<boolean>;
+  onCopyJson: () => Promise<boolean>;
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
@@ -32,8 +34,23 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onOpenSettings,
   onExportMarkdown,
   onExportJson,
+  onCopyMarkdown,
+  onCopyJson,
 }) => {
   const [exportOpen, setExportOpen] = useState(false);
+  const [copiedKind, setCopiedKind] = useState<'md' | 'json' | null>(null);
+
+  // Android's WebView drops blob downloads unless the host app installs a DownloadListener,
+  // so the menu also offers the same exports through the clipboard.
+  const copyAs = async (kind: 'md' | 'json') => {
+    const ok = await (kind === 'md' ? onCopyMarkdown() : onCopyJson());
+    if (!ok) return;
+    setCopiedKind(kind);
+    window.setTimeout(() => {
+      setCopiedKind(null);
+      setExportOpen(false);
+    }, 900);
+  };
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -168,6 +185,25 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               >
                 <FileJson size={14} aria-hidden="true" />
                 <span>Export JSON (.json)</span>
+              </button>
+              <div className="export-popover__sep" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className="export-popover__item"
+                onClick={() => void copyAs('md')}
+              >
+                <Copy size={14} aria-hidden="true" />
+                <span>{copiedKind === 'md' ? 'Copied Markdown' : 'Copy as Markdown'}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="export-popover__item"
+                onClick={() => void copyAs('json')}
+              >
+                <Copy size={14} aria-hidden="true" />
+                <span>{copiedKind === 'json' ? 'Copied JSON' : 'Copy as JSON'}</span>
               </button>
             </div>
           )}

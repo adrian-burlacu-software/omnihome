@@ -45,6 +45,7 @@ import {
 import {
   buildJsonExport,
   buildMarkdownExport,
+  copyToClipboard,
   slugifyFilename,
   triggerFileDownload,
 } from './lib/export.ts';
@@ -467,6 +468,16 @@ export const App: React.FC = () => {
     triggerFileDownload(filename, buildJsonExport(activeChat), 'application/json;charset=utf-8');
   }, [activeChat]);
 
+  const handleCopyMarkdown = useCallback(
+    async () => (activeChat ? copyToClipboard(buildMarkdownExport(activeChat)) : false),
+    [activeChat],
+  );
+
+  const handleCopyJson = useCallback(
+    async () => (activeChat ? copyToClipboard(buildJsonExport(activeChat)) : false),
+    [activeChat],
+  );
+
   const updateToolCardInTimeline = useCallback(
     (toolId: string, updater: (card: ToolCardState) => ToolCardState) => {
       setTimeline((prev) =>
@@ -839,6 +850,8 @@ export const App: React.FC = () => {
               onOpenSettings={() => setSettingsOpen(true)}
               onExportMarkdown={handleExportMarkdown}
               onExportJson={handleExportJson}
+              onCopyMarkdown={handleCopyMarkdown}
+              onCopyJson={handleCopyJson}
             />
 
             <AutoRunBanner

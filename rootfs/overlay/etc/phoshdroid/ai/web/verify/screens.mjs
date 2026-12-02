@@ -261,6 +261,12 @@ await click('.tool-card[data-tool-status="pending"] .btn--primary');
 await until(`!!document.querySelector('.tool-card[data-tool-status="ok"]') && !!document.querySelector('button[aria-label="Send message"]')`, 'approved command result');
 await viewport(1280, 800, 'light');
 await shot('10-desktop-docked-light');
+await click('button[aria-label="Export chat"]');
+await until(`!!document.querySelector('.export-popover')`, 'export menu');
+await click('.export-popover__item:nth-of-type(3)');
+await until(`/Copied Markdown/.test(document.querySelector('.export-popover').textContent)`, 'copy feedback', 4000);
+await shot('10b-export-menu-copied-light');
+await sleep(1200);
 await viewport(1280, 800, 'dark');
 await shot('11-desktop-docked-dark');
 
