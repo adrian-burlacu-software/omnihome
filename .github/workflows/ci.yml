@@ -17,8 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Lua for XWayland configuration reload tests
-        run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - name: Install Lua and accessibility bus test dependencies
+        run: sudo apt-get update && sudo apt-get install -y lua5.4 at-spi2-core libglib2.0-bin dbus-daemon python3-gi gir1.2-atspi-2.0 libatspi2.0-dev pkg-config
+
+      - name: Accessibility bus startup contract
+        run: python3 docs/omarchy/tools/test_a11y_startup.py -v
 
       - name: Watcher, fit rule, session env, share hook
         run: bash docs/omarchy/tools/run-guest-tests.sh

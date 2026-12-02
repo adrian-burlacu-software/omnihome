@@ -97,6 +97,8 @@ export XWAYLAND_NO_GLAMOR=1
 # so GTK_MODULES is not set: gail:atk-bridge would name modules the image does not
 # have). The three switches that used to disable accessibility are gone on purpose.
 export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 ACCESSIBILITY_ENABLED=1
+# The accessibility bus must activate services without a systemd user manager.
+export ATSPI_DBUS_IMPLEMENTATION=dbus-daemon
 if [ "$OMDROID_GPU" = software ]; then
     export OMARCHY_GPU_MODE=software
     export MESA_LOADER_DRIVER_OVERRIDE=swrast LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
@@ -255,8 +257,9 @@ export PHOSHDROID_XDISPLAY="$DISPLAY"
 # session bus, so it is set up in the same wrapper: the session bus config curates
 # its service directory, which means org.a11y.Bus is only activatable once its
 # service file is there, and the launcher then owns the private a11y bus and the
-# registry. --a11y=1 turns the bus on without the GNOME gsettings key, which this
-# image has no session to set. The text-focus watcher resolves and logs the
+# registry. AT-SPI 2.62 rejects the old a11y/screen-reader flags; registering
+# the focus listener enables accessibility, without enabling a screen reader.
+# The text-focus watcher resolves and logs the
 # accessibility address asynchronously; a diagnostic gdbus query must not hold
 # up cage while the accessibility service starts.
 # Register the current official portal services before the session bus reads
