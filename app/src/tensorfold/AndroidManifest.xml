@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Standalone TensorFold flavour: TensorFoldActivity is the only launcher entry,
+         and the desktop entry points (LauncherActivity, Termux:X11 MainActivity,
+         KeyInterceptor) are stripped from the merged manifest so desktop mode is
+         unreachable here. -->
+    <application>
+        <activity
+            android:name=".LauncherActivity"
+            tools:node="remove" />
+
+        <activity
+            android:name="com.termux.x11.MainActivity"
+            tools:node="remove" />
+
+        <service
+            android:name="com.termux.x11.utils.KeyInterceptor"
+            tools:node="remove" />
+
+        <receiver
+            android:name="com.termux.x11.LoriePreferences$Receiver"
+            tools:node="remove" />
+    </application>
+</manifest>
