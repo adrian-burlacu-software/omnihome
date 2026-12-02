@@ -3,12 +3,15 @@
 # Touches nothing on the tablet. Log: /tmp/omarchy-build-chain.log
 # usage: build-chain.sh [--no-repack]
 set -euo pipefail
+[ "$#" -le 1 ] || { echo "usage: build-chain.sh [--no-repack]" >&2; exit 2; }
 case "${1:-}" in
   ""|--no-repack) ;;
   *) echo "usage: build-chain.sh [--no-repack]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/../../.." || exit 1
 LOG=/tmp/omarchy-build-chain.log
+exec 3>&1
+trap 'build_status=$?; tail -40 "$LOG" >&3; exit "$build_status"' EXIT
 A=app/src/main/assets/rootfs.bin
 O=rootfs/overlay/etc/phoshdroid
 APK=app/build/outputs/apk/omdroid/debug/app-omdroid-debug.apk
@@ -17,9 +20,11 @@ APK=app/build/outputs/apk/omdroid/debug/app-omdroid-debug.apk
   python3 rootfs/fetch-pinned-host.py || exit 1
   if [ "${1:-}" != "--no-repack" ]; then
     echo "== $(date +%T) repack"
-    ./rootfs/package-omarchy-rootfs.sh > /tmp/omarchy-repack.log 2>&1
-    echo "repack rc=$?"
+    rc=0
+    ./rootfs/package-omarchy-rootfs.sh > /tmp/omarchy-repack.log 2>&1 || rc=$?
+    echo "repack rc=$rc"
     tail -4 /tmp/omarchy-repack.log
+    [ "$rc" = 0 ] || exit "$rc"
   fi
   echo "== $(date +%T) verify image members"
   # The image is zstd from R10 on (gzip through 0.0.17); pick the tar codec from
@@ -51,18 +56,21 @@ APK=app/build/outputs/apk/omdroid/debug/app-omdroid-debug.apk
   # so the old output must be gone before assembling. Delete in place: moving
   # 3 GB into /tmp (a tmpfs with a quota) fails and leaves the old APK behind.
   rm -f "$APK"
-  ./gradlew :app:assembleOmdroidDebug -Dorg.gradle.jvmargs="-Xmx10g -Dfile.encoding=UTF-8" --console=plain > /tmp/gradle-assemble.log 2>&1
-  echo "assemble rc=$?"
-  grep -m12 -E "^e: |BUILD (SUCCESSFUL|FAILED)" /tmp/gradle-assemble.log
+  rc=0
+  ./gradlew :app:assembleOmdroidDebug -Dorg.gradle.jvmargs="-Xmx10g -Dfile.encoding=UTF-8" --console=plain > /tmp/gradle-assemble.log 2>&1 || rc=$?
+  echo "assemble rc=$rc"
+  grep -m12 -E "^e: |BUILD (SUCCESSFUL|FAILED)" /tmp/gradle-assemble.log || true
+  [ "$rc" = 0 ] || exit "$rc"
   ls -la --time-style=+%T "$APK"
   echo "apk bytes=$(stat -c %s "$APK") assets bytes=$(( $(stat -c %s "$A") + $(stat -c %s app/src/main/assets/bootstrap.bin) ))"
   python3 docs/omarchy/tools/verify-overlay-apk.py "$APK" || exit 1
   sha256sum "$APK"
   echo "== $(date +%T) unit tests"
-  ./gradlew :app:test -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" --console=plain > /tmp/gradle-test.log 2>&1
-  echo "test rc=$?"
-  grep -m8 -E "BUILD (SUCCESSFUL|FAILED)|FAILED$" /tmp/gradle-test.log
-  python3 "$(dirname "$0")/unit-count.py" 2>/dev/null
+  rc=0
+  ./gradlew :app:test -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8" --console=plain > /tmp/gradle-test.log 2>&1 || rc=$?
+  echo "test rc=$rc"
+  grep -m8 -E "BUILD (SUCCESSFUL|FAILED)|FAILED$" /tmp/gradle-test.log || true
+  [ "$rc" = 0 ] || exit "$rc"
+  python3 docs/omarchy/tools/unit-count.py
   echo "ALLDONE $(date +%Y-%m-%dT%T)"
 } > "$LOG" 2>&1
-tail -40 "$LOG"

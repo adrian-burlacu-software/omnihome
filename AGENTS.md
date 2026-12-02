@@ -65,7 +65,7 @@ CI (`.github/workflows/ci.yml`) is the gate — checkout `--recursive`, Temurin 
 ./rootfs/package-omarchy-rootfs.sh   # guest image -> app/src/main/assets/rootfs.bin
 ./rootfs/package-omarchy-rootfs.sh --variant agent   # headless agent image -> rootfs-agent.bin (tensorfold APK)
 ./rootfs/build-bootstrap.sh          # Termux prefix -> jniLibs + assets/bootstrap.bin
-./gradlew :app:assembleDebug
+./gradlew :app:assembleOmdroidDebug   # use :app:assembleTensorfoldDebug for Agent
 docs/omarchy/tools/install.sh        # sideload; HyperOS refuses adb install
 ```
 

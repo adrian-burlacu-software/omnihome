@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print the unit-test totals from the last :app:test run (JUnit XML)."""
+"""Print :app:test totals; fail if either flavor has missing or failing XML results."""
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
