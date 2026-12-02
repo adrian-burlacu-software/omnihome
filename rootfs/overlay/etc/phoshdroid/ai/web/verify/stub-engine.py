@@ -56,6 +56,14 @@ SCRIPTS = {
 }
 FOLLOW_UP = (["The command ", "finished; ", "its output is above."], 0.02)
 
+# The root flag only exists in the v2 JSON tool schema.
+if TOOL_STYLE == "json":
+    SCRIPTS["run-root"] = ([
+        "```json\n%s\n```"
+        % json.dumps({"tool": "shell", "command": "echo root-verify-ok", "root": True,
+                      "why": "prove the root path"})
+    ], 0.0)
+
 
 def pick_reply(messages):
     for pos in range(len(messages) - 1, -1, -1):
