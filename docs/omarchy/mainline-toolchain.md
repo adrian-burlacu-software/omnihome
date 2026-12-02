@@ -31,7 +31,7 @@ remain required before merging the parent PR**. Recheck the pins if those
 reviews are rebased or squashed. No personal fork is the permanent dependency.
 
 After merging main, host validation passed for both application flavors
-(491 tests each, one skip each), X11 (53 tests, including the 20 IME policy
+(498 tests each, one skip each), X11 (53 tests, including the 20 IME policy
 tests), and the terminal emulator (145 tests), with no failures or errors.
 Both flavors passed lint. These checks do not validate a standalone X11 or
 Termux APK, nor replace physical IME checks for the latest X11 lifecycle port.

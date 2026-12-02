@@ -297,7 +297,7 @@ adds the newer Omdroid input fixes and is covered by the reconciliation tests.
 
 See [toolchain and dependency review](mainline-toolchain.md) for the explicit
 Gradle/AGP/Kotlin/NDK update, upstream submodule PRs and their remaining landing
-gate. Both current application flavors pass lint and 491 tests each (one skip
+gate. Both current application flavors pass lint and 498 tests each (one skip
 each), X11 passes 53 tests, and the terminal emulator passes 145 tests.
 
 The AT-SPI launcher uses its supported `--launch-immediately` argument and
