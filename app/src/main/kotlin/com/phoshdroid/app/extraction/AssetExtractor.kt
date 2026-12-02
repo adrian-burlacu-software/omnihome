@@ -12,6 +12,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
 /**
@@ -52,29 +54,42 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
     var skippedLinks: Int = 0
         private set
 
+    /**
+     * Extracts the archive into [targetDir], **over whatever is already there**:
+     * image files are replaced, and a member the image does not carry is left
+     * alone, so a tree the user has been working in survives an image update. A
+     * half-written tree from an earlier failed run converges on the next run
+     * (symlinks are re-created with `ln -sf` semantics, regular files rewritten).
+     *
+     * Returns the SHA-256 of the bytes read, i.e. of the asset file itself, so
+     * the caller can record it without a second pass over the image.
+     *
+     * [keepExisting] decides per member whether an already-present file wins over
+     * the image's copy (the guest launcher keeps the user's home); its bytes are
+     * still read, so the digest is unaffected.
+     */
     fun extract(
         input: InputStream,
         totalBytes: Long,
         targetDir: File,
+        keepExisting: (member: String) -> Boolean = { false },
         onProgress: (percent: Int) -> Unit = {}
-    ): Boolean {
+    ): String {
         skippedLinks = 0
-        val marker = File(targetDir, ".extraction_complete")
-        if (marker.exists()) return false
-
         targetDir.mkdirs()
         var bytesRead = 0L
         var lastPercent = -1
 
-        // One copy buffer and one directory cache for the whole run: the guest
-        // images hold ~67k regular files and ~6.6k symlinks, so a fresh
-        // BufferedOutputStream plus a fresh copy buffer per file (what
+        // One digest, one copy buffer and one directory cache for the whole run:
+        // the guest images hold ~67k regular files and ~6.6k symlinks, so a
+        // fresh BufferedOutputStream plus a fresh copy buffer per file (what
         // InputStream.copyTo allocates) and a mkdirs for every entry are paid
         // tens of thousands of times.
+        val digest = MessageDigest.getInstance("SHA-256")
         val copyBuffer = ByteArray(COPY_BUFFER_BYTES)
         val createdDirs = HashSet<String>()
 
-        CountingInputStream(input) { count ->
+        CountingInputStream(DigestInputStream(input, digest)) { count ->
             bytesRead = count
             val percent = if (totalBytes > 0) ((count * 100) / totalBytes).toInt().coerceAtMost(100) else 0
             if (percent != lastPercent) {
@@ -82,7 +97,8 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
                 onProgress(percent)
             }
         }.let { counting ->
-            TarArchiveInputStream(decompress(BufferedInputStream(counting))).use { tar ->
+            val buffered = BufferedInputStream(counting)
+            TarArchiveInputStream(decompress(buffered)).use { tar ->
                 var entry = tar.nextEntry
                 while (entry != null) {
                     val outFile = File(targetDir, entry.name)
@@ -123,26 +139,44 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
                         }
                     } else {
                         ensureParent(outFile, createdDirs)
-                        FileOutputStream(outFile).use { out ->
-                            var read = tar.read(copyBuffer)
-                            while (read > 0) {
-                                out.write(copyBuffer, 0, read)
-                                read = tar.read(copyBuffer)
+                        if (outFile.exists() && keepExisting(entry.name)) {
+                            // The user's file wins. Its archive member still has
+                            // to be consumed so the next header lands right, and
+                            // the bytes still pass through the digest.
+                            var remaining = entry.size
+                            while (remaining > 0) {
+                                val read = tar.read(copyBuffer, 0, minOf(remaining, copyBuffer.size.toLong()).toInt())
+                                if (read < 0) break
+                                remaining -= read
                             }
-                        }
-                        val mode = entry.mode
-                        if (mode and 0b001_001_001 != 0) {
-                            restoreExecutePermissions(outFile, EXECUTE_BITS.filterKeys { mode and it != 0 }.values.toSet())
+                        } else {
+                            FileOutputStream(outFile).use { out ->
+                                var read = tar.read(copyBuffer)
+                                while (read > 0) {
+                                    out.write(copyBuffer, 0, read)
+                                    read = tar.read(copyBuffer)
+                                }
+                            }
+                            val mode = entry.mode
+                            if (mode and 0b001_001_001 != 0) {
+                                restoreExecutePermissions(outFile, EXECUTE_BITS.filterKeys { mode and it != 0 }.values.toSet())
+                            }
                         }
                     }
                     entry = tar.nextEntry
+                }
+                // A decompressor stops where its last block ends, not
+                // necessarily at the stream's end; drain the rest so the digest
+                // covers every byte of the asset the caller will compare.
+                val sink = ByteArray(COPY_BUFFER_BYTES)
+                while (buffered.read(sink) >= 0) {
+                    // discard
                 }
             }
         }
 
         onProgress(100)
-        marker.createNewFile()
-        return true
+        return digest.digest().toHex()
     }
 
     /**

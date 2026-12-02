@@ -4,7 +4,8 @@ import android.content.Context
 import android.os.StatFs
 import android.provider.Settings
 import com.phoshdroid.app.BuildConfig
-import com.phoshdroid.app.extraction.AssetExtractor
+import com.phoshdroid.app.extraction.GuestImage
+import com.phoshdroid.app.extraction.GuestImageInstaller
 import com.phoshdroid.app.proot.ProotService
 import java.io.File
 import java.security.MessageDigest
@@ -96,9 +97,10 @@ object GuestRuntimeAccess {
             check(free >= BuildConfig.GUEST_IMAGE_REQUIRED_BYTES + extraRequiredBytes) {
                 "Not enough free space for the guest image and model download"
             }
-            context.assets.open(BuildConfig.GUEST_IMAGE_ASSET).use { input ->
-                check(AssetExtractor().extract(input, -1, root)) { "Could not extract the guest image" }
-            }
+            GuestImageInstaller.installFresh(
+                root, GuestImage(BuildConfig.GUEST_IMAGE_ASSET, BuildConfig.VERSION_CODE.toLong()),
+                { context.assets.open(BuildConfig.GUEST_IMAGE_ASSET) },
+            )
         }
         return true
     }

@@ -69,6 +69,8 @@ import com.phoshdroid.app.ai.TensorFoldReadinessDecision
 import com.phoshdroid.app.ai.TensorFoldStartAction
 import com.phoshdroid.app.ai.TensorFoldWaitPhase
 import com.phoshdroid.app.extraction.AssetExtractor
+import com.phoshdroid.app.extraction.GuestImage
+import com.phoshdroid.app.extraction.GuestImageInstaller
 import com.phoshdroid.app.launch.GuestOverlay
 import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.launch.HostRuntimeUpdate
@@ -1545,9 +1547,10 @@ class TensorFoldActivity : AppCompatActivity() {
             )
             val extracted =
                 withContext(Dispatchers.IO) {
-                    assets.open("bootstrap.bin").use { input ->
-                        extractor.extract(input, -1, bootstrapDir)
-                    }
+                    GuestImageInstaller.installFresh(
+                        bootstrapDir, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
+                        { assets.open("bootstrap.bin") }, extractor,
+                    )
                 }
             if (!extracted) {
                 showFailure(
@@ -1629,7 +1632,10 @@ class TensorFoldActivity : AppCompatActivity() {
                 withContext(Dispatchers.IO) {
                     val manifest = assets.open(HostRuntimeUpdate.MANIFEST_ASSET).use(HostRuntimeUpdate.Manifest::read)
                     HostRuntimeUpdate(File(filesDir, "host-runtime")).prepare(manifest, { assets.open("bootstrap.bin") }) { input, target ->
-                        extractor.extract(input, manifest.bytes, target)
+                        GuestImageInstaller.installFresh(
+                            target, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
+                            { input }, extractor,
+                        )
                     }
                     ProotLinkStorage.prepare(rootfsDir)
                     val t0 = SystemClock.elapsedRealtime()

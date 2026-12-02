@@ -22,6 +22,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.phoshdroid.app.extraction.AssetExtractor
+import com.phoshdroid.app.extraction.GuestImage
+import com.phoshdroid.app.extraction.GuestImageInstaller
 import com.phoshdroid.app.launch.DisplayGeometry
 import com.phoshdroid.app.launch.DisplayLaunch
 import com.phoshdroid.app.launch.DockState
@@ -528,9 +530,10 @@ class LauncherActivity : AppCompatActivity() {
             progressBar.isIndeterminate = true
             val extracted =
                 withContext(Dispatchers.IO) {
-                    assets.open("bootstrap.bin").use { input ->
-                        extractor.extract(input, -1, bootstrapDir)
-                    }
+                    GuestImageInstaller.installFresh(
+                        bootstrapDir, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
+                        { assets.open("bootstrap.bin") }, extractor,
+                    )
                 }
             if (!extracted) {
                 showError("Failed to extract Termux environment.")
@@ -544,7 +547,10 @@ class LauncherActivity : AppCompatActivity() {
             withContext(Dispatchers.IO) {
                 val manifest = assets.open(HostRuntimeUpdate.MANIFEST_ASSET).use(HostRuntimeUpdate.Manifest::read)
                 HostRuntimeUpdate(File(filesDir, "host-runtime")).prepare(manifest, { assets.open("bootstrap.bin") }) { input, target ->
-                    extractor.extract(input, manifest.bytes, target)
+                    GuestImageInstaller.installFresh(
+                            target, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
+                            { input }, extractor,
+                        )
                 }
                 logLaunch("host-runtime-ready ${manifest.sha256.take(12)}")
             }

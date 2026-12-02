@@ -1,7 +1,8 @@
 package com.phoshdroid.app.debug
 
 import com.phoshdroid.app.BuildConfig
-import com.phoshdroid.app.extraction.AssetExtractor
+import com.phoshdroid.app.extraction.GuestImage
+import com.phoshdroid.app.extraction.GuestImageInstaller
 import java.io.File
 import java.security.MessageDigest
 
@@ -28,7 +29,7 @@ object GuestLauncherFixture {
             }
             val sha = digest.digest().joinToString("") { "%02x".format(it) }
             check(sha == args[2]) { "Old-image checksum mismatch" }
-            check(image.inputStream().use { AssetExtractor().extract(it, image.length(), root) })
+            check(GuestImageInstaller.installFresh(root, GuestImage(image.name, 1), { image.inputStream() }))
             File(root, "home/omarchy/Documents/migration-preserve.txt").apply {
                 parentFile!!.mkdirs(); writeText("launcher migration user document\n")
             }

@@ -946,3 +946,17 @@ switching keeps upstream's generation checks, with live child tracking and a
 bounded stop before copying or deleting roots. Existing standalone Agent roots
 still fail closed when incompatible; this change does not add a standalone
 migration UI. Full image and device validation remain required for release.
+
+### First-image stamps and staged updates
+
+A successful first extraction writes `.extraction_complete` with the running
+version code, flavor asset name and SHA-256 of the full compressed image. The
+fresh-install entry refuses any existing completion marker before opening an
+asset; an old bare marker is still an installed root. `GuestRuntimeAccess`
+checks the selected signed cohort before permitting writes. A changed APK or
+image therefore cannot re-extract over a user's package database: incompatible
+guests use the signed staged-copy transaction, and compatible guests retain
+managed desktop/overlay updates. The legacy prefix is also preserved; host
+runtime images are extracted only into new versioned staging directories.
+Interrupted first extraction has no marker and remains retryable under the
+same mutation gate used by model downloads and reset.

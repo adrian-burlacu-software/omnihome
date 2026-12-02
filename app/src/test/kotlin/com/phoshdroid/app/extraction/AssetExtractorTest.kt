@@ -21,6 +21,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermission.*
+import java.security.MessageDigest
 
 class AssetExtractorTest {
 
@@ -197,23 +198,6 @@ class AssetExtractorTest {
     }
 
     @Test
-    fun `skips extraction if marker file exists`() {
-        val archive = createTar(mapOf("test.txt" to "hello".toByteArray()))
-
-        File(tempDir, ".extraction_complete").createNewFile()
-
-        val extractor = newExtractor()
-        val result = extractor.extract(
-            input = ByteArrayInputStream(archive),
-            totalBytes = archive.size.toLong(),
-            targetDir = tempDir
-        )
-
-        assertFalse(result)
-        assertFalse(File(tempDir, "test.txt").exists())
-    }
-
-    @Test
     fun `copies a hard link member as a file with the same content`() {
         val content = "elf payload".toByteArray()
         val archive = createTarWithLinks(
@@ -317,14 +301,13 @@ class AssetExtractorTest {
         )
 
         val extractor = newExtractor()
-        val result = extractor.extract(
+        val digest = extractor.extract(
             input = ByteArrayInputStream(archive),
             totalBytes = archive.size.toLong(),
             targetDir = tempDir
         )
 
-        assertTrue(result)
-        assertTrue(File(tempDir, ".extraction_complete").exists())
+        assertTrue(digest.isNotEmpty())
         assertFalse(File(tempDir, "usr/bin/ld").exists())
         assertEquals(1, extractor.skippedLinks)
     }
@@ -365,7 +348,38 @@ class AssetExtractorTest {
         val copy = File(tempDir, "usr/bin/tool-copy")
         assertTrue(Files.isRegularFile(copy.toPath()), "$codec: hard link member missing")
         assertEquals("hello\n", copy.readText())
-        assertTrue(File(tempDir, ".extraction_complete").exists(), "$codec: no completion marker")
+    }
+
+    @Test
+    fun `returns the sha256 of the asset bytes for both codecs`() {
+        for (codec in Codec.values()) {
+            val archive = createMixedTar(codec)
+            val digest =
+                newExtractor().extract(
+                    input = ByteArrayInputStream(archive),
+                    totalBytes = archive.size.toLong(),
+                    targetDir = File(tempDir, "digest-$codec"),
+                )
+            // The decompressor may stop short of the stream's end; the drain in
+            // extract() is what makes this equal to the file's own digest.
+            assertEquals(sha256(archive), digest, "$codec: digest must cover the whole asset")
+        }
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     @Test
@@ -444,7 +458,6 @@ class AssetExtractorTest {
             newExtractor().extract(ByteArrayInputStream(bogus), bogus.size.toLong(), tempDir)
         }
         assertTrue(thrown.message!!.contains("unknown image compression"), thrown.message)
-        assertFalse(File(tempDir, ".extraction_complete").exists())
     }
 
     /**
@@ -461,14 +474,25 @@ class AssetExtractorTest {
         val image = File(requireNotNull(imagePath))
 
         val extractor = newExtractor()
-        image.inputStream().use { input ->
-            extractor.extract(input, image.length(), target)
-        }
+        val outcome =
+            GuestImageInstaller.ensure(
+                targetDir = target,
+                image = GuestImage(image.name, 1),
+                openAsset = { image.inputStream() },
+                extractor = extractor,
+            )
 
         // A second run over the same target (the release variant of this task)
-        // finds the marker and returns false on purpose, so assert the tree.
+        // finds the marker and skips on purpose, so assert the tree either way.
         // Delete OMDROID_IMAGE_TARGET to force a fresh extraction.
-        assertTrue(File(target, ".extraction_complete").exists(), "extraction did not complete")
+        assertTrue(
+            outcome is GuestImageOutcome.Extracted || outcome is GuestImageOutcome.Skipped,
+            "unexpected outcome $outcome",
+        )
+        if (outcome is GuestImageOutcome.Extracted) {
+            assertEquals(sha256(image), outcome.sha256, "digest must be the asset's")
+        }
+        assertEquals(image.name, GuestImageStamp.read(File(target, ".extraction_complete"))?.asset)
         assertEquals(0, extractor.skippedLinks, "hard-link members missing from their targets")
         assertTrue(File(target, "etc/phoshdroid/start.sh").isFile, "guest session script missing")
         assertTrue(File(target, "usr/bin/cage").isFile, "parent compositor missing")

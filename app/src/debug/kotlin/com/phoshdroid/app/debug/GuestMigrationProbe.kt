@@ -1,6 +1,7 @@
 package com.phoshdroid.app.debug
 
-import com.phoshdroid.app.extraction.AssetExtractor
+import com.phoshdroid.app.extraction.GuestImage
+import com.phoshdroid.app.extraction.GuestImageInstaller
 import com.phoshdroid.app.launch.GuestPackageTransaction
 import com.phoshdroid.app.launch.GuestRootUpdate
 import com.phoshdroid.app.launch.GuestRuntimeCompatibility
@@ -28,7 +29,7 @@ object GuestMigrationProbe {
                 }
             }
             check(digest.digest().joinToString("") { "%02x".format(it) } == args[4]) { "Old fixture image checksum mismatch" }
-            check(image.inputStream().use { AssetExtractor().extract(it, image.length(), source) }) { "Old-image extraction failed" }
+            check(GuestImageInstaller.installFresh(source, GuestImage(image.name, 1), { image.inputStream() })) { "Old-image extraction failed" }
             File(parent, "fixture-source.txt").writeText("reference-installed.apk:assets/rootfs.bin\nsha256=${args[4]}\n")
             // An extracted image has not had ProotService's normal DNS setup.
             // Reproduce that preparation in this fixture before downloading packages.
