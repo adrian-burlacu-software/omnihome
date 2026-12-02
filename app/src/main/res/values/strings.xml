@@ -76,4 +76,44 @@
     <string name="share_new_document">New document</string>
     <string name="android_settings_unavailable">This Android settings page is unavailable</string>
     <string name="android_rotation_unavailable">Could not change Omdroid rotation</string>
+
+    <string name="notification_channel_name">Omdroid Service</string>
+    <string name="notification_channel_description">Shows when the Omdroid desktop is running</string>
+
+    <!-- Headless TensorFold mode -->
+    <string name="tensorfold_label">TensorFold</string>
+    <string name="tf_notification_title">TensorFold is running</string>
+    <string name="tf_notification_text">Local inference session active</string>
+    <string name="tf_notification_text_model">Running %1$s</string>
+    <string name="tf_action_start">Start</string>
+    <string name="tf_action_stop">Stop</string>
+    <string name="tf_status_stopped">Session stopped · Engine offline</string>
+    <string name="tf_status_extracting">Preparing guest environment\u2026</string>
+    <string name="tf_status_starting">Session starting · Starting engine\u2026</string>
+    <string name="tf_status_waiting_engine">Session running · Waiting for engine\u2026</string>
+    <string name="tf_status_waiting_proxy">Session running · Waiting for chat UI\u2026</string>
+    <string name="tf_status_ready">Session running · Engine answering</string>
+    <string name="tf_status_exited">Session stopped (exit %1$d)</string>
+    <string name="tf_status_timeout">Engine did not answer in time</string>
+    <string name="tf_free_ram">Free RAM: %1$.2f GiB</string>
+    <string name="tf_models_heading">Models</string>
+    <string name="tf_model_weights">%1$.2f GiB weights · needs at least %2$.2f GiB free RAM</string>
+    <string name="tf_model_details">%1$s · %2$s · %3$s</string>
+    <string name="tf_thermal_notice">Sustained local inference warms the device. The session stays active while the screen is off.</string>
+    <string name="tf_progress_extracting_termux">Extracting Termux environment\u2026</string>
+    <string name="tf_progress_extracting_rootfs">Extracting guest image\u2026</string>
+    <string name="tf_progress_syncing_overlay">Updating guest scripts\u2026</string>
+    <string name="tf_progress_stopping_desktop">Stopping desktop session\u2026</string>
+    <string name="tf_progress_starting_session">Starting TensorFold session\u2026</string>
+    <string name="tf_progress_waiting_engine">Waiting for TensorFold engine to load weights\u2026</string>
+    <string name="tf_progress_waiting_proxy">Waiting for local chat server on 127.0.0.1:8081\u2026</string>
+    <string name="tf_error_catalogue">Could not load model catalogue: %1$s</string>
+    <string name="tf_error_no_model">Select a model before starting.</string>
+    <string name="tf_error_extract_bootstrap">Failed to extract Termux environment.</string>
+    <string name="tf_error_extract_rootfs">Failed to extract guest image.</string>
+    <string name="tf_error_exited">TensorFold exited with code %1$d.</string>
+    <string name="tf_error_timeout">TensorFold did not become ready within 2 minutes. Check that vulkan_tf and the selected model are installed.</string>
+    <string name="tf_error_webview">Could not load local chat page: %1$s</string>
+    <string name="tf_copy_hint">Tap error details to copy</string>
+    <string name="tf_copied">Copied to clipboard</string>
 </resources>
