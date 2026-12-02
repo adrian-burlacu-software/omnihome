@@ -210,10 +210,12 @@ else
 fi
 
 # 7. Proxy started exactly once, logged under ~/.local/state/omdroid/, and killed on exit.
+# The record also captures the one-off `python3 -m pip --version` probe that bootstraps pip, so
+# count proxy invocations rather than every python call: the invariant is one proxy process.
 proxy_calls_file="$happy_rec/proxy.calls"
 proxy_count=0
-[ -f "$proxy_calls_file" ] && proxy_count="$(wc -l < "$proxy_calls_file")"
-proxy_line="$(cat "$proxy_calls_file" 2>/dev/null || true)"
+[ -f "$proxy_calls_file" ] && proxy_count="$(grep -c 'qwen-demo-server.py --port 8081' "$proxy_calls_file" || true)"
+proxy_line="$(grep 'qwen-demo-server.py --port 8081' "$proxy_calls_file" 2>/dev/null | head -1 || true)"
 proxy_pid="$(cat "$happy_rec/proxy.pid" 2>/dev/null || true)"
 ui_log="$happy_home/.local/state/omdroid/ai-ui.log"
 proxy_alive=0
