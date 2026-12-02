@@ -368,6 +368,39 @@ else
 fi
 
 if [ "$fail" -eq 0 ]; then
+    # The page lives inside a Python triple-quoted string, so a JS escape is parsed by Python
+    # first. A `\n` written for JavaScript becomes a real newline in the served source and
+    # kills the whole script (seen on device as "Uncaught SyntaxError"). Validate the page
+    # Python actually renders, not the file that holds it.
+    if command -v node >/dev/null 2>&1; then
+        RENDERED=$(mktemp --suffix=.js)
+        if python3 - "$RENDERED" <<'PY'
+import importlib.util, re, sys
+spec = importlib.util.spec_from_file_location(
+    "qds", "rootfs/overlay/etc/phoshdroid/ai/qwen-demo-server.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+match = re.search(r"<script>([\s\S]*?)</script>", module.PAGE)
+if not match:
+    sys.exit("no <script> in the page")
+open(sys.argv[1], "w", encoding="utf-8").write(match.group(1))
+PY
+        then
+            if node --check "$RENDERED" >/dev/null 2>&1; then
+                pass "13. page JavaScript (as Python renders it) parses"
+            else
+                bad "13. page JavaScript fails to parse as rendered - check JS escapes inside the Python string"
+            fi
+        else
+            bad "13. could not render the page from qwen-demo-server.py"
+        fi
+        rm -f "$RENDERED"
+    else
+        echo "SKIP 13. page JavaScript parse check (node not installed)"
+    fi
+fi
+
+if [ "$fail" -eq 0 ]; then
     echo "VERDICT: PASS"
     exit 0
 fi

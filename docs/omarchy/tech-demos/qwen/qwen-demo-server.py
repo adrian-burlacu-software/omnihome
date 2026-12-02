@@ -148,10 +148,10 @@ form.addEventListener('submit', async (e) => {
       if (chunk.done) break;
       buf += dec.decode(chunk.value, {stream: true});
       let cut;
-      while ((cut = buf.indexOf('\n\n')) >= 0) {
+      while ((cut = buf.indexOf('\\n\\n')) >= 0) {
         const frame = buf.slice(0, cut);
         buf = buf.slice(cut + 2);
-        const line = frame.split('\n').filter(l => l.startsWith('data: '))[0];
+        const line = frame.split('\\n').filter(l => l.startsWith('data: '))[0];
         if (!line) continue;
         const data = line.slice(6).trim();
         if (!data || data === '[DONE]') continue;
