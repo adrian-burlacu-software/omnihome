@@ -970,7 +970,7 @@ else
     echo "SKIP 17. markdown renderer functional check (node not installed)"
 fi
 
-# 14. OMDROID_GPU handling: software drops VK_ICD_FILENAMES; kgsl honours an existing value
+# 18. OMDROID_GPU handling: software drops VK_ICD_FILENAMES; kgsl honours an existing value
 #     or falls back to freedreno; unsupported values fail cleanly without starting processes.
 make_sandbox "gpu-software" 1
 mkdir -p "$work/gpu-software/home/models/Qwen3.5-9B-MLX-4bit"
@@ -1009,9 +1009,9 @@ if [ "$rc_gs" -eq 0 ] && [ "$gs_set" = "VK_ICD_FILENAMES_SET=" ] &&
    [ "$rc_gi" -ne 0 ] && [ "$lines_gi" -eq 1 ] && [ ! -s "$work/gpu-invalid/stdout" ] &&
    printf '%s\n' "$err_gi" | grep -qF "virgl" &&
    [ ! -e "$work/gpu-invalid/rec/proxy.calls" ] && [ ! -e "$work/gpu-invalid/rec/engine.args" ]; then
-    pass "14. OMDROID_GPU honoured (software unsets VK_ICD_FILENAMES, kgsl preserves existing or defaults to freedreno, unknown fails cleanly)"
+    pass "18. OMDROID_GPU honoured (software unsets VK_ICD_FILENAMES, kgsl preserves existing or defaults to freedreno, unknown fails cleanly)"
 else
-    bad "14. OMDROID_GPU check failed (sw rc=$rc_gs set=[$gs_set]; custom rc=$rc_gc val=[$gc_val]; kgsl rc=$rc_gk val=[$gk_val]; bad rc=$rc_gi lines=$lines_gi err=[$err_gi])"
+    bad "18. OMDROID_GPU check failed (sw rc=$rc_gs set=[$gs_set]; custom rc=$rc_gc val=[$gc_val]; kgsl rc=$rc_gk val=[$gk_val]; bad rc=$rc_gi lines=$lines_gi err=[$err_gi])"
 fi
 
 if [ "$fail" -eq 0 ]; then
