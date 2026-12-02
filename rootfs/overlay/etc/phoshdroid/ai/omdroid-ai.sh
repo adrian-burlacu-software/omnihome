@@ -11,7 +11,8 @@ export LOGNAME="${LOGNAME:-omarchy}"
 export LANG="${LANG:-C.UTF-8}"
 export LC_ALL="${LC_ALL:-C.UTF-8}"
 
-export PATH="$HOME/.local/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
+AI_BIN_DIR="/etc/phoshdroid/ai/bin"
+export PATH="$AI_BIN_DIR:$HOME/.local/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
 export VK_ICD_FILENAMES=/opt/omarchy-android/mesa/freedreno_icd.json
 export VULKAN_TF_PREFILL_CHUNK=8
 export VULKAN_TF_NO_VISION=1
@@ -23,9 +24,13 @@ DEFAULT_MODEL_9B="Qwen3.5-9B-MLX-4bit"
 FALLBACK_MODEL_2B="Qwen3.5-2B-MLX-4bit"
 PROXY_SCRIPT="/etc/phoshdroid/ai/qwen-demo-server.py"
 
+if [ -f "$AI_BIN_DIR/vulkan_tf" ] && [ ! -x "$AI_BIN_DIR/vulkan_tf" ]; then
+    chmod 755 "$AI_BIN_DIR/vulkan_tf" 2>/dev/null || true
+fi
+
 TF_BIN="$(command -v vulkan_tf 2>/dev/null || true)"
 if [ -z "$TF_BIN" ] || [ ! -x "$TF_BIN" ]; then
-    echo "omdroid-ai: engine binary not found: looked for vulkan_tf in $HOME/.local/bin and /usr/local/bin" >&2
+    echo "omdroid-ai: engine binary not found: looked for vulkan_tf in $AI_BIN_DIR, $HOME/.local/bin and /usr/local/bin" >&2
     exit 1
 fi
 

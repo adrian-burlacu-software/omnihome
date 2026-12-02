@@ -94,6 +94,7 @@ class ProotService : Service() {
     private var sessionMode = SessionMode.DESKTOP
     private var headlessScript = ProotCommandBuilder.HEADLESS_AI_SCRIPT
     private var headlessModelName: String? = null
+    private var headlessModelPath: String? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     // Set when Android's child-process limit is on and this app cannot lift it: the foreground
@@ -164,6 +165,7 @@ class ProotService : Service() {
             intent.getStringExtra(EXTRA_HEADLESS_SCRIPT)
                 ?: ProotCommandBuilder.HEADLESS_AI_SCRIPT
         headlessModelName = intent.getStringExtra(EXTRA_MODEL_NAME)
+        headlessModelPath = intent.getStringExtra(EXTRA_MODEL_PATH)
 
         if (sessionMode == SessionMode.DESKTOP) {
             width = intent.getIntExtra(EXTRA_WIDTH, 0)
@@ -586,6 +588,7 @@ class ProotService : Service() {
         active = true
         currentMode = SessionMode.TENSORFOLD
         currentHeadlessModelName = headlessModelName
+        currentHeadlessModelPath = headlessModelPath
         lastHeadlessOutput = ""
         val launched =
             manager?.loginHeadless(
@@ -671,6 +674,7 @@ class ProotService : Service() {
             active = false
             currentMode = null
             currentHeadlessModelName = null
+            currentHeadlessModelPath = null
             prootProcess = null
             releaseWakeLock()
             _headlessExitEvents.value = HeadlessExitEvent(exitCode = exitCode, outputTail = outputTail, atMs = now)
@@ -868,6 +872,7 @@ class ProotService : Service() {
         active = false
         currentMode = null
         currentHeadlessModelName = null
+        currentHeadlessModelPath = null
         releaseWakeLock()
         stopRequestWatcher()
         stopTextFocusWatcher()
@@ -1009,6 +1014,7 @@ class ProotService : Service() {
         private const val EXTRA_SESSION_MODE = "session_mode"
         private const val EXTRA_HEADLESS_SCRIPT = "headless_script"
         private const val EXTRA_MODEL_NAME = "model_name"
+        private const val EXTRA_MODEL_PATH = "model_path"
         private const val MODE_DESKTOP = "desktop"
         private const val MODE_TENSORFOLD = "tensorfold"
 
@@ -1030,6 +1036,11 @@ class ProotService : Service() {
 
         @Volatile
         var currentHeadlessModelName: String? = null
+            private set
+
+        /** Model directory name currently served by a headless session, or null when stopped. */
+        @Volatile
+        var currentHeadlessModelPath: String? = null
             private set
 
         /** Last lines emitted by the current or most recent headless TensorFold session. */
@@ -1094,10 +1105,12 @@ class ProotService : Service() {
             context: Context,
             script: String = ProotCommandBuilder.HEADLESS_AI_SCRIPT,
             modelName: String? = null,
+            modelPath: String? = null,
         ) {
             active = true
             currentMode = SessionMode.TENSORFOLD
             currentHeadlessModelName = modelName
+            currentHeadlessModelPath = modelPath
             lastHeadlessOutput = ""
             _headlessExitEvents.value = null
             val intent =
@@ -1105,6 +1118,7 @@ class ProotService : Service() {
                     putExtra(EXTRA_SESSION_MODE, MODE_TENSORFOLD)
                     putExtra(EXTRA_HEADLESS_SCRIPT, script)
                     if (!modelName.isNullOrBlank()) putExtra(EXTRA_MODEL_NAME, modelName)
+                    if (!modelPath.isNullOrBlank()) putExtra(EXTRA_MODEL_PATH, modelPath)
                 }
             context.startForegroundService(intent)
         }

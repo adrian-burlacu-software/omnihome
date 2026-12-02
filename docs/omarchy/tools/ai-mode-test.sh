@@ -128,7 +128,7 @@ else
     bad "3. missing model check failed (explicit rc=$rc_me lines=$lines_me err=[$err_me]; default rc=$rc_md lines=$lines_md err=[$err_md])"
 fi
 
-# 4. Missing engine binary: exits non-zero with a readable message and starts no proxy.
+# 4. Missing engine binary: exits non-zero with a readable message naming all three search paths.
 make_sandbox "missing-engine" 0
 mkdir -p "$work/missing-engine/home/models/Qwen3.5-9B-MLX-4bit"
 run_case "missing-engine"
@@ -138,9 +138,9 @@ lines_eng="$(wc -l < "$work/missing-engine/stderr")"
 
 if [ "$rc_eng" -ne 0 ] && [ "$lines_eng" -eq 1 ] && [ ! -s "$work/missing-engine/stdout" ] &&
    printf '%s\n' "$err_eng" | grep -qF "vulkan_tf" &&
-   printf '%s\n' "$err_eng" | grep -qF "$work/missing-engine/home/.local/bin" &&
+   printf '%s\n' "$err_eng" | grep -qF "/etc/phoshdroid/ai/bin, $work/missing-engine/home/.local/bin and /usr/local/bin" &&
    [ ! -e "$work/missing-engine/rec/proxy.calls" ]; then
-    pass "4. missing engine binary exits non-zero with one readable line naming vulkan_tf and search path"
+    pass "4. missing engine binary exits non-zero with one readable line naming /etc/phoshdroid/ai/bin first and all three search paths"
 else
     bad "4. missing engine check failed (rc=$rc_eng lines=$lines_eng err=[$err_eng])"
 fi
@@ -167,11 +167,10 @@ if [ "$rc_happy" -eq 0 ] &&
    [ "$env_chunk" = "VULKAN_TF_PREFILL_CHUNK=8" ] &&
    [ "$env_vision" = "VULKAN_TF_NO_VISION=1" ] &&
    [ "$env_pack" = "VULKAN_TF_NO_PACK=1" ] &&
-   printf '%s\n' "$env_path" | grep -qF "$happy_home/.local/bin" &&
-   printf '%s\n' "$env_path" | grep -qF "/usr/local/bin" &&
+   printf '%s\n' "$env_path" | grep -qF "PATH=/etc/phoshdroid/ai/bin:$happy_home/.local/bin:/usr/local/bin:" &&
    [ -f "$ai_log" ] && grep -qF "engine-stub: serving ready" "$ai_log" &&
    grep -qF "engine-stub: serving ready" "$work/happy/stdout"; then
-    pass "5. happy path invokes vulkan_tf with model path, --port 8080, four Vulkan env vars, and tees ai.log"
+    pass "5. happy path invokes vulkan_tf with model path, --port 8080, four Vulkan env vars, /etc/phoshdroid/ai/bin first in PATH, and tees ai.log"
 else
     bad "5. happy path failed (rc=$rc_happy args=[$actual_args] env=[$env_vk|$env_chunk|$env_vision|$env_pack|$env_path] ai_log=$(cat "$ai_log" 2>/dev/null || echo missing))"
 fi
@@ -330,15 +329,42 @@ if bash -n "$packager"; then
     stage_ai="$work/packager/stage/etc/phoshdroid/ai"
     if [ -x "$stage_ai/omdroid-ai.sh" ] &&
        [ -x "$stage_ai/qwen-demo-server.py" ] &&
+       [ -x "$stage_ai/bin/vulkan_tf" ] &&
+       [ -f "$stage_ai/bin/README.md" ] &&
        [ -f "$stage_ai/models.json" ] &&
        printf '%s\n' "$stage_out" | grep -qF "Installed /etc/phoshdroid/ai:" &&
        printf '%s\n' "$stage_out" | grep -qF "omdroid-ai.sh"; then
-        pass "11. package-omarchy-rootfs.sh passes bash -n and installs /etc/phoshdroid/ai with executable omdroid-ai.sh"
+        pass "11. package-omarchy-rootfs.sh passes bash -n and installs /etc/phoshdroid/ai with executable omdroid-ai.sh and bin/vulkan_tf"
     else
         bad "11. packager ai/ staging check failed (out=[$stage_out])"
     fi
 else
     bad "11. bash -n failed on $packager"
+fi
+
+# 12. Bundled vulkan_tf binary is present, executable, >10 MB, and begins with ELF magic.
+bundled_tf="$ai_dir/bin/vulkan_tf"
+bundled_readme="$ai_dir/bin/README.md"
+if "$host_python" - "$bundled_tf" "$bundled_readme" <<'PY'
+import os
+import sys
+
+bin_path, readme_path = sys.argv[1], sys.argv[2]
+assert os.path.isfile(bin_path), f"missing {bin_path}"
+assert os.access(bin_path, os.X_OK), f"not executable: {bin_path}"
+size = os.path.getsize(bin_path)
+assert size > 10 * 1024 * 1024, f"too small: {size} bytes"
+with open(bin_path, "rb") as fh:
+    magic = fh.read(4)
+assert magic == b"\x7fELF", f"bad magic: {magic!r}"
+assert os.path.isfile(readme_path), f"missing {readme_path}"
+readme = open(readme_path, "r", encoding="utf-8").read()
+assert "Apache-2.0" in readme, "README missing Apache-2.0 provenance"
+PY
+then
+    pass "12. bundled ai/bin/vulkan_tf is present, executable, >10 MB, ELF magic valid, with Apache-2.0 README"
+else
+    bad "12. bundled ai/bin/vulkan_tf binary or README check failed"
 fi
 
 if [ "$fail" -eq 0 ]; then
