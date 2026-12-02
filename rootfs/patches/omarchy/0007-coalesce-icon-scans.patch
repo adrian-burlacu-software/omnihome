@@ -1,0 +1,54 @@
+--- a/shell/services/AppLibrary.qml
++++ b/shell/services/AppLibrary.qml
+@@ -109,9 +109,15 @@
+
+   // The shell may start before first-install packages have finished placing
+   // their icons; consumers call this when they open so icons appear live.
+-  // A request during a scan queues one more, since the running scan may have
+-  // listed icons before they changed.
++  // All callers share the debounce, including initial loading, app-list
++  // notifications and consumers opening. A change during a scan still needs
++  // one more pass: that scan may have already visited the changed directory.
+   function refreshIcons() {
++    if (iconIndexScan.running) root.iconRescanQueued = true
++    else iconIndexDebounce.restart()
++  }
++
++  function scanIcons() {
+     if (iconIndexScan.running) root.iconRescanQueued = true
+     else iconIndexScan.running = true
+   }
+@@ -338,7 +344,7 @@
+       root.iconIndex = root.pendingIconIndex
+       if (root.iconRescanQueued) {
+         root.iconRescanQueued = false
+-        running = true
++        iconIndexDebounce.restart()
+       }
+     }
+   }
+@@ -361,7 +367,7 @@
+   Timer {
+     id: iconIndexDebounce
+     interval: 750
+-    onTriggered: root.refreshIcons()
++    onTriggered: root.scanIcons()
+   }
+
+   FileView {
+@@ -440,13 +446,13 @@
+     target: DesktopEntries.applications
+     function onValuesChanged() {
+       root.refreshDesktopEntries()
+-      iconIndexDebounce.restart()
++      root.refreshIcons()
+       root.appsChanged()
+     }
+   }
+
+   Component.onCompleted: {
+     desktopEntryScan.running = true
+-    iconIndexScan.running = true
++    root.refreshIcons()
+   }
+ }

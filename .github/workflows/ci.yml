@@ -77,6 +77,9 @@ jobs:
       - name: Wallpaper startup handoff tests
         run: python3 docs/omarchy/tools/test_background_startup.py
 
+      - name: Icon refresh coalescing tests
+        run: python3 docs/omarchy/tools/test_icon_scan_coalescing.py
+
       - name: Completeness hook tests
         run: bash docs/omarchy/tools/complete-hook-test.sh
       - name: VapourSynth package update tests

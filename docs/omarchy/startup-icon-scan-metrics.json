@@ -1,0 +1,182 @@
+{
+  "untraced_samples": [
+    {
+      "block": 1,
+      "variant": "control",
+      "run": 1,
+      "handover_ms": 20459
+    },
+    {
+      "block": 1,
+      "variant": "control",
+      "run": 2,
+      "handover_ms": 20945
+    },
+    {
+      "block": 1,
+      "variant": "control",
+      "run": 3,
+      "handover_ms": 20794
+    },
+    {
+      "block": 2,
+      "variant": "candidate",
+      "run": 1,
+      "handover_ms": 20262
+    },
+    {
+      "block": 2,
+      "variant": "candidate",
+      "run": 2,
+      "handover_ms": 19511
+    },
+    {
+      "block": 2,
+      "variant": "candidate",
+      "run": 3,
+      "handover_ms": 20033
+    },
+    {
+      "block": 3,
+      "variant": "candidate",
+      "run": 1,
+      "handover_ms": 19483
+    },
+    {
+      "block": 3,
+      "variant": "candidate",
+      "run": 2,
+      "handover_ms": 19965
+    },
+    {
+      "block": 3,
+      "variant": "candidate",
+      "run": 3,
+      "handover_ms": 20740
+    },
+    {
+      "block": 4,
+      "variant": "control",
+      "run": 1,
+      "handover_ms": 20323
+    },
+    {
+      "block": 4,
+      "variant": "control",
+      "run": 2,
+      "handover_ms": 20681
+    },
+    {
+      "block": 4,
+      "variant": "control",
+      "run": 3,
+      "handover_ms": 20718
+    }
+  ],
+  "traces": [
+    {
+      "block": 1,
+      "variant": "control",
+      "trace_sha256": "85793751a86d276807c9893f3e67465bf6d28b9a9eb8cb0dc6b6d27a02c4753e",
+      "icon_scan_processes": 3,
+      "icon_scan_cpu_ms": 465.640033,
+      "shell_phase_wall_ms": 17515.779108,
+      "shell_phase_cpu_ms": 28675.43307,
+      "full_capture_scans": [
+        {
+          "start_ms": 7716.069477,
+          "end_ms": 8624.968435,
+          "starts_after_ready": 0.0,
+          "cpu_ms": 167.011065
+        },
+        {
+          "start_ms": 19461.784889,
+          "end_ms": 21368.901763,
+          "starts_after_ready": 0.0,
+          "cpu_ms": 162.193085
+        },
+        {
+          "start_ms": 20311.408951,
+          "end_ms": 21408.992701,
+          "starts_after_ready": 0.0,
+          "cpu_ms": 136.435883
+        }
+      ]
+    },
+    {
+      "block": 2,
+      "variant": "candidate",
+      "trace_sha256": "4e42e87439041c60148c9ad6c79fec0102fc67cb04105e6fa796476859acce40",
+      "icon_scan_processes": 1,
+      "icon_scan_cpu_ms": 172.593588,
+      "shell_phase_wall_ms": 17253.619576,
+      "shell_phase_cpu_ms": 28094.105381,
+      "full_capture_scans": [
+        {
+          "start_ms": 19644.776867,
+          "end_ms": 21721.361241,
+          "starts_after_ready": 0.0,
+          "cpu_ms": 172.593588
+        },
+        {
+          "start_ms": 23120.895199,
+          "end_ms": 23929.328897,
+          "starts_after_ready": 1.0,
+          "cpu_ms": 149.16461
+        }
+      ]
+    },
+    {
+      "block": 3,
+      "variant": "candidate",
+      "trace_sha256": "5bfc76f9b6f18e074dd3f62b4a9989adca6b0ba052bb86675df52aa4c859cad9",
+      "icon_scan_processes": 1,
+      "icon_scan_cpu_ms": 172.819237,
+      "shell_phase_wall_ms": 17603.524265,
+      "shell_phase_cpu_ms": 28758.63509,
+      "full_capture_scans": [
+        {
+          "start_ms": 19592.593326,
+          "end_ms": 21491.793533,
+          "starts_after_ready": 0.0,
+          "cpu_ms": 172.819237
+        },
+        {
+          "start_ms": 22713.055981,
+          "end_ms": 23347.777856,
+          "starts_after_ready": 1.0,
+          "cpu_ms": 141.549711
+        }
+      ]
+    },
+    {
+      "block": 4,
+      "variant": "control",
+      "trace_sha256": "6198274a3d23665ebeb3a4984fe5f3e968056194c273c6cb473e4f0e9f1cdfc9",
+      "icon_scan_processes": 3,
+      "icon_scan_cpu_ms": 462.754278,
+      "shell_phase_wall_ms": 17057.410619,
+      "shell_phase_cpu_ms": 28131.627372,
+      "full_capture_scans": [
+        {
+          "start_ms": 7260.111872,
+          "end_ms": 7999.338434,
+          "starts_after_ready": 0.0,
+          "cpu_ms": 140.723511
+        },
+        {
+          "start_ms": 19120.184888,
+          "end_ms": 21435.526866,
+          "starts_after_ready": 0.0,
+          "cpu_ms": 176.261209
+        },
+        {
+          "start_ms": 20156.33395,
+          "end_ms": 21483.309731,
+          "starts_after_ready": 0.0,
+          "cpu_ms": 145.769558
+        }
+      ]
+    }
+  ]
+}
