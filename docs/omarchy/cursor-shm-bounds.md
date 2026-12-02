@@ -51,6 +51,9 @@ It is registered in graphics package `20261130-6`. The remaining 14 graphics
 ELFs match the preceding package. The package, image and APK overlay must all
 contain this binary and matching runtime requirements. PR #72 carries a separate
 API 0.1 build for main's Hyprland 0.56.1; merge it first, then this ABI update.
+Its path-remapped review rebuild is `a4a8866aa7c35e47b78f8591d7ff6cc70a368aa02857d8c703f7abcf6ab9f8c0`;
+the tablet result below belongs to the preceding artifact. The standard container
+builder now maps source and build paths to neutral names.
 
 Rebuild the RC2 plugin with `rootfs/graphics-runtime/build.py --component cursor`
 and its locked RC2 sysroot. The builder runs full ARM self-tests and the exact
