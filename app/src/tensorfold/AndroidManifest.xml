@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Standalone TensorFold flavour: TensorFoldActivity is the only launcher entry,
+    <!-- Standalone Omdroid Agent flavour (`tensorfold`): TensorFoldActivity is the only launcher entry,
          uses Theme.TensorFold (DayNight), and the desktop entry points (LauncherActivity,
          Termux:X11 MainActivity, KeyInterceptor) are stripped from the merged manifest so
          desktop mode is unreachable here. -->

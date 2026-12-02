@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">TensorFold</string>
-    <string name="tensorfold_launcher_label">TensorFold</string>
-    <string name="notification_channel_name">TensorFold Service</string>
-    <string name="notification_channel_description">Shows when TensorFold is running</string>
-    <string name="share_root_title">TensorFold</string>
-    <string name="share_root_summary">The Linux home inside TensorFold</string>
+    <string name="app_name">Omdroid Agent</string>
+    <string name="tensorfold_launcher_label">Omdroid Agent</string>
+    <string name="notification_channel_name">Omdroid Agent Service</string>
+    <string name="notification_channel_description">Shows when Omdroid Agent is running</string>
+    <string name="share_root_title">Omdroid Agent</string>
+    <string name="share_root_summary">The Linux home inside Omdroid Agent</string>
 </resources>

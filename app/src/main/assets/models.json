@@ -8,7 +8,53 @@
       "weights_gib": 1.4,
       "path": "Qwen3.5-2B-MLX-4bit",
       "status": "expected",
-      "licence": "Apache-2.0"
+      "licence": "Apache-2.0",
+      "repo": "lmstudio-community/Qwen3.5-2B-MLX-4bit",
+      "revision": "d6e65f9fd475d078d015ee4aa3f26d683b2f1c1a",
+      "files": [
+        {
+          "path": "model.safetensors",
+          "bytes": 1722271715,
+          "sha256": "2d54703779c249825cba892709acf7afd332f21092426be5ad16a8cdece57e74"
+        },
+        {
+          "path": "tokenizer.json",
+          "bytes": 19989325,
+          "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+        },
+        {
+          "path": "model.safetensors.index.json",
+          "bytes": 81722
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 9186
+        },
+        {
+          "path": "chat_template.jinja",
+          "bytes": 7755
+        },
+        {
+          "path": "vocab.json",
+          "bytes": 6722759
+        },
+        {
+          "path": "config.json",
+          "bytes": 3113
+        },
+        {
+          "path": "processor_config.json",
+          "bytes": 991
+        },
+        {
+          "path": "preprocessor_config.json",
+          "bytes": 390
+        },
+        {
+          "path": "video_preprocessor_config.json",
+          "bytes": 385
+        }
+      ]
     },
     {
       "id": "qwen35-9b-mlx4",
@@ -17,7 +63,58 @@
       "weights_gib": 5.57,
       "path": "Qwen3.5-9B-MLX-4bit",
       "status": "verified-adreno840",
-      "licence": "Apache-2.0"
+      "licence": "Apache-2.0",
+      "repo": "lmstudio-community/Qwen3.5-9B-MLX-4bit",
+      "revision": "b455506b0f574c74616dbcd56879bde38fafcff3",
+      "files": [
+        {
+          "path": "model-00001-of-00002.safetensors",
+          "bytes": 5349771292,
+          "sha256": "973cc1efdedb4d327993fb9c27865f0bcfd9015897d5f0ca9ffb6cda6a0768e5"
+        },
+        {
+          "path": "model-00002-of-00002.safetensors",
+          "bytes": 600449850,
+          "sha256": "597dae0ed72b60acc07382e8ea0cdb9509c54128e07b0eaa9cf4996373d5ca7d"
+        },
+        {
+          "path": "tokenizer.json",
+          "bytes": 19989325,
+          "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+        },
+        {
+          "path": "model.safetensors.index.json",
+          "bytes": 123592
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 9187
+        },
+        {
+          "path": "chat_template.jinja",
+          "bytes": 7756
+        },
+        {
+          "path": "vocab.json",
+          "bytes": 6722759
+        },
+        {
+          "path": "config.json",
+          "bytes": 3331
+        },
+        {
+          "path": "processor_config.json",
+          "bytes": 991
+        },
+        {
+          "path": "preprocessor_config.json",
+          "bytes": 390
+        },
+        {
+          "path": "video_preprocessor_config.json",
+          "bytes": 385
+        }
+      ]
     }
   ]
 }

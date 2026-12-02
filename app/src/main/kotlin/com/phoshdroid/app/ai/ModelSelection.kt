@@ -115,7 +115,7 @@ object ModelSelection {
     /** Clear user-facing explanation shown when `~/models` has none of the catalogue checkpoints. */
     fun noModelsInstalledMessage(models: List<ModelEntry>): String {
         if (models.isEmpty()) {
-            return "No models installed in ~/models. Place a TensorFold model directory there before starting."
+            return "No models installed in ~/models. Place a model directory there before starting."
         }
         val expected =
             models.joinToString(" or ") { entry ->
