@@ -14,6 +14,7 @@ stdlib only. Run: python3 qwen-demo-server.py [--host 127.0.0.1] [--port 8081] [
 import argparse
 import datetime
 import json
+import mimetypes
 import os
 import re
 import select
@@ -38,23 +39,67 @@ MAX_REQUEST_BYTES = 2 * 1024 * 1024
 CHAT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TOOL_STATUSES = ("ok", "error", "denied", "stopped")
 TOOL_APPROVALS = ("approve", "auto", "deny", "timeout", "stopped", "policy")
+TOOL_PROTOCOLS = ("json_tool", "sh_fence")
 
 AGENT_MAX_STEPS = 6
 AGENT_COMMAND_TIMEOUT_S = 60.0
 AGENT_DECISION_TIMEOUT_S = 300.0
 AGENT_OUTPUT_MAX_BYTES = 8 * 1024
 AGENT_DECISIONS = ("approve", "deny", "auto")
+NOTICE_PROSE_AND_COMMAND = "the model replied with text and a command; nothing was run"
+NOTICE_MULTIPLE_FENCES = "the model replied with multiple fenced blocks; nothing was run"
 AGENT_SYSTEM_PROMPT = (
-    "You have access to a local Arch Linux shell as an unprivileged user (omarchy) in their home directory.\n"
-    "Follow this exact protocol:\n"
-    "- To act, reply with ONE fenced ```sh block containing one command line (or a short multi-line script) and NO other prose.\n"
+    "You have access to one tool: a local Arch Linux shell as an unprivileged user (omarchy) in their home directory.\n"
+    "\n"
+    "Tool schema:\n"
+    '{"tool": "shell", "command": "<one shell command>", "why": "<short reason>"}\n'
+    '- tool: must be "shell".\n'
+    "- command: required non-empty string with one shell command (or short script).\n"
+    "- why: optional short reason.\n"
+    "\n"
+    "Rules:\n"
+    "- Never run a command to answer a greeting, casual chat, or a question about yourself; the shell is only for inspecting or changing the machine.\n"
+    "- To call the shell tool, reply with ONLY ONE ```json fenced block containing that JSON object, and NO other text before or after it and NO second fence. Any prose outside the fence causes nothing to be run.\n"
     "- Never use sudo, never try to become root, and never touch /etc/phoshdroid.\n"
     "- Command output is returned to you; do not repeat it verbatim, act on it.\n"
-    "- When the task is finished, reply normally with NO fenced sh block."
+    "- When no command is needed or the task is finished, reply normally in plain prose with NO fenced tool block.\n"
+    "\n"
+    "Examples:\n"
+    "User: Hello!\n"
+    "Assistant: Hello! How can I help you today?\n"
+    "\n"
+    "User: How much disk space is free?\n"
+    "Assistant:\n"
+    "```json\n"
+    '{"tool": "shell", "command": "df -h", "why": "Check available disk space"}\n'
+    "```"
 )
 
+STATIC_MIME_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".map": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
+    ".wasm": "application/wasm",
+    ".txt": "text/plain; charset=utf-8",
+}
+
 THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
-FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,})\s*([^\s`]*)(?:\s+[^`]*)?$")
+FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,})[ \t]*([^\s`]*)[ \t]*([^`]*?)[ \t]*$")
 POLICY_PHOSHDROID_RE = re.compile(r"/etc/+phoshdroid(?:/|\b|$)")
 POLICY_SUDO_RE = re.compile(
     r"(?:^|[;&|(`'\"\n])\s*(?:(?:env|command|exec|nohup)\s+)*"
@@ -88,26 +133,108 @@ def build_system_prompt(user_system, agent_mode=False):
     return AGENT_SYSTEM_PROMPT
 
 
-def extract_shell_command(text):
-    """Extract a command from fenced ```sh blocks in a model reply.
+def guess_static_mime(path):
+    _, ext = os.path.splitext(path)
+    ctype = STATIC_MIME_TYPES.get(ext.lower())
+    if ctype:
+        return ctype
+    guessed, _ = mimetypes.guess_type(path)
+    if guessed:
+        if guessed.startswith("text/") or guessed in ("application/javascript", "application/json"):
+            return guessed + "; charset=utf-8"
+        return guessed
+    return "application/octet-stream"
 
-    - 0 closed non-empty sh fences -> command=None, protocol_violation=None
-    - 1 closed non-empty sh fence  -> command=<cmd>, protocol_violation=None
-    - 2+ closed non-empty sh fences -> command=<first>, protocol_violation='multiple_sh_blocks'
-    Unclosed fences are ignored so truncated commands are never executed.
+
+def _strict_json_object_pairs(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError("duplicate JSON key: %s" % k)
+        obj[k] = v
+    return obj
+
+
+def _reject_json_constant(val):
+    raise ValueError("non-standard JSON constant: %s" % val)
+
+
+def _parse_json_tool_call(body):
+    """Strictly parse a ```json fence body as a v2 shell tool call.
+
+    Accepts only a strict JSON object with keys {"tool", "command"} (optional
+    "why" string or null), tool == "shell", and a non-empty string command.
+    Returns (status, command, reason).
+    """
+    raw = str(body or "").strip()
+    if not raw:
+        return "invalid_json", None, None
+    try:
+        obj = json.loads(
+            raw,
+            object_pairs_hook=_strict_json_object_pairs,
+            parse_constant=_reject_json_constant,
+        )
+    except Exception:
+        return "invalid_json", None, None
+    if not isinstance(obj, dict):
+        return "not_object", None, None
+    keys = set(obj.keys())
+    if not ({"tool", "command"} <= keys <= {"tool", "command", "why"}):
+        return "invalid_keys", None, None
+    tool = obj.get("tool")
+    if not isinstance(tool, str) or tool != "shell":
+        return "wrong_tool", None, None
+    cmd = obj.get("command")
+    if not isinstance(cmd, str) or not cmd.strip():
+        return "empty_command", None, None
+    reason = None
+    if "why" in obj and obj["why"] is not None:
+        if not isinstance(obj["why"], str):
+            return "invalid_why", None, None
+        reason = obj["why"].strip() or None
+    return "ok", cmd.strip(), reason
+
+
+def parse_agent_reply(text):
+    """Parse a model reply under the v2 tool protocol.
+
+    Decision table (after stripping closed <think>...</think> blocks):
+    - 0 closed fences (plain prose, empty, or unclosed fence):
+        -> command=None, protocol=None, notice=None (plain chat)
+    - 1 closed ```json fence, NO prose outside, strict schema match:
+        -> command=<cmd>, protocol="json_tool", reason=<why|None>, notice=None
+    - 1 closed ```json fence, NO prose outside, invalid JSON / wrong tool / bad keys / empty command:
+        -> command=None, protocol=None, notice=None (plain chat, not a tool call)
+    - 1 closed ```sh fence, NO prose outside, non-empty body (backwards tolerance):
+        -> command=<cmd>, protocol="sh_fence", reason=None, notice=None
+    - 1 closed ```sh fence, NO prose outside, empty body:
+        -> command=None, protocol=None, notice=None (plain chat)
+    - 1 closed valid ```json tool fence OR non-empty ```sh fence WITH prose outside:
+        -> command=None, protocol=None, notice=NOTICE_PROSE_AND_COMMAND
+    - 1 closed non-tool fence (e.g. ```python, untagged ```, or non-tool ```json):
+        -> command=None, protocol=None, notice=None (plain chat)
+    - 2+ closed fences (with at least one valid ```json tool or non-empty ```sh fence):
+        -> command=None, protocol=None, notice=NOTICE_MULTIPLE_FENCES
+    - 2+ closed non-tool fences:
+        -> command=None, protocol=None, notice=None (plain chat)
     """
     cleaned = THINK_BLOCK_RE.sub("", str(text or ""))
     lines = cleaned.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    sh_blocks = []
+    fences = []
+    outside_lines = []
     i = 0
     n = len(lines)
     while i < n:
         match = FENCE_OPEN_RE.match(lines[i])
         if not match:
+            outside_lines.append(lines[i])
             i += 1
             continue
+        open_idx = i
         ticks = len(match.group(1))
         lang = (match.group(2) or "").strip().lower()
+        info_extra = (match.group(3) or "").strip()
         close_re = re.compile(r"^\s{0,3}`{" + str(ticks) + r",}\s*$")
         i += 1
         body = []
@@ -119,18 +246,72 @@ def extract_shell_command(text):
                 break
             body.append(lines[i])
             i += 1
-        if closed and lang == "sh":
-            cmd = "\n".join(body).strip()
+        if closed:
+            fences.append({
+                "lang": lang,
+                "info_extra": info_extra,
+                "body": "\n".join(body),
+            })
+        else:
+            outside_lines.extend(lines[open_idx:i])
+
+    has_prose = any(line.strip() for line in outside_lines)
+
+    def _result(command=None, protocol=None, reason=None, notice=None, reject_reason=None, protocol_violation=None):
+        return {
+            "command": command,
+            "protocol": protocol,
+            "reason": reason,
+            "notice": notice,
+            "fence_count": len(fences),
+            "has_prose": has_prose,
+            "reject_reason": reject_reason,
+            "protocol_violation": protocol_violation,
+        }
+
+    def _classify_fence(fence):
+        if fence["info_extra"]:
+            return None, None, None, "info_extra"
+        if fence["lang"] == "json":
+            st, cmd, why = _parse_json_tool_call(fence["body"])
+            if st == "ok":
+                return "json_tool", cmd, why, None
+            return None, None, None, st
+        if fence["lang"] == "sh":
+            cmd = fence["body"].strip()
             if cmd:
-                sh_blocks.append(cmd)
-    if not sh_blocks:
-        return {"command": None, "fence_count": 0, "protocol_violation": None}
-    violation = "multiple_sh_blocks" if len(sh_blocks) > 1 else None
-    return {
-        "command": sh_blocks[0],
-        "fence_count": len(sh_blocks),
-        "protocol_violation": violation,
-    }
+                return "sh_fence", cmd, None, None
+            return None, None, None, "empty_sh"
+        return None, None, None, "non_tool_lang"
+
+    if not fences:
+        return _result()
+
+    classified = [_classify_fence(f) for f in fences]
+    has_command_fence = any(proto is not None for proto, _, _, _ in classified)
+
+    if len(fences) >= 2:
+        if has_command_fence:
+            return _result(
+                notice=NOTICE_MULTIPLE_FENCES,
+                reject_reason="multiple_fences",
+                protocol_violation="multiple_fences",
+            )
+        return _result(reject_reason="multiple_non_tool_fences")
+
+    proto, cmd, why, rej = classified[0]
+    if proto is None:
+        return _result(reject_reason=rej)
+    if has_prose:
+        return _result(
+            notice=NOTICE_PROSE_AND_COMMAND,
+            reject_reason="prose_with_command",
+            protocol_violation="prose_with_command",
+        )
+    return _result(command=cmd, protocol=proto, reason=why)
+
+
+extract_shell_command = parse_agent_reply
 
 
 def validate_agent_command(command):
@@ -644,6 +825,12 @@ class ChatStore:
             cwd = item.get("cwd")
             if isinstance(cwd, str) and cwd:
                 msg["cwd"] = cwd
+            protocol = item.get("protocol")
+            if isinstance(protocol, str) and protocol in TOOL_PROTOCOLS:
+                msg["protocol"] = protocol
+            reason = item.get("reason")
+            if isinstance(reason, str) and reason:
+                msg["reason"] = reason
             violation = item.get("protocol_violation")
             if isinstance(violation, str) and violation:
                 msg["protocol_violation"] = violation
@@ -802,6 +989,8 @@ class ChatStore:
         exit_code=None,
         approval=None,
         cwd=None,
+        protocol=None,
+        reason=None,
         protocol_violation=None,
     ):
         with self._lock:
@@ -835,6 +1024,13 @@ class ChatStore:
                     msg["approval"] = ap
                 if cwd:
                     msg["cwd"] = str(cwd)
+                if protocol is not None:
+                    pr = str(protocol)
+                    if pr not in TOOL_PROTOCOLS:
+                        raise ValueError("invalid tool protocol")
+                    msg["protocol"] = pr
+                if reason:
+                    msg["reason"] = str(reason)
                 if protocol_violation:
                     msg["protocol_violation"] = str(protocol_violation)
             else:
@@ -3832,6 +4028,12 @@ async function streamTurn(opts) {
             });
           }
           logEl.scrollTop = logEl.scrollHeight;
+        } else if (etype === 'notice') {
+          if (j.text) {
+            const noteB = createLiveAssistantBubble('');
+            noteB.bodyEl.textContent = j.text;
+            noteB.metaEl.textContent = 'notice';
+          }
         } else if (etype === 'agent_error') {
           agentFailed = true;
           const errBubble = liveStep || createLiveAssistantBubble('');
@@ -3900,6 +4102,7 @@ class Handler(BaseHTTPRequestHandler):
     prefs = UiPrefsStore()
     agent_coordinator = AgentCoordinator()
     models_json_path = None
+    web_dir = None  # defaults to <dir of this script>/web
     agent_max_steps = AGENT_MAX_STEPS
     agent_command_timeout_s = AGENT_COMMAND_TIMEOUT_S
     agent_decision_timeout_s = AGENT_DECISION_TIMEOUT_S
@@ -3968,7 +4171,13 @@ class Handler(BaseHTTPRequestHandler):
                 msgs.append({"role": mtype, "content": item.get("content") or ""})
             elif mtype == "tool":
                 cmd = item.get("command") or ""
-                msgs.append({"role": "assistant", "content": "```sh\n%s\n```" % cmd})
+                call_obj = {"tool": "shell", "command": cmd}
+                if item.get("reason"):
+                    call_obj["why"] = item["reason"]
+                msgs.append({
+                    "role": "assistant",
+                    "content": "```json\n%s\n```" % json.dumps(call_obj, ensure_ascii=False),
+                })
                 msgs.append({"role": "user", "content": format_tool_result_for_model(item)})
         return msgs
 
@@ -4000,6 +4209,33 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
+    # SSE wire protocol emitted by POST /api/chat/stream:
+    #
+    # 1. Non-agent mode (agent=false/omitted, _stream_engine):
+    #    - HTTP header `x-chat-id: <chat_id>`
+    #    - Forwards raw OpenAI SSE frames: `data: {"choices":[{"delta":{"content":"..."}}]}\n\n`
+    #    - Terminated by `data: [DONE]\n\n`
+    #
+    # 2. Agent mode (agent=true, _stream_agent_loop):
+    #    - HTTP headers `x-chat-id: <chat_id>` and `x-agent-run-id: <run_id>`
+    #    - Every event is `data: {"type": "<name>", ...}\n\n` (terminated by `data: [DONE]\n\n`),
+    #      preserving the existing event names (which differ from the draft names in
+    #      contract-agent-v2.md as noted in parentheses):
+    #      * `agent_start`:     {run_id, chat_id, title, max_steps, auto_run}  (contract: `chat`)
+    #      * `step_start`:      {run_id, step, max_steps}                      (not in contract table)
+    #      * `delta`:           {step, content}                                (contract: `token`/`text`)
+    #      * `step_done`:       {step, has_command, content?, protocol?, reason?, stats} (not in contract table)
+    #      * `notice`:          {step, text, reason?}                          (matches contract `notice`)
+    #      * `command_request`: {id, run_id, chat_id, step, command, cwd, auto_run, protocol, reason?, timeout_s?}
+    #                           (contract: `tool_request`; protocol in json_tool|sh_fence)
+    #      * `chat_updated`:    {chat_id, auto_run}                            (not in contract table)
+    #      * `command_status`:  {id, step, status: "approved", approval}       (not in contract table)
+    #      * `command_result`:  {id, run_id, chat_id, step, command, cwd, status, approval, exit_code, output, timed_out, protocol, reason?}
+    #                           (contract: `tool_result`; approval also includes `stopped`)
+    #      * `agent_error`:     {step, error, detail?}                         (not in contract table)
+    #      * `agent_done`:      {run_id, reason, steps, message?}
+    #                           (contract: `done`; reason in completed|step_limit|stopped|error|decision_timeout)
+    #    - Keepalive comments `: keepalive\n\n` while awaiting approval or running a command.
     def _send_sse_json(self, event, run):
         try:
             line = "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
@@ -4156,6 +4392,7 @@ class Handler(BaseHTTPRequestHandler):
                         "type": "agent_start",
                         "run_id": run.run_id,
                         "chat_id": chat_id,
+                        "title": cur_chat.get("title"),
                         "max_steps": max_steps,
                         "auto_run": bool(cur_chat.get("auto_run", False)),
                     }, run):
@@ -4194,8 +4431,11 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_sse_done(run)
                     return
 
-                extracted = extract_shell_command(step_text)
+                extracted = parse_agent_reply(step_text)
                 command = extracted["command"]
+                protocol = extracted["protocol"]
+                reason = extracted["reason"]
+                notice = extracted["notice"]
                 violation = extracted["protocol_violation"]
 
                 if command is None:
@@ -4207,6 +4447,15 @@ class Handler(BaseHTTPRequestHandler):
                         "content": step_text,
                         "stats": stats,
                     }, run)
+                    if notice:
+                        notice_ev = {
+                            "type": "notice",
+                            "step": step,
+                            "text": notice,
+                        }
+                        if extracted.get("reject_reason"):
+                            notice_ev["reason"] = extracted["reject_reason"]
+                        self._send_sse_json(notice_ev, run)
                     self._send_sse_json({
                         "type": "agent_done",
                         "run_id": run.run_id,
@@ -4216,13 +4465,17 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_sse_done(run)
                     return
 
-                if not self._send_sse_json({
+                step_done_ev = {
                     "type": "step_done",
                     "step": step,
                     "has_command": True,
+                    "protocol": protocol,
                     "protocol_violation": violation,
                     "stats": stats,
-                }, run):
+                }
+                if reason:
+                    step_done_ev["reason"] = reason
+                if not self._send_sse_json(step_done_ev, run):
                     return
 
                 run_cwd = os.path.expanduser("~")
@@ -4238,9 +4491,11 @@ class Handler(BaseHTTPRequestHandler):
                         exit_code=None,
                         approval="policy",
                         cwd=run_cwd,
+                        protocol=protocol,
+                        reason=reason,
                         protocol_violation=violation,
                     )
-                    if not self._send_sse_json({
+                    policy_ev = {
                         "type": "command_result",
                         "id": cmd_id,
                         "run_id": run.run_id,
@@ -4253,8 +4508,12 @@ class Handler(BaseHTTPRequestHandler):
                         "exit_code": None,
                         "output": policy_err,
                         "timed_out": False,
+                        "protocol": protocol,
                         "protocol_violation": violation,
-                    }, run):
+                    }
+                    if reason:
+                        policy_ev["reason"] = reason
+                    if not self._send_sse_json(policy_ev, run):
                         return
                     if step == max_steps:
                         limit_msg = "Stopped after reaching the %d-step agent limit." % max_steps
@@ -4276,7 +4535,7 @@ class Handler(BaseHTTPRequestHandler):
                 if auto_run:
                     cmd_id = uuid.uuid4().hex[:12]
                     approval = "auto"
-                    if not self._send_sse_json({
+                    req_ev = {
                         "type": "command_request",
                         "id": cmd_id,
                         "run_id": run.run_id,
@@ -4285,8 +4544,12 @@ class Handler(BaseHTTPRequestHandler):
                         "command": command,
                         "cwd": run_cwd,
                         "auto_run": True,
+                        "protocol": protocol,
                         "protocol_violation": violation,
-                    }, run):
+                    }
+                    if reason:
+                        req_ev["reason"] = reason
+                    if not self._send_sse_json(req_ev, run):
                         return
                     if not self._send_sse_json({
                         "type": "command_status",
@@ -4299,7 +4562,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     pending = self.agent_coordinator.create_pending(run.run_id, chat_id, command, run_cwd)
                     cmd_id = pending.cmd_id
-                    if not self._send_sse_json({
+                    req_ev = {
                         "type": "command_request",
                         "id": cmd_id,
                         "run_id": run.run_id,
@@ -4309,8 +4572,12 @@ class Handler(BaseHTTPRequestHandler):
                         "cwd": run_cwd,
                         "auto_run": False,
                         "timeout_s": int(decision_timeout),
+                        "protocol": protocol,
                         "protocol_violation": violation,
-                    }, run):
+                    }
+                    if reason:
+                        req_ev["reason"] = reason
+                    if not self._send_sse_json(req_ev, run):
                         self.agent_coordinator.remove_pending(cmd_id)
                         return
 
@@ -4354,9 +4621,11 @@ class Handler(BaseHTTPRequestHandler):
                             exit_code=None,
                             approval=ap,
                             cwd=run_cwd,
+                            protocol=protocol,
+                            reason=reason,
                             protocol_violation=violation,
                         )
-                        self._send_sse_json({
+                        stopped_ev = {
                             "type": "command_result",
                             "id": cmd_id,
                             "run_id": run.run_id,
@@ -4369,8 +4638,12 @@ class Handler(BaseHTTPRequestHandler):
                             "exit_code": None,
                             "output": out_msg,
                             "timed_out": decision_timed_out,
+                            "protocol": protocol,
                             "protocol_violation": violation,
-                        }, run)
+                        }
+                        if reason:
+                            stopped_ev["reason"] = reason
+                        self._send_sse_json(stopped_ev, run)
                         self._send_sse_json({
                             "type": "agent_done",
                             "run_id": run.run_id,
@@ -4391,9 +4664,11 @@ class Handler(BaseHTTPRequestHandler):
                             exit_code=None,
                             approval="deny",
                             cwd=run_cwd,
+                            protocol=protocol,
+                            reason=reason,
                             protocol_violation=violation,
                         )
-                        if not self._send_sse_json({
+                        deny_ev = {
                             "type": "command_result",
                             "id": cmd_id,
                             "run_id": run.run_id,
@@ -4406,8 +4681,12 @@ class Handler(BaseHTTPRequestHandler):
                             "exit_code": None,
                             "output": deny_msg,
                             "timed_out": False,
+                            "protocol": protocol,
                             "protocol_violation": violation,
-                        }, run):
+                        }
+                        if reason:
+                            deny_ev["reason"] = reason
+                        if not self._send_sse_json(deny_ev, run):
                             return
                         if step == max_steps:
                             limit_msg = "Stopped after reaching the %d-step agent limit." % max_steps
@@ -4492,10 +4771,12 @@ class Handler(BaseHTTPRequestHandler):
                     exit_code=res["exit_code"],
                     approval=approval,
                     cwd=res["cwd"],
+                    protocol=protocol,
+                    reason=reason,
                     protocol_violation=violation,
                 )
 
-                self._send_sse_json({
+                result_ev = {
                     "type": "command_result",
                     "id": cmd_id,
                     "run_id": run.run_id,
@@ -4508,8 +4789,12 @@ class Handler(BaseHTTPRequestHandler):
                     "exit_code": res["exit_code"],
                     "output": res["output"],
                     "timed_out": bool(res.get("timed_out")),
+                    "protocol": protocol,
                     "protocol_violation": violation,
-                }, run)
+                }
+                if reason:
+                    result_ev["reason"] = reason
+                self._send_sse_json(result_ev, run)
 
                 if res.get("cancelled") or run.cancel_event.is_set():
                     self._send_sse_json({
@@ -4642,19 +4927,106 @@ class Handler(BaseHTTPRequestHandler):
         else:
             print("demo: stream finished, %d chunks" % tokens, flush=True)
 
-    def do_GET(self):
-        path = urllib.parse.urlsplit(self.path).path
-        if path in ("/", "/index.html"):
-            body = PAGE.encode("utf-8")
-            self.send_response(200)
-            self.send_header("content-type", "text/html; charset=utf-8")
-            self.send_header("content-length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-        elif path == "/favicon.ico":
-            self.send_response(204)
-            self.end_headers()
-        elif path == "/api/status":
+    def _get_web_dir(self):
+        if self.web_dir is not None:
+            return self.web_dir
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+
+    def _is_within_dir(self, candidate_real, root_real):
+        try:
+            return os.path.commonpath([root_real, candidate_real]) == root_real
+        except ValueError:
+            return False
+
+    def _get_web_root_if_built(self):
+        web_dir = self._get_web_dir()
+        if not web_dir or not os.path.isdir(web_dir):
+            return None
+        real_root = os.path.realpath(web_dir)
+        index_real = os.path.realpath(os.path.join(real_root, "index.html"))
+        if not self._is_within_dir(index_real, real_root):
+            return None
+        if not os.path.isfile(index_real):
+            return None
+        return real_root
+
+    def _send_bytes(self, code, body, content_type, cache_control=None):
+        self.send_response(code)
+        self.send_header("content-type", content_type)
+        self.send_header("content-length", str(len(body)))
+        self.send_header("x-content-type-options", "nosniff")
+        if cache_control:
+            self.send_header("cache-control", cache_control)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_static(self, raw_path):
+        if "\x00" in raw_path:
+            self._json(400, {"error": "invalid path"})
+            return
+        decoded = urllib.parse.unquote(raw_path)
+        if "\x00" in decoded or "\\" in decoded:
+            self._json(403, {"error": "forbidden"})
+            return
+        if ".." in decoded.split("/"):
+            self._json(403, {"error": "forbidden"})
+            return
+        if decoded == "/api" or decoded.startswith("/api/"):
+            self._json(404, {"error": "not found"})
+            return
+
+        real_root = self._get_web_root_if_built()
+        if real_root is None:
+            if decoded in ("/", "/index.html"):
+                self._send_bytes(200, PAGE.encode("utf-8"), "text/html; charset=utf-8", cache_control="no-cache")
+            elif decoded == "/favicon.ico":
+                self.send_response(204)
+                self.end_headers()
+            else:
+                self._json(404, {"error": "not found"})
+            return
+
+        if decoded in ("/", "/index.html"):
+            rel = "index.html"
+            cache_control = "no-cache"
+        else:
+            rel = decoded.lstrip("/")
+            if not rel:
+                self._json(404, {"error": "not found"})
+                return
+            if decoded.startswith("/assets/"):
+                cache_control = "public, max-age=31536000, immutable"
+            elif rel.lower().endswith((".html", ".htm")):
+                cache_control = "no-cache"
+            else:
+                cache_control = "public, max-age=3600"
+
+        candidate = os.path.realpath(os.path.join(real_root, rel))
+        if not self._is_within_dir(candidate, real_root) or candidate == real_root:
+            self._json(403, {"error": "forbidden"})
+            return
+        if os.path.isdir(candidate):
+            self._json(404, {"error": "not found"})
+            return
+        if not os.path.isfile(candidate):
+            if decoded == "/favicon.ico":
+                self.send_response(204)
+                self.end_headers()
+                return
+            self._json(404, {"error": "not found"})
+            return
+
+        try:
+            with open(candidate, "rb") as fh:
+                body = fh.read()
+        except OSError:
+            self._json(404, {"error": "not found"})
+            return
+
+        self._send_bytes(200, body, guess_static_mime(candidate), cache_control=cache_control)
+
+    def _handle_api_get(self, path):
+        if path == "/api/status":
             try:
                 models = self._engine("/v1/models", timeout=10)
                 ids = [m.get("id") for m in models.get("data", [])]
@@ -4701,6 +5073,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, chat)
         else:
             self._json(404, {"error": "not found"})
+
+    def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path == "/api" or path.startswith("/api/"):
+            self._handle_api_get(path)
+            return
+        self._serve_static(path)
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
