@@ -128,6 +128,13 @@ ln -sfn /etc/phoshdroid/yay /usr/local/bin/yay
 mkdir -p /run/user/1000
 rm -f /run/user/1000/wayland-omarchy /run/user/1000/wayland-omarchy.lock
 
+# The base image pins DISPLAY=:0 in looknfeel.lua. Remove that stock override
+# before UI setup and Hyprland startup so X11 apps inherit the XWayland display
+# chosen by Hyprland, including after a config reload. Cage and the host-side
+# resize/clipboard helpers keep the outer DISPLAY set below.
+python3 /etc/phoshdroid/bin/omdroid-migrate-xwayland.py "$HOME/.config/hypr/looknfeel.lua" \
+    || echo "xwayland: display migration incomplete; will retry next session"
+
 # UI mode for this session: mobile (the Omamobile phone shell pieces vendored in
 # /etc/phoshdroid/omamobile) or the stock desktop. Reads $HOME/.config/omdroid/ui
 # and installs or removes the theme sizes, the Hyprland rules and the plugin

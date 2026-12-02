@@ -19,6 +19,7 @@
  */
 
 #include "cursor_focus_core.hpp"
+#include "cursor_buffer_access.hpp"
 #include "xfixes_watcher.hpp"
 
 #include <cstdio>
@@ -192,14 +193,14 @@ void inspect_cursor_surface(PluginState* st, const SP<CWLSurfaceResource>& surf)
         return;
     }
 
-    auto [ptr, fmt, stride] = buf->beginDataPtr(0);
-    if (ptr && stride >= static_cast<size_t>(w) * 4u &&
-        (fmt == DRM_FORMAT_ARGB8888 || fmt == 0u /* WL_SHM_FORMAT_ARGB8888 */)) {
-        st->tracker.on_surface_buffer(static_cast<uint32_t>(w), static_cast<uint32_t>(h), stride,
-                                      ptr, client, is_xwayland, current_kb_focus_client(),
-                                      current_ptr_focus_client());
-    }
-    buf->endDataPtr();
+    visit_shm_cursor_pixels(*buf, static_cast<uint32_t>(w), static_cast<uint32_t>(h),
+                            [&](const uint8_t* ptr, uint32_t fmt, size_t stride) {
+        if (fmt == DRM_FORMAT_ARGB8888 || fmt == 0u /* WL_SHM_FORMAT_ARGB8888 */) {
+            st->tracker.on_surface_buffer(static_cast<uint32_t>(w), static_cast<uint32_t>(h),
+                                          stride, ptr, client, is_xwayland,
+                                          current_kb_focus_client(), current_ptr_focus_client());
+        }
+    });
 }
 
 void detach_cursor_surface(PluginState* st) {

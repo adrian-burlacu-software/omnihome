@@ -3,6 +3,7 @@
  * omdroid-text-focus-cursor (runs without a live Hyprland compositor).
  *
  * Modes:
+ *   --buffer-test                    Exercise SHM mapping bounds and cleanup without themes.
  *   --self-test                      Exercise record writer, Xcursor theme loader,
  *                                    zero-collision scan across Adwaita, and the
  *                                    full cursor/focus state machine.
@@ -18,6 +19,7 @@
  */
 
 #include "cursor_focus_core.hpp"
+#include "cursor_buffer_access.hpp"
 
 #include <cerrno>
 #include <cstdio>
@@ -27,14 +29,134 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <limits>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <tuple>
 #include <vector>
 
 using namespace omdroid::cursor_focus;
 
 namespace {
+
+int test_cursor_buffer_access() {
+    // Model CWLSHMBuffer: shm() exposes stride, beginDataPtr() exposes length.
+    struct Buffer {
+        struct Attributes { bool success = true; int64_t stride = 96; } attrs;
+        std::vector<uint8_t> pixels = std::vector<uint8_t>(24 * 24 * 4, 0xff);
+        size_t length = pixels.size();
+        uint32_t format = 0;
+        bool null_pixels = false;
+        int begin_count = 0, end_count = 0;
+        Attributes shm() { return attrs; }
+        auto beginDataPtr(uint32_t) {
+            ++begin_count;
+            return std::tuple{null_pixels ? nullptr : pixels.data(), format, length};
+        }
+        void endDataPtr() { ++end_count; }
+    } buffer;
+
+    int failures = 0;
+    auto check = [&](bool ok, const char* label) {
+        if (!ok) {
+            std::fprintf(stderr, "cursor buffer: %s\n", label);
+            ++failures;
+        }
+    };
+    auto accepted = [&](const char* label, uint32_t w, uint32_t h,
+                        const std::vector<uint8_t>& tight) {
+        bool expected_transparent = false;
+        const auto expected = hash_argb8888_buffer(w, h, w * 4u, tight.data(),
+                                                   &expected_transparent);
+        const int begins = buffer.begin_count, ends = buffer.end_count;
+        int calls = 0;
+        visit_shm_cursor_pixels(buffer, w, h,
+                                [&](const uint8_t* pixels, uint32_t format, size_t stride) {
+            ++calls;
+            bool transparent = false;
+            check(pixels == buffer.pixels.data() && format == buffer.format &&
+                      stride == static_cast<size_t>(buffer.attrs.stride), label);
+            check(hash_argb8888_buffer(w, h, stride, pixels, &transparent) == expected &&
+                      transparent == expected_transparent, label);
+        });
+        check(calls == 1 && buffer.begin_count == begins + 1 && buffer.end_count == ends + 1,
+              label);
+    };
+
+    // Reproduced layout: 24x24, 96 bytes per row, 2304 mapped bytes. Using length as
+    // stride makes this actual hash read beyond the allocation under ASan.
+    for (size_t i = 0; i < buffer.pixels.size(); ++i)
+        buffer.pixels[i] = static_cast<uint8_t>(i * 37u);
+    accepted("24x24 mapping", 24, 24, buffer.pixels);
+
+    // Uneven stride also exercises unaligned rows. Give padding different bytes
+    // from the pixels and map only through the last pixel, without final padding.
+    const std::vector<uint8_t> tight(buffer.pixels.begin(), buffer.pixels.begin() + 4 * 3 * 4);
+    buffer.attrs.stride = 23;
+    buffer.pixels.assign(2 * 23 + 16, 0xa5);
+    buffer.length = buffer.pixels.size();
+    for (size_t y = 0; y < 3; ++y)
+        std::memcpy(buffer.pixels.data() + y * 23, tight.data() + y * 16, 16);
+    buffer.format = 0x34325241u; // DRM_FORMAT_ARGB8888, forwarded unchanged.
+    accepted("padded rows without final padding", 4, 3, tight);
+
+    auto rejected = [&](const char* label, bool maps, uint32_t w = 4, uint32_t h = 3) {
+        const int begins = buffer.begin_count, ends = buffer.end_count;
+        int calls = 0;
+        visit_shm_cursor_pixels(buffer, w, h,
+                                [&](const uint8_t*, uint32_t, size_t) { ++calls; });
+        check(calls == 0 && buffer.begin_count == begins + int(maps) &&
+                  buffer.end_count == ends + int(maps), label);
+    };
+    --buffer.length;
+    rejected("truncated final pixel", true);
+    buffer.length = 15;
+    rejected("truncated first row", true);
+    buffer.length = 0;
+    rejected("empty mapping", true);
+    buffer.length = buffer.pixels.size();
+    buffer.null_pixels = true;
+    rejected("null mapping", true);
+    buffer.null_pixels = false;
+    buffer.attrs.stride = std::numeric_limits<int64_t>::max();
+    rejected("overflowing stride times height", true);
+    buffer.attrs.stride = 15;
+    rejected("stride shorter than row", false);
+    buffer.attrs.stride = 0;
+    rejected("zero stride", false);
+    buffer.attrs.stride = -1;
+    rejected("negative stride", false);
+    buffer.attrs.stride = 23;
+    buffer.attrs.success = false;
+    rejected("failed SHM attributes", false);
+    buffer.attrs.success = true;
+    rejected("zero width", false, 0, 3);
+    rejected("zero height", false, 4, 0);
+    rejected("oversized width", false, kMaxCursorEdge + 1, 3);
+    rejected("oversized height", false, 4, kMaxCursorEdge + 1);
+
+    const int begins = buffer.begin_count, ends = buffer.end_count;
+    try {
+        visit_shm_cursor_pixels(buffer, 4, 3,
+                                [](const uint8_t*, uint32_t, size_t) { throw 1; });
+        check(false, "consumer exception was swallowed");
+    } catch (int) {
+        check(buffer.begin_count == begins + 1 && buffer.end_count == ends + 1,
+              "consumer exception left mapping open");
+    }
+
+    buffer.pixels.assign(16, 0);
+    buffer.length = buffer.pixels.size();
+    accepted("single transparent row without padding", 4, 1, buffer.pixels);
+    buffer.attrs.stride = kMaxCursorEdge * 4u;
+    buffer.pixels.assign(kMaxCursorEdge * kMaxCursorEdge * 4u, 0xff);
+    buffer.length = buffer.pixels.size();
+    accepted("maximum cursor dimensions", kMaxCursorEdge, kMaxCursorEdge, buffer.pixels);
+
+    std::printf("cursor buffer bounds: %s\n", failures ? "FAIL" : "PASS");
+    return failures;
+}
 
 bool read_record(const std::string& path, std::string* out) {
     char buf[64];
@@ -458,13 +580,15 @@ int write_sample(const char* dir) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--buffer-test") == 0)
+        return test_cursor_buffer_access() ? 1 : 0;
     if (argc == 4 && std::strcmp(argv[1], "--probe-plugin") == 0)
         return probe_plugin(argv[2], argv[3]);
     if (argc == 3 && std::strcmp(argv[1], "--write-sample") == 0)
         return write_sample(argv[2]);
     if (argc != 2 || std::strcmp(argv[1], "--self-test") != 0) {
         std::fprintf(stderr,
-                     "usage: %s --self-test | --probe-plugin <so> <abi_hash> | --write-sample <dir>\n",
+                     "usage: %s --self-test | --buffer-test | --probe-plugin <so> <abi_hash> | --write-sample <dir>\n",
                      argv[0]);
         return 1;
     }
@@ -484,6 +608,7 @@ int main(int argc, char** argv) {
     }
 
     int failures = 0;
+    failures += test_cursor_buffer_access();
     failures += test_record_writer(dir);
     failures += test_theme_hashes_and_harness(dir);
     rmdir(dir);
