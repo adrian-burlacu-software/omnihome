@@ -133,6 +133,12 @@ if [ -d "$OVERLAY_DIR/etc/phoshdroid/ai" ]; then
     chmod 755 "$WORK/stage/etc/phoshdroid/ai/omdroid-ai.sh" \
         "$WORK/stage/etc/phoshdroid/ai/qwen-demo-server.py"
     chmod 644 "$WORK/stage/etc/phoshdroid/ai/models.json"
+    if [ -f "$WORK/stage/etc/phoshdroid/ai/bin/vulkan_tf" ]; then
+        chmod 755 "$WORK/stage/etc/phoshdroid/ai/bin/vulkan_tf"
+    fi
+    if [ -f "$WORK/stage/etc/phoshdroid/ai/bin/README.md" ]; then
+        chmod 644 "$WORK/stage/etc/phoshdroid/ai/bin/README.md"
+    fi
     echo "Installed /etc/phoshdroid/ai: $(cd "$WORK/stage/etc/phoshdroid/ai" && printf '%s\n' * | tr '\n' ' ' | sed 's/ $//')"
 fi
 chmod 755 "$WORK/stage/etc/phoshdroid/start.sh" "$WORK/stage/etc/phoshdroid/session-child.sh" \
