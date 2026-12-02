@@ -132,6 +132,19 @@ install_ai_overlay() {
         if [ -f "$WORK/stage/etc/phoshdroid/ai/bin/README.md" ]; then
             chmod 644 "$WORK/stage/etc/phoshdroid/ai/bin/README.md"
         fi
+        # The frontend ships only its committed build: sources, the lockfile and the
+        # Node build config belong to the repository, not to the guest image.
+        if [ -d "$WORK/stage/etc/phoshdroid/ai/web" ]; then
+            rm -rf \
+                "$WORK/stage/etc/phoshdroid/ai/web/node_modules" \
+                "$WORK/stage/etc/phoshdroid/ai/web/src" \
+                "$WORK/stage/etc/phoshdroid/ai/web/scripts" \
+                "$WORK/stage/etc/phoshdroid/ai/web/verify" \
+                "$WORK/stage/etc/phoshdroid/ai/web/package.json" \
+                "$WORK/stage/etc/phoshdroid/ai/web/package-lock.json" \
+                "$WORK/stage/etc/phoshdroid/ai/web/tsconfig.json" \
+                "$WORK/stage/etc/phoshdroid/ai/web/vite.config.ts"
+        fi
         echo "Installed /etc/phoshdroid/ai: $(cd "$WORK/stage/etc/phoshdroid/ai" && printf '%s\n' * | tr '\n' ' ' | sed 's/ $//')"
     fi
 }
