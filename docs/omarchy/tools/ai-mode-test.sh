@@ -102,6 +102,7 @@ run_case() {
     env -i \
         HOME="$base/home" \
         PATH="/usr/bin:/bin" \
+        PYTHONDONTWRITEBYTECODE=1 \
         TEST_RECORD="$base/rec" \
         bash "$script" > "$base/stdout" 2> "$base/stderr"
 }
@@ -2500,12 +2501,24 @@ else
     bad "31. static serving check failed"
 fi
 
-# 32. The harness itself must not leave host bytecode in the overlay the packager ships.
-stray="$(find "$root/rootfs/overlay" -name '__pycache__' -o -name '*.pyc' 2>/dev/null | head -3)"
-if [ -z "$stray" ]; then
-    pass "32. harness leaves no bytecode inside the overlay tree"
+# 32. The packager strips host bytecode. A __pycache__ planted in the overlay must not reach the
+# staged tree: that, not the harness's own hygiene, is what keeps the shipped image clean.
+(
+    OVERLAY_DIR="$work/overlay-strip"
+    WORK="$work/packager-strip"
+    mkdir -p "$OVERLAY_DIR/etc/phoshdroid/ai/__pycache__" "$WORK/stage/etc/phoshdroid"
+    printf 'x' > "$OVERLAY_DIR/etc/phoshdroid/ai/a.py"
+    printf 'stale' > "$OVERLAY_DIR/etc/phoshdroid/ai/__pycache__/a.cpython-312.pyc"
+    block="$(awk '/^install_ai_overlay\(\) \{/ { on = 1 } on { print } on && /^\}$/ { exit }' "$packager")"
+    [ -n "$block" ] || exit 1
+    eval "$block"
+    install_ai_overlay >/dev/null 2>&1
+) || bad "32. install_ai_overlay could not be evaluated"
+strip_out="$(find "$work/packager-strip/stage/etc/phoshdroid" \( -name '__pycache__' -o -name '*.pyc' \) 2>/dev/null | head -3)"
+if [ -z "$strip_out" ] && [ -f "$work/packager-strip/stage/etc/phoshdroid/ai/a.py" ]; then
+    pass "32. installed overlay carries no host bytecode (packager strips __pycache__ and *.pyc)"
 else
-    bad "32. harness wrote bytecode into the overlay: $stray"
+    bad "32. bytecode survived into the staged overlay: [$strip_out]"
 fi
 
 if [ "$fail" -eq 0 ]; then
