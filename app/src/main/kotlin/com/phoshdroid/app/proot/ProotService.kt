@@ -31,6 +31,7 @@ import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.launch.MemorySignals
 import com.phoshdroid.app.launch.ProcessLimits
 import com.phoshdroid.app.launch.SessionAction
+import com.phoshdroid.app.launch.SessionKind
 import com.phoshdroid.app.launch.SessionRequest
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.settings.AndroidControls
@@ -45,12 +46,6 @@ import java.io.FileWriter
 import java.util.TimeZone
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
-
-/** Which guest workload [ProotService] is hosting. */
-enum class SessionMode {
-    DESKTOP,
-    TENSORFOLD,
-}
 
 /** Reported when a headless TensorFold session exits on its own. */
 data class HeadlessExitEvent(
@@ -75,6 +70,8 @@ class ProotService : Service() {
     private var androidControls: AndroidControls? = null
 
     @Volatile private var stopping = false
+    private var destroyed = false
+    private var lastStartId = 0
 
     // The guest's own request to end, restart or leave the session (launch contract,
     // section 11). Set before the guest process is destroyed so the monitor thread
@@ -94,9 +91,10 @@ class ProotService : Service() {
     private var bindSdcard = true
     private var gpu = GpuMode.KGSL
     private var gpuSource = GpuModeRule.SOURCE_SETTING
-    private var sessionMode = SessionMode.DESKTOP
+    private var sessionKind = SessionKind.DESKTOP
     private var headlessScript = ProotCommandBuilder.HEADLESS_AI_SCRIPT
     private var headlessModelName: String? = null
+    private var headlessModelPath: String? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     // Set when Android's child-process limit is on and this app cannot lift it: the foreground
@@ -107,6 +105,7 @@ class ProotService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        destroyed = false
         val nativeLibDir = applicationInfo.nativeLibraryDir
         android.util.Log.e("ProotService", "nativeLibDir=$nativeLibDir")
         val builder =
@@ -129,11 +128,12 @@ class ProotService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        lastStartId = startId
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSession()
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
         }
@@ -148,7 +148,7 @@ class ProotService : Service() {
             )
             stopSession()
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
 
@@ -160,28 +160,47 @@ class ProotService : Service() {
         }
 
         val prefs = PhoshdroidPreferences(this)
-        val requestedMode =
+        val requestedKind =
             if (intent.getStringExtra(EXTRA_SESSION_MODE) == MODE_TENSORFOLD) {
-                SessionMode.TENSORFOLD
+                SessionKind.AI
             } else {
-                SessionMode.DESKTOP
+                SessionKind.DESKTOP
             }
-        if (requestedMode == SessionMode.TENSORFOLD && GuestRuntimeAccess.availableRoot(this) == null) {
+        if (requestedKind == SessionKind.AI && GuestRuntimeAccess.availableRoot(this) == null) {
             android.util.Log.e("ProotService", "Headless session requires a confirmed compatible runtime")
             stopSession()
             stopSelf()
             return START_NOT_STICKY
         }
-        if (prootProcess != null && sessionMode != requestedMode) {
-            stopSession()
+
+        // Same kind is already live: refresh the foreground notification and keep the session.
+        if (prootProcess != null && sessionKind == requestedKind) {
+            startForeground(NOTIFICATION_ID, buildNotification())
+            return START_NOT_STICKY
         }
-        sessionMode = requestedMode
+
+        // Cross-kind switch: detach the previous session's host resources and processes now,
+        // then wait for those processes (and any in-flight stop) to exit off the main thread
+        // before starting the replacement session so the two guests never race on /tmp or
+        // omarchy-runtime.
+        val oldProcesses =
+            if (prootProcess != null || brokerProcess != null) {
+                detachActiveSession(clearDesktopBootstrap = sessionKind == SessionKind.DESKTOP)
+            } else {
+                emptyList()
+            }
+        if (requestedKind != SessionKind.DESKTOP) {
+            LauncherActivity.clearDesktopBootstrapCompleted()
+        }
+
+        sessionKind = requestedKind
         headlessScript =
             intent.getStringExtra(EXTRA_HEADLESS_SCRIPT)
                 ?: ProotCommandBuilder.HEADLESS_AI_SCRIPT
         headlessModelName = intent.getStringExtra(EXTRA_MODEL_NAME)
+        headlessModelPath = intent.getStringExtra(EXTRA_MODEL_PATH)
 
-        if (sessionMode == SessionMode.DESKTOP) {
+        if (sessionKind == SessionKind.DESKTOP) {
             width = intent.getIntExtra(EXTRA_WIDTH, 0)
             height = intent.getIntExtra(EXTRA_HEIGHT, 0)
             sessionDisplayId = intent.getIntExtra(EXTRA_DISPLAY, -1).takeIf { it >= 0 }
@@ -223,8 +242,20 @@ class ProotService : Service() {
         limitsNote = limits.userNote
         android.util.Log.i("Phoshdroid", "limits: ${limits.log}")
 
+        active = true
+        currentKind = sessionKind
+        if (sessionKind == SessionKind.AI) {
+            currentHeadlessModelName = headlessModelName
+            currentHeadlessModelPath = headlessModelPath
+        } else {
+            currentHeadlessModelName = null
+            currentHeadlessModelPath = null
+        }
+
         startForeground(NOTIFICATION_ID, buildNotification())
-        startSession()
+        coordinator.switchTo(oldProcesses) { gen ->
+            if (!destroyed) startSession(gen)
+        }
         return START_NOT_STICKY
     }
 
@@ -242,12 +273,13 @@ class ProotService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         stopSession()
         super.onDestroy()
     }
 
-    private fun startSession() {
-        if (prootProcess != null) return
+    private fun startSession(gen: Long) {
+        if (prootProcess != null || !coordinator.isCurrent(gen)) return
         stopping = false
         userRequest = null
         requestFinished.set(false)
@@ -267,9 +299,9 @@ class ProotService : Service() {
             android.util.Log.w("ProotService", "Could not sync guest time zone", e)
         }
 
-        if (sessionMode == SessionMode.TENSORFOLD) {
+        if (sessionKind == SessionKind.AI) {
             acquireWakeLock()
-            startHeadlessProot()
+            startHeadlessProot(gen)
             return
         }
 
@@ -283,7 +315,7 @@ class ProotService : Service() {
             .use(com.phoshdroid.app.launch.HostRuntimeUpdate.Manifest::read)
         val hostRuntime = com.phoshdroid.app.launch.HostRuntimeUpdate(File(filesDir, "host-runtime")).installed(hostManifest)
         nativeAudio = NativeAudio(hostRuntime, File(filesDir, "audio")) { android.util.Log.i("ProotService", it) }.also { it.start() }
-        startProot()
+        startProot(gen)
     }
 
     /**
@@ -407,7 +439,7 @@ class ProotService : Service() {
             android.util.Log.w("Phoshdroid", "session: request ignored: ${text.trim().take(60)}")
             return
         }
-        if (!active || stopping) {
+        if (!active || stopping || sessionKind != SessionKind.DESKTOP) {
             android.util.Log.i("Phoshdroid", "session: request $action ignored, no session is running")
             return
         }
@@ -416,11 +448,12 @@ class ProotService : Service() {
             SessionAction.HOME -> handBackToAndroid()
             else -> {
                 userRequest = action
+                val gen = coordinator.currentGeneration()
                 // Not stopSession(): the monitor thread must see this exit and report the
                 // request instead of retrying a cold-start collapse. Off the main thread: a
                 // process that is slow to die must never freeze the looper, which also carries
                 // the next request, the notification and the launcher.
-                Thread({ endGuestForRequest(action) }, "SessionRequest").start()
+                Thread({ endGuestForRequest(action, gen) }, "SessionRequest").start()
             }
         }
     }
@@ -434,7 +467,10 @@ class ProotService : Service() {
      * never reached the monitor thread), so SIGTERM and SIGKILL are only the fallback, after
      * [GUEST_EXIT_WAIT_MS]. A guest that is still alive after both is reported, never papered over.
      */
-    private fun endGuestForRequest(action: SessionAction) {
+    private fun endGuestForRequest(
+        action: SessionAction,
+        gen: Long,
+    ) {
         stopBroker(wait = true)
         val proc = prootProcess
         if (proc == null) {
@@ -458,7 +494,7 @@ class ProotService : Service() {
         // The monitor thread normally reports the exit; when it cannot (a pipe still held open),
         // this does, once.
         Thread.sleep(500)
-        finishRequested(action)
+        finishRequested(action, gen)
     }
 
     private fun waitDead(
@@ -599,12 +635,13 @@ class ProotService : Service() {
         }
     }
 
-    @Synchronized private fun startHeadlessProot() {
+    @Synchronized private fun startHeadlessProot(gen: Long) {
         val script = headlessScript
         android.util.Log.i("ProotService", "Starting headless TensorFold proot with script: $script")
         active = true
-        currentMode = SessionMode.TENSORFOLD
+        currentKind = SessionKind.AI
         currentHeadlessModelName = headlessModelName
+        currentHeadlessModelPath = headlessModelPath
         lastHeadlessOutput = ""
         val launched =
             manager?.loginHeadless(
@@ -617,8 +654,8 @@ class ProotService : Service() {
 
         Thread({
             val (exitCode, outputTail) = runHeadlessProcess(launched)
-            if (stopping || prootProcess !== launched) return@Thread
-            finishHeadlessSession(exitCode, outputTail)
+            if (stopping || !coordinator.isCurrent(gen) || prootProcess !== launched) return@Thread
+            finishHeadlessSession(exitCode, outputTail, gen)
         }, "ProotHeadlessMonitor").start()
     }
 
@@ -680,33 +717,36 @@ class ProotService : Service() {
     private fun finishHeadlessSession(
         exitCode: Int,
         outputTail: String,
+        gen: Long,
     ) {
         Handler(Looper.getMainLooper()).post {
-            if (stopping) return@post
+            if (stopping || !coordinator.isCurrent(gen) || currentKind != SessionKind.AI) return@post
             val now = System.currentTimeMillis()
             lastExitCode = exitCode
             lastExitAtMs = now
             lastHeadlessOutput = outputTail
             active = false
-            currentMode = null
+            currentKind = null
             currentHeadlessModelName = null
+            currentHeadlessModelPath = null
             prootProcess = null
             releaseWakeLock()
+            coordinator.completeIdleStopRequests()
             _headlessExitEvents.value = HeadlessExitEvent(exitCode = exitCode, outputTail = outputTail, atMs = now)
             stopForeground(STOP_FOREGROUND_REMOVE)
             android.util.Log.i("Phoshdroid", "launch: headless session ended exit=$exitCode")
-            stopSelf()
+            stopSelf(lastStartId)
         }
     }
 
-    @Synchronized private fun startProot() {
+    @Synchronized private fun startProot(gen: Long) {
         val prefs = PhoshdroidPreferences(this)
         val startupScript = prefs.customStartupScript ?: DEFAULT_STARTUP_SCRIPT
         android.util.Log.i("ProotService", "Starting proot with script: $startupScript")
         active = true
-        currentMode = SessionMode.DESKTOP
+        currentKind = SessionKind.DESKTOP
         val startedAtMs = SystemClock.elapsedRealtime()
-        prootProcess =
+        val launched =
             manager?.login(
                 startupScript = startupScript,
                 bindSdcard = bindSdcard,
@@ -717,26 +757,27 @@ class ProotService : Service() {
                 gpu = gpu,
                 gpuSource = gpuSource,
             )
+        prootProcess = launched
 
         Thread({
-            val (firstCode, _) = runProcess(prootProcess, "proot")
+            val (firstCode, _) = runProcess(launched, "proot")
 
-            // stopSession() destroys the process while this thread is blocked
-            // on readText(). A Stop is the one exit that leaves the session
-            // lifecycle alone: the service is going away on purpose.
-            if (stopping) return@Thread
+            // stopSession() or a cross-kind switch invalidates `gen` while this thread is
+            // blocked on readText(). Only the active generation may retry or report exit.
+            if (stopping || !coordinator.isCurrent(gen)) return@Thread
 
             // The guest asked for this end (Logout, Restart, Shutdown): no retry.
             userRequest?.let { requested ->
-                finishRequested(requested)
+                finishRequested(requested, gen)
                 return@Thread
             }
 
             val ranForMs = SystemClock.elapsedRealtime() - startedAtMs
             val finalCode =
-                if (SessionExit.shouldRetry(firstCode, ranForMs) && prootProcess != null) {
-                    val retry = synchronized(this@ProotService) {
-                        if (stopping) null else manager?.login(
+                if (SessionExit.shouldRetry(firstCode, ranForMs) && launched != null) {
+                    val retried = synchronized(this@ProotService) {
+                        if (stopping || !coordinator.isCurrent(gen)) return@synchronized null
+                        manager?.login(
                             startupScript = startupScript,
                             bindSdcard = bindSdcard,
                             width = width,
@@ -747,14 +788,26 @@ class ProotService : Service() {
                             gpuSource = gpuSource,
                         ).also { prootProcess = it }
                     }
-                    if (retry == null && stopping) return@Thread
-                    runProcess(retry, "proot retry").first
+                    if (stopping || !coordinator.isCurrent(gen)) {
+                        if (retried != null) {
+                            ProcessStop.stop(
+                                JavaProcessStoppable(retried),
+                                GUEST_STOP_WAIT_S * 1000,
+                                GUEST_STOP_WAIT_S * 1000,
+                            )
+                        }
+                        return@Thread
+                    }
+                    prootProcess = retried
+                    val (retryCode, _) = runProcess(retried, "proot retry")
+                    if (stopping || !coordinator.isCurrent(gen)) return@Thread
+                    retryCode
                 } else {
                     firstCode
                 }
             // The guest has finally exited: whatever the code, nothing is
             // running any more, and the service must say so (H11).
-            finishSession(finalCode)
+            finishSession(finalCode, gen)
         }, "ProotMonitor").start()
     }
 
@@ -788,16 +841,21 @@ class ProotService : Service() {
      * Same ordering as [finishSession]: the flag, the notification and the service
      * teardown happen on the main thread, in that order.
      */
-    private fun finishRequested(action: SessionAction) {
+    private fun finishRequested(
+        action: SessionAction,
+        gen: Long,
+    ) {
         if (!requestFinished.compareAndSet(false, true)) return
         Handler(Looper.getMainLooper()).post {
-            if (stopping) return@post
+            if (stopping || !coordinator.isCurrent(gen) || currentKind != SessionKind.DESKTOP) return@post
             lastExitCode = 0
             lastExitAtMs = System.currentTimeMillis()
+            LauncherActivity.clearDesktopBootstrapCompleted()
             active = false
-            currentMode = null
-            releaseWakeLock()
-            stopRequestWatcher()
+            currentKind = null
+            prootProcess = null
+            val lingering = detachActiveSession(clearDesktopBootstrap = true)
+            coordinator.stop(lingering)
             stopForeground(STOP_FOREGROUND_REMOVE)
             when (action) {
                 SessionAction.RESTART -> showLauncher(restart = true)
@@ -805,7 +863,7 @@ class ProotService : Service() {
                 else -> showLauncher(restart = false)
             }
             android.util.Log.i("Phoshdroid", "launch: session ended by request $action")
-            stopSelf()
+            stopSelf(lastStartId)
         }
     }
 
@@ -849,18 +907,24 @@ class ProotService : Service() {
      * The user is told, unless Android refuses a background activity start —
      * in that case the next icon tap takes the START path anyway.
      */
-    private fun finishSession(exitCode: Int) {
+    private fun finishSession(
+        exitCode: Int,
+        gen: Long,
+    ) {
         Handler(Looper.getMainLooper()).post {
-            // The Stop action may have arrived between the guest's exit and this
-            // runnable: a Stop is the user's decision to go quiet, so it wins.
-            if (stopping) return@post
+            // The Stop action or a cross-kind switch may have arrived between the guest's exit
+            // and this runnable: only the active desktop generation owns the ended screen.
+            if (stopping || !coordinator.isCurrent(gen) || currentKind != SessionKind.DESKTOP) return@post
             // The exit is recorded before `active` drops: a launcher thread that sees the session
             // dead must find this exit, not the previous one.
             lastExitCode = exitCode
             lastExitAtMs = System.currentTimeMillis()
+            LauncherActivity.clearDesktopBootstrapCompleted()
             active = false
-            currentMode = null
-            releaseWakeLock()
+            currentKind = null
+            prootProcess = null
+            val lingering = detachActiveSession(clearDesktopBootstrap = true)
+            coordinator.stop(lingering)
             stopForeground(STOP_FOREGROUND_REMOVE)
             val shown =
                 try {
@@ -880,32 +944,44 @@ class ProotService : Service() {
                 "Phoshdroid",
                 "launch: session ended exit=$exitCode ui=${if (shown) "shown" else "blocked"}",
             )
-            stopSelf()
+            stopSelf(lastStartId)
         }
+    }
+
+    @Synchronized private fun detachActiveSession(clearDesktopBootstrap: Boolean): List<NamedStoppable> {
+        if (clearDesktopBootstrap) {
+            LauncherActivity.clearDesktopBootstrapCompleted()
+        }
+        releaseWakeLock()
+        stopRequestWatcher()
+        stopTextFocusWatcher()
+        androidControls?.stop()
+        androidControls = null
+        nativeAudio?.stop()
+        nativeAudio = null
+        val processes = mutableListOf<NamedStoppable>()
+        prootProcess?.let { proc ->
+            processes += NamedStoppable("GuestStop", JavaProcessStoppable(proc))
+        }
+        prootProcess = null
+        brokerProcess?.let { proc ->
+            processes += NamedStoppable("BrokerStop", JavaProcessStoppable(proc))
+        }
+        brokerProcess = null
+        return processes
     }
 
     @Synchronized private fun stopSession() {
         stopping = true
         active = false
-        currentMode = null
+        currentKind = null
         currentHeadlessModelName = null
-        releaseWakeLock()
-        stopRequestWatcher()
-        stopTextFocusWatcher()
+        currentHeadlessModelPath = null
         // Main thread (the notification Stop and onDestroy): no waiting here. A guest that already
-        // exited is a no-op; a live one is signalled on its own thread, and the monitor thread returns
-        // on `stopping` when it goes.
-        androidControls?.stop()
-        androidControls = null
-        nativeAudio?.stop()
-        nativeAudio = null
-        prootProcess?.let { proc ->
-            ProcessStop.stopAsync("GuestStop", JavaProcessStoppable(proc), GUEST_STOP_WAIT_S * 1000, GUEST_STOP_WAIT_S * 1000) {
-                android.util.Log.i("ProotService", "session: guest process stopped ($it)")
-            }
-        }
-        prootProcess = null
-        stopBroker()
+        // exited is a no-op; a live one is signalled off the main thread via the coordinator, and
+        // monitor threads return on `stopping` / invalidated generation when it exits.
+        val processes = detachActiveSession(clearDesktopBootstrap = true)
+        coordinator.stop(processes)
     }
 
     /**
@@ -941,7 +1017,7 @@ class ProotService : Service() {
                 PendingIntent.FLAG_IMMUTABLE,
             )
 
-        if (sessionMode == SessionMode.TENSORFOLD) {
+        if (sessionKind == SessionKind.AI) {
             val contentIntent =
                 PendingIntent.getActivity(
                     this,
@@ -1030,6 +1106,7 @@ class ProotService : Service() {
         private const val EXTRA_SESSION_MODE = "session_mode"
         private const val EXTRA_HEADLESS_SCRIPT = "headless_script"
         private const val EXTRA_MODEL_NAME = "model_name"
+        private const val EXTRA_MODEL_PATH = "model_path"
         private const val MODE_DESKTOP = "desktop"
         private const val MODE_TENSORFOLD = "tensorfold"
 
@@ -1047,10 +1124,41 @@ class ProotService : Service() {
         private var active = false
 
         @Volatile
-        private var currentMode: SessionMode? = null
+        private var currentKind: SessionKind? = null
+
+        private val coordinator =
+            SessionSwitchCoordinator(
+                termWaitMs = GUEST_STOP_WAIT_S * 1000,
+                killWaitMs = GUEST_STOP_WAIT_S * 1000,
+                dispatchToMain = { block -> Handler(Looper.getMainLooper()).post(block) },
+                onStopOutcome = { item, outcome ->
+                    val stoppable = item.process as? JavaProcessStoppable
+                    when {
+                        item.name == "BrokerStop" && outcome == StopOutcome.SURVIVED ->
+                            android.util.Log.w(
+                                "ProotService",
+                                "session: root-broker still alive after SIGKILL: ${stoppable?.survivorStatus()}",
+                            )
+                        item.name == "BrokerStop" ->
+                            android.util.Log.i("ProotService", "session: root-broker stopped ($outcome)")
+                        outcome == StopOutcome.SURVIVED ->
+                            android.util.Log.w(
+                                "ProotService",
+                                "session: guest process still alive after SIGKILL: ${stoppable?.survivorStatus()}",
+                            )
+                        else ->
+                            android.util.Log.i("ProotService", "session: guest process stopped ($outcome)")
+                    }
+                },
+            )
 
         @Volatile
         var currentHeadlessModelName: String? = null
+            private set
+
+        /** Model directory name currently served by a headless session, or null when stopped. */
+        @Volatile
+        var currentHeadlessModelPath: String? = null
             private set
 
         /** Last lines emitted by the current or most recent headless TensorFold session. */
@@ -1084,7 +1192,7 @@ class ProotService : Service() {
         /** Unlike the UI flag, this also covers children still stopping asynchronously. */
         fun hasLiveProcesses(): Boolean {
             managedProcesses.removeAll { !it.isAlive }
-            return active || managedProcesses.isNotEmpty()
+            return active || coordinator.isStopping() || managedProcesses.isNotEmpty()
         }
 
         /** Worker only. Never copy or delete a guest merely because its UI flag was cleared. */
@@ -1096,11 +1204,20 @@ class ProotService : Service() {
             check(!hasLiveProcesses()) { "The desktop is still stopping; try again shortly" }
         }
 
-        fun activeSessionMode(): SessionMode? = if (active) currentMode else null
+        /** True while a previous session's stop is still finishing off the main thread. */
+        fun isStopping(): Boolean = coordinator.isStopping()
 
-        fun isDesktopRunning(): Boolean = active && currentMode == SessionMode.DESKTOP
+        /**
+         * Blocks a background thread (never the main thread) until any in-flight stop finishes,
+         * or [timeoutMs] elapses.
+         */
+        fun awaitStopped(timeoutMs: Long): Boolean = coordinator.awaitStopped(timeoutMs)
 
-        fun isHeadlessRunning(): Boolean = active && currentMode == SessionMode.TENSORFOLD
+        fun activeKind(): SessionKind? = if (active) currentKind else null
+
+        fun isDesktopRunning(): Boolean = active && currentKind == SessionKind.DESKTOP
+
+        fun isHeadlessRunning(): Boolean = active && currentKind == SessionKind.AI
 
         fun clearHeadlessExitEvent() {
             _headlessExitEvents.value = null
@@ -1114,7 +1231,7 @@ class ProotService : Service() {
             displayId: Int? = null,
         ) {
             active = true
-            currentMode = SessionMode.DESKTOP
+            currentKind = SessionKind.DESKTOP
             val intent =
                 Intent(context, ProotService::class.java).apply {
                     putExtra(EXTRA_SESSION_MODE, MODE_DESKTOP)
@@ -1131,10 +1248,13 @@ class ProotService : Service() {
             context: Context,
             script: String = ProotCommandBuilder.HEADLESS_AI_SCRIPT,
             modelName: String? = null,
+            modelPath: String? = null,
         ) {
+            LauncherActivity.clearDesktopBootstrapCompleted()
             active = true
-            currentMode = SessionMode.TENSORFOLD
+            currentKind = SessionKind.AI
             currentHeadlessModelName = modelName
+            currentHeadlessModelPath = modelPath
             lastHeadlessOutput = ""
             _headlessExitEvents.value = null
             val intent =
@@ -1142,16 +1262,24 @@ class ProotService : Service() {
                     putExtra(EXTRA_SESSION_MODE, MODE_TENSORFOLD)
                     putExtra(EXTRA_HEADLESS_SCRIPT, script)
                     if (!modelName.isNullOrBlank()) putExtra(EXTRA_MODEL_NAME, modelName)
+                    if (!modelPath.isNullOrBlank()) putExtra(EXTRA_MODEL_PATH, modelPath)
                 }
             context.startForegroundService(intent)
         }
 
         fun stop(context: Context) {
+            LauncherActivity.clearDesktopBootstrapCompleted()
+            val token = if (active) coordinator.beginStopRequest() else null
             val intent =
                 Intent(context, ProotService::class.java).apply {
                     action = ACTION_STOP
                 }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (e: Exception) {
+                if (token != null) coordinator.cancelStopRequest(token)
+                android.util.Log.w("ProotService", "Could not deliver stop intent", e)
+            }
         }
     }
 }

@@ -27,3 +27,6 @@ rootfs/__pycache__/
 __pycache__/
 app/src/main/assets/desktop.bin
 app/src/main/assets/desktop.properties
+
+# Frontend build dependencies (static bundle under ai/web/ is committed)
+rootfs/overlay/etc/phoshdroid/ai/web/node_modules/

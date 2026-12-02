@@ -11,12 +11,14 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import android.os.StatFs
 import android.os.SystemClock
 import android.util.TypedValue
-import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.webkit.WebResourceError
@@ -43,8 +45,15 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
+import com.google.android.material.switchmaterial.SwitchMaterial
 import com.phoshdroid.app.ai.AiModelFile
+import com.phoshdroid.app.ai.DownloadNetworkDecision
+import com.phoshdroid.app.ai.DownloadSpacePlan
 import com.phoshdroid.app.ai.ModelCatalogue
+import com.phoshdroid.app.ai.ModelDeleteDecision
+import com.phoshdroid.app.ai.ModelDownloadPlan
+import com.phoshdroid.app.ai.ModelDownloadService
+import com.phoshdroid.app.ai.ModelDownloadState
 import com.phoshdroid.app.ai.ModelEntry
 import com.phoshdroid.app.ai.ModelSelection
 import com.phoshdroid.app.ai.ModelSelectionResult
@@ -106,6 +115,7 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var noModelsCard: LinearLayout
     private lateinit var noModelsText: TextView
     private lateinit var modelsHeading: TextView
+    private lateinit var wifiOnlySwitch: SwitchMaterial
     private lateinit var modelListContainer: LinearLayout
     private lateinit var thermalNotice: TextView
     private lateinit var chatWebView: WebView
@@ -113,13 +123,25 @@ class TensorFoldActivity : AppCompatActivity() {
     private var catalogue: ModelCatalogue? = null
     private var selectedModelId: String? = null
     private var installedModelPaths: Set<String> = emptySet()
+    private var stagedBytesByModelId: Map<String, Long> = emptyMap()
+    private var downloadState: ModelDownloadState = ModelDownloadState.Idle
+    private var renderedStructureKey: String = ""
+    private val rowBindings = LinkedHashMap<String, ModelRowBinding>()
     private var noModelsMessage: String? = null
     private var activeJob: Job? = null
     private var ramWarningDialog: AlertDialog? = null
-    private var activeRamWarningMessage: String? = null
+    private var activeActionDialog: AlertDialog? = null
+    private var activeActionDialogPositiveAccent = false
     private var webViewLoadedForCurrentSession = false
     private var currentNightMode = false
     private var palette: TensorFoldColors = TensorFoldPalette.LIGHT
+
+    private data class ModelRowBinding(
+        val statusView: TextView,
+        val progressContainer: LinearLayout,
+        val progressBar: LinearProgressIndicator,
+        val progressText: TextView,
+    )
 
     private val notificationPermissionLauncher =
         registerForActivityResult(
@@ -155,6 +177,7 @@ class TensorFoldActivity : AppCompatActivity() {
         noModelsCard = findViewById(R.id.noModelsCard)
         noModelsText = findViewById(R.id.noModelsText)
         modelsHeading = findViewById(R.id.modelsHeading)
+        wifiOnlySwitch = findViewById(R.id.wifiOnlySwitch)
         modelListContainer = findViewById(R.id.modelListContainer)
         thermalNotice = findViewById(R.id.thermalNotice)
         chatWebView = findViewById(R.id.chatWebView)
@@ -211,6 +234,13 @@ class TensorFoldActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(rootContainer)
 
         configureWebView()
+        wifiOnlySwitch.isChecked = isWifiOnlyEnabled()
+        wifiOnlySwitch.setOnCheckedChangeListener { _, isChecked ->
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_WIFI_ONLY, isChecked)
+                .apply()
+        }
         applyTheme(currentNightMode)
         loadCatalogue()
         refreshRamReadout()
@@ -227,7 +257,7 @@ class TensorFoldActivity : AppCompatActivity() {
             val text = errorText.text?.toString().orEmpty()
             if (text.isNotEmpty()) {
                 val clipboard = getSystemService(ClipboardManager::class.java)
-                clipboard.setPrimaryClip(ClipData.newPlainText("TensorFold Error", text))
+                clipboard.setPrimaryClip(ClipData.newPlainText("Omdroid Agent Error", text))
                 Toast.makeText(this, getString(R.string.tf_copied), Toast.LENGTH_SHORT).show()
             }
         }
@@ -246,6 +276,7 @@ class TensorFoldActivity : AppCompatActivity() {
         )
 
         observeHeadlessExits()
+        observeDownloadState()
         syncEntryState()
     }
 
@@ -271,11 +302,11 @@ class TensorFoldActivity : AppCompatActivity() {
             currentNightMode = nowNight
             palette = TensorFoldPalette.forNightMode(nowNight)
             applyTheme(nowNight)
-            renderModelRows()
+            renderModelRows(forceRebuild = true)
             updateStartStopButton(running = startInProgress || ProotService.isHeadlessRunning())
-            val openWarning = activeRamWarningMessage
-            if (ramWarningDialog?.isShowing == true && openWarning != null) {
-                showLowRamConfirmation(openWarning)
+            ramWarningDialog?.takeIf { it.isShowing }?.let { styleDialog(it, positiveAccent = true) }
+            activeActionDialog?.takeIf { it.isShowing }?.let {
+                styleDialog(it, positiveAccent = activeActionDialogPositiveAccent)
             }
         }
     }
@@ -283,7 +314,8 @@ class TensorFoldActivity : AppCompatActivity() {
     override fun onDestroy() {
         ramWarningDialog?.dismiss()
         ramWarningDialog = null
-        activeRamWarningMessage = null
+        activeActionDialog?.dismiss()
+        activeActionDialog = null
         activeJob?.cancel()
         activeJob = null
         // Never stop ProotService here: the foreground service + wake lock keep inference alive
@@ -352,6 +384,15 @@ class TensorFoldActivity : AppCompatActivity() {
         val loaded = catalogue ?: return
         val rootfs = guestRootfsDir()
         installedModelPaths = ModelSelection.scanInstalledPaths(loaded, rootfs)
+        stagedBytesByModelId =
+            loaded.models.associate { entry ->
+                entry.id to
+                    if (entry.path in installedModelPaths) {
+                        0L
+                    } else {
+                        ModelDownloadPlan.scanStagedBytes(entry, rootfs)
+                    }
+            }
         val savedPath = selectedModel()?.path ?: AiModelFile(rootfs).read()
         val savedId = selectedModelId ?: getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_SELECTED_MODEL, null)
         when (
@@ -384,24 +425,58 @@ class TensorFoldActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderModelRows() {
+    private fun currentStructureKey(sessionBusy: Boolean): String {
+        val phaseKey =
+            when (val dl = downloadState) {
+                is ModelDownloadState.Downloading -> "dl:${dl.modelId}"
+                is ModelDownloadState.Verifying -> "ver:${dl.modelId}"
+                else -> "idle"
+            }
+        val stagedKey =
+            stagedBytesByModelId.entries
+                .filter { it.value > 0L }
+                .sortedBy { it.key }
+                .joinToString(",") { "${it.key}:${it.value}" }
+        val installedKey = installedModelPaths.sorted().joinToString(",")
+        return "$installedKey|$selectedModelId|$sessionBusy|$phaseKey|$stagedKey|$currentNightMode"
+    }
+
+    private fun renderModelRows(forceRebuild: Boolean = false) {
+        val sessionBusy = startInProgress || ProotService.isHeadlessRunning()
+        val key = currentStructureKey(sessionBusy)
+        if (!forceRebuild && key == renderedStructureKey && rowBindings.isNotEmpty()) {
+            updateLiveDownloadRowsInPlace()
+            return
+        }
+        renderedStructureKey = key
+        rowBindings.clear()
         modelListContainer.removeAllViews()
+
         val entries = catalogue?.models.orEmpty()
         val inflater = LayoutInflater.from(this)
-        val sessionBusy = startInProgress || ProotService.isHeadlessRunning()
         val colors = palette
+        val activeDownloadId = downloadState.activeModelId()
+
         for (entry in entries) {
             val row = inflater.inflate(R.layout.item_tensorfold_model, modelListContainer, false)
             val installed = entry.path in installedModelPaths
             val isSelected = installed && entry.id == selectedModelId
             val rowSelectable = installed && !sessionBusy
+            val dl = downloadState
+            val isDownloadingThis = dl is ModelDownloadState.Downloading && dl.modelId == entry.id
+            val isVerifyingThis = dl is ModelDownloadState.Verifying && dl.modelId == entry.id
+            val isActiveDownloadThis = isDownloadingThis || isVerifyingThis
+            val otherDownloadActive = activeDownloadId != null && activeDownloadId != entry.id
+            val stagedBytes = if (!installed && !isActiveDownloadThis) stagedBytesByModelId[entry.id] ?: 0L else 0L
+            val isResumable = !installed && !isActiveDownloadThis && stagedBytes > 0L
 
             // Visually distinct card states without alpha-washing text contrast below 4.5:1:
-            // - Selected: surfaceVariant + 2dp primary stroke
-            // - Unselected installed: surface + 1dp outline stroke
+            // - Selected installed: surfaceVariant + 2dp primary stroke
+            // - Unselected installed / active download: surface + 1dp outline (or primary) stroke
             // - Not installed: recessed background + 1dp outline stroke + secondary text + accent badge
             row.background =
                 when {
+                    isActiveDownloadThis -> roundedCard(colors.surface, colors.primary, strokeWidthDp = 1.5f)
                     !installed -> roundedCard(colors.background, colors.outline, strokeWidthDp = 1f)
                     isSelected -> roundedCard(colors.surfaceVariant, colors.primary, strokeWidthDp = 2f)
                     else -> roundedCard(colors.surface, colors.outline, strokeWidthDp = 1f)
@@ -421,21 +496,41 @@ class TensorFoldActivity : AppCompatActivity() {
 
             val nameView = row.findViewById<TextView>(R.id.modelName)
             nameView.text = entry.name
-            nameView.setTextColor(if (installed) colors.onSurface else colors.onSurfaceVariant)
+            nameView.setTextColor(
+                if (installed || isActiveDownloadThis) colors.onSurface else colors.onSurfaceVariant,
+            )
 
             val statusView = row.findViewById<TextView>(R.id.modelStatus)
-            if (!installed) {
-                statusView.text = getString(R.string.tf_status_not_installed)
-                statusView.background = roundedCard(colors.surfaceVariant, colors.outline, strokeWidthDp = 0f, radiusDp = 8f)
-                statusView.setTextColor(colors.accent)
-            } else {
-                statusView.text = entry.statusLabel()
-                if (entry.status == ModelEntry.STATUS_VERIFIED_ADRENO_840) {
+            when {
+                isDownloadingThis -> {
+                    statusView.text = getString(R.string.tf_status_downloading)
                     statusView.background = roundedCard(colors.primaryContainer, colors.primary, strokeWidthDp = 0f, radiusDp = 8f)
                     statusView.setTextColor(colors.onPrimaryContainer)
-                } else {
+                }
+                isVerifyingThis -> {
+                    statusView.text = getString(R.string.tf_status_verifying)
+                    statusView.background = roundedCard(colors.primaryContainer, colors.primary, strokeWidthDp = 0f, radiusDp = 8f)
+                    statusView.setTextColor(colors.onPrimaryContainer)
+                }
+                isResumable -> {
+                    statusView.text = getString(R.string.tf_status_resumable)
+                    statusView.background = roundedCard(colors.primaryContainer, colors.primary, strokeWidthDp = 0f, radiusDp = 8f)
+                    statusView.setTextColor(colors.onPrimaryContainer)
+                }
+                !installed -> {
+                    statusView.text = getString(R.string.tf_status_not_installed)
                     statusView.background = roundedCard(colors.surfaceVariant, colors.outline, strokeWidthDp = 0f, radiusDp = 8f)
-                    statusView.setTextColor(colors.onSurfaceVariant)
+                    statusView.setTextColor(colors.accent)
+                }
+                else -> {
+                    statusView.text = entry.statusLabel()
+                    if (entry.status == ModelEntry.STATUS_VERIFIED_ADRENO_840) {
+                        statusView.background = roundedCard(colors.primaryContainer, colors.primary, strokeWidthDp = 0f, radiusDp = 8f)
+                        statusView.setTextColor(colors.onPrimaryContainer)
+                    } else {
+                        statusView.background = roundedCard(colors.surfaceVariant, colors.outline, strokeWidthDp = 0f, radiusDp = 8f)
+                        statusView.setTextColor(colors.onSurfaceVariant)
+                    }
                 }
             }
 
@@ -445,19 +540,112 @@ class TensorFoldActivity : AppCompatActivity() {
             weightsView.setTextColor(colors.onSurfaceVariant)
 
             val detailsView = row.findViewById<TextView>(R.id.modelDetails)
+            val downloadBytes = entry.totalDownloadBytes
             detailsView.text =
-                if (!installed) {
-                    getString(
-                        R.string.tf_model_details_not_installed,
-                        entry.statusLabel(),
-                        entry.arch,
-                        entry.licence,
-                        entry.path,
-                    )
-                } else {
-                    getString(R.string.tf_model_details, entry.arch, entry.licence, entry.path)
+                when {
+                    !installed && downloadBytes > 0L ->
+                        getString(
+                            R.string.tf_model_details_downloadable,
+                            entry.statusLabel(),
+                            entry.arch,
+                            entry.licence,
+                            ModelDownloadPlan.formatBytes(downloadBytes),
+                        )
+                    !installed ->
+                        getString(
+                            R.string.tf_model_details_not_installed,
+                            entry.statusLabel(),
+                            entry.arch,
+                            entry.licence,
+                            entry.path,
+                        )
+                    else -> getString(R.string.tf_model_details, entry.arch, entry.licence, entry.path)
                 }
             detailsView.setTextColor(colors.onSurfaceVariant)
+
+            val progressContainer = row.findViewById<LinearLayout>(R.id.modelProgressContainer)
+            val progressBar = row.findViewById<LinearProgressIndicator>(R.id.modelProgressBar)
+            val progressText = row.findViewById<TextView>(R.id.modelProgressText)
+            progressBar.setIndicatorColor(colors.primary)
+            progressBar.trackColor = colors.surfaceVariant
+            progressText.setTextColor(colors.onSurfaceVariant)
+
+            val binding = ModelRowBinding(statusView, progressContainer, progressBar, progressText)
+            rowBindings[entry.id] = binding
+            bindRowProgress(entry, binding, stagedBytes)
+
+            val primaryAction = row.findViewById<MaterialButton>(R.id.modelPrimaryAction)
+            val secondaryAction = row.findViewById<MaterialButton>(R.id.modelSecondaryAction)
+            val actionsRow = row.findViewById<LinearLayout>(R.id.modelActionsRow)
+
+            when {
+                isActiveDownloadThis -> {
+                    actionsRow.visibility = View.VISIBLE
+                    secondaryAction.visibility = View.GONE
+                    primaryAction.visibility = View.VISIBLE
+                    primaryAction.text = getString(R.string.tf_action_cancel)
+                    primaryAction.isEnabled = true
+                    primaryAction.backgroundTintList = ColorStateList.valueOf(colors.surfaceVariant)
+                    primaryAction.setTextColor(colors.onSurface)
+                    primaryAction.strokeColor = ColorStateList.valueOf(colors.accent)
+                    primaryAction.strokeWidth = dpToPx(1.5f)
+                    primaryAction.setOnClickListener {
+                        ModelDownloadService.cancel(this)
+                    }
+                }
+                installed -> {
+                    actionsRow.visibility = View.VISIBLE
+                    secondaryAction.visibility = View.GONE
+                    primaryAction.visibility = View.VISIBLE
+                    primaryAction.text = getString(R.string.tf_action_delete)
+                    primaryAction.isEnabled = true
+                    val deleteFill = if (isSelected) colors.surface else colors.surfaceVariant
+                    primaryAction.backgroundTintList = ColorStateList.valueOf(deleteFill)
+                    primaryAction.setTextColor(colors.accent)
+                    primaryAction.strokeColor = ColorStateList.valueOf(colors.outline)
+                    primaryAction.strokeWidth = dpToPx(1f)
+                    primaryAction.setOnClickListener {
+                        requestDeleteModel(entry)
+                    }
+                }
+                isResumable -> {
+                    actionsRow.visibility = View.VISIBLE
+                    secondaryAction.visibility = View.VISIBLE
+                    secondaryAction.text = getString(R.string.tf_action_discard)
+                    secondaryAction.isEnabled = !otherDownloadActive
+                    secondaryAction.backgroundTintList = ColorStateList.valueOf(colors.surfaceVariant)
+                    secondaryAction.setTextColor(colors.onSurfaceVariant)
+                    secondaryAction.strokeColor = ColorStateList.valueOf(colors.outline)
+                    secondaryAction.strokeWidth = dpToPx(1f)
+                    secondaryAction.setOnClickListener {
+                        confirmDiscardStaging(entry, stagedBytes)
+                    }
+
+                    primaryAction.visibility = View.VISIBLE
+                    primaryAction.text = getString(R.string.tf_action_resume)
+                    val canResume = !otherDownloadActive && entry.download != null
+                    primaryAction.isEnabled = canResume
+                    styleDownloadButton(primaryAction, enabled = canResume, colors = colors)
+                    primaryAction.setOnClickListener {
+                        requestDownloadModel(entry, allowMeteredOverride = false, skipConfirm = hasConfirmedDownload())
+                    }
+                }
+                entry.download != null -> {
+                    actionsRow.visibility = View.VISIBLE
+                    secondaryAction.visibility = View.GONE
+                    primaryAction.visibility = View.VISIBLE
+                    primaryAction.text = getString(R.string.tf_action_download)
+                    val canDownload = !otherDownloadActive
+                    primaryAction.isEnabled = canDownload
+                    styleDownloadButton(primaryAction, enabled = canDownload, colors = colors)
+                    primaryAction.setOnClickListener {
+                        requestDownloadModel(entry, allowMeteredOverride = false, skipConfirm = false)
+                    }
+                }
+                else -> {
+                    actionsRow.visibility = View.GONE
+                }
+            }
 
             row.alpha = 1.0f
             row.isEnabled = rowSelectable
@@ -471,7 +659,7 @@ class TensorFoldActivity : AppCompatActivity() {
                             .putString(KEY_SELECTED_MODEL, entry.id)
                             .apply()
                         clearError()
-                        renderModelRows()
+                        renderModelRows(forceRebuild = true)
                     }
                 }
             } else {
@@ -479,6 +667,485 @@ class TensorFoldActivity : AppCompatActivity() {
             }
             modelListContainer.addView(row)
         }
+    }
+
+    private fun styleDownloadButton(
+        button: MaterialButton,
+        enabled: Boolean,
+        colors: TensorFoldColors,
+    ) {
+        if (enabled) {
+            button.backgroundTintList = ColorStateList.valueOf(colors.primary)
+            button.setTextColor(colors.onPrimary)
+            button.strokeWidth = 0
+        } else {
+            button.backgroundTintList = ColorStateList.valueOf(colors.surfaceVariant)
+            button.setTextColor(colors.onSurfaceVariant)
+            button.strokeColor = ColorStateList.valueOf(colors.outline)
+            button.strokeWidth = dpToPx(1f)
+        }
+    }
+
+    private fun updateLiveDownloadRowsInPlace() {
+        val entries = catalogue?.models.orEmpty()
+        for (entry in entries) {
+            val binding = rowBindings[entry.id] ?: continue
+            val installed = entry.path in installedModelPaths
+            val stagedBytes = if (!installed) stagedBytesByModelId[entry.id] ?: 0L else 0L
+            bindRowProgress(entry, binding, stagedBytes)
+        }
+    }
+
+    private fun bindRowProgress(
+        entry: ModelEntry,
+        binding: ModelRowBinding,
+        stagedBytes: Long,
+    ) {
+        val dl = downloadState
+        when {
+            dl is ModelDownloadState.Downloading && dl.modelId == entry.id -> {
+                binding.progressContainer.visibility = View.VISIBLE
+                if (binding.progressBar.isIndeterminate) {
+                    binding.progressBar.isIndeterminate = false
+                }
+                binding.progressBar.setProgressCompat(dl.progress.percent, false)
+                val file = dl.progress.currentFile
+                val summary = dl.progress.formattedWithRate()
+                binding.progressText.text =
+                    if (!file.isNullOrBlank() && dl.progress.totalFiles > 0) {
+                        val fileNumber = (dl.progress.filesCompleted + 1).coerceAtMost(dl.progress.totalFiles)
+                        getString(R.string.tf_download_file_detail, summary, file, fileNumber, dl.progress.totalFiles)
+                    } else {
+                        summary
+                    }
+            }
+            dl is ModelDownloadState.Verifying && dl.modelId == entry.id -> {
+                binding.progressContainer.visibility = View.VISIBLE
+                if (!binding.progressBar.isIndeterminate) {
+                    binding.progressBar.isIndeterminate = true
+                }
+                binding.progressText.text =
+                    getString(
+                        R.string.tf_download_verifying_detail,
+                        dl.filePath,
+                        dl.progress.formattedSummary(),
+                    )
+            }
+            entry.path !in installedModelPaths && stagedBytes > 0L && entry.download != null -> {
+                val stagedProgress = ModelDownloadPlan.computeProgress(stagedBytes, entry.download.totalBytes)
+                binding.progressContainer.visibility = View.VISIBLE
+                if (binding.progressBar.isIndeterminate) {
+                    binding.progressBar.isIndeterminate = false
+                }
+                binding.progressBar.setProgressCompat(stagedProgress.percent, false)
+                binding.progressText.text =
+                    getString(R.string.tf_download_resumable_detail, stagedProgress.formattedSummary())
+            }
+            else -> {
+                binding.progressContainer.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun observeDownloadState() {
+        lifecycleScope.launch {
+            ModelDownloadService.state.collect { state ->
+                downloadState = state
+                when (state) {
+                    is ModelDownloadState.Completed -> {
+                        if (state.atMs > lastHandledDownloadTerminalAtMs) {
+                            lastHandledDownloadTerminalAtMs = state.atMs
+                            refreshInstalledModels()
+                            clearError()
+                            updateStartStopButton(running = startInProgress || ProotService.isHeadlessRunning())
+                            renderModelRows(forceRebuild = true)
+                            Toast.makeText(
+                                this@TensorFoldActivity,
+                                getString(R.string.tf_model_installed_toast, state.modelName),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        } else {
+                            renderModelRows()
+                        }
+                    }
+                    is ModelDownloadState.Cancelled -> {
+                        if (state.atMs > lastHandledDownloadTerminalAtMs) {
+                            lastHandledDownloadTerminalAtMs = state.atMs
+                            refreshInstalledModels()
+                            renderModelRows(forceRebuild = true)
+                        } else {
+                            renderModelRows()
+                        }
+                    }
+                    is ModelDownloadState.Failed -> {
+                        if (state.atMs > lastHandledDownloadTerminalAtMs) {
+                            lastHandledDownloadTerminalAtMs = state.atMs
+                            refreshInstalledModels()
+                            showDownloadError(state.message)
+                            renderModelRows(forceRebuild = true)
+                        } else {
+                            renderModelRows()
+                        }
+                    }
+                    is ModelDownloadState.Downloading,
+                    is ModelDownloadState.Verifying,
+                    ModelDownloadState.Idle,
+                    -> {
+                        renderModelRows()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun requestDownloadModel(
+        entry: ModelEntry,
+        allowMeteredOverride: Boolean,
+        skipConfirm: Boolean,
+    ) {
+        val spec = entry.download ?: return
+        clearError()
+
+        val alreadyStaged = ModelDownloadPlan.scanStagedBytes(entry, guestRootfsDir())
+        val availableBytes = StatFs(applicationContext.filesDir.absolutePath).availableBytes
+        when (val spacePlan = ModelDownloadPlan.planSpace(spec.files, availableBytes, alreadyStaged)) {
+            is DownloadSpacePlan.InsufficientSpace -> {
+                android.util.Log.w(TAG, "tensorfold-download: insufficient space: ${spacePlan.message}")
+                showDownloadError(spacePlan.message)
+                return
+            }
+            is DownloadSpacePlan.Proceed -> Unit
+        }
+
+        val (hasNetwork, isUnmeteredWifi) = readNetworkStatus()
+        val remainingBytes = (spec.totalBytes - alreadyStaged).coerceAtLeast(0L)
+        when (
+            val netDecision =
+                ModelDownloadPlan.checkNetwork(
+                    wifiOnlyEnabled = isWifiOnlyEnabled(),
+                    hasNetwork = hasNetwork,
+                    isUnmeteredWifi = isUnmeteredWifi,
+                    allowMeteredOverride = allowMeteredOverride,
+                    modelName = entry.name,
+                    downloadBytes = remainingBytes,
+                )
+        ) {
+            is DownloadNetworkDecision.Offline -> {
+                showDownloadError(netDecision.message)
+                return
+            }
+            is DownloadNetworkDecision.NeedsMeteredConfirmation -> {
+                showStyledDialog(
+                    title = getString(R.string.tf_metered_title),
+                    message = netDecision.message,
+                    positiveLabel = getString(R.string.tf_action_download_anyway),
+                    positiveAccent = true,
+                    onPositive = {
+                        requestDownloadModel(
+                            entry = entry,
+                            allowMeteredOverride = true,
+                            skipConfirm = skipConfirm,
+                        )
+                    },
+                )
+                return
+            }
+            DownloadNetworkDecision.Allowed -> Unit
+        }
+
+        if (!skipConfirm) {
+            val body =
+                getString(
+                    R.string.tf_download_confirm_body,
+                    spec.repo,
+                    spec.revision.take(12),
+                    entry.licence,
+                    ModelDownloadPlan.formatBytes(spec.totalBytes),
+                    spec.files.size,
+                    entry.path,
+                )
+            showStyledDialog(
+                title = getString(R.string.tf_download_confirm_title, entry.name),
+                message = body,
+                positiveLabel = getString(R.string.tf_action_download),
+                positiveAccent = false,
+                onPositive = {
+                    markDownloadConfirmed()
+                    startModelDownloadService(entry)
+                },
+            )
+            return
+        }
+
+        markDownloadConfirmed()
+        startModelDownloadService(entry)
+    }
+
+    private fun startModelDownloadService(entry: ModelEntry) {
+        clearError()
+        ModelDownloadService.clearTerminalState()
+        requestNotificationPermission()
+        ModelDownloadService.start(this, entry.id)
+    }
+
+    private fun requestDeleteModel(entry: ModelEntry) {
+        val runningPath =
+            ProotService.currentHeadlessModelPath
+                ?: if (startInProgress) selectedModel()?.path else null
+        val headlessRunning = ProotService.isHeadlessRunning() || startInProgress
+        val sizeLabel =
+            entry.totalDownloadBytes.takeIf { it > 0L }?.let(ModelDownloadPlan::formatBytes)
+                ?: String.format(Locale.US, "%.2f GiB", entry.weightsGib)
+
+        when (
+            val decision =
+                ModelDownloadPlan.deleteDecision(
+                    modelPath = entry.path,
+                    modelName = entry.name,
+                    headlessRunning = headlessRunning,
+                    runningModelPath = runningPath,
+                )
+        ) {
+            is ModelDeleteDecision.MustStopSessionFirst -> {
+                showStyledDialog(
+                    title = getString(R.string.tf_delete_running_title),
+                    message = getString(R.string.tf_delete_running_body, decision.message, entry.path),
+                    positiveLabel = getString(R.string.tf_action_stop_and_delete),
+                    positiveAccent = true,
+                    onPositive = {
+                        stopSessionAndDeleteModel(entry)
+                    },
+                )
+            }
+            ModelDeleteDecision.CanDeleteNow -> {
+                showStyledDialog(
+                    title = getString(R.string.tf_delete_confirm_title, entry.name),
+                    message = getString(R.string.tf_delete_confirm_body, entry.path, sizeLabel),
+                    positiveLabel = getString(R.string.tf_action_delete),
+                    positiveAccent = true,
+                    onPositive = {
+                        deleteInstalledModel(entry, stoppedSessionFirst = false)
+                    },
+                )
+            }
+        }
+    }
+
+    private fun stopSessionAndDeleteModel(entry: ModelEntry) {
+        stopSession()
+        lifecycleScope.launch {
+            val stoppedCleanly =
+                withContext(Dispatchers.IO) {
+                    val stopped = ProotService.awaitStopped(PREVIOUS_SESSION_STOP_TIMEOUT_MS)
+                    stopped && (!ProotService.isHeadlessRunning() || ProotService.currentHeadlessModelPath != entry.path)
+                }
+            if (!stoppedCleanly) {
+                showDownloadError(
+                    getString(
+                        R.string.tf_download_delete_failed,
+                        entry.name,
+                        "active session did not stop in time",
+                    ),
+                )
+                return@launch
+            }
+            deleteInstalledModel(entry, stoppedSessionFirst = true)
+        }
+    }
+
+    private fun deleteInstalledModel(
+        entry: ModelEntry,
+        stoppedSessionFirst: Boolean,
+    ) {
+        lifecycleScope.launch {
+            val error =
+                withContext(Dispatchers.IO) {
+                    if (ProotService.isHeadlessRunning() && ProotService.currentHeadlessModelPath == entry.path) {
+                        return@withContext "session is still serving ${entry.path}"
+                    }
+                    try {
+                        GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
+                            val targetDir = ModelDownloadPlan.modelFinalDir(root, entry.path)
+                            if (!targetDir.exists() || targetDir.deleteRecursively()) null else "could not remove ${targetDir.path}"
+                        }
+                    } catch (e: Exception) {
+                        e.message ?: "could not access the runtime"
+                    }
+                }
+            if (error != null) {
+                showDownloadError(getString(R.string.tf_download_delete_failed, entry.name, error))
+            } else {
+                clearError()
+                val toastRes =
+                    if (stoppedSessionFirst) {
+                        R.string.tf_model_stopped_deleted_toast
+                    } else {
+                        R.string.tf_model_deleted_toast
+                    }
+                Toast.makeText(this@TensorFoldActivity, getString(toastRes, entry.name), Toast.LENGTH_SHORT).show()
+            }
+            refreshInstalledModels()
+            updateStartStopButton(running = startInProgress || ProotService.isHeadlessRunning())
+            renderModelRows(forceRebuild = true)
+        }
+    }
+
+    private fun confirmDiscardStaging(
+        entry: ModelEntry,
+        stagedBytes: Long,
+    ) {
+        showStyledDialog(
+            title = getString(R.string.tf_discard_confirm_title),
+            message =
+                getString(
+                    R.string.tf_discard_confirm_body,
+                    entry.name,
+                    ModelDownloadPlan.formatBytes(stagedBytes),
+                ),
+            positiveLabel = getString(R.string.tf_action_discard),
+            positiveAccent = true,
+            onPositive = {
+                lifecycleScope.launch {
+                    val error = withContext(Dispatchers.IO) {
+                        try {
+                            GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
+                                val stagingDir = ModelDownloadPlan.modelStagingDir(root, entry.path)
+                                check(!stagingDir.exists() || stagingDir.deleteRecursively()) { "Could not discard staged files" }
+                                stagingDir.parentFile?.let { parent ->
+                                    if (parent.isDirectory && parent.list().isNullOrEmpty()) parent.delete()
+                                }
+                            }
+                            null
+                        } catch (e: Exception) {
+                            e.message ?: "could not access the runtime"
+                        }
+                    }
+                    if (error != null) showDownloadError(error)
+                    refreshInstalledModels()
+                    renderModelRows(forceRebuild = true)
+                }
+            },
+        )
+    }
+
+    private fun showStyledDialog(
+        title: String,
+        message: String,
+        positiveLabel: String,
+        positiveAccent: Boolean,
+        onPositive: () -> Unit,
+    ) {
+        activeActionDialogPositiveAccent = positiveAccent
+        showActivityDialog(
+            title = title,
+            message = message,
+            positiveLabel = positiveLabel,
+            positiveAccent = positiveAccent,
+            onPositive = {
+                activeActionDialog = null
+                onPositive()
+            },
+            onDismissOrCancel = {
+                activeActionDialog = null
+            },
+            dismissExisting = {
+                activeActionDialog?.dismiss()
+                activeActionDialog = null
+            },
+            assignSlot = { activeActionDialog = it },
+        )
+    }
+
+    /**
+     * Builds and shows an [AlertDialog] from this live Activity context (`this`), never from a
+     * derived or application context (which lacks an Activity window token and throws
+     * `WindowManager$BadTokenException`). Always marshals to the main thread and refuses to show
+     * once the activity is finishing or destroyed.
+     */
+    private fun showActivityDialog(
+        title: String,
+        message: String,
+        positiveLabel: String,
+        positiveAccent: Boolean,
+        onPositive: () -> Unit,
+        onDismissOrCancel: () -> Unit = {},
+        dismissExisting: () -> Unit,
+        assignSlot: (AlertDialog) -> Unit,
+    ) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread {
+                showActivityDialog(
+                    title = title,
+                    message = message,
+                    positiveLabel = positiveLabel,
+                    positiveAccent = positiveAccent,
+                    onPositive = onPositive,
+                    onDismissOrCancel = onDismissOrCancel,
+                    dismissExisting = dismissExisting,
+                    assignSlot = assignSlot,
+                )
+            }
+            return
+        }
+        if (isFinishing || isDestroyed) return
+        dismissExisting()
+        val dialog =
+            MaterialAlertDialogBuilder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton(positiveLabel) { _, _ -> onPositive() }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> onDismissOrCancel() }
+                .setOnCancelListener { onDismissOrCancel() }
+                .create()
+        dialog.show()
+        styleDialog(dialog, positiveAccent = positiveAccent)
+        assignSlot(dialog)
+    }
+
+    private fun styleDialog(
+        dialog: AlertDialog,
+        positiveAccent: Boolean,
+    ) {
+        val colors = palette
+        dialog.window?.setBackgroundDrawable(
+            roundedCard(colors.surface, colors.outline, strokeWidthDp = 1f, radiusDp = 20f),
+        )
+        dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.setTextColor(colors.onSurface)
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(colors.onSurfaceVariant)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(
+            if (positiveAccent) colors.accent else colors.onSurface,
+        )
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(colors.onSurfaceVariant)
+    }
+
+    private fun readNetworkStatus(): Pair<Boolean, Boolean> {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return false to false
+        val network = cm.activeNetwork ?: return false to false
+        val caps = cm.getNetworkCapabilities(network) ?: return false to false
+        val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val isUnmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        val isWifiOrWired =
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        return hasInternet to (hasInternet && isUnmetered && isWifiOrWired)
+    }
+
+    private fun isWifiOnlyEnabled(): Boolean =
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_WIFI_ONLY, true)
+
+    private fun hasConfirmedDownload(): Boolean =
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_DOWNLOAD_CONFIRMED, false)
+
+    private fun markDownloadConfirmed() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_DOWNLOAD_CONFIRMED, true)
+            .apply()
+    }
+
+    private fun showDownloadError(detail: String) {
+        errorCard.visibility = View.VISIBLE
+        errorText.text = detail
     }
 
     private fun selectedModel(): ModelEntry? =
@@ -645,38 +1312,24 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     private fun showLowRamConfirmation(message: String) {
-        ramWarningDialog?.dismiss()
-        activeRamWarningMessage = message
-        val colors = palette
-        val themedContext =
-            ContextThemeWrapper(
-                createConfigurationContext(resources.configuration),
-                R.style.Theme_TensorFold,
-            )
-        val dialog =
-            MaterialAlertDialogBuilder(themedContext)
-                .setTitle(R.string.tf_ram_warn_title)
-                .setMessage(message)
-                .setPositiveButton(R.string.tf_action_start_anyway) { _, _ ->
-                    activeRamWarningMessage = null
-                    startSelectedModel(confirmLowRam = true)
-                }
-                .setNegativeButton(android.R.string.cancel) { _, _ ->
-                    activeRamWarningMessage = null
-                }
-                .setOnCancelListener {
-                    activeRamWarningMessage = null
-                }
-                .create()
-        dialog.show()
-        dialog.window?.setBackgroundDrawable(
-            roundedCard(colors.surface, colors.outline, strokeWidthDp = 1f, radiusDp = 20f),
+        showActivityDialog(
+            title = getString(R.string.tf_ram_warn_title),
+            message = message,
+            positiveLabel = getString(R.string.tf_action_start_anyway),
+            positiveAccent = true,
+            onPositive = {
+                ramWarningDialog = null
+                startSelectedModel(confirmLowRam = true)
+            },
+            onDismissOrCancel = {
+                ramWarningDialog = null
+            },
+            dismissExisting = {
+                ramWarningDialog?.dismiss()
+                ramWarningDialog = null
+            },
+            assignSlot = { ramWarningDialog = it },
         )
-        dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.setTextColor(colors.onSurface)
-        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(colors.onSurfaceVariant)
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(colors.accent)
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(colors.onSurfaceVariant)
-        ramWarningDialog = dialog
     }
 
     private fun launchHeadlessSession(
@@ -696,17 +1349,13 @@ class TensorFoldActivity : AppCompatActivity() {
         activeJob =
             lifecycleScope.launch {
                 try {
-                    if (stopDesktopFirst || ProotService.isRunning()) {
+                    if (stopDesktopFirst || ProotService.hasLiveProcesses()) {
                         showProgress(
                             status = getString(R.string.tf_status_starting),
                             detail = getString(R.string.tf_progress_stopping_desktop),
                         )
                         withContext(Dispatchers.IO) {
-                            ProotService.stop(applicationContext)
-                            val deadline = SystemClock.elapsedRealtime() + PREVIOUS_SESSION_STOP_TIMEOUT_MS
-                            while (ProotService.isRunning() && SystemClock.elapsedRealtime() < deadline) {
-                                Thread.sleep(100)
-                            }
+                            ProotService.stopAndAwait(applicationContext, PREVIOUS_SESSION_STOP_TIMEOUT_MS)
                         }
                     }
 
@@ -718,11 +1367,12 @@ class TensorFoldActivity : AppCompatActivity() {
                         return@launch
                     }
 
-                    val rootfsDir = guestRootfsDir()
                     val tmpDir = File(prefixDir(), "tmp")
                     withContext(Dispatchers.IO) {
                         SessionPrep(tmpDir).prepare(keepXServer = true)
-                        AiModelFile(rootfsDir).write(model.path)
+                        GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
+                            AiModelFile(root).write(model.path)
+                        }
                     }
                     android.util.Log.i(TAG, "tensorfold: wrote ai-model=${model.path}, starting headless service")
 
@@ -733,6 +1383,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     ProotService.startHeadless(
                         context = this@TensorFoldActivity,
                         modelName = model.name,
+                        modelPath = model.path,
                     )
                     startInProgress = false
                     pollUntilReady()
@@ -936,13 +1587,13 @@ class TensorFoldActivity : AppCompatActivity() {
                 detail = getString(R.string.tf_progress_extracting_rootfs),
             )
             val availableBytes = StatFs(filesDir.absolutePath).availableBytes
-            if (availableBytes < REQUIRED_EXTRACT_BYTES) {
+            if (availableBytes < BuildConfig.GUEST_IMAGE_REQUIRED_BYTES) {
                 showFailure(
                     status = getString(R.string.tf_status_stopped),
                     detail =
                         getString(
                             R.string.error_no_space,
-                            formatSize(REQUIRED_EXTRACT_BYTES),
+                            formatSize(BuildConfig.GUEST_IMAGE_REQUIRED_BYTES),
                             formatSize(availableBytes),
                         ),
                 )
@@ -951,7 +1602,10 @@ class TensorFoldActivity : AppCompatActivity() {
             rootfsDir.mkdirs()
             val extracted =
                 withContext(Dispatchers.IO) {
-                    assets.open("rootfs.bin").use { input ->
+                    // The flavour names its guest image (rootfs.bin for the desktop APK,
+                    // rootfs-agent.bin for Omdroid Agent); the extractor takes the stream
+                    // and sniffs the codec, so nothing below depends on the name.
+                    assets.open(BuildConfig.GUEST_IMAGE_ASSET).use { input ->
                         extractor.extract(input, -1, rootfsDir)
                     }
                 }
@@ -980,10 +1634,15 @@ class TensorFoldActivity : AppCompatActivity() {
                         extractor.extract(input, manifest.bytes, target)
                     }
                     ProotLinkStorage.prepare(rootfsDir)
+                    val t0 = SystemClock.elapsedRealtime()
                     val overlay = GuestOverlayAssets(assets)
                     val files = overlay.manifest()
                     val changed = GuestOverlay.sync(files, rootfsDir, overlay::open)
-                    android.util.Log.i(TAG, "tensorfold: guest-overlay files=${files.size} changed=${changed.size}")
+                    val elapsedMs = SystemClock.elapsedRealtime() - t0
+                    android.util.Log.i(
+                        TAG,
+                        "tensorfold: guest-overlay files=${files.size} changed=${changed.size} elapsed_ms=$elapsedMs",
+                    )
                 }
             } catch (e: Exception) {
                 android.util.Log.w(TAG, "tensorfold: guest preparation failed: ${e.message}", e)
@@ -1101,6 +1760,7 @@ class TensorFoldActivity : AppCompatActivity() {
         window.statusBarColor = Color.TRANSPARENT
         @Suppress("DEPRECATION")
         window.navigationBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
         window.isStatusBarContrastEnforced = false
         WindowInsetsControllerCompat(window, window.decorView).apply {
             // White status-bar icons are intentional in BOTH light and dark themes because the
@@ -1136,6 +1796,16 @@ class TensorFoldActivity : AppCompatActivity() {
         noModelsText.setTextColor(colors.onPrimaryContainer)
 
         modelsHeading.setTextColor(colors.onSurfaceVariant)
+        wifiOnlySwitch.setTextColor(colors.onSurfaceVariant)
+        val switchStates =
+            arrayOf(
+                intArrayOf(android.R.attr.state_checked),
+                intArrayOf(-android.R.attr.state_checked),
+            )
+        wifiOnlySwitch.thumbTintList =
+            ColorStateList(switchStates, intArrayOf(colors.primary, colors.onSurfaceVariant))
+        wifiOnlySwitch.trackTintList =
+            ColorStateList(switchStates, intArrayOf(colors.primaryContainer, colors.surfaceVariant))
         thermalNotice.setTextColor(colors.onSurfaceVariant)
         chatWebView.setBackgroundColor(colors.background)
     }
@@ -1187,9 +1857,10 @@ class TensorFoldActivity : AppCompatActivity() {
         private const val TAG = "Phoshdroid"
         private const val PREFS_NAME = "tensorfold_prefs"
         private const val KEY_SELECTED_MODEL = "selected_model_id"
+        private const val KEY_WIFI_ONLY = "wifi_only_downloads"
+        private const val KEY_DOWNLOAD_CONFIRMED = "download_confirmed_once"
         private const val PREVIOUS_SESSION_STOP_TIMEOUT_MS = 5_000L
         private const val READY_POLL_INTERVAL_MS = 400L
-        private const val REQUIRED_EXTRACT_BYTES = 6_500_000_000L
 
         @Volatile
         private var startInProgress = false
@@ -1199,5 +1870,8 @@ class TensorFoldActivity : AppCompatActivity() {
 
         @Volatile
         private var lastHandledExitAtMs = 0L
+
+        @Volatile
+        private var lastHandledDownloadTerminalAtMs = 0L
     }
 }

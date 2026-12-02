@@ -4,8 +4,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- The rotation tile's auto-rotate switch. An app-op permission: declaring it puts the app
@@ -73,8 +73,8 @@
             </intent-filter>
         </activity>
 
-        <!-- Headless TensorFold inference mode: second launcher entry ("Omdroid AI") in the
-             Omdroid APK, and the sole launcher entry ("TensorFold") in the standalone tensorfold
+        <!-- Headless agent mode: second launcher entry ("Omdroid Agent") in the
+             Omdroid APK, and the sole launcher entry ("Omdroid Agent") in the standalone tensorfold
              product flavour. Scoped DayNight theme keeps Omdroid's desktop theme unchanged. -->
         <activity
             android:name=".TensorFoldActivity"
@@ -99,6 +99,10 @@
 
         <service android:name=".launch.GuestUpdateService"
             android:foregroundServiceType="dataSync" android:exported="false" />
+        <service
+            android:name="com.phoshdroid.app.ai.ModelDownloadService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false" />
 
         <!-- The guest's home in the system file picker (contract section 10). Declared the way
              the platform documents a custom documents provider: exported so the picker can see

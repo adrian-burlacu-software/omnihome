@@ -150,17 +150,19 @@ class GuestOverlayTest {
     }
 
     @Test
-    fun `sets the executable bit on scripts`() {
+    fun `sets the executable bit on scripts and bundled vulkan_tf engine`() {
         GuestOverlay.sync(
             mapOf(
                 "etc/phoshdroid/start.sh" to "#!/bin/sh\n".toByteArray(),
                 "etc/phoshdroid/fit-x11.py" to "print(1)\n".toByteArray(),
+                "etc/phoshdroid/ai/bin/vulkan_tf" to byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()),
             ),
             guestRoot,
         )
 
         assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/start.sh")))
         assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/fit-x11.py")))
+        assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/ai/bin/vulkan_tf")))
     }
 
     @Test

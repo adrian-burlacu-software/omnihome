@@ -5,7 +5,6 @@ import android.provider.Settings
 import com.phoshdroid.app.proot.ProotService
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** One root selection and recovery decision for every entry point in this process. */
 object GuestRuntimeAccess {
@@ -19,7 +18,7 @@ object GuestRuntimeAccess {
     )
 
     private var selection: Selection? = null
-    private val migrating = AtomicBoolean(false)
+    private val accessGate = GuestRootAccessGate()
     @Volatile private var retryRequested = false
     @Volatile private var migrationThread: Thread? = null
 
@@ -62,7 +61,7 @@ object GuestRuntimeAccess {
 
     /** No new document/settings/dock writer may enter an incompatible or unconfirmed root. */
     fun availableRoot(context: Context): File? {
-        if (migrating.get()) return null
+        if (accessGate.mutating) return null
         val state = state(context)
         if (state.roots.resetPending) return null
         if (state.roots.pending) return null
@@ -71,7 +70,13 @@ object GuestRuntimeAccess {
         return null
     }
 
-    fun canStartSession(context: Context): Boolean = !migrating.get() && matchesTarget(context)
+    /** Retain the selected root until a download or model-file edit has finished. */
+    fun <T> withWritableRoot(context: Context, action: (File) -> T): T = accessGate.withWriter {
+        val root = checkNotNull(availableRoot(context)) { "The runtime needs an update before model files can change" }
+        action(root)
+    }
+
+    fun canStartSession(context: Context): Boolean = !accessGate.mutating && matchesTarget(context)
 
     fun bootReady(context: Context): Boolean {
         val state = state(context)
@@ -91,7 +96,7 @@ object GuestRuntimeAccess {
         check(!ProotService.hasLiveProcesses()) { "The desktop must be stopped before migration" }
         check(bootReady(app)) { "Restart Android before migrating this installed desktop" }
         check(!rejected(app)) { "The previous update failed; an explicit retry is required" }
-        check(migrating.compareAndSet(false, true)) { "A desktop migration is already running" }
+        accessGate.beginMutation()
         retryRequested = false
         migrationThread = Thread.currentThread()
         progress.begin()
@@ -123,7 +128,7 @@ object GuestRuntimeAccess {
         } finally {
             progress.finish()
             migrationThread = null
-            migrating.set(false)
+            accessGate.endMutation()
         }
     }
 
@@ -131,13 +136,13 @@ object GuestRuntimeAccess {
 
     /** Invoked only by the explicit factory-reset confirmation. */
     fun reset(context: Context) {
-        check(migrating.compareAndSet(false, true)) { "Cancel the desktop update before resetting" }
+        accessGate.beginMutation()
         try {
             ProotService.stopAndAwait(context)
             state(context).roots.reset()
             retryRequested = false
         } finally {
-            migrating.set(false)
+            accessGate.endMutation()
         }
     }
 

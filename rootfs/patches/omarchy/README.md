@@ -43,3 +43,7 @@ PRoot sessions. The Android adaptation waits directly on tracked child PIDs,
 avoiding repeated jobs/wc subprocesses, and defers the initial automatic refresh
 until desktop readiness. Provider filters, error status, manual refresh and
 periodic refresh are covered by the packaged scheduler/QML tests.
+
+Patch numbers 0006 and 0007 are reserved for the startup cover and icon-scan
+follow-ups. Package-provider and custom-launcher preservation use 0008 and
+0009 so this series has no duplicate sequence numbers.

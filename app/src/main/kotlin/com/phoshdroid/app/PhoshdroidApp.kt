@@ -25,7 +25,8 @@ class PhoshdroidApp : com.termux.x11.LorieApp() {
     }
 
     private fun createNotificationChannel() {
-        val channel =
+        val manager = getSystemService(NotificationManager::class.java)
+        val sessionChannel =
             NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.notification_channel_name),
@@ -33,11 +34,20 @@ class PhoshdroidApp : com.termux.x11.LorieApp() {
             ).apply {
                 description = getString(R.string.notification_channel_description)
             }
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(channel)
+        val downloadChannel =
+            NotificationChannel(
+                DOWNLOAD_CHANNEL_ID,
+                getString(R.string.tf_download_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = getString(R.string.tf_download_channel_description)
+            }
+        manager.createNotificationChannel(sessionChannel)
+        manager.createNotificationChannel(downloadChannel)
     }
 
     companion object {
         const val CHANNEL_ID = "phoshdroid_service"
+        const val DOWNLOAD_CHANNEL_ID = "tensorfold_downloads"
     }
 }

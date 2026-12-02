@@ -2,6 +2,29 @@ package com.phoshdroid.app.ai
 
 import java.io.InputStream
 
+/** One pinned file belonging to a downloadable model checkpoint. */
+data class ModelFileSpec(
+    val path: String,
+    val bytes: Long,
+    val sha256: String? = null,
+)
+
+/** Pinned Hugging Face source and exact file manifest for a downloadable model. */
+data class ModelDownloadSpec(
+    val repo: String,
+    val revision: String,
+    val files: List<ModelFileSpec>,
+) {
+    val totalBytes: Long = files.sumOf { it.bytes }
+
+    fun fileUrl(file: ModelFileSpec, baseUrl: String = HUGGINGFACE_BASE_URL): String =
+        "${baseUrl.trimEnd('/')}/$repo/resolve/$revision/${file.path}"
+
+    companion object {
+        const val HUGGINGFACE_BASE_URL = "https://huggingface.co"
+    }
+}
+
 /**
  * One selectable checkpoint from `models.json`.
  *
@@ -16,7 +39,11 @@ data class ModelEntry(
     val path: String,
     val status: String,
     val licence: String,
+    val download: ModelDownloadSpec? = null,
 ) {
+    /** Exact total download size in bytes when [download] is present, else `0`. */
+    val totalDownloadBytes: Long get() = download?.totalBytes ?: 0L
+
     /** Readable status label for the picker row. */
     fun statusLabel(): String =
         when (status) {
@@ -93,6 +120,7 @@ data class ModelCatalogue(
                     }
                     val status = requireNonBlankString(obj, "status", index)
                     val licence = requireNonBlankString(obj, "licence", index)
+                    val download = parseDownloadSpec(obj, index)
                     ModelEntry(
                         id = id,
                         name = name,
@@ -101,10 +129,76 @@ data class ModelCatalogue(
                         path = path,
                         status = status,
                         licence = licence,
+                        download = download,
                     )
                 }
 
             return ModelCatalogue(version = version, models = models)
+        }
+
+        private fun parseDownloadSpec(
+            obj: Map<*, *>,
+            modelIndex: Int,
+        ): ModelDownloadSpec? {
+            val hasRepo = obj.containsKey("repo")
+            val hasRev = obj.containsKey("revision")
+            val hasFiles = obj.containsKey("files")
+            if (!hasRepo && !hasRev && !hasFiles) return null
+
+            val repo = requireNonBlankString(obj, "repo", modelIndex)
+            require(isValidRepoId(repo)) {
+                "Model entry $modelIndex has invalid repo '$repo' (expected owner/name)"
+            }
+            val revision = requireNonBlankString(obj, "revision", modelIndex)
+            require(isValidRevision(revision)) {
+                "Model entry $modelIndex has invalid revision '$revision'"
+            }
+            val rawFiles =
+                obj["files"] as? List<*>
+                    ?: throw IllegalArgumentException("Model entry $modelIndex is missing 'files' array")
+            require(rawFiles.isNotEmpty()) {
+                "Model entry $modelIndex 'files' array must not be empty"
+            }
+
+            val seenPaths = mutableSetOf<String>()
+            val files =
+                rawFiles.mapIndexed { fileIndex, raw ->
+                    val fObj =
+                        raw as? Map<*, *>
+                            ?: throw IllegalArgumentException("Model entry $modelIndex file $fileIndex must be a JSON object")
+                    val filePath =
+                        fObj["path"] as? String
+                            ?: throw IllegalArgumentException("Model entry $modelIndex file $fileIndex is missing string 'path'")
+                    require(isValidModelDirName(filePath)) {
+                        "Model entry $modelIndex file $fileIndex has invalid path '$filePath'"
+                    }
+                    require(seenPaths.add(filePath)) {
+                        "Model entry $modelIndex has duplicate file path '$filePath'"
+                    }
+                    val rawBytes =
+                        fObj["bytes"] as? Number
+                            ?: throw IllegalArgumentException("Model entry $modelIndex file $fileIndex is missing integer 'bytes'")
+                    val bytes = rawBytes.toLong()
+                    require(rawBytes is Long && bytes > 0L) {
+                        "Model entry $modelIndex file $fileIndex 'bytes' must be a positive integer (got $rawBytes)"
+                    }
+                    val rawSha = fObj["sha256"]
+                    val sha256 =
+                        if (rawSha == null) {
+                            null
+                        } else {
+                            val str =
+                                rawSha as? String
+                                    ?: throw IllegalArgumentException("Model entry $modelIndex file $fileIndex 'sha256' must be a string")
+                            require(isValidSha256(str)) {
+                                "Model entry $modelIndex file $fileIndex has invalid sha256 '$str'"
+                            }
+                            str
+                        }
+                    ModelFileSpec(path = filePath, bytes = bytes, sha256 = sha256)
+                }
+
+            return ModelDownloadSpec(repo = repo, revision = revision, files = files)
         }
 
         internal fun isValidModelDirName(name: String): Boolean =
@@ -112,6 +206,35 @@ data class ModelCatalogue(
                 name != "." &&
                 name != ".." &&
                 name.none { it == '/' || it == '\\' || it.code < 0x20 || it.code == 0x7f }
+
+        internal fun isValidRepoId(repo: String): Boolean {
+            val parts = repo.split('/')
+            if (parts.size != 2) return false
+            return parts.all { part ->
+                part.isNotEmpty() &&
+                    part != "." &&
+                    part != ".." &&
+                    part.none { it.isWhitespace() || it == '\\' || it.code < 0x20 || it.code == 0x7f }
+            }
+        }
+
+        internal fun isValidRevision(revision: String): Boolean {
+            if (revision.length != 40) return false
+            for (i in 0 until 40) {
+                val c = revision[i]
+                if (c !in '0'..'9' && c !in 'a'..'f') return false
+            }
+            return true
+        }
+
+        internal fun isValidSha256(value: String): Boolean {
+            if (value.length != 64) return false
+            for (i in 0 until 64) {
+                val c = value[i]
+                if (c !in '0'..'9' && c !in 'a'..'f') return false
+            }
+            return true
+        }
 
         private fun requireNonBlankString(
             obj: Map<*, *>,

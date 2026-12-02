@@ -139,14 +139,14 @@ class TensorFoldBrandingTest {
     }
 
     @Test
-    fun `flavour string resources give Omdroid AI in Omdroid and TensorFold in standalone flavour`() {
+    fun `flavour string resources give the Omdroid Agent label in Omdroid and standalone flavours`() {
         val mainStrings = parseStringsXml("app/src/main/res/values/strings.xml")
         val tfStrings = parseStringsXml("app/src/tensorfold/res/values/strings.xml")
 
         assertEquals("Omdroid", mainStrings["app_name"])
-        assertEquals("Omdroid AI", mainStrings["tensorfold_launcher_label"])
-        assertEquals("TensorFold", tfStrings["app_name"])
-        assertEquals("TensorFold", tfStrings["tensorfold_launcher_label"])
+        assertEquals("Omdroid Agent", mainStrings["tensorfold_launcher_label"])
+        assertEquals("Omdroid Agent", tfStrings["app_name"])
+        assertEquals("Omdroid Agent", tfStrings["tensorfold_launcher_label"])
 
         val desktopTheme = File(repoRoot, "app/src/main/res/values/themes.xml").readText()
         assertTrue(desktopTheme.contains("""name="Theme.Phoshdroid""""))
@@ -175,5 +175,22 @@ class TensorFoldBrandingTest {
             assertEquals("@drawable/ic_tensorfold_brand_foreground", fg.getAttributeNS(androidNs, "drawable"))
             assertEquals("@drawable/ic_tensorfold_brand_foreground", mono.getAttributeNS(androidNs, "drawable"))
         }
+    }
+
+    @Test
+    fun `TensorFoldActivity builds every dialog from the live activity context and guards lifecycle`() {
+        val src = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/TensorFoldActivity.kt").readText()
+        assertFalse(
+            src.contains("createConfigurationContext"),
+            "TensorFoldActivity must never pass createConfigurationContext (null window token) to dialogs",
+        )
+        val builderMatches = Regex("""(?:MaterialAlertDialogBuilder|AlertDialog\.Builder)\(([^)]+)\)""").findAll(src).toList()
+        assertTrue(builderMatches.isNotEmpty(), "Expected at least one dialog builder in TensorFoldActivity")
+        for (match in builderMatches) {
+            val arg = match.groupValues[1].trim()
+            assertEquals("this", arg, "Dialog builder must use the live Activity context (`this`), got `$arg`")
+        }
+        assertTrue(src.contains("if (isFinishing || isDestroyed) return"))
+        assertTrue(src.contains("Looper.myLooper() != Looper.getMainLooper()"))
     }
 }

@@ -251,7 +251,10 @@ object GuestOverlay {
     }
 
     private fun isExecutable(path: String): Boolean =
-        path.endsWith(".sh") || path.endsWith(".py") || path.substringAfterLast('/') == "start.sh"
+        path.endsWith(".sh") ||
+            path.endsWith(".py") ||
+            path.substringAfterLast('/') == "start.sh" ||
+            path == "etc/phoshdroid/ai/bin/vulkan_tf"
 
     // The guest reads these as uid 1000 through proot, so group and other must
     // be able to read them; this branch only runs where the POSIX view is

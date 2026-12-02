@@ -916,3 +916,20 @@ Commons IO restriction does not apply to this API-31-minimum application.
 Markwon 4.6.2, Preference 1.2.1 and JUnit 4.13.2 remain current in their upstream
 release lines. The empty `listenablefuture` artifact prevents duplicate classes
 and is intentionally retained with the current Android Guava variant.
+
+### Agent integration after the package upgrade
+
+Both image variants prepare the same signed package cohort. The standalone
+Agent image then removes desktop programs while retaining the graphics cohort
+manifest, target identity and only that package's descriptor for host
+compatibility checks. Its archive verifier accepts both supported tar member
+layouts. The desktop and Agent APKs retain their separate image assets and
+upstream release versions.
+
+Model downloads, deletion and staging cleanup use the selected, confirmed root.
+An active model-file operation prevents migration or reset; an update or reset
+rejects new model writers. A failed operation releases its access gate. Session
+switching keeps upstream's generation checks, with live child tracking and a
+bounded stop before copying or deleting roots. Existing standalone Agent roots
+still fail closed when incompatible; this change does not add a standalone
+migration UI. Full image and device validation remain required for release.

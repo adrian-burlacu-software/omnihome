@@ -96,11 +96,11 @@
     <string name="notification_channel_name">Omdroid Service</string>
     <string name="notification_channel_description">Shows when the Omdroid desktop is running</string>
 
-    <!-- Headless TensorFold mode -->
-    <!-- Launcher icon label inside the Omdroid APK (overridden to "TensorFold" in the standalone flavour). -->
-    <string name="tensorfold_launcher_label">Omdroid AI</string>
-    <string name="tensorfold_label">TensorFold</string>
-    <string name="tf_notification_title">TensorFold is running</string>
+    <!-- Headless agent mode -->
+    <!-- Launcher icon label inside the Omdroid APK (overridden to "Omdroid Agent" in the standalone flavour). -->
+    <string name="tensorfold_launcher_label">Omdroid Agent</string>
+    <string name="tensorfold_label">Omdroid Agent</string>
+    <string name="tf_notification_title">Omdroid Agent is running</string>
     <string name="tf_notification_text">Local inference session active</string>
     <string name="tf_notification_text_model">Running %1$s</string>
     <string name="tf_action_start">Start</string>
@@ -127,17 +127,52 @@
     <string name="tf_progress_extracting_rootfs">Extracting guest image\u2026</string>
     <string name="tf_progress_syncing_overlay">Updating guest scripts\u2026</string>
     <string name="tf_progress_stopping_desktop">Stopping desktop session\u2026</string>
-    <string name="tf_progress_starting_session">Starting TensorFold session\u2026</string>
-    <string name="tf_progress_waiting_engine">Waiting for TensorFold engine to load weights\u2026</string>
+    <string name="tf_progress_starting_session">Starting Omdroid Agent session\u2026</string>
+    <string name="tf_progress_waiting_engine">Waiting for Omdroid Agent engine to load weights\u2026</string>
     <string name="tf_progress_waiting_proxy">Waiting for local chat server on 127.0.0.1:8081\u2026</string>
     <string name="tf_error_catalogue">Could not load model catalogue: %1$s</string>
     <string name="tf_error_no_model">Select a model before starting.</string>
     <string name="tf_error_extract_bootstrap">Failed to extract Termux environment.</string>
     <string name="tf_error_extract_rootfs">Failed to extract guest image.</string>
-    <string name="tf_error_exited">TensorFold exited with code %1$d.</string>
-    <string name="tf_error_timeout">TensorFold did not become ready within 2 minutes. Check that vulkan_tf and the selected model are installed.</string>
+    <string name="tf_error_exited">Omdroid Agent exited with code %1$d.</string>
+    <string name="tf_error_timeout">Omdroid Agent did not become ready within 2 minutes. Check that vulkan_tf and the selected model are installed.</string>
     <string name="tf_error_webview">Could not load local chat page: %1$s</string>
     <string name="tf_copy_hint">Tap error details to copy</string>
     <string name="tf_copied">Copied to clipboard</string>
-    <string name="tf_error_runtime_update">The installed runtime needs an update before TensorFold can start. Existing files have been preserved. Complete the desktop update in Omdroid; standalone TensorFold upgrades are not supported yet.</string>
+    <string name="tf_error_runtime_update">The installed runtime needs an update before Omdroid Agent can start. Existing files have been preserved. Complete the desktop update in Omdroid; standalone Agent upgrades are not supported yet.</string>
+
+    <!-- In-app model downloads -->
+    <string name="tf_download_channel_name">Omdroid Agent Downloads</string>
+    <string name="tf_download_channel_description">Shows progress while downloading Omdroid Agent models</string>
+    <string name="tf_download_notif_title">Downloading %1$s</string>
+    <string name="tf_download_notif_verifying">Verifying %1$s</string>
+    <string name="tf_download_notif_verifying_file">Checking %1$s\u2026</string>
+    <string name="tf_wifi_only">Wi-Fi only</string>
+    <string name="tf_action_download">Download</string>
+    <string name="tf_action_resume">Resume</string>
+    <string name="tf_action_cancel">Cancel</string>
+    <string name="tf_action_delete">Delete</string>
+    <string name="tf_action_discard">Discard</string>
+    <string name="tf_action_download_anyway">Download anyway</string>
+    <string name="tf_action_stop_and_delete">Stop session &amp; delete</string>
+    <string name="tf_status_downloading">Downloading</string>
+    <string name="tf_status_verifying">Verifying</string>
+    <string name="tf_status_resumable">Resumable</string>
+    <string name="tf_download_verifying_detail">Verifying %1$s\u2026 · %2$s</string>
+    <string name="tf_download_resumable_detail">Resumable · %1$s</string>
+    <string name="tf_download_file_detail">%1$s · %2$s (%3$d/%4$d)</string>
+    <string name="tf_download_confirm_title">Download %1$s?</string>
+    <string name="tf_download_confirm_body">Repository: %1$s\nRevision: %2$s\nLicence: %3$s\nDownload size: %4$s (%5$d files)\nDestination: ~/models/%6$s</string>
+    <string name="tf_metered_title">Mobile / metered data</string>
+    <string name="tf_delete_confirm_title">Delete %1$s?</string>
+    <string name="tf_delete_confirm_body">Remove ~/models/%1$s (%2$s) from this device? You can download it again later.</string>
+    <string name="tf_delete_running_title">Stop session and delete?</string>
+    <string name="tf_delete_running_body">%1$s\n\nStopping the session will unload the engine and remove ~/models/%2$s.</string>
+    <string name="tf_discard_confirm_title">Discard partial download?</string>
+    <string name="tf_discard_confirm_body">Remove staged files for %1$s (%2$s)? You will start from 0%% next time.</string>
+    <string name="tf_model_installed_toast">%1$s verified and installed</string>
+    <string name="tf_model_deleted_toast">Deleted %1$s</string>
+    <string name="tf_model_stopped_deleted_toast">Stopped session and deleted %1$s</string>
+    <string name="tf_download_delete_failed">Could not delete %1$s: %2$s</string>
+    <string name="tf_model_details_downloadable">%1$s · %2$s · %3$s · %4$s download</string>
 </resources>

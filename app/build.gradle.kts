@@ -18,11 +18,24 @@ android {
         applicationId = "com.phoshdroid.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.0.30-alpha"
+        versionCode = 31
+        versionName = "0.0.31-alpha"
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // The guest image this flavour ships. The asset name is the only thing that
+        // differs: an agent APK carries the headless image, the desktop APK the full
+        // one (see the asset staging further down and "Guest images" in
+        // docs/omarchy/ARCHITECTURE.md).
+        buildConfigField("String", "GUEST_IMAGE_ASSET", "\"rootfs.bin\"")
+        buildConfigField("long", "GUEST_IMAGE_REQUIRED_BYTES", "6_500_000_000L")
+    }
+
+    buildFeatures {
+        // GUEST_IMAGE_ASSET / GUEST_IMAGE_REQUIRED_BYTES travel in BuildConfig, so the
+        // launcher and the extractor never hard-code an asset name.
+        buildConfig = true
     }
 
     flavorDimensions += "product"
@@ -41,8 +54,13 @@ android {
             // The standalone app has its own release line: the APK must report the version
             // of the release it was published under, not Omdroid's. versionCode stays in
             // step so an update still replaces an older install in place.
-            versionCode = 30
-            versionName = "0.1.1-alpha"
+            versionCode = 33
+            versionName = "0.1.4-alpha"
+            // Omdroid Agent ships the headless guest image, not the desktop one
+            // (rootfs/package-omarchy-rootfs.sh --variant agent): ~980 MB extracted,
+            // so the free-space precheck is a third of the desktop's.
+            buildConfigField("String", "GUEST_IMAGE_ASSET", "\"rootfs-agent.bin\"")
+            buildConfigField("long", "GUEST_IMAGE_REQUIRED_BYTES", "3_000_000_000L")
         }
     }
 
@@ -108,7 +126,17 @@ val syncGuestOverlay =
     tasks.register<Sync>("syncGuestOverlay") {
         from(rootProject.file("rootfs/overlay/etc/phoshdroid")) {
             // Android's asset merger drops these too; they must not enter the manifest.
-            exclude("**/__pycache__/**", "**/*.pyc")
+            exclude("**/__pycache__/**", "**/*.pyc", "**/node_modules/**")
+            // Only the built static bundle (index.html, assets/, README.md) ships inside the APK.
+            exclude(
+                "ai/web/src/**",
+                "ai/web/scripts/**",
+                "ai/web/verify/**",
+                "ai/web/package.json",
+                "ai/web/package-lock.json",
+                "ai/web/tsconfig.json",
+                "ai/web/vite.config.ts",
+            )
             include("start.sh", "session-child.sh", "omarchy-plugin-index.sh", "fit-x11.py", "omarchy-watch.py")
             include("omdroid-ui.sh")
             include("omdroid-backgrounds.sh")
@@ -130,7 +158,8 @@ val syncGuestOverlay =
             // start.sh runs (mem: memory and software GPU, share: Android storage,
             // complete: Omarchy features under Android, audio: native output controls),
             // plus ai (headless TensorFold entry: omdroid-ai.sh, qwen-demo-server.py,
-            // models.json), synced recursively into /etc/phoshdroid/ai/ on cold start.
+            // models.json, and bin/vulkan_tf + bin/README.md), synced recursively into
+            // /etc/phoshdroid/ai/ on cold start. GuestOverlay marks ai/bin/vulkan_tf 0755.
             include("mem/**", "share/**", "complete/**", "audio/**", "ai/**")
         }
         into(guestOverlayAssetDir.map { it.dir("etc/phoshdroid") })
@@ -169,19 +198,86 @@ val syncGuestOverlay =
 // merge/package, and lint's report model) must wait for the copy, or Gradle
 // flags an implicit dependency on the task's output.
 //
-// Both flavours (`omdroid` and `tensorfold`) share `main`'s asset source set
-// (rootfs.bin, bootstrap.bin, models.json, and guest-overlay): the tensorfold
-// flavour intentionally packages the same guest image for now; a slim
-// desktop-free guest image is a later M3 step and is explicitly out of scope here.
+// Both guest images are generated files in src/main/assets (gitignored): rootfs.bin
+// is the Omarchy desktop guest and rootfs-agent.bin the headless agent guest
+// (rootfs/package-omarchy-rootfs.sh --variant full|agent). An APK carries exactly
+// one of them — together they are over a gigabyte — so each flavour stages the
+// assets it ships; the agent APK also leaves the desktop payload out, because
+// only LauncherActivity installs desktop.bin and the tensorfold manifest removes
+// that activity. rootfs-agent.bin is verified before the tensorfold assets are
+// merged, so a missing or wrong image fails the build.
+val desktopGuestImage = "rootfs.bin"
+val agentGuestImage = "rootfs-agent.bin"
+val stagedGuestAssetsRoot = layout.buildDirectory.dir("generated/guestAssets")
+
+val stageOmdroidAssets =
+    tasks.register<Sync>("stageOmdroidAssets") {
+        from(layout.projectDirectory.dir("src/main/assets")) {
+            exclude(agentGuestImage)
+        }
+        into(stagedGuestAssetsRoot.map { it.dir("omdroid") })
+    }
+
+val stageTensorfoldAssets =
+    tasks.register<Sync>("stageTensorfoldAssets") {
+        from(layout.projectDirectory.dir("src/main/assets")) {
+            exclude(desktopGuestImage, "desktop.bin", "desktop.properties")
+        }
+        into(stagedGuestAssetsRoot.map { it.dir("tensorfold") })
+    }
+
+android.sourceSets.getByName("omdroid").assets.directories.add(stagedGuestAssetsRoot.get().dir("omdroid").asFile.absolutePath)
+android.sourceSets.getByName("tensorfold").assets.directories.add(stagedGuestAssetsRoot.get().dir("tensorfold").asFile.absolutePath)
+
 val guestOverlayAssetsRoot = layout.buildDirectory.dir("generated/guestOverlay")
-android.sourceSets.getByName("main").assets.directories.add(guestOverlayAssetsRoot.get().asFile.absolutePath)
+android.sourceSets.getByName("main").assets.directories.apply {
+    clear()
+    add(guestOverlayAssetsRoot.get().asFile.absolutePath)
+}
 
 tasks.matching {
     (it.name.startsWith("merge") && it.name.endsWith("Assets")) ||
         (it.name.startsWith("package") && it.name.endsWith("Assets")) ||
         it.name.contains("lint", ignoreCase = true)
 }.configureEach {
-    dependsOn(syncGuestOverlay)
+    dependsOn(syncGuestOverlay, stageOmdroidAssets, stageTensorfoldAssets)
+}
+
+// A wrong agent image must fail here, not on the phone. The script asserts the
+// headless runtime is present (python3, the ai tree, fake-proc, the Vulkan loader
+// and the freedreno ICD with its dependencies) and that no desktop payload
+// survives (cage, Hyprland, Quickshell, Chromium, fonts).
+val verifyTensorfoldGuestImage =
+    tasks.register<Exec>("verifyTensorfoldGuestImage") {
+        group = "verification"
+        description = "Asserts assets/rootfs-agent.bin is the headless agent guest image."
+        // The guest images are gitignored build outputs and CI neither builds nor ships an APK,
+        // so the verifier runs only when an image is actually present. A present-but-wrong image
+        // still fails the build: that is the case this task exists for.
+        val imageFile =
+            layout.projectDirectory.file("src/main/assets/$agentGuestImage").asFile
+        onlyIf {
+            val present = imageFile.isFile
+            if (!present) {
+                logger.lifecycle(
+                    "verifyTensorfoldGuestImage: $agentGuestImage is not present " +
+                        "(gitignored build output; CI does not assemble APKs) - skipping verification",
+                )
+            }
+            present
+        }
+        commandLine(
+            "bash",
+            rootProject.file("rootfs/verify-agent-image.sh").absolutePath,
+            imageFile.absolutePath,
+        )
+        outputs.upToDateWhen { false }
+    }
+
+tasks.matching {
+    it.name.startsWith("mergeTensorfold") && it.name.endsWith("Assets")
+}.configureEach {
+    dependsOn(verifyTensorfoldGuestImage)
 }
 
 // Product flavours split AGP's generated debug lint task into `lintOmdroidDebug` and
