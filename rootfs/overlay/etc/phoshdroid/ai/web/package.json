@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "node scripts/clean-assets.mjs && vite build --base=/"
+    "build": "node scripts/clean-assets.mjs && vite build --base=/",
+    "verify": "node verify/drive.mjs",
+    "verify:screens": "node verify/screens.mjs"
   },
   "dependencies": {
     "@assistant-ui/react": "0.15.38",
