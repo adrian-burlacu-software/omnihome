@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- DayNight Material3 theme scoped to TensorFoldActivity and the standalone tensorfold flavour.
+         Omdroid's desktop Theme.Phoshdroid in themes.xml stays untouched. -->
+    <style name="Theme.TensorFold" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/tf_primary</item>
+        <item name="colorOnPrimary">@color/tf_on_primary</item>
+        <item name="colorPrimaryContainer">@color/tf_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/tf_on_primary_container</item>
+        <item name="colorSecondary">@color/tf_accent</item>
+        <item name="colorOnSecondary">@color/tf_on_primary</item>
+        <item name="colorSurface">@color/tf_surface</item>
+        <item name="colorOnSurface">@color/tf_on_surface</item>
+        <item name="colorSurfaceVariant">@color/tf_surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/tf_on_surface_variant</item>
+        <item name="colorOutline">@color/tf_outline</item>
+        <item name="android:colorBackground">@color/tf_background</item>
+        <item name="android:windowBackground">@color/tf_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.TensorFold.Dialog</item>
+    </style>
+
+    <style name="ThemeOverlay.TensorFold.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorSurface">@color/tf_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/tf_surface</item>
+        <item name="colorOnSurface">@color/tf_on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/tf_on_surface_variant</item>
+        <item name="colorPrimary">@color/tf_primary</item>
+        <item name="colorOnPrimary">@color/tf_on_primary</item>
+    </style>
+</resources>

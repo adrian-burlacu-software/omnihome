@@ -2,6 +2,7 @@ package com.phoshdroid.app
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import androidx.appcompat.app.AppCompatDelegate
 
 class PhoshdroidApp : com.termux.x11.LorieApp() {
     override fun onCreate() {
@@ -18,6 +19,8 @@ class PhoshdroidApp : com.termux.x11.LorieApp() {
             // UI mode, hides the extra-key bar and re-launches the X activity on the
             // monitor when a session is already running.
             DockMonitor(this).register()
+        } else {
+            AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         }
     }
 

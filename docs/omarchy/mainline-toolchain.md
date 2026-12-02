@@ -10,8 +10,8 @@ This is a coordinated toolchain update, not an incidental consequence of the
 rootfs changes. AGENTS.md records these requirements, the current module
 layout and the distinction between host tests and a bootable APK.
 
-The merge of current main preserves versionCode 29 / versionName
-0.0.29-alpha and both `omdroid` and `tensorfold` product flavors. This feature
+The merge of current main preserves versionCode 30 / versionName
+0.0.30-alpha (standalone TensorFold keeps 0.1.1-alpha) and both `omdroid` and `tensorfold` product flavors. This feature
 branch does not allocate a release version. `:app:lintDebug` checks both flavors;
 `:app:test` currently exposes debug unit tests only, so stale release XML is
 not evidence of release validation.

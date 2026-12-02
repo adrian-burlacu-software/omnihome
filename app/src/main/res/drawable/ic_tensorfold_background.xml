@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- TensorFold adaptive icon background: dark ground matching the local chat surface. -->
+<!-- Omdroid AI launcher icon background: TensorFold dark navy ground. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#14100f" />
+    <solid android:color="#05071F" />
 </shape>

@@ -7,17 +7,23 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.StatFs
 import android.os.SystemClock
+import android.util.TypedValue
+import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.ScrollView
@@ -27,23 +33,29 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.phoshdroid.app.ai.AiModelFile
 import com.phoshdroid.app.ai.ModelCatalogue
 import com.phoshdroid.app.ai.ModelEntry
 import com.phoshdroid.app.ai.ModelSelection
 import com.phoshdroid.app.ai.ModelSelectionResult
 import com.phoshdroid.app.ai.RamGate
+import com.phoshdroid.app.ai.TensorFoldColors
 import com.phoshdroid.app.ai.TensorFoldEndpoints
 import com.phoshdroid.app.ai.TensorFoldEntryAction
 import com.phoshdroid.app.ai.TensorFoldFailureReason
 import com.phoshdroid.app.ai.TensorFoldHttpProbe
 import com.phoshdroid.app.ai.TensorFoldLaunchDecision
+import com.phoshdroid.app.ai.TensorFoldPalette
 import com.phoshdroid.app.ai.TensorFoldReadinessDecision
 import com.phoshdroid.app.ai.TensorFoldStartAction
 import com.phoshdroid.app.ai.TensorFoldWaitPhase
@@ -74,18 +86,28 @@ import java.util.Locale
  */
 class TensorFoldActivity : AppCompatActivity() {
     private lateinit var rootContainer: LinearLayout
+    private lateinit var brandBanner: LinearLayout
+    private lateinit var headerTitle: TextView
+    private lateinit var headerBar: LinearLayout
+    private lateinit var headerDivider: View
+    private lateinit var contentFrame: FrameLayout
     private lateinit var statusLine: TextView
     private lateinit var ramLine: TextView
     private lateinit var startStopButton: MaterialButton
     private lateinit var pickerContainer: ScrollView
     private lateinit var progressCard: LinearLayout
+    private lateinit var progressGradientBar: View
     private lateinit var progressMessage: TextView
+    private lateinit var progressBar: LinearProgressIndicator
     private lateinit var progressLogTail: TextView
     private lateinit var errorCard: LinearLayout
     private lateinit var errorText: TextView
+    private lateinit var errorCopyHint: TextView
     private lateinit var noModelsCard: LinearLayout
     private lateinit var noModelsText: TextView
+    private lateinit var modelsHeading: TextView
     private lateinit var modelListContainer: LinearLayout
+    private lateinit var thermalNotice: TextView
     private lateinit var chatWebView: WebView
 
     private var catalogue: ModelCatalogue? = null
@@ -94,7 +116,10 @@ class TensorFoldActivity : AppCompatActivity() {
     private var noModelsMessage: String? = null
     private var activeJob: Job? = null
     private var ramWarningDialog: AlertDialog? = null
+    private var activeRamWarningMessage: String? = null
     private var webViewLoadedForCurrentSession = false
+    private var currentNightMode = false
+    private var palette: TensorFoldColors = TensorFoldPalette.LIGHT
 
     private val notificationPermissionLauncher =
         registerForActivityResult(
@@ -102,34 +127,91 @@ class TensorFoldActivity : AppCompatActivity() {
         ) { /* proceed regardless */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        delegate.localNightMode = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
         super.onCreate(savedInstanceState)
+        // Draw edge-to-edge consistently on Android 12-16 so brandBanner extends behind the
+        // status bar and window.decorView's background fills the navigation bar area.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_tensorfold)
 
         rootContainer = findViewById(R.id.rootContainer)
+        brandBanner = findViewById(R.id.brandBanner)
+        headerTitle = findViewById(R.id.headerTitle)
+        headerBar = findViewById(R.id.headerBar)
+        headerDivider = findViewById(R.id.headerDivider)
+        contentFrame = findViewById(R.id.contentFrame)
         statusLine = findViewById(R.id.statusLine)
         ramLine = findViewById(R.id.ramLine)
         startStopButton = findViewById(R.id.startStopButton)
         pickerContainer = findViewById(R.id.pickerContainer)
         progressCard = findViewById(R.id.progressCard)
+        progressGradientBar = findViewById(R.id.progressGradientBar)
         progressMessage = findViewById(R.id.progressMessage)
+        progressBar = findViewById(R.id.progressBar)
         progressLogTail = findViewById(R.id.progressLogTail)
         errorCard = findViewById(R.id.errorCard)
         errorText = findViewById(R.id.errorText)
+        errorCopyHint = findViewById(R.id.errorCopyHint)
         noModelsCard = findViewById(R.id.noModelsCard)
         noModelsText = findViewById(R.id.noModelsText)
+        modelsHeading = findViewById(R.id.modelsHeading)
         modelListContainer = findViewById(R.id.modelListContainer)
+        thermalNotice = findViewById(R.id.thermalNotice)
         chatWebView = findViewById(R.id.chatWebView)
 
-        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
-            val bars =
+        currentNightMode = isNightMode(resources.configuration)
+        palette = TensorFoldPalette.forNightMode(currentNightMode)
+
+        val bannerBaseLeft = brandBanner.paddingLeft
+        val bannerBaseTop = brandBanner.paddingTop
+        val bannerBaseRight = brandBanner.paddingRight
+        val bannerBaseBottom = brandBanner.paddingBottom
+        val headerBaseLeft = headerBar.paddingLeft
+        val headerBaseTop = headerBar.paddingTop
+        val headerBaseRight = headerBar.paddingRight
+        val headerBaseBottom = headerBar.paddingBottom
+        val contentBaseLeft = contentFrame.paddingLeft
+        val contentBaseTop = contentFrame.paddingTop
+        val contentBaseRight = contentFrame.paddingRight
+        val contentBaseBottom = contentFrame.paddingBottom
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
+            val edgeBars =
+                insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+                )
+            val bottomBars =
                 insets.getInsets(
                     WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime(),
                 )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            // Extend the brand gradient behind the status bar (and side cutouts) while keeping
+            // the title's own XML padding below the status-bar inset.
+            brandBanner.setPadding(
+                bannerBaseLeft + edgeBars.left,
+                bannerBaseTop + edgeBars.top,
+                bannerBaseRight + edgeBars.right,
+                bannerBaseBottom,
+            )
+            headerBar.setPadding(
+                headerBaseLeft + edgeBars.left,
+                headerBaseTop,
+                headerBaseRight + edgeBars.right,
+                headerBaseBottom,
+            )
+            // Keep scrollable content and chat WebView clear of the navigation/gesture area and
+            // IME while window.decorView fills the navigation-bar strip with `colors.background`.
+            contentFrame.setPadding(
+                contentBaseLeft + edgeBars.left,
+                contentBaseTop,
+                contentBaseRight + edgeBars.right,
+                contentBaseBottom + bottomBars.bottom,
+            )
             insets
         }
+        ViewCompat.requestApplyInsets(rootContainer)
 
         configureWebView()
+        applyTheme(currentNightMode)
         loadCatalogue()
         refreshRamReadout()
 
@@ -182,9 +264,26 @@ class TensorFoldActivity : AppCompatActivity() {
         syncEntryState()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val nowNight = isNightMode(newConfig)
+        if (nowNight != currentNightMode) {
+            currentNightMode = nowNight
+            palette = TensorFoldPalette.forNightMode(nowNight)
+            applyTheme(nowNight)
+            renderModelRows()
+            updateStartStopButton(running = startInProgress || ProotService.isHeadlessRunning())
+            val openWarning = activeRamWarningMessage
+            if (ramWarningDialog?.isShowing == true && openWarning != null) {
+                showLowRamConfirmation(openWarning)
+            }
+        }
+    }
+
     override fun onDestroy() {
         ramWarningDialog?.dismiss()
         ramWarningDialog = null
+        activeRamWarningMessage = null
         activeJob?.cancel()
         activeJob = null
         // Never stop ProotService here: the foreground service + wake lock keep inference alive
@@ -196,12 +295,17 @@ class TensorFoldActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView() {
-        chatWebView.setBackgroundColor(Color.parseColor("#14100f"))
+        chatWebView.setBackgroundColor(palette.background)
         chatWebView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = false
             allowFileAccess = false
             allowContentAccess = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // Our chat page honours CSS prefers-color-scheme natively with the TensorFold
+                // tokens; disable algorithmic darkening so WebView never double-inverts it.
+                isAlgorithmicDarkeningAllowed = false
+            }
         }
         chatWebView.webViewClient =
             object : WebViewClient() {
@@ -285,35 +389,63 @@ class TensorFoldActivity : AppCompatActivity() {
         val entries = catalogue?.models.orEmpty()
         val inflater = LayoutInflater.from(this)
         val sessionBusy = startInProgress || ProotService.isHeadlessRunning()
+        val colors = palette
         for (entry in entries) {
             val row = inflater.inflate(R.layout.item_tensorfold_model, modelListContainer, false)
             val installed = entry.path in installedModelPaths
             val isSelected = installed && entry.id == selectedModelId
             val rowSelectable = installed && !sessionBusy
-            row.setBackgroundResource(
-                if (isSelected) R.drawable.bg_model_card_selected else R.drawable.bg_model_card,
-            )
+
+            // Visually distinct card states without alpha-washing text contrast below 4.5:1:
+            // - Selected: surfaceVariant + 2dp primary stroke
+            // - Unselected installed: surface + 1dp outline stroke
+            // - Not installed: recessed background + 1dp outline stroke + secondary text + accent badge
+            row.background =
+                when {
+                    !installed -> roundedCard(colors.background, colors.outline, strokeWidthDp = 1f)
+                    isSelected -> roundedCard(colors.surfaceVariant, colors.primary, strokeWidthDp = 2f)
+                    else -> roundedCard(colors.surface, colors.outline, strokeWidthDp = 1f)
+                }
+
             val radio = row.findViewById<RadioButton>(R.id.modelRadio)
             radio.isChecked = isSelected
             radio.isEnabled = installed
-            row.findViewById<TextView>(R.id.modelName).text = entry.name
+            radio.buttonTintList =
+                ColorStateList.valueOf(
+                    when {
+                        !installed -> colors.outline
+                        isSelected -> colors.primary
+                        else -> colors.onSurfaceVariant
+                    },
+                )
+
+            val nameView = row.findViewById<TextView>(R.id.modelName)
+            nameView.text = entry.name
+            nameView.setTextColor(if (installed) colors.onSurface else colors.onSurfaceVariant)
 
             val statusView = row.findViewById<TextView>(R.id.modelStatus)
             if (!installed) {
                 statusView.text = getString(R.string.tf_status_not_installed)
-                statusView.setTextColor(Color.parseColor("#f0b29a"))
+                statusView.background = roundedCard(colors.surfaceVariant, colors.outline, strokeWidthDp = 0f, radiusDp = 8f)
+                statusView.setTextColor(colors.accent)
             } else {
                 statusView.text = entry.statusLabel()
                 if (entry.status == ModelEntry.STATUS_VERIFIED_ADRENO_840) {
-                    statusView.setTextColor(Color.parseColor("#9ce6cf"))
+                    statusView.background = roundedCard(colors.primaryContainer, colors.primary, strokeWidthDp = 0f, radiusDp = 8f)
+                    statusView.setTextColor(colors.onPrimaryContainer)
                 } else {
-                    statusView.setTextColor(Color.parseColor("#d4c5bf"))
+                    statusView.background = roundedCard(colors.surfaceVariant, colors.outline, strokeWidthDp = 0f, radiusDp = 8f)
+                    statusView.setTextColor(colors.onSurfaceVariant)
                 }
             }
 
-            row.findViewById<TextView>(R.id.modelWeights).text =
+            val weightsView = row.findViewById<TextView>(R.id.modelWeights)
+            weightsView.text =
                 getString(R.string.tf_model_weights, entry.weightsGib, RamGate.requiredGib(entry.weightsGib))
-            row.findViewById<TextView>(R.id.modelDetails).text =
+            weightsView.setTextColor(colors.onSurfaceVariant)
+
+            val detailsView = row.findViewById<TextView>(R.id.modelDetails)
+            detailsView.text =
                 if (!installed) {
                     getString(
                         R.string.tf_model_details_not_installed,
@@ -325,13 +457,9 @@ class TensorFoldActivity : AppCompatActivity() {
                 } else {
                     getString(R.string.tf_model_details, entry.arch, entry.licence, entry.path)
                 }
+            detailsView.setTextColor(colors.onSurfaceVariant)
 
-            row.alpha =
-                when {
-                    !installed -> 0.50f
-                    sessionBusy -> 0.65f
-                    else -> 1.0f
-                }
+            row.alpha = 1.0f
             row.isEnabled = rowSelectable
             row.isClickable = rowSelectable
             if (rowSelectable) {
@@ -518,15 +646,37 @@ class TensorFoldActivity : AppCompatActivity() {
 
     private fun showLowRamConfirmation(message: String) {
         ramWarningDialog?.dismiss()
-        ramWarningDialog =
-            MaterialAlertDialogBuilder(this)
+        activeRamWarningMessage = message
+        val colors = palette
+        val themedContext =
+            ContextThemeWrapper(
+                createConfigurationContext(resources.configuration),
+                R.style.Theme_TensorFold,
+            )
+        val dialog =
+            MaterialAlertDialogBuilder(themedContext)
                 .setTitle(R.string.tf_ram_warn_title)
                 .setMessage(message)
                 .setPositiveButton(R.string.tf_action_start_anyway) { _, _ ->
+                    activeRamWarningMessage = null
                     startSelectedModel(confirmLowRam = true)
                 }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
+                .setNegativeButton(android.R.string.cancel) { _, _ ->
+                    activeRamWarningMessage = null
+                }
+                .setOnCancelListener {
+                    activeRamWarningMessage = null
+                }
+                .create()
+        dialog.show()
+        dialog.window?.setBackgroundDrawable(
+            roundedCard(colors.surface, colors.outline, strokeWidthDp = 1f, radiusDp = 20f),
+        )
+        dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.setTextColor(colors.onSurface)
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(colors.onSurfaceVariant)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(colors.accent)
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(colors.onSurfaceVariant)
+        ramWarningDialog = dialog
     }
 
     private fun launchHeadlessSession(
@@ -905,17 +1055,32 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     private fun updateStartStopButton(running: Boolean) {
+        val colors = palette
         if (running) {
             startStopButton.text = getString(R.string.tf_action_stop)
             startStopButton.isEnabled = true
             startStopButton.alpha = 1.0f
+            startStopButton.backgroundTintList = ColorStateList.valueOf(colors.surfaceVariant)
+            startStopButton.setTextColor(colors.onSurface)
+            startStopButton.strokeColor = ColorStateList.valueOf(colors.accent)
+            startStopButton.strokeWidth = dpToPx(1.5f)
             noModelsCard.visibility = View.GONE
         } else {
             startStopButton.text = getString(R.string.tf_action_start)
             val missingMsg = noModelsMessage
             val canStart = missingMsg == null && selectedModelId != null
             startStopButton.isEnabled = canStart
-            startStopButton.alpha = if (canStart) 1.0f else 0.45f
+            startStopButton.alpha = 1.0f
+            if (canStart) {
+                startStopButton.backgroundTintList = ColorStateList.valueOf(colors.primary)
+                startStopButton.setTextColor(colors.onPrimary)
+                startStopButton.strokeWidth = 0
+            } else {
+                startStopButton.backgroundTintList = ColorStateList.valueOf(colors.surfaceVariant)
+                startStopButton.setTextColor(colors.onSurfaceVariant)
+                startStopButton.strokeColor = ColorStateList.valueOf(colors.outline)
+                startStopButton.strokeWidth = dpToPx(1f)
+            }
             if (missingMsg != null) {
                 noModelsText.text = missingMsg
                 noModelsCard.visibility = View.VISIBLE
@@ -924,6 +1089,84 @@ class TensorFoldActivity : AppCompatActivity() {
             }
         }
     }
+
+    private fun applyTheme(isNight: Boolean) {
+        val colors = TensorFoldPalette.forNightMode(isNight)
+        palette = colors
+        // Edge-to-edge (forced on targetSdk 35 and enabled via WindowCompat on API 31-34):
+        // decorView fills the bottom navigation/gesture bar with `colors.background`, while
+        // `brandBanner` draws the indigo -> magenta gradient behind the transparent status bar.
+        window.decorView.setBackgroundColor(colors.background)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        window.isStatusBarContrastEnforced = false
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            // White status-bar icons are intentional in BOTH light and dark themes because the
+            // indigo -> magenta brand gradient extends behind the status bar in both themes
+            // (#FFFFFF has 5.09:1..3.24:1 dark and 9.17:1..6.07:1 light contrast). Do not flip
+            // this to `!isNight`.
+            isAppearanceLightStatusBars = false
+            // Navigation bar is backed by `colors.background`, so dark icons in light mode and
+            // light icons in dark mode.
+            isAppearanceLightNavigationBars = !isNight
+        }
+
+        brandBanner.background = brandGradient(colors)
+        headerTitle.setTextColor(colors.onPrimary)
+
+        headerBar.setBackgroundColor(colors.surface)
+        headerDivider.setBackgroundColor(colors.outline)
+        statusLine.setTextColor(colors.onSurface)
+        ramLine.setTextColor(colors.onSurfaceVariant)
+
+        progressCard.background = roundedCard(colors.surface, colors.outline, strokeWidthDp = 1f)
+        progressGradientBar.background = brandGradient(colors)
+        progressMessage.setTextColor(colors.onSurface)
+        progressBar.setIndicatorColor(colors.primary)
+        progressBar.trackColor = colors.surfaceVariant
+        progressLogTail.setTextColor(colors.onSurfaceVariant)
+
+        errorCard.background = roundedCard(colors.errorSurface, colors.accent, strokeWidthDp = 1f)
+        errorText.setTextColor(colors.onErrorSurface)
+        errorCopyHint.setTextColor(colors.onSurfaceVariant)
+
+        noModelsCard.background = roundedCard(colors.primaryContainer, colors.outline, strokeWidthDp = 1f)
+        noModelsText.setTextColor(colors.onPrimaryContainer)
+
+        modelsHeading.setTextColor(colors.onSurfaceVariant)
+        thermalNotice.setTextColor(colors.onSurfaceVariant)
+        chatWebView.setBackgroundColor(colors.background)
+    }
+
+    private fun isNightMode(config: Configuration): Boolean =
+        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun brandGradient(colors: TensorFoldColors): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(colors.primary, colors.accent),
+        )
+
+    private fun roundedCard(
+        fillColor: Int,
+        strokeColor: Int,
+        strokeWidthDp: Float,
+        radiusDp: Float = 12f,
+    ): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpToPxFloat(radiusDp)
+            setColor(fillColor)
+            val strokePx = dpToPx(strokeWidthDp)
+            if (strokePx > 0) setStroke(strokePx, strokeColor)
+        }
+
+    private fun dpToPx(dp: Float): Int = dpToPxFloat(dp).toInt()
+
+    private fun dpToPxFloat(dp: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, resources.displayMetrics)
 
     private fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -4,14 +4,35 @@
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#14100f"
     android:orientation="vertical">
+
+    <!-- Brand hero header: primary -> accent linear gradient carrying only the large bold title
+         (>= 20sp bold -> WCAG large text). No body text sits on the gradient. -->
+    <LinearLayout
+        android:id="@+id/brandBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_tensorfold_gradient"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp">
+
+        <TextView
+            android:id="@+id/headerTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/tensorfold_label"
+            android:textColor="@color/tf_on_primary"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
     <LinearLayout
         android:id="@+id/headerBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#181312"
+        android:background="@color/tf_surface"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="16dp"
@@ -25,29 +46,20 @@
             android:orientation="vertical">
 
             <TextView
-                android:id="@+id/headerTitle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/tensorfold_label"
-                android:textColor="#efe6e2"
-                android:textSize="18sp"
-                android:textStyle="bold" />
-
-            <TextView
                 android:id="@+id/statusLine"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
                 android:text="@string/tf_status_stopped"
-                android:textColor="#a89791"
-                android:textSize="13sp" />
+                android:textColor="@color/tf_on_surface"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/ramLine"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:textColor="#8d7d77"
+                android:textColor="@color/tf_on_surface_variant"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -57,17 +69,19 @@
             android:layout_height="wrap_content"
             android:minWidth="88dp"
             android:text="@string/tf_action_start"
-            android:textColor="#1b0f0a"
-            app:backgroundTint="#e0703f"
+            android:textColor="@color/tf_on_primary"
+            app:backgroundTint="@color/tf_primary"
             app:cornerRadius="12dp" />
     </LinearLayout>
 
     <View
+        android:id="@+id/headerDivider"
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#2c2422" />
+        android:background="@color/tf_outline" />
 
     <FrameLayout
+        android:id="@+id/contentFrame"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
@@ -94,11 +108,18 @@
                     android:padding="14dp"
                     android:visibility="gone">
 
+                    <View
+                        android:id="@+id/progressGradientBar"
+                        android:layout_width="match_parent"
+                        android:layout_height="3dp"
+                        android:layout_marginBottom="10dp"
+                        android:background="@drawable/bg_tensorfold_gradient" />
+
                     <TextView
                         android:id="@+id/progressMessage"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:textColor="#efe6e2"
+                        android:textColor="@color/tf_on_surface"
                         android:textSize="14sp"
                         android:textStyle="bold" />
 
@@ -108,8 +129,8 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
                         android:indeterminate="true"
-                        app:indicatorColor="#e0703f"
-                        app:trackColor="#352b28" />
+                        app:indicatorColor="@color/tf_primary"
+                        app:trackColor="@color/tf_surface_variant" />
 
                     <TextView
                         android:id="@+id/progressLogTail"
@@ -117,7 +138,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
                         android:fontFamily="monospace"
-                        android:textColor="#a89791"
+                        android:textColor="@color/tf_on_surface_variant"
                         android:textSize="11sp"
                         android:visibility="gone" />
                 </LinearLayout>
@@ -136,7 +157,7 @@
                         android:id="@+id/errorText"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:textColor="#FFCDD2"
+                        android:textColor="@color/tf_on_error_surface"
                         android:textSize="13sp" />
 
                     <TextView
@@ -145,7 +166,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:text="@string/tf_copy_hint"
-                        android:textColor="#8d7d77"
+                        android:textColor="@color/tf_on_surface_variant"
                         android:textSize="11sp" />
                 </LinearLayout>
 
@@ -163,16 +184,17 @@
                         android:id="@+id/noModelsText"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:textColor="#ffd8b8"
+                        android:textColor="@color/tf_on_primary_container"
                         android:textSize="13sp" />
                 </LinearLayout>
 
                 <TextView
+                    android:id="@+id/modelsHeading"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="10dp"
                     android:text="@string/tf_models_heading"
-                    android:textColor="#a89791"
+                    android:textColor="@color/tf_on_surface_variant"
                     android:textSize="13sp"
                     android:textStyle="bold" />
 
@@ -188,7 +210,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
                     android:text="@string/tf_thermal_notice"
-                    android:textColor="#8d7d77"
+                    android:textColor="@color/tf_on_surface_variant"
                     android:textSize="12sp" />
             </LinearLayout>
         </ScrollView>

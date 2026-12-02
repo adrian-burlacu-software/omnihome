@@ -97,8 +97,8 @@ Sources: [Aquamarine package change](https://github.com/omacom/omarchy-pkgs/comm
 
 ## Regression assessment against Omdroid
 
-Omdroid main `89db063c27530d0f3ead1ecd2069c5e4040af1f8` is now reconciled into
-this draft. Release 0.0.29, TensorFold flavors and IME resize coalescing are retained; final hardware validation
+Omdroid main `904be6bbd875b14087756225d455ac61c37c0cae` is now reconciled into
+this draft. Release 0.0.30, TensorFold flavors and IME resize coalescing are retained; final hardware validation
 remains separate. Both parent histories are retained, including the X11 fixes
 ported into the newer `lorie/` module layout.
 

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TensorFold</string>
+    <string name="tensorfold_launcher_label">TensorFold</string>
     <string name="notification_channel_name">TensorFold Service</string>
     <string name="notification_channel_description">Shows when TensorFold is running</string>
     <string name="share_root_title">TensorFold</string>

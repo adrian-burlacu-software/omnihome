@@ -73,15 +73,17 @@
             </intent-filter>
         </activity>
 
-        <!-- Headless TensorFold inference mode: second launcher entry in the Omdroid APK,
-             and the sole launcher entry in the standalone tensorfold product flavour. -->
+        <!-- Headless TensorFold inference mode: second launcher entry ("Omdroid AI") in the
+             Omdroid APK, and the sole launcher entry ("TensorFold") in the standalone tensorfold
+             product flavour. Scoped DayNight theme keeps Omdroid's desktop theme unchanged. -->
         <activity
             android:name=".TensorFoldActivity"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_tensorfold"
-            android:label="@string/tensorfold_label"
+            android:label="@string/tensorfold_launcher_label"
             android:launchMode="singleTask"
             android:taskAffinity="${applicationId}.tensorfold"
+            android:theme="@style/Theme.TensorFold"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="screenSize|screenLayout|smallestScreenSize|orientation|density|uiMode">
             <intent-filter>
