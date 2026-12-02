@@ -1,10 +1,11 @@
 # Mainline catch-up: draft review checkpoint
 
-Updated 2026-12-02. Device evidence below describes the December 1 artifacts;
-review changes since then are listed separately. This is a development checkpoint, not a
-release candidate. Keep the PR in draft while the remaining device gates are
-open. PR #72 is integrated; merge #72 before this PR so the crash and display
-repairs reach the existing runtime independently of the desktop upgrade.
+Updated 2026-12-02. The current desktop APK has passed fresh extraction,
+production factory reset, application and cursor/clipboard tests. The current
+artifact identities and evidence are recorded below; earlier results are
+explicitly historical. This is a development checkpoint, not a release
+candidate. PR #72 has merged. Keep this PR in draft while its remaining
+migration and physical-device gates are open.
 
 ## What changes
 
@@ -64,8 +65,9 @@ packages match the RC snapshot by both version and archive checksum. Five
 packages advance: alsa-ucm-conf `1.2.16.1.r45.gd260eed-10`, aquamarine
 `0.16.0-1.3`, Folio `0.7.6-1`, Hyprland `0.57.2-11`, and Omawrite `0.7.9-1`.
 RC2's new `maplemono-nf-cn-basic` default font is included without changing
-user font selection. The Android graphics package is now `20261130-6`, including the cursor fix
-rebuilt against Hyprland 0.57.2; the other 14 graphics binaries are unchanged.
+user font selection. The initial RC2 device baseline used graphics package `20261130-6`, including
+the cursor fix rebuilt against Hyprland 0.57.2. The current reviewed package is
+`20261202-2`; the rebuild and descriptor changes are described below.
 
 Only the startup-cover hunk of the Android runtime patch needed a rebase;
 it preserves RC2's setup-cover image handoff and Omdroid's shared rendering
@@ -151,7 +153,7 @@ The extraction repair is independently exercised on Android through the actual
 APK's `AssetExtractor`, including executable hard-link copies and a private
 executable that must not gain group or other execute permission.
 
-## Validation scope
+## Historical validation before the review follow-up
 
 Integrated checks pass: lint, 437 app tests (one existing skip), all 32 combined
 guest CI commands, and focused upstream clipboard, dock, Game Vibes Studio
@@ -210,9 +212,9 @@ APK46 (`2ce10498c9d117f7d846c37633d1b6fa6df214a7cbbd0ce61a6be627476de7b2`).
 The fresh-image and reset runs each restored the exact reference APK and
 verified all 634 original configuration files unchanged.
 
-The next migration candidate, APK49, contains both inset fixes and is built,
-signed and host-validated, but has not been installed for a migration run.
-SHA256: `c1d37f074f92bccdd34b8e19957d4fda6b7a0511cf6c7d4d38cc6cb6e0b8a114`.
+APK49 was superseded without a device migration run. The current migration
+candidate is APK59, built from the same complete images as APK58; its identity
+and remaining reboot-dependent test are recorded below.
 
 The retained RC2 fixture was originally extracted by the old code. Its two
 XWayland executables were checksum-verified and given the execute bits produced
@@ -249,8 +251,11 @@ clipboard were restored; all 634 checked original config files were unchanged.
 
 ## Review order and remaining gates
 
-Merge [PR #72](https://github.com/zweck/omdroid/pull/72) first, then this PR.
-Both repair commits are ancestors of this branch. Source reconciliation,
+[PR #72](https://github.com/zweck/omdroid/pull/72) has merged. Review and land
+[Termux app #1](https://github.com/zweck/termux-app/pull/1) and
+[Termux X11 #2](https://github.com/zweck/termux-x11/pull/2) before this PR, then
+the startup follow-ups #83–#85. Both dependency PRs are open for review. All
+checks must pass on each final head. Source reconciliation,
 ABI-matched integration and the RC2 XWayland cursor/input regression are complete.
 Keep the PR in draft for the remaining device gates:
 
@@ -264,7 +269,10 @@ Keep the PR in draft for the remaining device gates:
    not inferred from injected keys or source-level tests.
 The controlled full-stack comparison is complete and exposes a startup
 regression: median 13.720 → 20.682 s (50.7% slower). This remains a known
-limitation for review; the measurements do not identify a single cause.
+limitation for review. Follow-up Perfetto measurements locate most additional
+work in compatibility-directory loading; the measured native fix in #85 is
+preparation tooling and is not activated in this APK. The independent cover
+and icon results in #83/#84 must not be added together.
 See [the full method and samples](mainline-startup-comparison.md).
 
 Input consistency and final full-image extraction/fresh-guest reset are now
@@ -282,23 +290,18 @@ they do not distribute the local review APK or authorize a production signing
 key. Raw tablet traces, clipboard contents and user configuration are not
 published with this draft.
 
-The draft pins the tested embedded commits in the author's public forks:
-Termux app `c8e3f7a8fa531399e34d6579d58120b6a361f4e1` and Termux X11
-`f5e10e44e9a6d10094924be332085d99322fefd7`, branch
-`feat/omdroid-mainline-catchup` in each. These remain review branches; no embedded
-upstream PR or release is implied. Restore project-owned URLs after the reviewed
-integration commits are available there.
-
-The initial published embedded commits changed only private email metadata,
-with identical Git trees to the tested local commits. The subsequent X11 merge
-adds the newer Omdroid input fixes and is covered by the reconciliation tests.
+The parent uses project-owned `zweck/termux-app` and `zweck/termux-x11` URLs,
+with pins `c8e3f7a8fa531399e34d6579d58120b6a361f4e1` and
+`a05b4ed810634b68e8c619fe3f1be9714b38e68c`. Fresh-repository fetches verify
+both exact pins from those URLs. Maintainer review and landing of the two
+dependency PRs remain prerequisites.
 
 ## Review follow-up
 
 See [toolchain and dependency review](mainline-toolchain.md) for the explicit
 Gradle/AGP/Kotlin/NDK update, upstream submodule PRs and their remaining landing
 gate. Both current application flavors pass lint and 539 tests each (one skip
-each), X11 passes 53 tests, and the terminal emulator passes 145 tests.
+each), X11 passes 54 tests, and the terminal emulator passes 145 tests.
 
 The AT-SPI launcher uses its supported `--launch-immediately` argument and
 explicitly selects dbus-daemon so registry activation does not require systemd.
@@ -311,16 +314,19 @@ and the RC2 cursor without changing their source behavior. The latest hashes
 are in the graphics manifest and runtime properties; the package `20261130-6`
 and APK identities above remain the historical device-tested artifacts.
 Full host/QEMU tests and API/ABI probes pass for the rebuilt binaries.
-The current source has not yet produced another device-tested complete APK.
-The new headless integration fails closed for incompatible/unconfirmed roots;
-standalone TensorFold migration and headless device validation remain open.
+APK58 now validates the rebuilt desktop package on Android, as recorded below.
+The headless integration fails closed for incompatible/unconfirmed roots;
+standalone Agent migration has no independent UI yet.
 
 Complete-image validation found two additional integration faults. The native
 overlay now merges directory contents into the signed package's existing
 `bin`/`lib` trees, checking that shared native binaries match first. Package
 `20261202-2` adds the relocated Vulkan descriptor without changing the 15 ELF
 payloads. Agent pruning removes desktop hooks and editor theme examples while
-retaining license notices. Regression checks cover these actual packaging paths.
+retaining license notices. Both image variants first build the pinned desktop
+payload because package migrations read its scripts; Agent builds therefore
+need the desktop source cache and incur that packaging step before pruning.
+Regression checks cover these actual packaging paths.
 
 A first model download now extracts and validates a fresh guest before writing
 model files. Both launchers share that initialization gate; another extraction,
@@ -329,3 +335,60 @@ extraction can retry, while an installed incompatible or unconfirmed guest
 still requires migration. Five new unit tests cover these cases. The local
 build and install helpers also use the product-flavor APK path and report both
 flavors' test results, failing instead of accepting missing reports.
+
+
+## Current complete-artifact validation
+
+The APKs preserve main's Omdroid version 31 / `0.0.31-alpha` and Agent version
+33 / `0.1.4-alpha`, including the root-tool approval UI from `e726bb2`.
+The local test builds change only the guest selector to isolate all writes.
+Both full images were generated through the production signed-package pipeline;
+all 142 APK overlay manifest files and flavor-specific assets were checked.
+The final AI-only desktop image repack preserved every other member's bytes,
+modes and links, and the headless verifier resolves the bundled Vulkan driver
+and its dependencies while rejecting desktop programs.
+
+| Artifact | SHA-256 |
+|---|---|
+| Desktop image | `fecf390938688feead220ced462e39f2d5bfde93b4c1733dbf9d81fa3a034818` |
+| Agent image | `57c96249c2fa836716bd117db23bd4b3b7e490493c48bb39e4be143ef5b34b3a` |
+| Desktop test APK58 | `5dcbe2470ae2da04ec66437bf551b1f65da15fd6da5617d8e855f2e8331d0117` |
+| Agent test APK58 | `e6e5d4409fe9b3eacfd66b993fb360c02add8d93accdd63603aa958a27b503c1` |
+| Migration test APK59 | `200dc83a1250b4f55cea270fa0668ae36b8df6f569abdaf253fd547f7c590b4e` |
+
+Desktop APK58 passes on a fresh disposable guest and again after the production
+factory reset: exact 656-package, signed-runtime, provider and default checks;
+GTK/Papers rendering and close; browser WebGL1/2 and close; terminal input,
+Omaview and application launches. The main shell process remained unchanged
+through the application sequence. Actual Android Back dismissed the keyboard
+and restored the browser viewport. The launcher scroll/insets/retry touch test
+also passes. Desktop and browser captures were reviewed.
+
+The reset image then passes three XWayland cursor hide/show, config-reload and
+application-relaunch cycles without changing compositor PID/start time or
+creating a crash report. Android-to-Wayland and Wayland-to-Android Unicode and
+multiline clipboard transfers, X11 paste and key input, normal/password/nontext
+focus, and password purpose all pass. XWayland execute bits match the image
+without repairs. The first attempt stopped before changing the clipboard
+because its older helper required version 27; the updated helper verifies
+version 31. The successful run restored the original clipboard.
+
+The exact reference APK and all 634 original configuration hashes were verified
+after both desktop tests. One test process ended during the restoration's final
+readiness polling; an independent check verified the installed reference hash,
+a fresh ready marker and all original configuration hashes before further tests.
+No Android reboot was performed for these checks.
+
+The current migration APK is built and signed. Read-only preflight confirms the
+retained disposable migration ledger, source documents and copy-space budget.
+Final-cohort cancellation/retry, persisted document saves and migrated-root
+reset still require the separately approved boot boundary; they are not covered
+by fresh-guest reset. Actual IME composition, physical peripherals, audible audio
+and radio join/pair behavior remain separate checks.
+
+Build-chain failure-path checks verify assemble/test failures preserve their
+exit status and diagnostics, missing optional log matches do not abort a
+successful build, and missing flavor reports fail explicitly. A combined local
+merge of #71 and #83–#85 builds the patched desktop payload and passes cover,
+icon, wallpaper, portal and native-overlay checks; this is not a combined-device
+performance claim.
