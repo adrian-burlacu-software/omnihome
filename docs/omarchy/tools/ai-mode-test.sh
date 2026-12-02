@@ -6,6 +6,9 @@
 # usage: ai-mode-test.sh
 # Exit status 0 when every check passes.
 set -u
+# Importing qwen-demo-server.py must not leave __pycache__ inside the overlay tree
+# that the packager copies into the guest image.
+export PYTHONDONTWRITEBYTECODE=1
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
@@ -99,6 +102,7 @@ run_case() {
     env -i \
         HOME="$base/home" \
         PATH="/usr/bin:/bin" \
+        PYTHONDONTWRITEBYTECODE=1 \
         TEST_RECORD="$base/rec" \
         bash "$script" > "$base/stdout" 2> "$base/stderr"
 }
@@ -317,14 +321,17 @@ else
 fi
 
 # 11. Packager syntax and ai/ install block verification in a scratch staging dir.
+# The ai/ staging lives in install_ai_overlay (both variants call it), so run that
+# function against a scratch staging dir and assert the tree and modes it leaves.
 if bash -n "$packager"; then
     stage_out="$(
         OVERLAY_DIR="$root/rootfs/overlay"
         WORK="$work/packager"
         mkdir -p "$WORK/stage/etc/phoshdroid"
-        block="$(awk '/^# Headless TensorFold session tree/ { on = 1 } on { print } on && /^fi$/ { exit }' "$packager")"
+        block="$(awk '/^install_ai_overlay\(\) \{/ { on = 1 } on { print } on && /^\}$/ { exit }' "$packager")"
         [ -n "$block" ] || exit 1
         eval "$block"
+        install_ai_overlay
     )"
     stage_ai="$work/packager/stage/etc/phoshdroid/ai"
     if [ -x "$stage_ai/omdroid-ai.sh" ] &&
@@ -2492,6 +2499,26 @@ then
     pass "31. static web/ serving works at /, /assets/* gets MIME+cache, /api/* wins, and traversal/symlinks/dir-listing are refused"
 else
     bad "31. static serving check failed"
+fi
+
+# 32. The packager strips host bytecode. A __pycache__ planted in the overlay must not reach the
+# staged tree: that, not the harness's own hygiene, is what keeps the shipped image clean.
+(
+    OVERLAY_DIR="$work/overlay-strip"
+    WORK="$work/packager-strip"
+    mkdir -p "$OVERLAY_DIR/etc/phoshdroid/ai/__pycache__" "$WORK/stage/etc/phoshdroid"
+    printf 'x' > "$OVERLAY_DIR/etc/phoshdroid/ai/a.py"
+    printf 'stale' > "$OVERLAY_DIR/etc/phoshdroid/ai/__pycache__/a.cpython-312.pyc"
+    block="$(awk '/^install_ai_overlay\(\) \{/ { on = 1 } on { print } on && /^\}$/ { exit }' "$packager")"
+    [ -n "$block" ] || exit 1
+    eval "$block"
+    install_ai_overlay >/dev/null 2>&1
+) || bad "32. install_ai_overlay could not be evaluated"
+strip_out="$(find "$work/packager-strip/stage/etc/phoshdroid" \( -name '__pycache__' -o -name '*.pyc' \) 2>/dev/null | head -3)"
+if [ -z "$strip_out" ] && [ -f "$work/packager-strip/stage/etc/phoshdroid/ai/a.py" ]; then
+    pass "32. installed overlay carries no host bytecode (packager strips __pycache__ and *.pyc)"
+else
+    bad "32. bytecode survived into the staged overlay: [$strip_out]"
 fi
 
 if [ "$fail" -eq 0 ]; then

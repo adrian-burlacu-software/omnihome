@@ -521,10 +521,10 @@ class LauncherActivity : AppCompatActivity() {
             showProgress(getString(R.string.extracting_rootfs))
 
             val availableBytes = StatFs(filesDir.absolutePath).availableBytes
-            // The Omarchy guest is ~1.5 GB as a gzipped asset and ~4.1 GB
-            // extracted; keep the same headroom the pmOS guest had so the
-            // extraction cannot wedge with a half-populated rootfs.
-            val requiredBytes = 6_500_000_000L
+            // The Omarchy guest is ~900 MB as a zstd asset and ~3.4 GB extracted;
+            // the required free space is a per-flavour BuildConfig value because an
+            // agent APK ships a much smaller guest than the desktop one.
+            val requiredBytes = BuildConfig.GUEST_IMAGE_REQUIRED_BYTES
             if (availableBytes < requiredBytes) {
                 showError(
                     getString(
@@ -547,7 +547,9 @@ class LauncherActivity : AppCompatActivity() {
             }
             val extracted =
                 withContext(Dispatchers.IO) {
-                    assets.open("rootfs.bin").use { input ->
+                    // GUEST_IMAGE_ASSET is rootfs.bin in every flavour that has desktop
+                    // mode (the tensorfold APK removes LauncherActivity from its manifest).
+                    assets.open(BuildConfig.GUEST_IMAGE_ASSET).use { input ->
                         extractor.extract(input, -1, rootfsDir)
                     }
                 }
