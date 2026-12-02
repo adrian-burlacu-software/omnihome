@@ -601,6 +601,15 @@ def run_shell_command(
 
     if root:
         sudo = resolve_sudo_path(sudo_path)
+        if sudo is None:
+            return {
+                "status": "error",
+                "exit_code": None,
+                "output": "Root command was not run: not installed (%s)" % ROOT_HELPER_HINT,
+                "timed_out": False,
+                "cancelled": False,
+                "cwd": run_cwd,
+            }
         helper_ok, helper_why = check_root_helper(sudo)
         if not helper_ok:
             return {
