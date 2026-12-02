@@ -575,6 +575,30 @@ async function main() {
     if (toolStyle === 'json') assert(cards[0].why === 'prove the approve path', `why ${cards[0].why}`);
     return `${cards.length} card: ${formatToolStatusLabel(cards[0])}, approval=${cards[0].approval}`;
   });
+  await check('A13', 'root card: root request carries the flag, waits for approval and keeps it on the result', async () => {
+    if (toolStyle !== 'json') return { skip: 'the v1 sh proxy has no root flag' };
+    let card = null;
+    const ctx = await turn({ prompt: 'run-root', agent: true }, {
+      onRequest: async (ev, c) => {
+        card = toolOf(c.live, ev.id);
+        assert(card && card.root === true, `root flag missing on the request card: ${JSON.stringify(card)}`);
+        assert(card.status === 'pending' && card.autoRun === false, `root card did not wait: ${card.status}/${card.autoRun}`);
+        await decide(c, ev.id, 'approve');
+      },
+    });
+    assert(card, 'no root approval card appeared');
+    const final = toolOf(ctx.live, card.id);
+    assert(final && final.root === true, `root flag lost on the result card: ${JSON.stringify(final)}`);
+    if (final.status === 'ok') {
+      // A host with a passwordless sudo can actually run it; the card must still be root.
+      assert(final.output.includes('root-verify-ok'), final.output);
+    } else {
+      // No guest broker on the host: the run must fail in one line, never hang.
+      assert(final.status === 'error', `expected ok or error, got ${final.status}`);
+      assert(/root|sudo/i.test(final.output), final.output);
+    }
+    return `root=${final.root} ${final.status} · ${final.output.split('\\n')[0].slice(0, 70)}`;
+  });
   await check('E1', 'Markdown and JSON exports carry the prompt, the command and its output', async () => {
     const chat = await getChat(approveRun.chatId);
     const md = buildMarkdownExport(chat);
