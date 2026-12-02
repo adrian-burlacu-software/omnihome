@@ -18,6 +18,15 @@
       "path": "Qwen3.5-9B-MLX-4bit",
       "status": "verified-adreno840",
       "licence": "Apache-2.0"
+    },
+    {
+      "id": "gemma4-e4b-mlx4",
+      "name": "Gemma 4 E4B",
+      "arch": "gemma4_unified_text",
+      "weights_gib": 6.36,
+      "path": "gemma-4-E4B-it-MLX-4bit",
+      "status": "expected",
+      "licence": "Apache-2.0"
     }
   ]
 }

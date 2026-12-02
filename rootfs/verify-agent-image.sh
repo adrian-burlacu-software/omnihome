@@ -145,7 +145,7 @@ fi
 # prefix of one (chromium-flags.conf), so a codec or config that merely
 # contains the letters does not count; the ALSA UCM profile named CAGE-PRO is
 # stripped by the packager for exactly this check.
-for token in cage hyprland quickshell chromium noto-cjk; do
+for token in cage hyprland quickshell chromium noto-cjk vapoursynth; do
     hits="$(grep -Ei -- "(^|/)${token}([^a-z0-9]|$)" "$members" || true)"
     if [ -z "$hits" ]; then
         pass "no $token path"
