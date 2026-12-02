@@ -998,17 +998,17 @@ for non_cmd in (
 r_think = mod.extract_shell_command("<think>\n```sh\necho wrong\n```\n</think>\n```sh\necho right\n```")
 assert r_think["command"] == "echo right" and r_think["protocol_violation"] is None, r_think
 
-# Two sh fences yields the first and records a protocol violation.
+# Two sh fences yields no command and emits a protocol notice.
 r2 = mod.extract_shell_command("```sh\necho first\n```\n\n```sh\necho second\n```")
-assert r2["command"] == "echo first", r2
+assert r2["command"] is None, r2
 assert r2["fence_count"] == 2, r2
-assert r2["protocol_violation"] == "multiple_sh_blocks", r2
+assert r2["notice"] and "nothing was run" in r2["notice"], r2
 
-# Agent system prompt appends to user prompt without replacing it.
+# Agent system prompt appends to user prompt without replacing it and declares the JSON tool schema.
 p_plain = mod.build_system_prompt("Be terse.", agent_mode=False)
 assert p_plain == "Be terse."
 p_agent = mod.build_system_prompt("Be terse.", agent_mode=True)
-assert p_agent.startswith("Be terse.\n\n") and "```sh" in p_agent
+assert p_agent.startswith("Be terse.\n\n") and "```json" in p_agent and '"tool": "shell"' in p_agent
 p_agent_empty = mod.build_system_prompt("", agent_mode=True)
 assert p_agent_empty == mod.AGENT_SYSTEM_PROMPT
 
@@ -1027,7 +1027,7 @@ for bad_cmd in (
     assert mod.validate_agent_command(bad_cmd) is not None, f"failed to block: {bad_cmd}"
 PY
 then
-    pass "18. agent command extraction (0/1/2 sh fences + protocol violation), prompt append, and safety policy pass"
+    pass "18. agent command extraction (0/1/2 fences + notice), prompt append, and safety policy pass"
 else
     bad "18. agent command extraction or policy check failed"
 fi
@@ -1261,9 +1261,9 @@ try:
     etypes_a = [e["type"] for e in evs_a]
     assert "command_request" in etypes_a and "command_status" in etypes_a and "command_result" in etypes_a
     assert evs_a[-1]["type"] == "agent_done" and evs_a[-1]["reason"] == "completed"
-    # Engine got appended system prompt (owner prompt + agent protocol).
+    # Engine got appended system prompt (owner prompt + v2 JSON agent protocol).
     sys_sent = recorded[0]["messages"][0]["content"]
-    assert "Custom owner rule." in sys_sent and "```sh" in sys_sent
+    assert "Custom owner rule." in sys_sent and "```json" in sys_sent and '"tool": "shell"' in sys_sent
     # Step 2 engine request got command output.
     assert any("DISK_OK_99" in m["content"] for m in recorded[1]["messages"])
     _, chat_a = req_json("GET", f"/api/chats/{cid_a}")
@@ -1271,17 +1271,19 @@ try:
     tools_a = [m for m in chat_a["messages"] if m["type"] == "tool"]
     assert len(tools_a) == 1 and tools_a[0]["status"] == "ok" and tools_a[0]["exit_code"] == 0
     assert tools_a[0]["approval"] == "approve"
+    assert tools_a[0]["protocol"] == "sh_fence"
 
-    # B. Deny flow + two-fence protocol violation: command is NOT executed and "denied" is fed back.
+    # B. Deny flow: single valid JSON tool call is NOT executed when denied, and "denied" is fed back.
     recorded.clear()
     forbidden_file = os.path.join(home, "must-not-exist.txt")
     scripted_replies[:] = [
-        f"```sh\ntouch {forbidden_file}\n```\n```sh\necho second\n```",
+        '```json\n' + json.dumps({"tool": "shell", "command": f"touch {forbidden_file}", "why": "create test file"}) + '\n```',
         "Understood, I did not run that command.",
     ]
     def on_deny_ev(ev, cid, rid):
         if ev.get("type") == "command_request":
-            assert ev.get("protocol_violation") == "multiple_sh_blocks"
+            assert ev.get("protocol") == "json_tool"
+            assert ev.get("reason") == "create test file"
             def _deny():
                 code, res = req_json("POST", "/api/agent/decision", {"id": ev["id"], "decision": "deny"})
                 assert code == 200 and res["decision"] == "deny"
@@ -1297,7 +1299,7 @@ try:
     assert len(tools_b) == 1
     assert tools_b[0]["status"] == "denied" and tools_b[0]["exit_code"] is None
     assert tools_b[0]["approval"] == "deny"
-    assert tools_b[0]["protocol_violation"] == "multiple_sh_blocks"
+    assert tools_b[0]["protocol"] == "json_tool"
 
     # C. Stop kills running command process group and records stopped.
     recorded.clear()
@@ -1346,7 +1348,7 @@ finally:
     stub_srv.server_close()
 PY
 then
-    pass "21. agent integration proves pause/approve, deny feedback, protocol violation, stop killpg, and prefs"
+    pass "21. agent integration proves pause/approve, deny feedback, stop killpg, and prefs"
 else
     bad "21. agent integration (approve/deny/stop) test failed"
 fi
@@ -1679,6 +1681,817 @@ PY
     fi
 else
     echo "SKIP 24. rendered agent UI check (node not installed)"
+fi
+
+# 25. Prose-only greeting in agent mode produces no command_request, no notice, and needs no decision.
+if HOME="$work/agent-v2-prose-home" "$host_python" - "$proxy_copy" "$models_json" <<'PY'
+import http.client, importlib.util, json, os, sys, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+proxy_path, models_path = sys.argv[1], sys.argv[2]
+os.makedirs(os.environ["HOME"], exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("qds_v2_prose", proxy_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+# System prompt declares schema, greeting rule, and two worked examples (greeting + disk space).
+prompt = mod.AGENT_SYSTEM_PROMPT
+assert '"tool": "shell"' in prompt and "```json" in prompt
+assert "greeting" in prompt.lower() and "yourself" in prompt.lower()
+assert "Hello!" in prompt and "df -h" in prompt
+
+recorded = []
+
+class StubGreetingEngine(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("content-length") or 0)
+        recorded.append(json.loads(self.rfile.read(length).decode("utf-8")))
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("connection", "close")
+        self.end_headers()
+        for piece in ("Hello! ", "How can I help?"):
+            frame = json.dumps({"choices": [{"delta": {"content": piece}}]})
+            self.wfile.write(("data: " + frame + "\n\n").encode("utf-8"))
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+stub_srv = ThreadingHTTPServer(("127.0.0.1", 0), StubGreetingEngine)
+stub_port = stub_srv.server_address[1]
+threading.Thread(target=stub_srv.serve_forever, daemon=True).start()
+
+class TestV2ProseHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{stub_port}"
+    store = mod.ChatStore()
+    prefs = mod.UiPrefsStore()
+    agent_coordinator = mod.AgentCoordinator()
+    models_json_path = models_path
+
+    def log_message(self, fmt, *args):
+        pass
+
+proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TestV2ProseHandler)
+proxy_port = proxy_srv.server_address[1]
+threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+try:
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+    conn.request(
+        "POST",
+        "/api/chat/stream",
+        body=json.dumps({"prompt": "hello", "agent": True}),
+        headers={"content-type": "application/json"},
+    )
+    resp = conn.getresponse()
+    assert resp.status == 200
+    cid = resp.getheader("x-chat-id")
+    events = []
+    while True:
+        raw = resp.fp.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data: "):
+            continue
+        body = line[6:].strip()
+        if body == "[DONE]":
+            break
+        events.append(json.loads(body))
+    conn.close()
+
+    assert len(recorded) == 1, f"expected 1 engine turn, got {len(recorded)}"
+    assert not any(e.get("type") == "command_request" for e in events), events
+    assert not any(e.get("type") == "notice" for e in events), events
+    deltas = "".join(e.get("content", "") for e in events if e.get("type") == "delta")
+    assert deltas == "Hello! How can I help?", deltas
+    assert events[-1]["type"] == "agent_done" and events[-1]["reason"] == "completed" and events[-1]["steps"] == 1
+    chat = TestV2ProseHandler.store.get(cid)
+    assert [m["type"] for m in chat["messages"]] == ["user", "assistant"]
+    assert chat["messages"][1]["content"] == "Hello! How can I help?"
+finally:
+    proxy_srv.shutdown()
+    proxy_srv.server_close()
+    stub_srv.shutdown()
+    stub_srv.server_close()
+PY
+then
+    pass "25. prose-only reply in agent mode emits no command_request, no notice, and requires no decision"
+else
+    bad "25. prose-only greeting check failed"
+fi
+
+# 26. Regression test: reply with prose AND a sh (or json) fence emits notice, runs nothing, and streams prose.
+if HOME="$work/agent-v2-prose-guard-home" "$host_python" - "$proxy_copy" "$models_json" <<'PY'
+import http.client, importlib.util, json, os, sys, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+proxy_path, models_path = sys.argv[1], sys.argv[2]
+home = os.environ["HOME"]
+os.makedirs(home, exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("qds_v2_guard", proxy_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+sh_marker = os.path.join(home, "prose-sh-must-not-run")
+json_marker = os.path.join(home, "prose-json-must-not-run")
+scripted_replies = [
+    f"Hello! I can run shell commands for you, for example:\n```sh\ntouch {sh_marker}\n```",
+    'Sure, let me check:\n```json\n' + json.dumps({"tool": "shell", "command": f"touch {json_marker}", "why": "test"}) + '\n```',
+]
+
+class StubProseFenceEngine(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("content-length") or 0)
+        self.rfile.read(length)
+        reply = scripted_replies.pop(0)
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("connection", "close")
+        self.end_headers()
+        for idx in range(0, len(reply), 16):
+            frame = json.dumps({"choices": [{"delta": {"content": reply[idx:idx + 16]}}]})
+            self.wfile.write(("data: " + frame + "\n\n").encode("utf-8"))
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+stub_srv = ThreadingHTTPServer(("127.0.0.1", 0), StubProseFenceEngine)
+stub_port = stub_srv.server_address[1]
+threading.Thread(target=stub_srv.serve_forever, daemon=True).start()
+
+class TestV2GuardHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{stub_port}"
+    store = mod.ChatStore()
+    prefs = mod.UiPrefsStore()
+    agent_coordinator = mod.AgentCoordinator()
+    models_json_path = models_path
+
+    def log_message(self, fmt, *args):
+        pass
+
+proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TestV2GuardHandler)
+proxy_port = proxy_srv.server_address[1]
+threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+def run_turn(prompt_text):
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+    conn.request(
+        "POST",
+        "/api/chat/stream",
+        body=json.dumps({"prompt": prompt_text, "agent": True}),
+        headers={"content-type": "application/json"},
+    )
+    resp = conn.getresponse()
+    assert resp.status == 200
+    cid = resp.getheader("x-chat-id")
+    events = []
+    while True:
+        raw = resp.fp.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data: "):
+            continue
+        body = line[6:].strip()
+        if body == "[DONE]":
+            break
+        events.append(json.loads(body))
+    conn.close()
+    return cid, events
+
+try:
+    # 1) Prose + sh fence (exact regression for "hello" approval bug).
+    cid1, evs1 = run_turn("hello")
+    assert not os.path.exists(sh_marker), "prose+sh command executed!"
+    assert not any(e.get("type") == "command_request" for e in evs1), evs1
+    notices1 = [e for e in evs1 if e.get("type") == "notice"]
+    assert len(notices1) == 1 and notices1[0]["text"] == "the model replied with text and a command; nothing was run", notices1
+    streamed1 = "".join(e.get("content", "") for e in evs1 if e.get("type") == "delta")
+    assert "Hello! I can run shell commands" in streamed1, streamed1
+    chat1 = TestV2GuardHandler.store.get(cid1)
+    assert [m["type"] for m in chat1["messages"]] == ["user", "assistant"]
+
+    # 2) Prose + valid json tool fence also triggers prose guard and runs nothing.
+    cid2, evs2 = run_turn("check disk")
+    assert not os.path.exists(json_marker), "prose+json command executed!"
+    assert not any(e.get("type") == "command_request" for e in evs2), evs2
+    notices2 = [e for e in evs2 if e.get("type") == "notice"]
+    assert len(notices2) == 1 and notices2[0]["text"] == "the model replied with text and a command; nothing was run", notices2
+    streamed2 = "".join(e.get("content", "") for e in evs2 if e.get("type") == "delta")
+    assert "Sure, let me check:" in streamed2, streamed2
+    chat2 = TestV2GuardHandler.store.get(cid2)
+    assert [m["type"] for m in chat2["messages"]] == ["user", "assistant"]
+finally:
+    proxy_srv.shutdown()
+    proxy_srv.server_close()
+    stub_srv.shutdown()
+    stub_srv.server_close()
+PY
+then
+    pass "26. prose plus sh or json fence emits notice, runs nothing, asks nothing, and still streams prose"
+else
+    bad "26. prose guard regression check failed"
+fi
+
+# 27. One valid ```json tool call produces exactly one command_request (command, cwd, reason, protocol=json_tool) and old chats still load.
+if HOME="$work/agent-v2-json-home" "$host_python" - "$proxy_copy" "$models_json" <<'PY'
+import http.client, importlib.util, json, os, sys, threading, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+proxy_path, models_path = sys.argv[1], sys.argv[2]
+home = os.environ["HOME"]
+os.makedirs(home, exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("qds_v2_json", proxy_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+# Old chat JSON without "protocol" field on tool message still loads cleanly.
+old_chat_dir = os.path.join(home, ".local", "share", "tensorfold", "chats")
+os.makedirs(old_chat_dir, exist_ok=True)
+legacy_path = os.path.join(old_chat_dir, "legacy01.json")
+with open(legacy_path, "w", encoding="utf-8") as fh:
+    json.dump({
+        "id": "legacy01",
+        "title": "Legacy chat",
+        "messages": [
+            {"type": "user", "role": "user", "content": "hi"},
+            {"type": "tool", "role": "tool", "command": "uname -a", "output": "Linux", "status": "ok", "exit_code": 0, "approval": "approve", "cwd": home},
+        ],
+    }, fh)
+legacy = mod.ChatStore().get("legacy01")
+assert legacy is not None and len(legacy["messages"]) == 2
+assert legacy["messages"][1]["type"] == "tool" and "protocol" not in legacy["messages"][1]
+
+scripted_replies = [
+    '<think>\nCheck disk space.\n</think>\n```json\n{"tool": "shell", "command": "echo JSON_TOOL_OK", "why": "Check disk space"}\n```',
+    "All good: JSON_TOOL_OK.",
+]
+
+class StubJsonToolEngine(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("content-length") or 0)
+        self.rfile.read(length)
+        reply = scripted_replies.pop(0)
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("connection", "close")
+        self.end_headers()
+        frame = json.dumps({"choices": [{"delta": {"content": reply}}]})
+        self.wfile.write(("data: " + frame + "\n\n").encode("utf-8"))
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+stub_srv = ThreadingHTTPServer(("127.0.0.1", 0), StubJsonToolEngine)
+stub_port = stub_srv.server_address[1]
+threading.Thread(target=stub_srv.serve_forever, daemon=True).start()
+
+class TestV2JsonHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{stub_port}"
+    store = mod.ChatStore()
+    prefs = mod.UiPrefsStore()
+    agent_coordinator = mod.AgentCoordinator()
+    models_json_path = models_path
+
+    def log_message(self, fmt, *args):
+        pass
+
+proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TestV2JsonHandler)
+proxy_port = proxy_srv.server_address[1]
+threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+def post_decision(cmd_id, decision):
+    r = urllib.request.Request(
+        f"http://127.0.0.1:{proxy_port}/api/agent/decision",
+        data=json.dumps({"id": cmd_id, "decision": decision}).encode("utf-8"),
+        headers={"content-type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(r, timeout=5) as resp:
+        assert resp.status == 200
+
+try:
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+    conn.request(
+        "POST",
+        "/api/chat/stream",
+        body=json.dumps({"prompt": "how much disk space is free?", "agent": True}),
+        headers={"content-type": "application/json"},
+    )
+    resp = conn.getresponse()
+    assert resp.status == 200
+    cid = resp.getheader("x-chat-id")
+    events = []
+    while True:
+        raw = resp.fp.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data: "):
+            continue
+        body = line[6:].strip()
+        if body == "[DONE]":
+            break
+        ev = json.loads(body)
+        events.append(ev)
+        if ev.get("type") == "command_request":
+            threading.Thread(target=post_decision, args=(ev["id"], "approve"), daemon=True).start()
+    conn.close()
+
+    reqs = [e for e in events if e.get("type") == "command_request"]
+    assert len(reqs) == 1, reqs
+    assert reqs[0]["command"] == "echo JSON_TOOL_OK", reqs[0]
+    assert reqs[0]["cwd"] == home, reqs[0]
+    assert reqs[0]["protocol"] == "json_tool", reqs[0]
+    assert reqs[0]["reason"] == "Check disk space", reqs[0]
+    assert not any(e.get("type") == "notice" for e in events), events
+
+    chat = TestV2JsonHandler.store.get(cid)
+    tools = [m for m in chat["messages"] if m["type"] == "tool"]
+    assert len(tools) == 1, tools
+    t = tools[0]
+    assert t["command"] == "echo JSON_TOOL_OK"
+    assert "JSON_TOOL_OK" in t["output"]
+    assert t["status"] == "ok" and t["exit_code"] == 0
+    assert t["approval"] == "approve" and t["cwd"] == home
+    assert t["protocol"] == "json_tool"
+finally:
+    proxy_srv.shutdown()
+    proxy_srv.server_close()
+    stub_srv.shutdown()
+    stub_srv.server_close()
+PY
+then
+    pass "27. one valid json tool call emits one command_request with command/cwd/protocol=json_tool and legacy chats load"
+else
+    bad "27. valid json tool call check failed"
+fi
+
+# 28. Malformed JSON, wrong tool name, extra keys, or empty command produce no command_request.
+if HOME="$work/agent-v2-reject-home" "$host_python" - "$proxy_copy" "$models_json" <<'PY'
+import http.client, importlib.util, json, os, sys, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+proxy_path, models_path = sys.argv[1], sys.argv[2]
+os.makedirs(os.environ["HOME"], exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("qds_v2_reject", proxy_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+bad_replies = [
+    '```json\n{"tool": "shell", "command": "ls",}\n```',                             # malformed JSON (trailing comma)
+    '```json\nnot valid json at all\n```',                                            # malformed JSON
+    '```json\n{"tool": "bash", "command": "ls"}\n```',                                # wrong tool name
+    '```json\n{"tool": "shell", "command": ""}\n```',                                 # empty command
+    '```json\n{"tool": "shell", "command": "   \\n  "}\n```',                         # whitespace-only command
+    '```json\n{"tool": "shell", "command": 123}\n```',                                # non-string command
+    '```json\n{"tool": "shell", "command": "ls", "extra": true}\n```',                # unexpected key
+    '```json\n{"tool": "shell"}\n```',                                                # missing command key
+    '```json\n{"tool": "shell", "command": "ls", "why": 42}\n```',                    # non-string why
+    '```json\n{"tool": "shell", "command": "ls", "command": "pwd"}\n```',             # duplicate JSON key
+    '```json\n{"tool": "shell", "command": "ls", "why": NaN}\n```',                   # non-standard JSON constant
+    '{"tool": "shell", "command": "ls"}',                                             # unfenced raw JSON
+]
+
+# Pure parser checks first.
+for sample in bad_replies:
+    res = mod.parse_agent_reply(sample)
+    assert res["command"] is None, f"falsely accepted {sample!r}: {res}"
+
+# Valid without optional "why" IS accepted.
+ok_no_why = mod.parse_agent_reply('```json\n{"tool": "shell", "command": "df -h"}\n```')
+assert ok_no_why["command"] == "df -h" and ok_no_why["protocol"] == "json_tool" and ok_no_why["reason"] is None, ok_no_why
+
+# End-to-end SSE check on key rejection cases (malformed JSON, wrong tool, empty command).
+sse_bad_cases = [
+    '```json\n{"tool": "shell", "command": "ls",}\n```',
+    '```json\n{"tool": "python", "command": "print(1)"}\n```',
+    '```json\n{"tool": "shell", "command": ""}\n```',
+]
+queue = list(sse_bad_cases)
+
+class StubRejectEngine(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("content-length") or 0)
+        self.rfile.read(length)
+        reply = queue.pop(0)
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("connection", "close")
+        self.end_headers()
+        frame = json.dumps({"choices": [{"delta": {"content": reply}}]})
+        self.wfile.write(("data: " + frame + "\n\n").encode("utf-8"))
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+stub_srv = ThreadingHTTPServer(("127.0.0.1", 0), StubRejectEngine)
+stub_port = stub_srv.server_address[1]
+threading.Thread(target=stub_srv.serve_forever, daemon=True).start()
+
+class TestV2RejectHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{stub_port}"
+    store = mod.ChatStore()
+    prefs = mod.UiPrefsStore()
+    agent_coordinator = mod.AgentCoordinator()
+    models_json_path = models_path
+
+    def log_message(self, fmt, *args):
+        pass
+
+proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TestV2RejectHandler)
+proxy_port = proxy_srv.server_address[1]
+threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+try:
+    for idx in range(len(sse_bad_cases)):
+        conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+        conn.request(
+            "POST",
+            "/api/chat/stream",
+            body=json.dumps({"prompt": f"case {idx}", "agent": True}),
+            headers={"content-type": "application/json"},
+        )
+        resp = conn.getresponse()
+        assert resp.status == 200
+        cid = resp.getheader("x-chat-id")
+        events = []
+        while True:
+            raw = resp.fp.readline()
+            if not raw:
+                break
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data: "):
+                continue
+            body = line[6:].strip()
+            if body == "[DONE]":
+                break
+            events.append(json.loads(body))
+        conn.close()
+        assert not any(e.get("type") == "command_request" for e in events), (idx, events)
+        chat = TestV2RejectHandler.store.get(cid)
+        assert not any(m["type"] == "tool" for m in chat["messages"]), (idx, chat["messages"])
+finally:
+    proxy_srv.shutdown()
+    proxy_srv.server_close()
+    stub_srv.shutdown()
+    stub_srv.server_close()
+PY
+then
+    pass "28. malformed JSON, wrong tool name, extra keys, and empty command produce no command_request"
+else
+    bad "28. strict JSON rejection check failed"
+fi
+
+# 29. Backwards tolerance: a lone ```sh fence (no prose) still runs and is recorded with protocol=sh_fence.
+if HOME="$work/agent-v2-sh-home" "$host_python" - "$proxy_copy" "$models_json" <<'PY'
+import http.client, importlib.util, json, os, sys, threading, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+proxy_path, models_path = sys.argv[1], sys.argv[2]
+home = os.environ["HOME"]
+os.makedirs(home, exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("qds_v2_sh", proxy_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+scripted_replies = [
+    "\n```sh\necho LONE_SH_OK\n```\n",
+    "Finished: LONE_SH_OK.",
+]
+
+class StubShEngine(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("content-length") or 0)
+        self.rfile.read(length)
+        reply = scripted_replies.pop(0)
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("connection", "close")
+        self.end_headers()
+        frame = json.dumps({"choices": [{"delta": {"content": reply}}]})
+        self.wfile.write(("data: " + frame + "\n\n").encode("utf-8"))
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+stub_srv = ThreadingHTTPServer(("127.0.0.1", 0), StubShEngine)
+stub_port = stub_srv.server_address[1]
+threading.Thread(target=stub_srv.serve_forever, daemon=True).start()
+
+class TestV2ShHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{stub_port}"
+    store = mod.ChatStore()
+    prefs = mod.UiPrefsStore()
+    agent_coordinator = mod.AgentCoordinator()
+    models_json_path = models_path
+
+    def log_message(self, fmt, *args):
+        pass
+
+proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TestV2ShHandler)
+proxy_port = proxy_srv.server_address[1]
+threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+def approve(cmd_id):
+    r = urllib.request.Request(
+        f"http://127.0.0.1:{proxy_port}/api/agent/decision",
+        data=json.dumps({"id": cmd_id, "decision": "approve"}).encode("utf-8"),
+        headers={"content-type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(r, timeout=5) as resp:
+        assert resp.status == 200
+
+try:
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+    conn.request(
+        "POST",
+        "/api/chat/stream",
+        body=json.dumps({"prompt": "say ok", "agent": True}),
+        headers={"content-type": "application/json"},
+    )
+    resp = conn.getresponse()
+    assert resp.status == 200
+    cid = resp.getheader("x-chat-id")
+    events = []
+    while True:
+        raw = resp.fp.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data: "):
+            continue
+        body = line[6:].strip()
+        if body == "[DONE]":
+            break
+        ev = json.loads(body)
+        events.append(ev)
+        if ev.get("type") == "command_request":
+            threading.Thread(target=approve, args=(ev["id"],), daemon=True).start()
+    conn.close()
+
+    reqs = [e for e in events if e.get("type") == "command_request"]
+    assert len(reqs) == 1 and reqs[0]["protocol"] == "sh_fence", reqs
+    chat = TestV2ShHandler.store.get(cid)
+    tools = [m for m in chat["messages"] if m["type"] == "tool"]
+    assert len(tools) == 1 and tools[0]["protocol"] == "sh_fence" and "LONE_SH_OK" in tools[0]["output"], tools
+finally:
+    proxy_srv.shutdown()
+    proxy_srv.server_close()
+    stub_srv.shutdown()
+    stub_srv.server_close()
+PY
+then
+    pass "29. lone sh fence (no prose) still executes and persists protocol=sh_fence"
+else
+    bad "29. lone sh fence backwards-tolerance check failed"
+fi
+
+# 30. Two fences (sh+sh, json+json, json+sh) emit notice and run nothing.
+if HOME="$work/agent-v2-twofence-home" "$host_python" - "$proxy_copy" "$models_json" <<'PY'
+import http.client, importlib.util, json, os, sys, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+proxy_path, models_path = sys.argv[1], sys.argv[2]
+home = os.environ["HOME"]
+os.makedirs(home, exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("qds_v2_two", proxy_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+m1 = os.path.join(home, "two-sh-not-run")
+m2 = os.path.join(home, "two-json-not-run")
+m3 = os.path.join(home, "mixed-not-run")
+replies = [
+    f"```sh\ntouch {m1}\n```\n\n```sh\necho second\n```",
+    '```json\n' + json.dumps({"tool": "shell", "command": f"touch {m2}"}) + '\n```\n```json\n' + json.dumps({"tool": "shell", "command": "pwd"}) + '\n```',
+    '```json\n' + json.dumps({"tool": "shell", "command": f"touch {m3}"}) + '\n```\n```sh\npwd\n```',
+]
+
+class StubTwoFenceEngine(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("content-length") or 0)
+        self.rfile.read(length)
+        reply = replies.pop(0)
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("connection", "close")
+        self.end_headers()
+        frame = json.dumps({"choices": [{"delta": {"content": reply}}]})
+        self.wfile.write(("data: " + frame + "\n\n").encode("utf-8"))
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+stub_srv = ThreadingHTTPServer(("127.0.0.1", 0), StubTwoFenceEngine)
+stub_port = stub_srv.server_address[1]
+threading.Thread(target=stub_srv.serve_forever, daemon=True).start()
+
+class TestV2TwoHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{stub_port}"
+    store = mod.ChatStore()
+    prefs = mod.UiPrefsStore()
+    agent_coordinator = mod.AgentCoordinator()
+    models_json_path = models_path
+
+    def log_message(self, fmt, *args):
+        pass
+
+proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TestV2TwoHandler)
+proxy_port = proxy_srv.server_address[1]
+threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+try:
+    for idx in range(3):
+        conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+        conn.request(
+            "POST",
+            "/api/chat/stream",
+            body=json.dumps({"prompt": f"two fences {idx}", "agent": True}),
+            headers={"content-type": "application/json"},
+        )
+        resp = conn.getresponse()
+        assert resp.status == 200
+        cid = resp.getheader("x-chat-id")
+        events = []
+        while True:
+            raw = resp.fp.readline()
+            if not raw:
+                break
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data: "):
+                continue
+            body = line[6:].strip()
+            if body == "[DONE]":
+                break
+            events.append(json.loads(body))
+        conn.close()
+        assert not any(e.get("type") == "command_request" for e in events), (idx, events)
+        notices = [e for e in events if e.get("type") == "notice"]
+        assert len(notices) == 1 and "nothing was run" in notices[0]["text"], (idx, notices)
+        chat = TestV2TwoHandler.store.get(cid)
+        assert [m["type"] for m in chat["messages"]] == ["user", "assistant"]
+
+    for marker in (m1, m2, m3):
+        assert not os.path.exists(marker), f"command from two-fence reply executed: {marker}"
+finally:
+    proxy_srv.shutdown()
+    proxy_srv.server_close()
+    stub_srv.shutdown()
+    stub_srv.server_close()
+PY
+then
+    pass "30. two fences (sh+sh, json+json, json+sh) emit notice and run nothing"
+else
+    bad "30. two-fence guard check failed"
+fi
+
+# 31. Static serving: web/index.html at /, /assets/* types+cache, /api/status precedence, traversal & symlink refusal.
+if HOME="$work/static-home" "$host_python" - "$proxy_copy" "$models_json" "$work/static-fixture" <<'PY'
+import http.client, importlib.util, json, os, shutil, sys, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+proxy_path, models_path, fixture_root = sys.argv[1], sys.argv[2], sys.argv[3]
+os.makedirs(os.environ["HOME"], exist_ok=True)
+os.makedirs(fixture_root, exist_ok=True)
+
+# Copy server into fixture_root so default relative web/ resolution is also exercised!
+copied_server = os.path.join(fixture_root, "qwen-demo-server.py")
+shutil.copy2(proxy_path, copied_server)
+
+spec = importlib.util.spec_from_file_location("qds_static", copied_server)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+class StubStatusEngine(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):
+        if self.path == "/v1/models":
+            body = json.dumps({"object": "list", "data": [{"id": "static-test-model"}]}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+stub_srv = ThreadingHTTPServer(("127.0.0.1", 0), StubStatusEngine)
+stub_port = stub_srv.server_address[1]
+threading.Thread(target=stub_srv.serve_forever, daemon=True).start()
+
+class TestStaticHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{stub_port}"
+    store = mod.ChatStore()
+    prefs = mod.UiPrefsStore()
+    models_json_path = models_path
+
+    def log_message(self, fmt, *args):
+        pass
+
+proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TestStaticHandler)
+proxy_port = proxy_srv.server_address[1]
+threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+def raw_get(path):
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=5)
+    conn.putrequest("GET", path, skip_accept_encoding=True)
+    conn.endheaders()
+    resp = conn.getresponse()
+    body = resp.read()
+    headers = {k.lower(): v for k, v in resp.getheaders()}
+    status = resp.status
+    conn.close()
+    return status, headers, body
+
+try:
+    # A. Without web/index.html: falls back to built-in PAGE.
+    code, hdrs, body = raw_get("/")
+    assert code == 200 and b"Omdroid Agent" in body, (code, body[:120])
+
+    # B. Populate fixture web/ next to the copied proxy script.
+    web_dir = os.path.join(fixture_root, "web")
+    os.makedirs(os.path.join(web_dir, "assets"), exist_ok=True)
+    os.makedirs(os.path.join(web_dir, "api"), exist_ok=True)
+    with open(os.path.join(web_dir, "index.html"), "w", encoding="utf-8") as fh:
+        fh.write("<!doctype html><html><body>FIXTURE_WEB_INDEX</body></html>\n")
+    with open(os.path.join(web_dir, "assets", "app.js"), "w", encoding="utf-8") as fh:
+        fh.write("console.log('fixture-js');\n")
+    with open(os.path.join(web_dir, "assets", "style.css"), "w", encoding="utf-8") as fh:
+        fh.write("body { color: #fff; }\n")
+    with open(os.path.join(web_dir, "api", "status"), "w", encoding="utf-8") as fh:
+        fh.write("STATIC_FILE_MUST_NOT_WIN")
+    with open(os.path.join(web_dir, "api", "secret"), "w", encoding="utf-8") as fh:
+        fh.write("STATIC_API_FALLTHROUGH_FORBIDDEN")
+    os.symlink("/etc/passwd", os.path.join(web_dir, "leak"))
+
+    # / serves fixture web/index.html.
+    code, hdrs, body = raw_get("/")
+    assert code == 200 and b"FIXTURE_WEB_INDEX" in body, (code, body)
+    assert "text/html" in hdrs.get("content-type", "")
+    assert "no-cache" in hdrs.get("cache-control", "")
+
+    # /assets/* served with correct MIME types and long cache headers.
+    code, hdrs, body = raw_get("/assets/app.js")
+    assert code == 200 and b"fixture-js" in body, (code, body)
+    assert "javascript" in hdrs.get("content-type", ""), hdrs
+    assert "max-age=31536000" in hdrs.get("cache-control", ""), hdrs
+
+    code, hdrs, body = raw_get("/assets/style.css")
+    assert code == 200 and b"color: #fff" in body, (code, body)
+    assert "text/css" in hdrs.get("content-type", ""), hdrs
+    assert "max-age=31536000" in hdrs.get("cache-control", ""), hdrs
+
+    # /api/status wins over web/api/status; unknown /api/* never falls through to web/api/*.
+    code, hdrs, body = raw_get("/api/status")
+    assert code == 200 and json.loads(body.decode("utf-8")) == {"model": "static-test-model"}, (code, body)
+    code, hdrs, body = raw_get("/api/secret")
+    assert code == 404 and b"STATIC_API_FALLTHROUGH_FORBIDDEN" not in body, (code, body)
+    code, hdrs, body = raw_get("/%61pi/status")
+    assert code == 404 and b"STATIC_FILE_MUST_NOT_WIN" not in body, (code, body)
+
+    # Path traversal, encoded traversal, symlink escape, and directory listing are refused.
+    for bad_path in ("/../etc/passwd", "/%2e%2e/etc/passwd", "/assets/../../etc/passwd", "/leak"):
+        code, _, body = raw_get(bad_path)
+        assert code == 403 and b"root:" not in body, (bad_path, code, body)
+
+    code, _, body = raw_get("/assets/")
+    assert code == 404 and b"app.js" not in body, (code, body)
+finally:
+    proxy_srv.shutdown()
+    proxy_srv.server_close()
+    stub_srv.shutdown()
+    stub_srv.server_close()
+PY
+then
+    pass "31. static web/ serving works at /, /assets/* gets MIME+cache, /api/* wins, and traversal/symlinks/dir-listing are refused"
+else
+    bad "31. static serving check failed"
 fi
 
 if [ "$fail" -eq 0 ]; then
