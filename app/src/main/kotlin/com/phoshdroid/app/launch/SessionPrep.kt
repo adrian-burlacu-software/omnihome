@@ -8,9 +8,10 @@ import java.io.File
  *
  * `<prefix>/tmp/omarchy-runtime` is the guest's `XDG_RUNTIME_DIR`: nothing in
  * it is meant to survive a session, so it is wiped completely and recreated
- * 0700. Sockets left in `<prefix>/tmp` by a killed proot process and the
- * X/Wayland sockets of the previous run are removed too. Logs are kept: they
- * are the only evidence after a failed start.
+ * 0700. Sockets left in `<prefix>/tmp` by a killed proot process, the
+ * X/Wayland sockets of the previous run and the previous fake-root broker's
+ * socket are removed too. Logs are kept: they are the only evidence after a
+ * failed start.
  */
 class SessionPrep(
     private val tmpDir: File,
@@ -53,6 +54,12 @@ class SessionPrep(
         }
         stale.add(File(tmpDir, "wayland-omarchy"))
         stale.add(File(tmpDir, "wayland-omarchy.lock"))
+        // The fake-root broker's socket (`/tmp/omdroid-root/sock` in the guest) sits beside the
+        // runtime dir, not inside it, so the wipe above never reaches it. A broker removes its own
+        // socket when it is told to end and a new one unlinks the path before it binds; this covers
+        // a broker that was killed or never ended, so no session starts next to the previous
+        // session's socket. Its request log (`rootd.log`) stays.
+        stale.add(File(tmpDir, ROOT_BROKER_SOCKET))
         // `proot-<pid>` sockets and `proot-<pid>-*` directories from dead
         // sessions. `proot-exit.log` deliberately does not match.
         tmpDir.listFiles()?.filter { PROOT_ENTRY.matches(it.name) }?.let { stale.addAll(it) }
@@ -68,5 +75,8 @@ class SessionPrep(
 
     companion object {
         private val PROOT_ENTRY = Regex("""proot-\d+(-.*)?""")
+
+        /** The fake-root broker's socket under `<prefix>/tmp` (omdroid-rootd.py `DEFAULT_SOCKET`). */
+        const val ROOT_BROKER_SOCKET = "omdroid-root/sock"
     }
 }
