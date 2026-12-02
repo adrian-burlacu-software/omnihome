@@ -16,7 +16,10 @@ import datetime
 import json
 import os
 import re
+import select
+import signal
 import socket
+import subprocess
 import tempfile
 import threading
 import time
@@ -34,6 +37,30 @@ DEFAULT_MODEL = "qwen3.5-9b"
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 CHAT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TOOL_STATUSES = ("ok", "error", "denied", "stopped")
+TOOL_APPROVALS = ("approve", "auto", "deny", "timeout", "stopped", "policy")
+
+AGENT_MAX_STEPS = 6
+AGENT_COMMAND_TIMEOUT_S = 60.0
+AGENT_DECISION_TIMEOUT_S = 300.0
+AGENT_OUTPUT_MAX_BYTES = 8 * 1024
+AGENT_DECISIONS = ("approve", "deny", "auto")
+AGENT_SYSTEM_PROMPT = (
+    "You have access to a local Arch Linux shell as an unprivileged user (omarchy) in their home directory.\n"
+    "Follow this exact protocol:\n"
+    "- To act, reply with ONE fenced ```sh block containing one command line (or a short multi-line script) and NO other prose.\n"
+    "- Never use sudo, never try to become root, and never touch /etc/phoshdroid.\n"
+    "- Command output is returned to you; do not repeat it verbatim, act on it.\n"
+    "- When the task is finished, reply normally with NO fenced sh block."
+)
+
+THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
+FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,})\s*([^\s`]*)(?:\s+[^`]*)?$")
+POLICY_PHOSHDROID_RE = re.compile(r"/etc/+phoshdroid(?:/|\b|$)")
+POLICY_SUDO_RE = re.compile(
+    r"(?:^|[;&|(`'\"\n])\s*(?:(?:env|command|exec|nohup)\s+)*"
+    r"(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
+    r"(?:/[^\s'\"`;&|]*/)?sudo(?:\s|$|[;&|)'\"])"
+)
 
 
 def now_iso():
@@ -46,6 +73,405 @@ def get_home_dir():
 
 def get_chats_dir():
     return os.path.join(get_home_dir(), ".local", "share", "tensorfold", "chats")
+
+
+def get_prefs_path():
+    return os.path.join(get_home_dir(), ".local", "share", "tensorfold", "ui-prefs.json")
+
+
+def build_system_prompt(user_system, agent_mode=False):
+    base = str(user_system or "").strip()
+    if not agent_mode:
+        return base
+    if base:
+        return base + "\n\n" + AGENT_SYSTEM_PROMPT
+    return AGENT_SYSTEM_PROMPT
+
+
+def extract_shell_command(text):
+    """Extract a command from fenced ```sh blocks in a model reply.
+
+    - 0 closed non-empty sh fences -> command=None, protocol_violation=None
+    - 1 closed non-empty sh fence  -> command=<cmd>, protocol_violation=None
+    - 2+ closed non-empty sh fences -> command=<first>, protocol_violation='multiple_sh_blocks'
+    Unclosed fences are ignored so truncated commands are never executed.
+    """
+    cleaned = THINK_BLOCK_RE.sub("", str(text or ""))
+    lines = cleaned.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    sh_blocks = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        match = FENCE_OPEN_RE.match(lines[i])
+        if not match:
+            i += 1
+            continue
+        ticks = len(match.group(1))
+        lang = (match.group(2) or "").strip().lower()
+        close_re = re.compile(r"^\s{0,3}`{" + str(ticks) + r",}\s*$")
+        i += 1
+        body = []
+        closed = False
+        while i < n:
+            if close_re.match(lines[i]):
+                closed = True
+                i += 1
+                break
+            body.append(lines[i])
+            i += 1
+        if closed and lang == "sh":
+            cmd = "\n".join(body).strip()
+            if cmd:
+                sh_blocks.append(cmd)
+    if not sh_blocks:
+        return {"command": None, "fence_count": 0, "protocol_violation": None}
+    violation = "multiple_sh_blocks" if len(sh_blocks) > 1 else None
+    return {
+        "command": sh_blocks[0],
+        "fence_count": len(sh_blocks),
+        "protocol_violation": violation,
+    }
+
+
+def validate_agent_command(command):
+    """Return a denial reason string if a command violates guest safety policy, else None."""
+    cmd = str(command or "").strip()
+    if not cmd:
+        return "Blocked by policy: empty command."
+    if POLICY_PHOSHDROID_RE.search(cmd):
+        return "Blocked by policy: model commands may not touch /etc/phoshdroid."
+    if POLICY_SUDO_RE.search(cmd):
+        return "Blocked by policy: sudo is not permitted in model commands."
+    return None
+
+
+def _trim_utf8_end(buf):
+    if not buf:
+        return b""
+    n = len(buf)
+    i = n - 1
+    while i >= max(0, n - 4) and (buf[i] & 0xC0) == 0x80:
+        i -= 1
+    if i < 0:
+        return b""
+    lead = buf[i]
+    if lead < 0x80:
+        expected = 1
+    elif (lead & 0xE0) == 0xC0:
+        expected = 2
+    elif (lead & 0xF0) == 0xE0:
+        expected = 3
+    elif (lead & 0xF8) == 0xF0:
+        expected = 4
+    else:
+        return buf
+    if n - i < expected:
+        return buf[:i]
+    return buf
+
+
+def _trim_utf8_start(buf):
+    i = 0
+    n = len(buf)
+    while i < n and (buf[i] & 0xC0) == 0x80:
+        i += 1
+    return buf[i:]
+
+
+def _shrink_head_text(text, max_bytes):
+    if len(text.encode("utf-8")) <= max_bytes:
+        return text
+    out = text
+    while out and len(out.encode("utf-8")) > max_bytes:
+        cut = max(1, (len(out.encode("utf-8")) - max_bytes) // 3)
+        out = out[:-cut]
+    return out
+
+
+def _shrink_tail_text(text, max_bytes):
+    if len(text.encode("utf-8")) <= max_bytes:
+        return text
+    out = text
+    while out and len(out.encode("utf-8")) > max_bytes:
+        cut = max(1, (len(out.encode("utf-8")) - max_bytes) // 3)
+        out = out[cut:]
+    return out
+
+
+def _assemble_capped(head_buf, tail_buf, total_bytes, max_bytes):
+    marker_tpl = "\n... [output truncated: omitted %d of %d bytes] ...\n"
+    marker_est = len((marker_tpl % (total_bytes, total_bytes)).encode("utf-8"))
+    avail = max(0, max_bytes - marker_est)
+    head_budget = avail // 2
+    tail_budget = avail - head_budget
+
+    h_raw = _trim_utf8_end(head_buf[:head_budget]) if head_budget > 0 else b""
+    t_raw = _trim_utf8_start(tail_buf[-tail_budget:]) if tail_budget > 0 else b""
+
+    h_txt = _shrink_head_text(h_raw.decode("utf-8", errors="replace"), head_budget)
+    t_txt = _shrink_tail_text(t_raw.decode("utf-8", errors="replace"), tail_budget)
+
+    kept_bytes = len(h_txt.encode("utf-8")) + len(t_txt.encode("utf-8"))
+    omitted = max(0, total_bytes - kept_bytes)
+    marker = marker_tpl % (omitted, total_bytes)
+    return h_txt + marker + t_txt
+
+
+def cap_output(data, max_bytes=AGENT_OUTPUT_MAX_BYTES):
+    """Cap command output to max_bytes (UTF-8), keeping head, tail, and a middle marker."""
+    limit = max(128, int(max_bytes))
+    if isinstance(data, bytes):
+        raw = data
+    else:
+        raw = str(data or "").encode("utf-8", errors="replace")
+    if len(raw) <= limit:
+        text = raw.decode("utf-8", errors="replace")
+        if len(text.encode("utf-8")) <= limit:
+            return text
+        raw = text.encode("utf-8")
+    half = limit // 2
+    return _assemble_capped(raw[:half], raw[-half:], len(raw), limit)
+
+
+class BoundedOutputCollector:
+    """Stream-cap bytes in O(max_bytes) RAM while preserving exact head and tail."""
+
+    def __init__(self, max_bytes=AGENT_OUTPUT_MAX_BYTES):
+        self.max_bytes = max(128, int(max_bytes))
+        self.total_bytes = 0
+        self._overflow = False
+        self._raw = bytearray()
+        self._head = bytearray()
+        self._tail = bytearray()
+        self._head_cap = self.max_bytes // 2
+        self._tail_cap = self.max_bytes // 2
+
+    def feed(self, chunk):
+        if not chunk:
+            return
+        self.total_bytes += len(chunk)
+        if not self._overflow:
+            if len(self._raw) + len(chunk) <= self.max_bytes:
+                self._raw.extend(chunk)
+                return
+            self._overflow = True
+            combined = bytes(self._raw) + chunk
+            self._raw.clear()
+            self._head = bytearray(combined[:self._head_cap])
+            self._tail = bytearray(combined[-self._tail_cap:])
+            return
+        if len(chunk) >= self._tail_cap:
+            self._tail = bytearray(chunk[-self._tail_cap:])
+        else:
+            keep = self._tail_cap - len(chunk)
+            if keep < len(self._tail):
+                del self._tail[:len(self._tail) - keep]
+            self._tail.extend(chunk)
+
+    def finalize(self):
+        if not self._overflow:
+            return cap_output(bytes(self._raw), self.max_bytes)
+        return _assemble_capped(bytes(self._head), bytes(self._tail), self.total_bytes, self.max_bytes)
+
+
+def _kill_process_group(proc):
+    pgid = proc.pid
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        return
+    deadline = time.monotonic() + 0.35
+    while time.monotonic() < deadline:
+        proc.poll()
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            break
+        time.sleep(0.02)
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
+def run_shell_command(
+    command,
+    cwd=None,
+    timeout=AGENT_COMMAND_TIMEOUT_S,
+    max_output_bytes=AGENT_OUTPUT_MAX_BYTES,
+    cancel_event=None,
+    allow_root=False,
+):
+    """Run a single command in /bin/bash -lc with process-group isolation, timeout, and 8 KB cap."""
+    run_cwd = cwd if cwd is not None else os.path.expanduser("~")
+    if not allow_root and hasattr(os, "geteuid") and os.geteuid() == 0:
+        return {
+            "status": "denied",
+            "exit_code": None,
+            "output": "Blocked by policy: refusing to run model commands as root (uid 0).",
+            "timed_out": False,
+            "cancelled": False,
+            "cwd": run_cwd,
+        }
+    policy_err = validate_agent_command(command)
+    if policy_err is not None:
+        return {
+            "status": "denied",
+            "exit_code": None,
+            "output": policy_err,
+            "timed_out": False,
+            "cancelled": False,
+            "cwd": run_cwd,
+        }
+    if cancel_event is not None and cancel_event.is_set():
+        return {
+            "status": "stopped",
+            "exit_code": None,
+            "output": "[stopped by user]",
+            "timed_out": False,
+            "cancelled": True,
+            "cwd": run_cwd,
+        }
+
+    try:
+        proc = subprocess.Popen(
+            ["/bin/bash", "-lc", command],
+            cwd=run_cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    except Exception as error:
+        return {
+            "status": "error",
+            "exit_code": -1,
+            "output": "Failed to launch command: %s" % error,
+            "timed_out": False,
+            "cancelled": False,
+            "cwd": run_cwd,
+        }
+
+    collector = BoundedOutputCollector(max_output_bytes)
+    stdout_pipe = proc.stdout
+
+    def _reader():
+        try:
+            while True:
+                chunk = stdout_pipe.read(4096)
+                if not chunk:
+                    break
+                collector.feed(chunk)
+        except Exception:
+            pass
+        finally:
+            try:
+                stdout_pipe.close()
+            except Exception:
+                pass
+
+    reader_thread = threading.Thread(target=_reader, daemon=True)
+    reader_thread.start()
+
+    timeout_s = max(0.05, float(timeout))
+    deadline = time.monotonic() + timeout_s
+    timed_out = False
+    cancelled = False
+
+    while True:
+        rc = proc.poll()
+        if rc is not None:
+            break
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            timed_out = True
+            break
+        step_sleep = min(0.05, remaining)
+        if cancel_event is not None:
+            if cancel_event.wait(step_sleep):
+                cancelled = True
+                break
+        else:
+            time.sleep(step_sleep)
+
+    if timed_out or cancelled:
+        _kill_process_group(proc)
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.wait(timeout=1.0)
+            except Exception:
+                pass
+
+    reader_thread.join(timeout=2.0)
+    if reader_thread.is_alive():
+        try:
+            stdout_pipe.close()
+        except Exception:
+            pass
+        reader_thread.join(timeout=0.5)
+
+    captured = collector.finalize()
+    rc = proc.returncode
+
+    if timed_out or cancelled:
+        note = ("[timed out after %gs]" % round(timeout_s, 2)) if timed_out else "[stopped by user]"
+        combined = (captured.rstrip("\n") + "\n" + note) if captured else note
+        if len(combined.encode("utf-8")) > max_output_bytes:
+            combined = cap_output(combined, max_output_bytes)
+        return {
+            "status": "stopped",
+            "exit_code": rc,
+            "output": combined,
+            "timed_out": timed_out,
+            "cancelled": cancelled,
+            "cwd": run_cwd,
+        }
+
+    status = "ok" if rc == 0 else "error"
+    return {
+        "status": status,
+        "exit_code": rc,
+        "output": captured,
+        "timed_out": False,
+        "cancelled": False,
+        "cwd": run_cwd,
+    }
+
+
+def format_tool_result_for_model(item):
+    """Format a persisted tool attempt as a plain user-role turn for Qwen3.5."""
+    status = str(item.get("status") or "ok")
+    approval = item.get("approval")
+    exit_code = item.get("exit_code")
+    out = str(item.get("output") or "")
+    violation = item.get("protocol_violation")
+
+    if status == "denied":
+        if approval == "policy":
+            body = "Command blocked by policy (status: denied):\n" + (out or "Not permitted.")
+        else:
+            body = "The user denied this command. Do not retry it without asking; continue with a plain reply."
+    elif status == "stopped":
+        code_str = str(exit_code) if isinstance(exit_code, int) else "none"
+        body = "Command stopped (status: stopped, exit_code: %s):\n%s" % (code_str, out or "(no output)")
+    elif status == "error":
+        code_str = str(exit_code) if isinstance(exit_code, int) else "unknown"
+        body = "Command failed (status: error, exit_code: %s):\n%s" % (code_str, out or "(no output)")
+    else:
+        code_str = str(exit_code) if isinstance(exit_code, int) else "0"
+        body = "Command executed (status: ok, exit_code: %s):\n%s" % (code_str, out or "(no output)")
+
+    if violation == "multiple_sh_blocks":
+        body += "\nNote: your reply contained multiple sh blocks; only the first was considered. Reply with at most one ```sh block per turn."
+    return body
 
 
 def derive_title(text):
@@ -201,16 +627,26 @@ class ChatStore:
             status = str(item.get("status") or "ok")
             if status not in TOOL_STATUSES:
                 status = "error"
+            raw_ec = item.get("exit_code")
+            exit_code = raw_ec if (isinstance(raw_ec, int) and not isinstance(raw_ec, bool)) else None
             msg = {
                 "type": "tool",
                 "role": "tool",
                 "command": str(item.get("command") if item.get("command") is not None else ""),
                 "output": str(item.get("output") if item.get("output") is not None else ""),
                 "status": status,
+                "exit_code": exit_code,
                 "ts": ts,
             }
-            if isinstance(item.get("exit_code"), int) and not isinstance(item.get("exit_code"), bool):
-                msg["exit_code"] = item["exit_code"]
+            approval = item.get("approval")
+            if isinstance(approval, str) and approval in TOOL_APPROVALS:
+                msg["approval"] = approval
+            cwd = item.get("cwd")
+            if isinstance(cwd, str) and cwd:
+                msg["cwd"] = cwd
+            violation = item.get("protocol_violation")
+            if isinstance(violation, str) and violation:
+                msg["protocol_violation"] = violation
             return msg
         msg = {
             "type": mtype,
@@ -243,6 +679,7 @@ class ChatStore:
             "max_tokens": parse_max_tokens(raw.get("max_tokens", DEFAULT_MAX_TOKENS)),
             "seed": parse_seed(raw.get("seed", DEFAULT_SEED)),
             "model": str(raw.get("model") or ""),
+            "auto_run": bool(raw.get("auto_run", False)),
             "messages": messages,
         }
 
@@ -270,13 +707,23 @@ class ChatStore:
                         "title": chat["title"],
                         "updated": chat["updated"],
                         "message_count": len(chat["messages"]),
+                        "auto_run": bool(chat.get("auto_run", False)),
                     })
                 except Exception:
                     continue
             items.sort(key=lambda c: c["updated"], reverse=True)
             return items
 
-    def create(self, title=None, system=None, temperature=None, max_tokens=None, seed=None, model=None):
+    def create(
+        self,
+        title=None,
+        system=None,
+        temperature=None,
+        max_tokens=None,
+        seed=None,
+        model=None,
+        auto_run=False,
+    ):
         with self._lock:
             cid = uuid.uuid4().hex[:16]
             ts = now_iso()
@@ -291,6 +738,7 @@ class ChatStore:
                 "max_tokens": parse_max_tokens(max_tokens) if max_tokens is not None else DEFAULT_MAX_TOKENS,
                 "seed": parse_seed(seed),
                 "model": str(model).strip() if model else "",
+                "auto_run": bool(auto_run),
                 "messages": [],
             }
             self._atomic_write(self._path_for(cid), chat)
@@ -325,6 +773,10 @@ class ChatStore:
                 chat["seed"] = parse_seed(fields["seed"])
             if "model" in fields and fields["model"] is not None:
                 chat["model"] = str(fields["model"]).strip()
+            if "auto_run" in fields and fields["auto_run"] is not None:
+                if not isinstance(fields["auto_run"], bool):
+                    raise ValueError("auto_run must be a boolean")
+                chat["auto_run"] = fields["auto_run"]
             if "truncate_to" in fields and fields["truncate_to"] is not None:
                 if isinstance(fields["truncate_to"], bool):
                     raise ValueError("truncate_to must be an integer")
@@ -348,6 +800,9 @@ class ChatStore:
         output=None,
         status=None,
         exit_code=None,
+        approval=None,
+        cwd=None,
+        protocol_violation=None,
     ):
         with self._lock:
             chat = self.get(chat_id)
@@ -359,18 +814,29 @@ class ChatStore:
                 st = str(status if status is not None else "ok")
                 if st not in TOOL_STATUSES:
                     raise ValueError("invalid tool status")
+                ec_val = None
+                if exit_code is not None:
+                    if isinstance(exit_code, bool):
+                        raise ValueError("exit_code must be an integer")
+                    ec_val = int(exit_code)
                 msg = {
                     "type": "tool",
                     "role": "tool",
                     "command": str(command if command is not None else ""),
                     "output": str(output if output is not None else ""),
                     "status": st,
+                    "exit_code": ec_val,
                     "ts": now_iso(),
                 }
-                if exit_code is not None:
-                    if isinstance(exit_code, bool):
-                        raise ValueError("exit_code must be an integer")
-                    msg["exit_code"] = int(exit_code)
+                if approval is not None:
+                    ap = str(approval)
+                    if ap not in TOOL_APPROVALS:
+                        raise ValueError("invalid tool approval")
+                    msg["approval"] = ap
+                if cwd:
+                    msg["cwd"] = str(cwd)
+                if protocol_violation:
+                    msg["protocol_violation"] = str(protocol_violation)
             else:
                 msg = {
                     "type": role,
@@ -424,7 +890,7 @@ class ChatStore:
                 chat["model"] = str(model).strip()
 
             if regenerate:
-                if chat["messages"] and (chat["messages"][-1].get("type") or chat["messages"][-1].get("role")) == "assistant":
+                while chat["messages"] and (chat["messages"][-1].get("type") or chat["messages"][-1].get("role")) in ("assistant", "tool"):
                     chat["messages"].pop()
                 if not chat["messages"] or (chat["messages"][-1].get("type") or chat["messages"][-1].get("role")) != "user":
                     raise ValueError("no user message to regenerate")
@@ -459,6 +925,179 @@ class ChatStore:
                 return False
             os.unlink(path)
             return True
+
+
+class UiPrefsStore:
+    """Thread-safe atomic JSON store for local UI preferences (works when WebView DOM storage is off)."""
+
+    def __init__(self, path=None):
+        self._path = path
+        self._lock = threading.RLock()
+
+    @property
+    def path(self):
+        return self._path if self._path is not None else get_prefs_path()
+
+    def get(self):
+        with self._lock:
+            p = self.path
+            data = {}
+            if os.path.isfile(p):
+                try:
+                    with open(p, "r", encoding="utf-8") as fh:
+                        raw = json.load(fh)
+                    if isinstance(raw, dict):
+                        data = raw
+                except Exception:
+                    data = {}
+            return {
+                "agent_intro_seen": bool(data.get("agent_intro_seen", False)),
+            }
+
+    def update(self, fields):
+        with self._lock:
+            cur = self.get()
+            if "agent_intro_seen" in fields:
+                if not isinstance(fields["agent_intro_seen"], bool):
+                    raise ValueError("agent_intro_seen must be a boolean")
+                cur["agent_intro_seen"] = fields["agent_intro_seen"]
+            p = self.path
+            directory = os.path.dirname(p)
+            os.makedirs(directory, exist_ok=True)
+            fd, tmp_path = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=directory)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(cur, fh, ensure_ascii=False, indent=2)
+                    fh.write("\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_path, p)
+            except Exception:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+                raise
+            return cur
+
+
+class PendingDecision:
+    def __init__(self, cmd_id, run_id, chat_id, command, cwd):
+        self.cmd_id = cmd_id
+        self.run_id = run_id
+        self.chat_id = chat_id
+        self.command = command
+        self.cwd = cwd
+        self.event = threading.Event()
+        self.decision = None
+
+
+class AgentRun:
+    def __init__(self, run_id, chat_id):
+        self.run_id = run_id
+        self.chat_id = chat_id
+        self.cancel_event = threading.Event()
+        self.done_event = threading.Event()
+        self._upstream_lock = threading.Lock()
+        self._upstream = None
+
+    def set_upstream(self, upstream):
+        with self._upstream_lock:
+            self._upstream = upstream
+
+    def cancel(self):
+        self.cancel_event.set()
+        with self._upstream_lock:
+            up = self._upstream
+            self._upstream = None
+        if up is not None:
+            try:
+                up.close()
+            except Exception:
+                pass
+
+
+class AgentCoordinator:
+    """Tracks active agent runs and pending command approvals across HTTP threads."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._runs = {}
+        self._pending = {}
+
+    def start_run(self, chat_id):
+        run = AgentRun(uuid.uuid4().hex[:12], chat_id)
+        with self._lock:
+            self._runs[run.run_id] = run
+        return run
+
+    def finish_run(self, run_id):
+        with self._lock:
+            run = self._runs.pop(run_id, None)
+            stale = [cid for cid, p in self._pending.items() if p.run_id == run_id]
+            for cid in stale:
+                p = self._pending.pop(cid, None)
+                if p is not None:
+                    p.event.set()
+        if run is not None:
+            run.done_event.set()
+
+    def stop_run(self, run_id=None, chat_id=None, wait_timeout=2.0):
+        matched = []
+        with self._lock:
+            if run_id:
+                run = self._runs.get(run_id)
+                if run is not None:
+                    matched.append(run)
+            elif chat_id:
+                for run in self._runs.values():
+                    if run.chat_id == chat_id:
+                        matched.append(run)
+            for run in matched:
+                for p in self._pending.values():
+                    if p.run_id == run.run_id:
+                        p.event.set()
+        for run in matched:
+            run.cancel()
+        if matched and wait_timeout and wait_timeout > 0:
+            deadline = time.monotonic() + float(wait_timeout)
+            for run in matched:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                run.done_event.wait(timeout=rem)
+        return len(matched) > 0
+
+    def create_pending(self, run_id, chat_id, command, cwd):
+        cmd_id = uuid.uuid4().hex[:12]
+        pending = PendingDecision(cmd_id, run_id, chat_id, command, cwd)
+        with self._lock:
+            self._pending[cmd_id] = pending
+        return pending
+
+    def remove_pending(self, cmd_id):
+        with self._lock:
+            self._pending.pop(cmd_id, None)
+
+    def submit_decision(self, cmd_id, decision):
+        if decision not in AGENT_DECISIONS:
+            return 400, {"error": "decision must be approve, deny, or auto"}
+        if not isinstance(cmd_id, str) or not cmd_id.strip():
+            return 400, {"error": "missing command id"}
+        with self._lock:
+            pending = self._pending.get(cmd_id)
+            if pending is None:
+                return 404, {"error": "no pending command with that id"}
+            if pending.decision is not None:
+                return 409, {"error": "decision already recorded"}
+            pending.decision = decision
+            pending.event.set()
+            return 200, {
+                "id": cmd_id,
+                "decision": decision,
+                "chat_id": pending.chat_id,
+                "status": "accepted",
+            }
 
 
 PAGE = r"""<!doctype html>
@@ -888,18 +1527,32 @@ PAGE = r"""<!doctype html>
   .tool-head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+    flex-wrap: wrap;
     padding: 7px 10px;
     background: var(--surface-variant);
     border-bottom: 1px solid var(--outline);
     font-size: 12px;
   }
-  .tool-cmd {
+  .tool-meta {
     flex: 1;
     min-width: 0;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    overflow-x: auto;
+    font-size: 11.5px;
+    color: var(--on-surface-variant);
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .tool-cmd-pre {
+    margin: 0;
+    padding: 8px 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-x: auto;
+    color: var(--on-surface);
+    background: var(--code-bg);
   }
   .tool-status {
     padding: 1px 7px;
@@ -909,9 +1562,86 @@ PAGE = r"""<!doctype html>
     text-transform: uppercase;
     flex-shrink: 0;
   }
+  .tool-status.st-pending { background: var(--err-bg); color: var(--err-text); border: 1px solid var(--accent); }
+  .tool-status.st-approved { background: var(--primary); color: var(--on-primary); }
   .tool-status.st-ok { background: var(--primary-container); color: var(--on-primary-container); }
   .tool-status.st-error, .tool-status.st-denied { background: var(--err-bg); color: var(--err-text); }
   .tool-status.st-stopped { background: var(--surface); color: var(--on-surface-variant); border: 1px solid var(--outline); }
+  .tool-badge-auto {
+    padding: 1px 6px;
+    border-radius: 99px;
+    font-size: 10px;
+    font-weight: 650;
+    text-transform: uppercase;
+    background: var(--err-bg);
+    color: var(--err-text);
+    border: 1px solid var(--accent);
+    flex-shrink: 0;
+  }
+  .tool-note {
+    padding: 6px 10px;
+    font-size: 11.5px;
+    background: var(--err-bg);
+    color: var(--err-text);
+    border-top: 1px solid var(--outline);
+  }
+  .tool-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 8px 10px;
+    background: var(--surface);
+    border-top: 1px solid var(--outline);
+  }
+  .btn-approve {
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 0;
+    background: var(--primary);
+    color: var(--on-primary);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-deny {
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--outline);
+    background: var(--surface-variant);
+    color: var(--on-surface);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .btn-auto {
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--accent);
+    background: var(--err-bg);
+    color: var(--err-text);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-approve[disabled], .btn-deny[disabled], .btn-auto[disabled] {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .tool-details {
+    border-top: 1px solid var(--outline);
+  }
+  .tool-details summary {
+    padding: 6px 10px;
+    font-size: 12px;
+    color: var(--on-surface-variant);
+    background: var(--surface-variant);
+    cursor: pointer;
+    user-select: none;
+  }
   .tool-out {
     margin: 0;
     padding: 9px 12px;
@@ -920,6 +1650,19 @@ PAGE = r"""<!doctype html>
     font-size: 12.5px;
     line-height: 1.45;
     white-space: pre-wrap;
+    border-top: 1px solid var(--outline);
+  }
+  .chat-auto-pill {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 99px;
+    font-size: 9.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    background: var(--err-bg);
+    color: var(--err-text);
+    border: 1px solid var(--accent);
+    flex-shrink: 0;
   }
   .msg.err {
     background: var(--err-bg);
@@ -1079,6 +1822,64 @@ PAGE = r"""<!doctype html>
     white-space: pre;
   }
 
+  /* Auto-run warning banner */
+  #autorun-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 7px 12px;
+    background: var(--err-bg);
+    color: var(--err-text);
+    border-top: 1px solid var(--accent);
+    font-size: 12.5px;
+  }
+  #autorun-banner.visible { display: flex; }
+
+  /* Agent one-time modal */
+  #agent-modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: var(--scrim);
+    z-index: 60;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  #agent-modal-backdrop.open { display: flex; }
+  .modal-card {
+    width: min(100%, 460px);
+    background: var(--surface);
+    color: var(--on-surface);
+    border: 1px solid var(--outline);
+    border-radius: 14px;
+    padding: 18px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .modal-card h2 { margin: 0; font-size: 16.5px; }
+  .modal-card p { margin: 0; font-size: 13.5px; color: var(--on-surface-variant); }
+  .modal-card ul { margin: 2px 0; padding-left: 1.25em; font-size: 13px; color: var(--on-surface); }
+  .modal-card li { margin: 4px 0; }
+  .modal-warn {
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: var(--err-bg);
+    color: var(--err-text);
+    border: 1px solid var(--accent);
+    font-size: 12.5px;
+  }
+  .modal-btns {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 4px;
+  }
+
   /* Composer */
   form#f {
     display: flex;
@@ -1087,6 +1888,31 @@ PAGE = r"""<!doctype html>
     padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--outline);
     background: var(--surface);
+  }
+  button#agent-toggle {
+    min-height: 44px;
+    padding: 0 11px;
+    border-radius: 12px;
+    border: 1px solid var(--outline);
+    background: var(--surface-variant);
+    color: var(--on-surface-variant);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  button#agent-toggle:hover { border-color: var(--primary); color: var(--on-surface); }
+  button#agent-toggle.on {
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+    border-color: var(--primary);
+  }
+  button#agent-toggle.on.autorun-on {
+    background: var(--err-bg);
+    color: var(--err-text);
+    border-color: var(--accent);
   }
   textarea#q {
     flex: 1;
@@ -1198,11 +2024,36 @@ PAGE = r"""<!doctype html>
 
   <div id="log"></div>
 
+  <div id="autorun-banner" role="alert">
+    <span><strong>Auto-run is ON for this chat</strong> &mdash; model shell commands will execute without asking.</span>
+    <button type="button" id="disable-autorun" class="act-btn">Turn off auto-run</button>
+  </div>
+
   <form id="f">
+    <button type="button" id="agent-toggle" aria-pressed="false" title="Allow the model to propose shell commands with your approval">Agent: Off</button>
     <textarea id="q" rows="1" placeholder="Ask the local model something (Enter to send, Shift+Enter for newline)" autocomplete="off" autocapitalize="sentences"></textarea>
     <button type="submit" id="send">Send</button>
   </form>
 </main>
+
+<div id="agent-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="agent-modal-title">
+  <div class="modal-card">
+    <h2 id="agent-modal-title">Enable Agent mode (shell access)?</h2>
+    <p>Agent mode lets the local model propose bash commands in your guest home directory.</p>
+    <ul>
+      <li>Runs unprivileged as <strong>omarchy</strong> &mdash; never root, never sudo, never <code>/etc/phoshdroid</code>.</li>
+      <li>Every command pauses for your <strong>Approve</strong> or <strong>Deny</strong> decision by default.</li>
+      <li>Capped at 6 steps per turn, 60 s per command, and 8 KB of output.</li>
+    </ul>
+    <div class="modal-warn">
+      <strong>About auto-run:</strong> &ldquo;Auto-run this chat&rdquo; skips future prompts in that conversation only. Your home directory holds the 5.6 GB model weights and Omarchy config, so only enable auto-run when you accept that risk.
+    </div>
+    <div class="modal-btns">
+      <button type="button" id="agent-modal-cancel" class="tool-btn">Cancel</button>
+      <button type="button" id="agent-modal-confirm" class="btn-primary">Enable Agent mode</button>
+    </div>
+  </div>
+</div>
 
 <script>
 const DEFAULTS = { system: '', temperature: 0, max_tokens: 256, seed: null };
@@ -1234,6 +2085,12 @@ const logEl = document.getElementById('log');
 const form = document.getElementById('f');
 const inputEl = document.getElementById('q');
 const sendBtn = document.getElementById('send');
+const agentToggleBtn = document.getElementById('agent-toggle');
+const autorunBanner = document.getElementById('autorun-banner');
+const disableAutorunBtn = document.getElementById('disable-autorun');
+const agentModalBackdrop = document.getElementById('agent-modal-backdrop');
+const agentModalCancelBtn = document.getElementById('agent-modal-cancel');
+const agentModalConfirmBtn = document.getElementById('agent-modal-confirm');
 
 const state = {
   chats: [],
@@ -1247,6 +2104,11 @@ const state = {
   confirmDeleteId: null,
   editingMsgIdx: null,
   activeCtrl: null,
+  activeRunId: null,
+  activeIsAgent: false,
+  lastStopPromise: null,
+  agentMode: false,
+  agentIntroSeen: false,
   saveTimer: null
 };
 
@@ -1904,6 +2766,13 @@ function renderSidebar() {
     titleSpan.className = 'chat-title';
     titleSpan.textContent = item.title || 'New chat';
     top.appendChild(titleSpan);
+    if (item.auto_run) {
+      const autoPill = document.createElement('span');
+      autoPill.className = 'chat-auto-pill';
+      autoPill.textContent = 'auto';
+      autoPill.title = 'Auto-run enabled for this chat';
+      top.appendChild(autoPill);
+    }
 
     const tools = document.createElement('div');
     tools.className = 'chat-tools';
@@ -1971,10 +2840,285 @@ function renderSidebar() {
   });
 }
 
+function updateAgentControls() {
+  const autoOn = Boolean(state.currentChat && state.currentChat.auto_run);
+  agentToggleBtn.classList.toggle('on', state.agentMode);
+  agentToggleBtn.classList.toggle('autorun-on', state.agentMode && autoOn);
+  agentToggleBtn.setAttribute('aria-pressed', state.agentMode ? 'true' : 'false');
+  if (state.agentMode) {
+    agentToggleBtn.textContent = autoOn ? 'Agent: Auto' : 'Agent: On';
+  } else {
+    agentToggleBtn.textContent = 'Agent: Off';
+  }
+  autorunBanner.classList.toggle('visible', autoOn);
+}
+
+function openAgentIntroModal() {
+  agentModalBackdrop.classList.add('open');
+  agentModalConfirmBtn.focus();
+}
+
+function closeAgentIntroModal() {
+  agentModalBackdrop.classList.remove('open');
+}
+
+async function confirmAgentIntro() {
+  state.agentIntroSeen = true;
+  state.agentMode = true;
+  closeAgentIntroModal();
+  updateAgentControls();
+  try {
+    await fetch('/api/prefs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ agent_intro_seen: true })
+    });
+  } catch (_) {}
+}
+
+agentToggleBtn.addEventListener('click', () => {
+  if (state.agentMode) {
+    state.agentMode = false;
+    updateAgentControls();
+    return;
+  }
+  if (!state.agentIntroSeen) {
+    openAgentIntroModal();
+    return;
+  }
+  state.agentMode = true;
+  updateAgentControls();
+});
+
+agentModalCancelBtn.addEventListener('click', closeAgentIntroModal);
+agentModalConfirmBtn.addEventListener('click', confirmAgentIntro);
+agentModalBackdrop.addEventListener('click', (e) => {
+  if (e.target === agentModalBackdrop) closeAgentIntroModal();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && agentModalBackdrop.classList.contains('open')) {
+    closeAgentIntroModal();
+  }
+});
+
+disableAutorunBtn.addEventListener('click', async () => {
+  if (!state.currentChat) return;
+  const cid = state.currentChat.id;
+  try {
+    const r = await fetch('/api/chats/' + encodeURIComponent(cid), {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ auto_run: false })
+    });
+    if (r.ok) {
+      const updated = await r.json();
+      if (state.currentChat && state.currentChat.id === updated.id) {
+        state.currentChat.auto_run = Boolean(updated.auto_run);
+        state.currentChat.updated = updated.updated;
+      }
+      updateAgentControls();
+      loadChats(false);
+    }
+  } catch (_) {}
+});
+
+function formatOutputSummary(output) {
+  const txt = String(output || '');
+  const lines = txt ? txt.split('\n').length : 0;
+  const bytes = new TextEncoder().encode(txt).length;
+  return 'Output (' + lines + (lines === 1 ? ' line' : ' lines') + ', ' + bytes + ' B)';
+}
+
+async function submitCommandDecision(cmdId, decision, cardCtrl) {
+  cardCtrl.setBusy(true, 'Sending ' + decision + '\u2026');
+  try {
+    const r = await fetch('/api/agent/decision', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: cmdId, decision: decision })
+    });
+    if (!r.ok) {
+      let msg = 'HTTP ' + r.status;
+      try {
+        const j = await r.json();
+        if (j && j.error) msg = j.error;
+      } catch (_) {}
+      cardCtrl.setError('Decision failed: ' + msg);
+      cardCtrl.setBusy(false);
+    }
+  } catch (err) {
+    cardCtrl.setError('Decision failed: ' + (err && err.message ? err.message : err));
+    cardCtrl.setBusy(false);
+  }
+}
+
+function createToolCard(initial) {
+  const data = Object.assign({
+    id: null,
+    command: '',
+    output: '',
+    status: 'ok',
+    exit_code: null,
+    approval: null,
+    cwd: '',
+    protocol_violation: null
+  }, initial || {});
+
+  const wrap = document.createElement('div');
+  wrap.className = 'msg-wrap tool';
+  const card = document.createElement('div');
+  card.className = 'msg tool';
+  wrap.appendChild(card);
+
+  const head = document.createElement('div');
+  head.className = 'tool-head';
+  const badge = document.createElement('span');
+  const autoBadge = document.createElement('span');
+  autoBadge.className = 'tool-badge-auto';
+  autoBadge.textContent = 'auto';
+  const metaSpan = document.createElement('span');
+  metaSpan.className = 'tool-meta';
+  const copyCmd = document.createElement('button');
+  copyCmd.type = 'button';
+  copyCmd.className = 'code-copy';
+  copyCmd.textContent = 'Copy';
+  copyCmd.addEventListener('click', () => {
+    const full = (data.command || '') + (data.output ? ('\n' + data.output) : '');
+    copyText(full, copyCmd);
+  });
+  head.appendChild(badge);
+  head.appendChild(autoBadge);
+  head.appendChild(metaSpan);
+  head.appendChild(copyCmd);
+  card.appendChild(head);
+
+  const cmdPre = document.createElement('pre');
+  cmdPre.className = 'tool-cmd-pre';
+  card.appendChild(cmdPre);
+
+  const noteEl = document.createElement('div');
+  noteEl.className = 'tool-note';
+  card.appendChild(noteEl);
+
+  const actionsEl = document.createElement('div');
+  actionsEl.className = 'tool-actions';
+  const approveBtn = document.createElement('button');
+  approveBtn.type = 'button';
+  approveBtn.className = 'btn-approve';
+  approveBtn.textContent = 'Approve';
+  const denyBtn = document.createElement('button');
+  denyBtn.type = 'button';
+  denyBtn.className = 'btn-deny';
+  denyBtn.textContent = 'Deny';
+  const autoBtn = document.createElement('button');
+  autoBtn.type = 'button';
+  autoBtn.className = 'btn-auto';
+  autoBtn.textContent = 'Auto-run this chat';
+  const actionHint = document.createElement('span');
+  actionHint.className = 'tool-meta';
+  actionsEl.appendChild(approveBtn);
+  actionsEl.appendChild(denyBtn);
+  actionsEl.appendChild(autoBtn);
+  actionsEl.appendChild(actionHint);
+  card.appendChild(actionsEl);
+
+  const detailsEl = document.createElement('details');
+  detailsEl.className = 'tool-details';
+  const summaryEl = document.createElement('summary');
+  const outPre = document.createElement('pre');
+  outPre.className = 'tool-out';
+  detailsEl.appendChild(summaryEl);
+  detailsEl.appendChild(outPre);
+  card.appendChild(detailsEl);
+
+  let errorNote = '';
+
+  const ctrl = {
+    wrap: wrap,
+    setBusy(busy, label) {
+      approveBtn.disabled = busy;
+      denyBtn.disabled = busy;
+      autoBtn.disabled = busy;
+      actionHint.textContent = busy ? (label || 'Working\u2026') : '';
+    },
+    setError(msg) {
+      errorNote = msg || '';
+      paint();
+    },
+    update(patch) {
+      Object.assign(data, patch || {});
+      errorNote = '';
+      paint();
+    }
+  };
+
+  approveBtn.addEventListener('click', () => {
+    if (data.id) submitCommandDecision(data.id, 'approve', ctrl);
+  });
+  denyBtn.addEventListener('click', () => {
+    if (data.id) submitCommandDecision(data.id, 'deny', ctrl);
+  });
+  autoBtn.addEventListener('click', () => {
+    if (data.id) submitCommandDecision(data.id, 'auto', ctrl);
+  });
+
+  function paint() {
+    const allowed = ['pending', 'approved', 'denied', 'ok', 'error', 'stopped'];
+    const st = allowed.includes(String(data.status || '')) ? String(data.status) : 'error';
+    badge.className = 'tool-status st-' + st;
+    badge.textContent = st;
+    autoBadge.style.display = (data.approval === 'auto') ? '' : 'none';
+
+    const bits = [];
+    if (st === 'approved') bits.push('running\u2026');
+    if (st === 'pending') bits.push('awaiting approval');
+    if (typeof data.exit_code === 'number') bits.push('exit ' + data.exit_code);
+    if (data.cwd) bits.push(data.cwd);
+    metaSpan.textContent = bits.join(' \u00b7 ');
+
+    cmdPre.textContent = '$ ' + (data.command || '');
+
+    const notes = [];
+    if (data.protocol_violation === 'multiple_sh_blocks') {
+      notes.push('Protocol notice: model sent multiple sh blocks; only the first was considered.');
+    }
+    if (errorNote) notes.push(errorNote);
+    if (notes.length) {
+      noteEl.style.display = '';
+      noteEl.textContent = notes.join(' ');
+    } else {
+      noteEl.style.display = 'none';
+    }
+
+    const showActions = st === 'pending' && Boolean(data.id);
+    actionsEl.style.display = showActions ? 'flex' : 'none';
+    if (showActions) {
+      approveBtn.disabled = false;
+      denyBtn.disabled = false;
+      autoBtn.disabled = false;
+      actionHint.textContent = '';
+    }
+
+    if (data.output) {
+      detailsEl.style.display = '';
+      summaryEl.textContent = formatOutputSummary(data.output);
+      outPre.textContent = data.output;
+      const lineCount = String(data.output).split('\n').length;
+      detailsEl.open = lineCount <= 12;
+    } else {
+      detailsEl.style.display = 'none';
+    }
+  }
+
+  paint();
+  return ctrl;
+}
+
 function renderMessages() {
   logEl.textContent = '';
   const chat = state.currentChat;
   pageTitleEl.textContent = (chat && chat.title && chat.title !== 'New chat') ? chat.title : 'TensorFold \u00b7 Local Chat';
+  updateAgentControls();
   const msgs = chat ? (chat.messages || []) : [];
 
   if (!msgs.length) {
@@ -1996,37 +3140,8 @@ function renderMessages() {
   msgs.forEach((m, idx) => {
     const mtype = m.type || m.role || 'assistant';
     if (mtype === 'tool') {
-      const wrap = document.createElement('div');
-      wrap.className = 'msg-wrap tool';
-      const card = document.createElement('div');
-      card.className = 'msg tool';
-      const head = document.createElement('div');
-      head.className = 'tool-head';
-      const st = String(m.status || 'ok');
-      const badge = document.createElement('span');
-      badge.className = 'tool-status st-' + (['ok', 'error', 'denied', 'stopped'].includes(st) ? st : 'error');
-      badge.textContent = st;
-      const cmdEl = document.createElement('span');
-      cmdEl.className = 'tool-cmd';
-      cmdEl.textContent = '$ ' + (m.command || '');
-      const copyCmd = document.createElement('button');
-      copyCmd.type = 'button';
-      copyCmd.className = 'code-copy';
-      copyCmd.textContent = 'Copy';
-      const fullCopy = (m.command || '') + (m.output ? ('\n' + m.output) : '');
-      copyCmd.addEventListener('click', () => copyText(fullCopy, copyCmd));
-      head.appendChild(badge);
-      head.appendChild(cmdEl);
-      head.appendChild(copyCmd);
-      card.appendChild(head);
-      if (m.output) {
-        const pre = document.createElement('pre');
-        pre.className = 'tool-out';
-        pre.textContent = m.output;
-        card.appendChild(pre);
-      }
-      wrap.appendChild(card);
-      logEl.appendChild(wrap);
+      const toolCtrl = createToolCard(m);
+      logEl.appendChild(toolCtrl.wrap);
       return;
     }
 
@@ -2182,9 +3297,24 @@ function clearPendingSave() {
   }
 }
 
+function stopActiveRun() {
+  if (!state.activeCtrl) return;
+  const runId = state.activeRunId;
+  const chatId = state.currentChat ? state.currentChat.id : null;
+  if (runId || (state.activeIsAgent && chatId)) {
+    state.lastStopPromise = fetch('/api/agent/stop', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ run_id: runId || undefined, chat_id: chatId || undefined }),
+      keepalive: true
+    }).catch(() => {});
+  }
+  state.activeCtrl.abort();
+}
+
 async function selectChat(chatId) {
   clearPendingSave();
-  if (state.activeCtrl) state.activeCtrl.abort();
+  stopActiveRun();
   state.editingMsgIdx = null;
   state.renamingId = null;
   state.confirmDeleteId = null;
@@ -2200,7 +3330,7 @@ async function selectChat(chatId) {
 
 async function createChat() {
   clearPendingSave();
-  if (state.activeCtrl) state.activeCtrl.abort();
+  stopActiveRun();
   state.editingMsgIdx = null;
   const vals = readSettingsFromControls();
   try {
@@ -2261,7 +3391,7 @@ async function deleteChat(chatId) {
   clearPendingSave();
   state.confirmDeleteId = null;
   if (state.activeCtrl && state.currentChat && state.currentChat.id === chatId) {
-    state.activeCtrl.abort();
+    stopActiveRun();
   }
   try {
     const r = await fetch('/api/chats/' + encodeURIComponent(chatId), { method: 'DELETE' });
@@ -2283,6 +3413,15 @@ async function deleteChat(chatId) {
 }
 
 newChatBtn.addEventListener('click', () => createChat());
+
+async function loadPrefs() {
+  try {
+    const r = await fetch('/api/prefs');
+    if (!r.ok) return;
+    const d = await r.json();
+    state.agentIntroSeen = Boolean(d && d.agent_intro_seen);
+  } catch (_) {}
+}
 
 async function loadStatusAndModels() {
   fetch('/api/status').then(r => r.ok ? r.json() : Promise.reject()).then(d => {
@@ -2332,7 +3471,7 @@ inputEl.addEventListener('keydown', (e) => {
 sendBtn.addEventListener('click', (e) => {
   if (state.activeCtrl) {
     e.preventDefault();
-    state.activeCtrl.abort();
+    stopActiveRun();
   }
 });
 
@@ -2346,10 +3485,29 @@ form.addEventListener('submit', (e) => {
   streamTurn({ prompt: text });
 });
 
+function createLiveAssistantBubble(initialMeta) {
+  const wrap = document.createElement('div');
+  wrap.className = 'msg-wrap it';
+  const bubble = document.createElement('div');
+  bubble.className = 'msg it';
+  const bodyEl = document.createElement('div');
+  bodyEl.className = 'md-body';
+  const metaEl = document.createElement('div');
+  metaEl.className = 'meta';
+  metaEl.textContent = initialMeta || 'waiting for first token\u2026';
+  bubble.appendChild(bodyEl);
+  bubble.appendChild(metaEl);
+  wrap.appendChild(bubble);
+  logEl.appendChild(wrap);
+  logEl.scrollTop = logEl.scrollHeight;
+  return { wrap, bubble, bodyEl, metaEl };
+}
+
 async function streamTurn(opts) {
   if (state.activeCtrl) return;
   clearPendingSave();
   const settings = readSettingsFromControls();
+  const agentMode = Boolean(state.agentMode);
 
   if (!state.currentChat) {
     const created = await createChat();
@@ -2359,7 +3517,7 @@ async function streamTurn(opts) {
   const chat = state.currentChat;
   Object.assign(chat, settings);
   if (opts.regenerate) {
-    if (chat.messages.length && (chat.messages[chat.messages.length - 1].type || chat.messages[chat.messages.length - 1].role) === 'assistant') {
+    while (chat.messages.length && ['assistant', 'tool'].includes(chat.messages[chat.messages.length - 1].type || chat.messages[chat.messages.length - 1].role)) {
       chat.messages.pop();
     }
     if (!chat.messages.length || (chat.messages[chat.messages.length - 1].type || chat.messages[chat.messages.length - 1].role) !== 'user') return;
@@ -2376,39 +3534,12 @@ async function streamTurn(opts) {
 
   renderMessages();
 
-  // Live streaming bubble
-  const wrap = document.createElement('div');
-  wrap.className = 'msg-wrap it';
-  const bubble = document.createElement('div');
-  bubble.className = 'msg it';
-  const bodyEl = document.createElement('div');
-  bodyEl.className = 'md-body';
-  const metaEl = document.createElement('div');
-  metaEl.className = 'meta';
-  metaEl.textContent = 'waiting for first token\u2026';
-  bubble.appendChild(bodyEl);
-  bubble.appendChild(metaEl);
-  wrap.appendChild(bubble);
-  logEl.appendChild(wrap);
-  logEl.scrollTop = logEl.scrollHeight;
-
   const ctrl = new AbortController();
   state.activeCtrl = ctrl;
+  state.activeRunId = null;
+  state.activeIsAgent = agentMode;
   sendBtn.textContent = 'Stop';
   sendBtn.classList.add('stopping');
-
-  const t0 = performance.now();
-  let first = null;
-  let tokens = 0;
-  let answer = '';
-  let renderPending = false;
-
-  const paintAnswer = () => {
-    renderPending = false;
-    bodyEl.textContent = '';
-    bodyEl.appendChild(renderMarkdown(answer));
-    logEl.scrollTop = logEl.scrollHeight;
-  };
 
   const reqBody = {
     chat_id: chat.id,
@@ -2418,6 +3549,7 @@ async function streamTurn(opts) {
     seed: settings.seed,
     model: settings.model
   };
+  if (agentMode) reqBody.agent = true;
   if (opts.regenerate) {
     reqBody.regenerate = true;
   } else {
@@ -2425,8 +3557,144 @@ async function streamTurn(opts) {
     if (typeof opts.editIndex === 'number') reqBody.edit_index = opts.editIndex;
   }
 
-  let finishedOk = false;
-  let wasAborted = false;
+  if (!agentMode) {
+    const live = createLiveAssistantBubble('waiting for first token\u2026');
+    const t0 = performance.now();
+    let first = null;
+    let tokens = 0;
+    let answer = '';
+    let renderPending = false;
+
+    const paintAnswer = () => {
+      renderPending = false;
+      live.bodyEl.textContent = '';
+      live.bodyEl.appendChild(renderMarkdown(answer));
+      logEl.scrollTop = logEl.scrollHeight;
+    };
+
+    let finishedOk = false;
+    let wasAborted = false;
+
+    try {
+      const r = await fetch('/api/chat/stream', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(reqBody),
+        signal: ctrl.signal
+      });
+      if (!r.ok || !r.body) {
+        let detail = 'HTTP ' + r.status;
+        try {
+          const ej = await r.json();
+          if (ej && ej.error) detail = ej.error;
+        } catch (_) {}
+        throw new Error(detail);
+      }
+
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buf += dec.decode(chunk.value, { stream: true });
+        let cut;
+        while ((cut = buf.indexOf('\n\n')) >= 0) {
+          const frame = buf.slice(0, cut);
+          buf = buf.slice(cut + 2);
+          const line = frame.split('\n').filter(l => l.startsWith('data: '))[0];
+          if (!line) continue;
+          const data = line.slice(6).trim();
+          if (!data || data === '[DONE]') continue;
+          let j = null;
+          try { j = JSON.parse(data); } catch (_) { continue; }
+          const piece = ((((j.choices || [])[0] || {}).delta) || {}).content || '';
+          if (!piece) continue;
+          if (first === null) first = performance.now();
+          answer += piece;
+          tokens += 1;
+          if (!renderPending) {
+            renderPending = true;
+            requestAnimationFrame(paintAnswer);
+          }
+          if (tokens === 1 || tokens % 3 === 0) {
+            const el = (performance.now() - first) / 1000;
+            live.metaEl.textContent = tokens + ' tok \u00b7 ' + (tokens / Math.max(el, 0.001)).toFixed(1) + ' tok/s';
+          }
+        }
+      }
+      paintAnswer();
+      const secs = Number(((performance.now() - t0) / 1000).toFixed(2));
+      const ttft = first === null ? null : Number(((first - t0) / 1000).toFixed(2));
+      const decode = first === null ? 0 : (performance.now() - first) / 1000;
+      const tps = tokens > 0 ? Number((tokens / Math.max(decode, 0.001)).toFixed(1)) : 0;
+      chat.messages.push({
+        type: 'assistant',
+        role: 'assistant',
+        content: answer,
+        ts: new Date().toISOString(),
+        truncated: false,
+        stats: { tokens: tokens, ttft_s: ttft, tok_per_sec: tps, total_s: secs }
+      });
+      finishedOk = true;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        wasAborted = true;
+        paintAnswer();
+        if (answer) {
+          const secs = Number(((performance.now() - t0) / 1000).toFixed(2));
+          const ttft = first === null ? null : Number(((first - t0) / 1000).toFixed(2));
+          const decode = first === null ? 0 : (performance.now() - first) / 1000;
+          const tps = tokens > 0 ? Number((tokens / Math.max(decode, 0.001)).toFixed(1)) : 0;
+          chat.messages.push({
+            type: 'assistant',
+            role: 'assistant',
+            content: answer,
+            ts: new Date().toISOString(),
+            truncated: true,
+            stats: { tokens: tokens, ttft_s: ttft, tok_per_sec: tps, total_s: secs }
+          });
+        }
+      } else {
+        live.bubble.classList.add('err');
+        live.bodyEl.textContent = 'request failed: ' + (err && err.message ? err.message : err);
+        live.metaEl.textContent = '';
+      }
+    } finally {
+      if (state.activeCtrl === ctrl) {
+        state.activeCtrl = null;
+        state.activeRunId = null;
+        state.activeIsAgent = false;
+        sendBtn.textContent = 'Send';
+        sendBtn.classList.remove('stopping');
+      }
+      if ((finishedOk || wasAborted) && state.currentChat && state.currentChat.id === chat.id) {
+        renderMessages();
+      }
+      loadChats(false);
+      inputEl.focus();
+    }
+    return;
+  }
+
+  // Agent mode stream: handles multi-step deltas, command approval pauses, and results.
+  let liveStep = createLiveAssistantBubble('Agent starting\u2026');
+  let stepFirst = null;
+  let stepTokens = 0;
+  let stepAnswer = '';
+  let stepRenderPending = false;
+  let stepNum = 1;
+  let maxSteps = 6;
+  const liveCards = {};
+  let agentFailed = false;
+
+  const paintStep = () => {
+    stepRenderPending = false;
+    if (!liveStep) return;
+    liveStep.bodyEl.textContent = '';
+    liveStep.bodyEl.appendChild(renderMarkdown(stepAnswer));
+    logEl.scrollTop = logEl.scrollHeight;
+  };
 
   try {
     const r = await fetch('/api/chat/stream', {
@@ -2444,9 +3712,13 @@ async function streamTurn(opts) {
       throw new Error(detail);
     }
 
+    const hdrRunId = r.headers.get('x-agent-run-id');
+    if (hdrRunId) state.activeRunId = hdrRunId;
+
     const reader = r.body.getReader();
     const dec = new TextDecoder();
     let buf = '';
+
     for (;;) {
       const chunk = await reader.read();
       if (chunk.done) break;
@@ -2461,74 +3733,163 @@ async function streamTurn(opts) {
         if (!data || data === '[DONE]') continue;
         let j = null;
         try { j = JSON.parse(data); } catch (_) { continue; }
-        const piece = ((((j.choices || [])[0] || {}).delta) || {}).content || '';
-        if (!piece) continue;
-        if (first === null) first = performance.now();
-        answer += piece;
-        tokens += 1;
-        if (!renderPending) {
-          renderPending = true;
-          requestAnimationFrame(paintAnswer);
-        }
-        if (tokens === 1 || tokens % 3 === 0) {
-          const el = (performance.now() - first) / 1000;
-          metaEl.textContent = tokens + ' tok \u00b7 ' + (tokens / Math.max(el, 0.001)).toFixed(1) + ' tok/s';
+        const etype = j.type;
+
+        if (etype === 'agent_start') {
+          if (j.run_id) state.activeRunId = j.run_id;
+          if (typeof j.max_steps === 'number') maxSteps = j.max_steps;
+          if (typeof j.auto_run === 'boolean') {
+            chat.auto_run = j.auto_run;
+            updateAgentControls();
+          }
+        } else if (etype === 'step_start') {
+          stepNum = j.step || stepNum;
+          if (typeof j.max_steps === 'number') maxSteps = j.max_steps;
+          stepFirst = null;
+          stepTokens = 0;
+          stepAnswer = '';
+          stepRenderPending = false;
+          if (!liveStep) {
+            liveStep = createLiveAssistantBubble('Step ' + stepNum + '/' + maxSteps + ' \u00b7 waiting for first token\u2026');
+          } else {
+            liveStep.metaEl.textContent = 'Step ' + stepNum + '/' + maxSteps + ' \u00b7 waiting for first token\u2026';
+          }
+        } else if (etype === 'delta') {
+          const piece = j.content || '';
+          if (!piece) continue;
+          if (!liveStep) {
+            liveStep = createLiveAssistantBubble('Step ' + stepNum + '/' + maxSteps);
+          }
+          if (stepFirst === null) stepFirst = performance.now();
+          stepAnswer += piece;
+          stepTokens += 1;
+          if (!stepRenderPending) {
+            stepRenderPending = true;
+            requestAnimationFrame(paintStep);
+          }
+          if (stepTokens === 1 || stepTokens % 3 === 0) {
+            const el = (performance.now() - stepFirst) / 1000;
+            liveStep.metaEl.textContent = 'Step ' + stepNum + '/' + maxSteps + ' \u00b7 ' + stepTokens + ' tok \u00b7 ' + (stepTokens / Math.max(el, 0.001)).toFixed(1) + ' tok/s';
+          }
+        } else if (etype === 'step_done') {
+          if (j.has_command) {
+            if (liveStep && liveStep.wrap.parentNode) {
+              liveStep.wrap.parentNode.removeChild(liveStep.wrap);
+            }
+            liveStep = null;
+          } else if (liveStep) {
+            paintStep();
+            liveStep.metaEl.textContent = formatStatsText(j.stats, false);
+            liveStep = null;
+          }
+        } else if (etype === 'command_request') {
+          const cardCtrl = createToolCard({
+            id: j.id,
+            command: j.command,
+            cwd: j.cwd,
+            status: j.auto_run ? 'approved' : 'pending',
+            approval: j.auto_run ? 'auto' : null,
+            protocol_violation: j.protocol_violation || null
+          });
+          liveCards[j.id] = cardCtrl;
+          logEl.appendChild(cardCtrl.wrap);
+          logEl.scrollTop = logEl.scrollHeight;
+        } else if (etype === 'chat_updated') {
+          if (typeof j.auto_run === 'boolean') {
+            chat.auto_run = j.auto_run;
+            updateAgentControls();
+            loadChats(false);
+          }
+        } else if (etype === 'command_status') {
+          const cardCtrl = liveCards[j.id];
+          if (cardCtrl) {
+            cardCtrl.update({ status: j.status, approval: j.approval });
+            logEl.scrollTop = logEl.scrollHeight;
+          }
+        } else if (etype === 'command_result') {
+          let cardCtrl = liveCards[j.id];
+          if (!cardCtrl) {
+            cardCtrl = createToolCard({
+              id: j.id,
+              command: j.command,
+              cwd: j.cwd,
+              status: j.status,
+              exit_code: j.exit_code,
+              output: j.output,
+              approval: j.approval,
+              protocol_violation: j.protocol_violation || null
+            });
+            liveCards[j.id] = cardCtrl;
+            logEl.appendChild(cardCtrl.wrap);
+          } else {
+            cardCtrl.update({
+              status: j.status,
+              exit_code: j.exit_code,
+              output: j.output,
+              approval: j.approval,
+              cwd: j.cwd,
+              protocol_violation: j.protocol_violation || null
+            });
+          }
+          logEl.scrollTop = logEl.scrollHeight;
+        } else if (etype === 'agent_error') {
+          agentFailed = true;
+          const errBubble = liveStep || createLiveAssistantBubble('');
+          errBubble.bubble.classList.add('err');
+          errBubble.bodyEl.textContent = 'agent error: ' + (j.error || 'unknown error');
+          errBubble.metaEl.textContent = '';
+          liveStep = null;
+        } else if (etype === 'agent_done') {
+          if (j.message && j.reason === 'step_limit') {
+            const noteB = createLiveAssistantBubble('');
+            noteB.bodyEl.textContent = j.message;
+            noteB.metaEl.textContent = 'step limit';
+          }
         }
       }
     }
-    paintAnswer();
-    const secs = Number(((performance.now() - t0) / 1000).toFixed(2));
-    const ttft = first === null ? null : Number(((first - t0) / 1000).toFixed(2));
-    const decode = first === null ? 0 : (performance.now() - first) / 1000;
-    const tps = tokens > 0 ? Number((tokens / Math.max(decode, 0.001)).toFixed(1)) : 0;
-    chat.messages.push({
-      type: 'assistant',
-      role: 'assistant',
-      content: answer,
-      ts: new Date().toISOString(),
-      truncated: false,
-      stats: { tokens: tokens, ttft_s: ttft, tok_per_sec: tps, total_s: secs }
-    });
-    finishedOk = true;
   } catch (err) {
-    if (err && err.name === 'AbortError') {
-      wasAborted = true;
-      paintAnswer();
-      if (answer) {
-        const secs = Number(((performance.now() - t0) / 1000).toFixed(2));
-        const ttft = first === null ? null : Number(((first - t0) / 1000).toFixed(2));
-        const decode = first === null ? 0 : (performance.now() - first) / 1000;
-        const tps = tokens > 0 ? Number((tokens / Math.max(decode, 0.001)).toFixed(1)) : 0;
-        chat.messages.push({
-          type: 'assistant',
-          role: 'assistant',
-          content: answer,
-          ts: new Date().toISOString(),
-          truncated: true,
-          stats: { tokens: tokens, ttft_s: ttft, tok_per_sec: tps, total_s: secs }
-        });
-      }
-    } else {
-      bubble.classList.add('err');
-      bodyEl.textContent = 'request failed: ' + (err && err.message ? err.message : err);
-      metaEl.textContent = '';
+    if (!err || err.name !== 'AbortError') {
+      agentFailed = true;
+      const errBubble = liveStep || createLiveAssistantBubble('');
+      errBubble.bubble.classList.add('err');
+      errBubble.bodyEl.textContent = 'request failed: ' + (err && err.message ? err.message : err);
+      errBubble.metaEl.textContent = '';
     }
   } finally {
     if (state.activeCtrl === ctrl) {
       state.activeCtrl = null;
+      state.activeRunId = null;
+      state.activeIsAgent = false;
       sendBtn.textContent = 'Send';
       sendBtn.classList.remove('stopping');
     }
-    if ((finishedOk || wasAborted) && state.currentChat && state.currentChat.id === chat.id) {
-      renderMessages();
+    if (state.lastStopPromise) {
+      const sp = state.lastStopPromise;
+      state.lastStopPromise = null;
+      try { await sp; } catch (_) {}
+    }
+    if (!agentFailed && state.currentChat && state.currentChat.id === chat.id) {
+      try {
+        const refreshed = await fetch('/api/chats/' + encodeURIComponent(chat.id));
+        if (refreshed.ok && state.currentChat && state.currentChat.id === chat.id) {
+          state.currentChat = await refreshed.json();
+          syncSettingsControls();
+          renderMessages();
+        }
+      } catch (_) {
+        renderMessages();
+      }
     }
     loadChats(false);
     inputEl.focus();
   }
 }
 
+loadPrefs();
 loadStatusAndModels();
 loadChats(true);
+updateAgentControls();
 </script>
 """
 
@@ -2536,7 +3897,13 @@ loadChats(true);
 class Handler(BaseHTTPRequestHandler):
     engine = "http://127.0.0.1:8080"
     store = ChatStore()
+    prefs = UiPrefsStore()
+    agent_coordinator = AgentCoordinator()
     models_json_path = None
+    agent_max_steps = AGENT_MAX_STEPS
+    agent_command_timeout_s = AGENT_COMMAND_TIMEOUT_S
+    agent_decision_timeout_s = AGENT_DECISION_TIMEOUT_S
+    agent_output_max_bytes = AGENT_OUTPUT_MAX_BYTES
 
     def log_message(self, fmt, *args):  # keep the guest log readable
         print("demo: " + (fmt % args), flush=True)
@@ -2590,9 +3957,9 @@ class Handler(BaseHTTPRequestHandler):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read())
 
-    def _build_upstream_messages(self, chat):
+    def _build_upstream_messages(self, chat, agent_mode=False):
         msgs = []
-        system = (chat.get("system") or "").strip()
+        system = build_system_prompt(chat.get("system"), agent_mode=agent_mode)
         if system:
             msgs.append({"role": "system", "content": system})
         for item in chat.get("messages") or []:
@@ -2601,13 +3968,11 @@ class Handler(BaseHTTPRequestHandler):
                 msgs.append({"role": mtype, "content": item.get("content") or ""})
             elif mtype == "tool":
                 cmd = item.get("command") or ""
-                out = item.get("output") or ""
-                status = item.get("status") or "ok"
-                summary = "$ %s\n[%s]\n%s" % (cmd, status, out) if out else "$ %s\n[%s]" % (cmd, status)
-                msgs.append({"role": "tool", "content": summary})
+                msgs.append({"role": "assistant", "content": "```sh\n%s\n```" % cmd})
+                msgs.append({"role": "user", "content": format_tool_result_for_model(item)})
         return msgs
 
-    def _stream_engine(self, payload, chat_id=None):
+    def _open_upstream_stream(self, payload):
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             self.engine + "/v1/chat/completions",
@@ -2617,8 +3982,563 @@ class Handler(BaseHTTPRequestHandler):
                 "accept": "text/event-stream",
             },
         )
+        return urllib.request.urlopen(req, timeout=600)
+
+    def _client_disconnected(self, run):
+        if run.cancel_event.is_set():
+            return True
         try:
-            upstream = urllib.request.urlopen(req, timeout=600)
+            sock = self.connection
+            readable, _, _ = select.select([sock], [], [], 0)
+            if readable:
+                peek = sock.recv(1, socket.MSG_PEEK)
+                if peek == b"":
+                    run.cancel()
+                    return True
+        except OSError:
+            run.cancel()
+            return True
+        return False
+
+    def _send_sse_json(self, event, run):
+        try:
+            line = "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+            self.wfile.write(line.encode("utf-8"))
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            run.cancel()
+            return False
+
+    def _send_sse_comment(self, text, run):
+        try:
+            self.wfile.write((": " + text + "\n\n").encode("utf-8"))
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            run.cancel()
+            return False
+
+    def _send_sse_done(self, run):
+        try:
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            run.cancel()
+            return False
+
+    def _stream_agent_step(self, upstream, step, run):
+        t0 = time.monotonic()
+        first_tok = None
+        tokens = 0
+        answer_parts = []
+        aborted = False
+        stream_error = None
+
+        run.set_upstream(upstream)
+        try:
+            with upstream as response:
+                for raw in response:
+                    if run.cancel_event.is_set():
+                        aborted = True
+                        break
+                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                    if not line or not line.startswith("data: "):
+                        continue
+                    body_str = line[6:].strip()
+                    if not body_str or body_str == "[DONE]":
+                        continue
+                    piece = ""
+                    try:
+                        parsed = json.loads(body_str)
+                        choices = parsed.get("choices") or []
+                        delta = (choices[0] or {}).get("delta") if choices else None
+                        piece = (delta or {}).get("content") or ""
+                    except Exception:
+                        piece = ""
+                    if not piece:
+                        continue
+                    if first_tok is None:
+                        first_tok = time.monotonic()
+                    tokens += 1
+                    answer_parts.append(piece)
+                    if not self._send_sse_json({"type": "delta", "step": step, "content": piece}, run):
+                        aborted = True
+                        break
+        except (BrokenPipeError, ConnectionResetError):
+            aborted = True
+            run.cancel()
+        except Exception as error:
+            if run.cancel_event.is_set():
+                aborted = True
+            else:
+                aborted = True
+                stream_error = str(error)
+                print("demo: agent upstream stream interrupted: %s" % error, flush=True)
+        finally:
+            run.set_upstream(None)
+
+        if not aborted and self._client_disconnected(run):
+            aborted = True
+
+        now_t = time.monotonic()
+        total_s = round(now_t - t0, 2)
+        ttft_s = round(first_tok - t0, 2) if first_tok is not None else None
+        decode_s = (now_t - first_tok) if first_tok is not None else 0.0
+        tok_per_sec = round(tokens / max(decode_s, 0.001), 1) if tokens > 0 else 0.0
+        stats = {
+            "tokens": tokens,
+            "ttft_s": ttft_s,
+            "tok_per_sec": tok_per_sec,
+            "total_s": total_s,
+        }
+        return "".join(answer_parts), stats, aborted, stream_error
+
+    def _stream_agent_loop(self, chat):
+        chat_id = chat["id"]
+        max_steps = max(1, int(self.agent_max_steps))
+        cmd_timeout = float(self.agent_command_timeout_s)
+        decision_timeout = float(self.agent_decision_timeout_s)
+        max_out_bytes = int(self.agent_output_max_bytes)
+
+        run = self.agent_coordinator.start_run(chat_id)
+        headers_sent = False
+
+        try:
+            for step in range(1, max_steps + 1):
+                if headers_sent and self._client_disconnected(run):
+                    break
+
+                cur_chat = self.store.get(chat_id) or chat
+                payload = {
+                    "model": cur_chat.get("model") or DEFAULT_MODEL,
+                    "messages": self._build_upstream_messages(cur_chat, agent_mode=True),
+                    "max_tokens": cur_chat["max_tokens"],
+                    "temperature": cur_chat["temperature"],
+                    "stream": True,
+                }
+                if cur_chat.get("seed") is not None:
+                    payload["seed"] = cur_chat["seed"]
+
+                try:
+                    upstream = self._open_upstream_stream(payload)
+                except urllib.error.HTTPError as error:
+                    err_msg = "engine HTTP %s" % error.code
+                    detail = error.read()[:400].decode(errors="replace")
+                    if not headers_sent:
+                        self._json(502, {"error": err_msg, "detail": detail, "chat_id": chat_id})
+                    else:
+                        self._send_sse_json({"type": "agent_error", "step": step, "error": err_msg, "detail": detail}, run)
+                        self._send_sse_json({"type": "agent_done", "run_id": run.run_id, "reason": "error", "steps": step}, run)
+                        self._send_sse_done(run)
+                    return
+                except Exception as error:
+                    if not headers_sent:
+                        self._json(502, {"error": str(error), "chat_id": chat_id})
+                    else:
+                        self._send_sse_json({"type": "agent_error", "step": step, "error": str(error)}, run)
+                        self._send_sse_json({"type": "agent_done", "run_id": run.run_id, "reason": "error", "steps": step}, run)
+                        self._send_sse_done(run)
+                    return
+
+                if not headers_sent:
+                    self.send_response(200)
+                    self.send_header("content-type", "text/event-stream; charset=utf-8")
+                    self.send_header("cache-control", "no-cache")
+                    self.send_header("x-accel-buffering", "no")
+                    self.send_header("x-chat-id", chat_id)
+                    self.send_header("x-agent-run-id", run.run_id)
+                    self.send_header("connection", "close")
+                    self.end_headers()
+                    headers_sent = True
+                    if not self._send_sse_json({
+                        "type": "agent_start",
+                        "run_id": run.run_id,
+                        "chat_id": chat_id,
+                        "max_steps": max_steps,
+                        "auto_run": bool(cur_chat.get("auto_run", False)),
+                    }, run):
+                        try:
+                            upstream.close()
+                        except Exception:
+                            pass
+                        return
+
+                if not self._send_sse_json({
+                    "type": "step_start",
+                    "run_id": run.run_id,
+                    "step": step,
+                    "max_steps": max_steps,
+                }, run):
+                    try:
+                        upstream.close()
+                    except Exception:
+                        pass
+                    return
+
+                step_text, stats, aborted, stream_error = self._stream_agent_step(upstream, step, run)
+
+                if stream_error:
+                    if step_text:
+                        self.store.append_message(chat_id, "assistant", step_text, truncated=True, stats=stats)
+                    self._send_sse_json({"type": "agent_error", "step": step, "error": stream_error}, run)
+                    self._send_sse_json({"type": "agent_done", "run_id": run.run_id, "reason": "error", "steps": step}, run)
+                    self._send_sse_done(run)
+                    return
+
+                if aborted or run.cancel_event.is_set():
+                    if step_text:
+                        self.store.append_message(chat_id, "assistant", step_text, truncated=True, stats=stats)
+                    self._send_sse_json({"type": "agent_done", "run_id": run.run_id, "reason": "stopped", "steps": step}, run)
+                    self._send_sse_done(run)
+                    return
+
+                extracted = extract_shell_command(step_text)
+                command = extracted["command"]
+                violation = extracted["protocol_violation"]
+
+                if command is None:
+                    self.store.append_message(chat_id, "assistant", step_text, truncated=False, stats=stats)
+                    self._send_sse_json({
+                        "type": "step_done",
+                        "step": step,
+                        "has_command": False,
+                        "content": step_text,
+                        "stats": stats,
+                    }, run)
+                    self._send_sse_json({
+                        "type": "agent_done",
+                        "run_id": run.run_id,
+                        "reason": "completed",
+                        "steps": step,
+                    }, run)
+                    self._send_sse_done(run)
+                    return
+
+                if not self._send_sse_json({
+                    "type": "step_done",
+                    "step": step,
+                    "has_command": True,
+                    "protocol_violation": violation,
+                    "stats": stats,
+                }, run):
+                    return
+
+                run_cwd = os.path.expanduser("~")
+                policy_err = validate_agent_command(command)
+                if policy_err is not None:
+                    cmd_id = uuid.uuid4().hex[:12]
+                    self.store.append_message(
+                        chat_id,
+                        "tool",
+                        command=command,
+                        output=policy_err,
+                        status="denied",
+                        exit_code=None,
+                        approval="policy",
+                        cwd=run_cwd,
+                        protocol_violation=violation,
+                    )
+                    if not self._send_sse_json({
+                        "type": "command_result",
+                        "id": cmd_id,
+                        "run_id": run.run_id,
+                        "chat_id": chat_id,
+                        "step": step,
+                        "command": command,
+                        "cwd": run_cwd,
+                        "status": "denied",
+                        "approval": "policy",
+                        "exit_code": None,
+                        "output": policy_err,
+                        "timed_out": False,
+                        "protocol_violation": violation,
+                    }, run):
+                        return
+                    if step == max_steps:
+                        limit_msg = "Stopped after reaching the %d-step agent limit." % max_steps
+                        self.store.append_message(chat_id, "assistant", limit_msg, truncated=True)
+                        self._send_sse_json({
+                            "type": "agent_done",
+                            "run_id": run.run_id,
+                            "reason": "step_limit",
+                            "steps": step,
+                            "message": limit_msg,
+                        }, run)
+                        self._send_sse_done(run)
+                        return
+                    continue
+
+                cur_chat = self.store.get(chat_id) or cur_chat
+                auto_run = bool(cur_chat.get("auto_run", False))
+
+                if auto_run:
+                    cmd_id = uuid.uuid4().hex[:12]
+                    approval = "auto"
+                    if not self._send_sse_json({
+                        "type": "command_request",
+                        "id": cmd_id,
+                        "run_id": run.run_id,
+                        "chat_id": chat_id,
+                        "step": step,
+                        "command": command,
+                        "cwd": run_cwd,
+                        "auto_run": True,
+                        "protocol_violation": violation,
+                    }, run):
+                        return
+                    if not self._send_sse_json({
+                        "type": "command_status",
+                        "id": cmd_id,
+                        "step": step,
+                        "status": "approved",
+                        "approval": "auto",
+                    }, run):
+                        return
+                else:
+                    pending = self.agent_coordinator.create_pending(run.run_id, chat_id, command, run_cwd)
+                    cmd_id = pending.cmd_id
+                    if not self._send_sse_json({
+                        "type": "command_request",
+                        "id": cmd_id,
+                        "run_id": run.run_id,
+                        "chat_id": chat_id,
+                        "step": step,
+                        "command": command,
+                        "cwd": run_cwd,
+                        "auto_run": False,
+                        "timeout_s": int(decision_timeout),
+                        "protocol_violation": violation,
+                    }, run):
+                        self.agent_coordinator.remove_pending(cmd_id)
+                        return
+
+                    wait_deadline = time.monotonic() + decision_timeout
+                    last_ping = time.monotonic()
+                    decision = None
+                    decision_timed_out = False
+
+                    while True:
+                        if pending.event.wait(timeout=0.1):
+                            decision = pending.decision
+                            break
+                        if self._client_disconnected(run):
+                            break
+                        now_m = time.monotonic()
+                        if now_m >= wait_deadline:
+                            decision_timed_out = True
+                            break
+                        if now_m - last_ping >= 2.0:
+                            if not self._send_sse_comment("keepalive", run):
+                                break
+                            last_ping = now_m
+
+                    self.agent_coordinator.remove_pending(cmd_id)
+
+                    if decision is None:
+                        if decision_timed_out:
+                            out_msg = "Approval timed out after %ds." % int(decision_timeout)
+                            ap = "timeout"
+                            done_reason = "decision_timeout"
+                        else:
+                            out_msg = "Stopped before execution."
+                            ap = "stopped"
+                            done_reason = "stopped"
+                        self.store.append_message(
+                            chat_id,
+                            "tool",
+                            command=command,
+                            output=out_msg,
+                            status="stopped",
+                            exit_code=None,
+                            approval=ap,
+                            cwd=run_cwd,
+                            protocol_violation=violation,
+                        )
+                        self._send_sse_json({
+                            "type": "command_result",
+                            "id": cmd_id,
+                            "run_id": run.run_id,
+                            "chat_id": chat_id,
+                            "step": step,
+                            "command": command,
+                            "cwd": run_cwd,
+                            "status": "stopped",
+                            "approval": ap,
+                            "exit_code": None,
+                            "output": out_msg,
+                            "timed_out": decision_timed_out,
+                            "protocol_violation": violation,
+                        }, run)
+                        self._send_sse_json({
+                            "type": "agent_done",
+                            "run_id": run.run_id,
+                            "reason": done_reason,
+                            "steps": step,
+                        }, run)
+                        self._send_sse_done(run)
+                        return
+
+                    if decision == "deny":
+                        deny_msg = "The user denied this command."
+                        self.store.append_message(
+                            chat_id,
+                            "tool",
+                            command=command,
+                            output=deny_msg,
+                            status="denied",
+                            exit_code=None,
+                            approval="deny",
+                            cwd=run_cwd,
+                            protocol_violation=violation,
+                        )
+                        if not self._send_sse_json({
+                            "type": "command_result",
+                            "id": cmd_id,
+                            "run_id": run.run_id,
+                            "chat_id": chat_id,
+                            "step": step,
+                            "command": command,
+                            "cwd": run_cwd,
+                            "status": "denied",
+                            "approval": "deny",
+                            "exit_code": None,
+                            "output": deny_msg,
+                            "timed_out": False,
+                            "protocol_violation": violation,
+                        }, run):
+                            return
+                        if step == max_steps:
+                            limit_msg = "Stopped after reaching the %d-step agent limit." % max_steps
+                            self.store.append_message(chat_id, "assistant", limit_msg, truncated=True)
+                            self._send_sse_json({
+                                "type": "agent_done",
+                                "run_id": run.run_id,
+                                "reason": "step_limit",
+                                "steps": step,
+                                "message": limit_msg,
+                            }, run)
+                            self._send_sse_done(run)
+                            return
+                        continue
+
+                    if decision == "auto":
+                        approval = "auto"
+                        self.store.update(chat_id, {"auto_run": True})
+                        if not self._send_sse_json({
+                            "type": "chat_updated",
+                            "chat_id": chat_id,
+                            "auto_run": True,
+                        }, run):
+                            return
+                    else:
+                        approval = "approve"
+
+                    if not self._send_sse_json({
+                        "type": "command_status",
+                        "id": cmd_id,
+                        "step": step,
+                        "status": "approved",
+                        "approval": approval,
+                    }, run):
+                        return
+
+                # Execute the approved/auto-run command in a worker thread so this thread can
+                # monitor client disconnects and emit keepalives without concurrent socket writes.
+                exec_box = {}
+                exec_done = threading.Event()
+
+                def _run_cmd():
+                    try:
+                        exec_box["res"] = run_shell_command(
+                            command,
+                            cwd=run_cwd,
+                            timeout=cmd_timeout,
+                            max_output_bytes=max_out_bytes,
+                            cancel_event=run.cancel_event,
+                        )
+                    finally:
+                        exec_done.set()
+
+                exec_thread = threading.Thread(target=_run_cmd, daemon=True)
+                exec_thread.start()
+                last_ping = time.monotonic()
+                while not exec_done.wait(timeout=0.1):
+                    if self._client_disconnected(run):
+                        break
+                    now_m = time.monotonic()
+                    if now_m - last_ping >= 1.5:
+                        if not self._send_sse_comment("keepalive", run):
+                            break
+                        last_ping = now_m
+                exec_thread.join(timeout=5.0)
+
+                res = exec_box.get("res") or {
+                    "status": "stopped",
+                    "exit_code": None,
+                    "output": "[stopped by user]",
+                    "timed_out": False,
+                    "cancelled": True,
+                    "cwd": run_cwd,
+                }
+
+                self.store.append_message(
+                    chat_id,
+                    "tool",
+                    command=command,
+                    output=res["output"],
+                    status=res["status"],
+                    exit_code=res["exit_code"],
+                    approval=approval,
+                    cwd=res["cwd"],
+                    protocol_violation=violation,
+                )
+
+                self._send_sse_json({
+                    "type": "command_result",
+                    "id": cmd_id,
+                    "run_id": run.run_id,
+                    "chat_id": chat_id,
+                    "step": step,
+                    "command": command,
+                    "cwd": res["cwd"],
+                    "status": res["status"],
+                    "approval": approval,
+                    "exit_code": res["exit_code"],
+                    "output": res["output"],
+                    "timed_out": bool(res.get("timed_out")),
+                    "protocol_violation": violation,
+                }, run)
+
+                if res.get("cancelled") or run.cancel_event.is_set():
+                    self._send_sse_json({
+                        "type": "agent_done",
+                        "run_id": run.run_id,
+                        "reason": "stopped",
+                        "steps": step,
+                    }, run)
+                    self._send_sse_done(run)
+                    return
+
+                if step == max_steps:
+                    limit_msg = "Stopped after reaching the %d-step agent limit." % max_steps
+                    self.store.append_message(chat_id, "assistant", limit_msg, truncated=True)
+                    self._send_sse_json({
+                        "type": "agent_done",
+                        "run_id": run.run_id,
+                        "reason": "step_limit",
+                        "steps": step,
+                        "message": limit_msg,
+                    }, run)
+                    self._send_sse_done(run)
+                    return
+        finally:
+            self.agent_coordinator.finish_run(run.run_id)
+
+    def _stream_engine(self, payload, chat_id=None):
+        try:
+            upstream = self._open_upstream_stream(payload)
         except urllib.error.HTTPError as error:
             out = {
                 "error": "engine HTTP %s" % error.code,
@@ -2764,6 +4684,8 @@ class Handler(BaseHTTPRequestHandler):
                 "context_length": context_length,
                 "engine_up": engine_up,
             })
+        elif path == "/api/prefs":
+            self._json(200, self.prefs.get())
         elif path == "/api/chats":
             self._json(200, {"chats": self.store.list_chats()})
         elif path.startswith("/api/chats/"):
@@ -2782,6 +4704,39 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/agent/decision":
+            try:
+                body = self._read_json_body()
+            except ValueError as error:
+                self._json(400, {"error": str(error)})
+                return
+            code, res = self.agent_coordinator.submit_decision(body.get("id"), body.get("decision"))
+            self._json(code, res)
+            return
+
+        if path == "/api/agent/stop":
+            try:
+                body = self._read_json_body()
+            except ValueError as error:
+                self._json(400, {"error": str(error)})
+                return
+            stopped = self.agent_coordinator.stop_run(
+                run_id=body.get("run_id"),
+                chat_id=body.get("chat_id"),
+            )
+            self._json(200, {"stopped": stopped})
+            return
+
+        if path == "/api/prefs":
+            try:
+                body = self._read_json_body()
+                updated = self.prefs.update(body)
+            except ValueError as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(200, updated)
+            return
+
         if path == "/api/chats":
             try:
                 body = self._read_json_body()
@@ -2820,9 +4775,12 @@ class Handler(BaseHTTPRequestHandler):
             if chat is None:
                 self._json(404, {"error": "chat not found"})
                 return
+            if bool(body.get("agent")):
+                self._stream_agent_loop(chat)
+                return
             payload = {
                 "model": chat.get("model") or DEFAULT_MODEL,
-                "messages": self._build_upstream_messages(chat),
+                "messages": self._build_upstream_messages(chat, agent_mode=False),
                 "max_tokens": chat["max_tokens"],
                 "temperature": chat["temperature"],
                 "stream": True,
@@ -2877,6 +4835,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/prefs":
+            try:
+                body = self._read_json_body()
+                updated = self.prefs.update(body)
+            except ValueError as error:
+                self._json(400, {"error": str(error)})
+                return
+            self._json(200, updated)
+            return
         if not path.startswith("/api/chats/"):
             self._json(404, {"error": "not found"})
             return
@@ -2898,6 +4865,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
             return
         chat_id = self._parse_chat_id(path)
+        self.agent_coordinator.stop_run(chat_id=chat_id)
         try:
             deleted = self.store.delete(chat_id)
         except ValueError as error:

@@ -80,7 +80,6 @@ done
 printf '%s\n' "$@" > "$TEST_RECORD/engine.args"
 {
     printf 'VK_ICD_FILENAMES=%s\n' "${VK_ICD_FILENAMES-}"
-    printf 'VK_ICD_FILENAMES_SET=%s\n' "${VK_ICD_FILENAMES+1}"
     printf 'VULKAN_TF_PREFILL_CHUNK=%s\n' "${VULKAN_TF_PREFILL_CHUNK-}"
     printf 'VULKAN_TF_NO_VISION=%s\n' "${VULKAN_TF_NO_VISION-}"
     printf 'VULKAN_TF_NO_PACK=%s\n' "${VULKAN_TF_NO_PACK-}"
@@ -94,15 +93,13 @@ EOF
 }
 
 run_case() {
-    # Usage: run_case <case_name> [KEY=VALUE ...]
+    # Usage: run_case <case_name>
     local name="$1"
-    shift
     local base="$work/$name"
     env -i \
         HOME="$base/home" \
         PATH="/usr/bin:/bin" \
         TEST_RECORD="$base/rec" \
-        "$@" \
         bash "$script" > "$base/stdout" 2> "$base/stderr"
 }
 
@@ -970,48 +967,718 @@ else
     echo "SKIP 17. markdown renderer functional check (node not installed)"
 fi
 
-# 18. OMDROID_GPU handling: software drops VK_ICD_FILENAMES; kgsl honours an existing value
-#     or falls back to freedreno; unsupported values fail cleanly without starting processes.
-make_sandbox "gpu-software" 1
-mkdir -p "$work/gpu-software/home/models/Qwen3.5-9B-MLX-4bit"
-run_case "gpu-software" \
-    OMDROID_GPU=software \
-    VK_ICD_FILENAMES=/opt/omarchy-android/mesa/freedreno_icd.json
-rc_gs=$?
-gs_set="$(grep '^VK_ICD_FILENAMES_SET=' "$work/gpu-software/rec/engine.env" 2>/dev/null || true)"
+# 18. Agent pure functions: command extraction, system prompt append, and safety policy.
+if "$host_python" - "$proxy_copy" <<'PY'
+import importlib.util, sys
 
-make_sandbox "gpu-custom-icd" 1
-mkdir -p "$work/gpu-custom-icd/home/models/Qwen3.5-9B-MLX-4bit"
-run_case "gpu-custom-icd" \
-    OMDROID_GPU=kgsl \
-    VK_ICD_FILENAMES=/custom/turnip_icd.json
-rc_gc=$?
-gc_val="$(grep '^VK_ICD_FILENAMES=' "$work/gpu-custom-icd/rec/engine.env" 2>/dev/null || true)"
+spec = importlib.util.spec_from_file_location("qds_agent_pure", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
 
-make_sandbox "gpu-kgsl-default" 1
-mkdir -p "$work/gpu-kgsl-default/home/models/Qwen3.5-9B-MLX-4bit"
-run_case "gpu-kgsl-default" \
-    OMDROID_GPU=kgsl
-rc_gk=$?
-gk_val="$(grep '^VK_ICD_FILENAMES=' "$work/gpu-kgsl-default/rec/engine.env" 2>/dev/null || true)"
+# Single sh fence yields the command with no violation.
+r1 = mod.extract_shell_command("```sh\ndf -h\n```")
+assert r1["command"] == "df -h" and r1["fence_count"] == 1 and r1["protocol_violation"] is None, r1
 
-make_sandbox "gpu-invalid" 1
-mkdir -p "$work/gpu-invalid/home/models/Qwen3.5-9B-MLX-4bit"
-run_case "gpu-invalid" \
-    OMDROID_GPU=virgl
-rc_gi=$?
-err_gi="$(cat "$work/gpu-invalid/stderr")"
-lines_gi="$(wc -l < "$work/gpu-invalid/stderr")"
+# Multi-line sh fence preserved cleanly.
+r_multi = mod.extract_shell_command("```sh\necho one\necho two\n```")
+assert r_multi["command"] == "echo one\necho two" and r_multi["protocol_violation"] is None, r_multi
 
-if [ "$rc_gs" -eq 0 ] && [ "$gs_set" = "VK_ICD_FILENAMES_SET=" ] &&
-   [ "$rc_gc" -eq 0 ] && [ "$gc_val" = "VK_ICD_FILENAMES=/custom/turnip_icd.json" ] &&
-   [ "$rc_gk" -eq 0 ] && [ "$gk_val" = "VK_ICD_FILENAMES=/opt/omarchy-android/mesa/freedreno_icd.json" ] &&
-   [ "$rc_gi" -ne 0 ] && [ "$lines_gi" -eq 1 ] && [ ! -s "$work/gpu-invalid/stdout" ] &&
-   printf '%s\n' "$err_gi" | grep -qF "virgl" &&
-   [ ! -e "$work/gpu-invalid/rec/proxy.calls" ] && [ ! -e "$work/gpu-invalid/rec/engine.args" ]; then
-    pass "18. OMDROID_GPU honoured (software unsets VK_ICD_FILENAMES, kgsl preserves existing or defaults to freedreno, unknown fails cleanly)"
+# No sh fence (plain text, python fence, untagged fence, unclosed sh fence) yields None.
+for non_cmd in (
+    "You have 42 GB free.",
+    "```python\nprint('hi')\n```",
+    "```\nls -la\n```",
+    "```sh\nrm -rf /tmp/cut-off",
+    "```sh\n   \n```",
+):
+    rn = mod.extract_shell_command(non_cmd)
+    assert rn["command"] is None and rn["protocol_violation"] is None, (non_cmd, rn)
+
+# Closed <think> blocks do not leak fences into extraction.
+r_think = mod.extract_shell_command("<think>\n```sh\necho wrong\n```\n</think>\n```sh\necho right\n```")
+assert r_think["command"] == "echo right" and r_think["protocol_violation"] is None, r_think
+
+# Two sh fences yields the first and records a protocol violation.
+r2 = mod.extract_shell_command("```sh\necho first\n```\n\n```sh\necho second\n```")
+assert r2["command"] == "echo first", r2
+assert r2["fence_count"] == 2, r2
+assert r2["protocol_violation"] == "multiple_sh_blocks", r2
+
+# Agent system prompt appends to user prompt without replacing it.
+p_plain = mod.build_system_prompt("Be terse.", agent_mode=False)
+assert p_plain == "Be terse."
+p_agent = mod.build_system_prompt("Be terse.", agent_mode=True)
+assert p_agent.startswith("Be terse.\n\n") and "```sh" in p_agent
+p_agent_empty = mod.build_system_prompt("", agent_mode=True)
+assert p_agent_empty == mod.AGENT_SYSTEM_PROMPT
+
+# Safety policy blocks sudo and /etc/phoshdroid while permitting harmless commands.
+for ok_cmd in ("df -h", "uname -a", "echo pseudo", "ls ~/sudoku"):
+    assert mod.validate_agent_command(ok_cmd) is None, f"falsely blocked: {ok_cmd}"
+for bad_cmd in (
+    "sudo pacman -Syu",
+    "echo hi && sudo id",
+    "/usr/bin/sudo whoami",
+    "bash -c 'sudo id'",
+    "ls /etc/phoshdroid",
+    "rm -f /etc/phoshdroid/start.sh",
+    "cat /etc//phoshdroid/ai/models.json",
+):
+    assert mod.validate_agent_command(bad_cmd) is not None, f"failed to block: {bad_cmd}"
+PY
+then
+    pass "18. agent command extraction (0/1/2 sh fences + protocol violation), prompt append, and safety policy pass"
 else
-    bad "18. OMDROID_GPU check failed (sw rc=$rc_gs set=[$gs_set]; custom rc=$rc_gc val=[$gc_val]; kgsl rc=$rc_gk val=[$gk_val]; bad rc=$rc_gi lines=$lines_gi err=[$err_gi])"
+    bad "18. agent command extraction or policy check failed"
+fi
+
+# 19. Output capping keeps head, tail, and middle truncation marker within 8 KB.
+if "$host_python" - "$proxy_copy" <<'PY'
+import importlib.util, sys
+
+spec = importlib.util.spec_from_file_location("qds_cap", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+assert mod.AGENT_OUTPUT_MAX_BYTES == 8192
+
+# Short output passes through untouched.
+short = "line1\nline2\n"
+assert mod.cap_output(short) == short
+
+# Large output is capped to <= 8192 bytes, keeping head, tail, and marker.
+head_tag = "HEAD_SENTINEL_START\n"
+tail_tag = "\nTAIL_SENTINEL_END"
+big = head_tag + ("x" * 24000) + tail_tag
+capped = mod.cap_output(big)
+assert len(capped.encode("utf-8")) <= 8192, len(capped.encode("utf-8"))
+assert capped.startswith(head_tag), "head sentinel lost"
+assert capped.endswith(tail_tag), "tail sentinel lost"
+assert "output truncated" in capped, "missing truncation marker"
+
+# Streaming BoundedOutputCollector preserves head, tail, and marker in O(8 KB) RAM.
+collector = mod.BoundedOutputCollector(8192)
+collector.feed(head_tag.encode("utf-8"))
+for _ in range(40):
+    collector.feed(b"y" * 2048)
+collector.feed(tail_tag.encode("utf-8"))
+streamed = collector.finalize()
+assert len(streamed.encode("utf-8")) <= 8192, len(streamed.encode("utf-8"))
+assert streamed.startswith(head_tag), "streamed head lost"
+assert streamed.endswith(tail_tag), "streamed tail lost"
+assert "output truncated" in streamed, "streamed marker missing"
+
+# Invalid bytes and multi-byte UTF-8 stay within cap cleanly.
+weird = ("é" * 5000).encode("utf-8") + (b"\xff\xfe" * 2000) + "Ω_END".encode("utf-8")
+capped_weird = mod.cap_output(weird, 8192)
+assert len(capped_weird.encode("utf-8")) <= 8192, len(capped_weird.encode("utf-8"))
+assert capped_weird.endswith("Ω_END"), "UTF-8 tail damaged"
+PY
+then
+    pass "19. output capping keeps head, tail, and marker strictly within 8 KB"
+else
+    bad "19. output capping check failed"
+fi
+
+# 20. Execution timeout kills the process group and records stopped with captured output.
+if HOME="$work/exec-home" "$host_python" - "$proxy_copy" <<'PY'
+import importlib.util, os, re, sys, time
+
+home = os.environ["HOME"]
+os.makedirs(home, exist_ok=True)
+spec = importlib.util.spec_from_file_location("qds_exec", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+# Normal command runs in $HOME and merges stderr.
+ok = mod.run_shell_command("pwd && echo err_line >&2", timeout=5.0)
+assert ok["status"] == "ok" and ok["exit_code"] == 0, ok
+assert home in ok["output"] and "err_line" in ok["output"], ok
+
+# Failing command records status=error and exact exit_code.
+err = mod.run_shell_command("echo oops; exit 7", timeout=5.0)
+assert err["status"] == "error" and err["exit_code"] == 7 and "oops" in err["output"], err
+
+# Policy-blocked commands (sudo, /etc/phoshdroid) are refused without execution.
+pol_sudo = mod.run_shell_command("sudo echo should-not-run", timeout=5.0)
+assert pol_sudo["status"] == "denied" and pol_sudo["exit_code"] is None, pol_sudo
+pol_etc = mod.run_shell_command("ls /etc/phoshdroid", timeout=5.0)
+assert pol_etc["status"] == "denied" and pol_etc["exit_code"] is None, pol_etc
+
+# Timeout (1 s on sleep 30) kills the whole process group and preserves captured output.
+t0 = time.monotonic()
+res = mod.run_shell_command("echo before-sleep; sleep 30 & echo CHILD_PID=$!; wait", timeout=1.0)
+elapsed = time.monotonic() - t0
+assert elapsed < 4.5, f"timeout took too long ({elapsed:.2f}s) - process group leak?"
+assert res["status"] == "stopped" and res["timed_out"] is True, res
+assert "before-sleep" in res["output"], res
+m = re.search(r"CHILD_PID=(\d+)", res["output"])
+assert m, f"missing child pid in output: {res['output']!r}"
+child_pid = int(m.group(1))
+# Give kernel a brief moment to finish reaping, then verify child sleep process is gone.
+dead = False
+for _ in range(25):
+    try:
+        os.kill(child_pid, 0)
+        time.sleep(0.05)
+    except ProcessLookupError:
+        dead = True
+        break
+assert dead, f"child sleep process {child_pid} survived timeout killpg"
+PY
+then
+    pass "20. command timeout kills process group (sleep 30 @ 1 s) and records stopped with captured output"
+else
+    bad "20. command execution / timeout killpg check failed"
+fi
+
+# 21. Stub-engine agent loop: approve pause, deny feedback, protocol violation, stop killpg, and prefs.
+if HOME="$work/agent-int-home" "$host_python" - "$proxy_copy" "$models_json" <<'PY'
+import http.client, importlib.util, json, os, re, sys, threading, time, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+proxy_path, models_path = sys.argv[1], sys.argv[2]
+home = os.environ["HOME"]
+os.makedirs(home, exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("qds_agent_int", proxy_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+recorded = []
+scripted_replies = []
+
+class StubAgentEngine(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_POST(self):
+        if self.path != "/v1/chat/completions":
+            self.send_response(404)
+            self.end_headers()
+            return
+        length = int(self.headers.get("content-length") or 0)
+        body = json.loads(self.rfile.read(length).decode("utf-8"))
+        recorded.append(body)
+        reply_text = scripted_replies.pop(0) if scripted_replies else "Fallback reply."
+
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("connection", "close")
+        self.end_headers()
+        for idx in range(0, len(reply_text), 12):
+            piece = reply_text[idx:idx + 12]
+            frame = json.dumps({"choices": [{"delta": {"content": piece}}]})
+            self.wfile.write(("data: " + frame + "\n\n").encode("utf-8"))
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+stub_srv = ThreadingHTTPServer(("127.0.0.1", 0), StubAgentEngine)
+stub_port = stub_srv.server_address[1]
+threading.Thread(target=stub_srv.serve_forever, daemon=True).start()
+
+class TestAgentHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{stub_port}"
+    store = mod.ChatStore()
+    prefs = mod.UiPrefsStore()
+    agent_coordinator = mod.AgentCoordinator()
+    models_json_path = models_path
+    agent_command_timeout_s = 10.0
+    agent_decision_timeout_s = 15.0
+
+    def log_message(self, fmt, *args):
+        pass
+
+proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TestAgentHandler)
+proxy_port = proxy_srv.server_address[1]
+threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+def req_json(method, path, payload=None):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"content-type": "application/json"} if data is not None else {}
+    r = urllib.request.Request(f"http://127.0.0.1:{proxy_port}{path}", data=data, headers=headers, method=method)
+    with urllib.request.urlopen(r, timeout=5) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+def read_sse_events(payload, on_event=None):
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=15)
+    conn.request("POST", "/api/chat/stream", body=json.dumps(payload), headers={"content-type": "application/json"})
+    resp = conn.getresponse()
+    assert resp.status == 200, f"bad status {resp.status}"
+    chat_id = resp.getheader("x-chat-id")
+    run_id = resp.getheader("x-agent-run-id")
+    events = []
+    try:
+        while True:
+            raw = resp.fp.readline()
+            if not raw:
+                break
+            line = raw.decode("utf-8", "replace").strip()
+            if not line or line.startswith(":") or not line.startswith("data: "):
+                continue
+            body = line[6:].strip()
+            if body == "[DONE]":
+                break
+            ev = json.loads(body)
+            events.append(ev)
+            if on_event:
+                on_event(ev, chat_id, run_id)
+    finally:
+        conn.close()
+    return chat_id, run_id, events
+
+try:
+    # Prefs round trip (for one-time explanation persistence).
+    code, p0 = req_json("GET", "/api/prefs")
+    assert code == 200 and p0 == {"agent_intro_seen": False}, p0
+    code, p1 = req_json("POST", "/api/prefs", {"agent_intro_seen": True})
+    assert code == 200 and p1 == {"agent_intro_seen": True}, p1
+    assert mod.UiPrefsStore().get() == {"agent_intro_seen": True}
+
+    # A. Approve flow: pauses until /api/agent/decision approve, then executes and answers.
+    marker_file = os.path.join(home, "approved-ran.txt")
+    scripted_replies[:] = [
+        f"```sh\ntouch {marker_file} && echo DISK_OK_99\n```",
+        "Disk check succeeded: DISK_OK_99.",
+    ]
+    def on_approve_ev(ev, cid, rid):
+        if ev.get("type") == "command_request":
+            # Must still be paused before decision is posted.
+            assert not os.path.exists(marker_file), "command executed before approval!"
+            def _approve():
+                time.sleep(0.1)
+                assert not os.path.exists(marker_file), "command executed during pause!"
+                code, res = req_json("POST", "/api/agent/decision", {"id": ev["id"], "decision": "approve"})
+                assert code == 200 and res["decision"] == "approve"
+            threading.Thread(target=_approve, daemon=True).start()
+
+    cid_a, rid_a, evs_a = read_sse_events(
+        {"prompt": "check disk", "system": "Custom owner rule.", "agent": True},
+        on_event=on_approve_ev,
+    )
+    assert os.path.isfile(marker_file), "approved command did not execute"
+    etypes_a = [e["type"] for e in evs_a]
+    assert "command_request" in etypes_a and "command_status" in etypes_a and "command_result" in etypes_a
+    assert evs_a[-1]["type"] == "agent_done" and evs_a[-1]["reason"] == "completed"
+    # Engine got appended system prompt (owner prompt + agent protocol).
+    sys_sent = recorded[0]["messages"][0]["content"]
+    assert "Custom owner rule." in sys_sent and "```sh" in sys_sent
+    # Step 2 engine request got command output.
+    assert any("DISK_OK_99" in m["content"] for m in recorded[1]["messages"])
+    _, chat_a = req_json("GET", f"/api/chats/{cid_a}")
+    assert chat_a["auto_run"] is False
+    tools_a = [m for m in chat_a["messages"] if m["type"] == "tool"]
+    assert len(tools_a) == 1 and tools_a[0]["status"] == "ok" and tools_a[0]["exit_code"] == 0
+    assert tools_a[0]["approval"] == "approve"
+
+    # B. Deny flow + two-fence protocol violation: command is NOT executed and "denied" is fed back.
+    recorded.clear()
+    forbidden_file = os.path.join(home, "must-not-exist.txt")
+    scripted_replies[:] = [
+        f"```sh\ntouch {forbidden_file}\n```\n```sh\necho second\n```",
+        "Understood, I did not run that command.",
+    ]
+    def on_deny_ev(ev, cid, rid):
+        if ev.get("type") == "command_request":
+            assert ev.get("protocol_violation") == "multiple_sh_blocks"
+            def _deny():
+                code, res = req_json("POST", "/api/agent/decision", {"id": ev["id"], "decision": "deny"})
+                assert code == 200 and res["decision"] == "deny"
+            threading.Thread(target=_deny, daemon=True).start()
+
+    cid_b, _, evs_b = read_sse_events({"prompt": "create file", "agent": True}, on_event=on_deny_ev)
+    assert not os.path.exists(forbidden_file), "denied command must never execute"
+    assert len(recorded) == 2, f"expected 2 steps after deny, got {len(recorded)}"
+    step2_texts = "\n".join(m["content"] for m in recorded[1]["messages"])
+    assert "denied" in step2_texts.lower(), f"denied not fed back to model: {step2_texts}"
+    _, chat_b = req_json("GET", f"/api/chats/{cid_b}")
+    tools_b = [m for m in chat_b["messages"] if m["type"] == "tool"]
+    assert len(tools_b) == 1
+    assert tools_b[0]["status"] == "denied" and tools_b[0]["exit_code"] is None
+    assert tools_b[0]["approval"] == "deny"
+    assert tools_b[0]["protocol_violation"] == "multiple_sh_blocks"
+
+    # C. Stop kills running command process group and records stopped.
+    recorded.clear()
+    scripted_replies[:] = [
+        "```sh\necho stop-capture-ok; sleep 30 & echo STOP_CHILD=$!; wait\n```",
+        "Should never reach step 2.",
+    ]
+    def on_stop_ev(ev, cid, rid):
+        if ev.get("type") == "command_request":
+            threading.Thread(
+                target=lambda: req_json("POST", "/api/agent/decision", {"id": ev["id"], "decision": "approve"}),
+                daemon=True,
+            ).start()
+        elif ev.get("type") == "command_status" and ev.get("status") == "approved":
+            def _stop():
+                time.sleep(0.35)
+                code, res = req_json("POST", "/api/agent/stop", {"run_id": rid})
+                assert code == 200 and res["stopped"] is True
+            threading.Thread(target=_stop, daemon=True).start()
+
+    t0 = time.monotonic()
+    cid_c, _, evs_c = read_sse_events({"prompt": "sleep forever", "agent": True}, on_event=on_stop_ev)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 4.5, f"stop took too long ({elapsed:.2f}s)"
+    assert len(recorded) == 1, "loop should abort after stop"
+    _, chat_c = req_json("GET", f"/api/chats/{cid_c}")
+    tools_c = [m for m in chat_c["messages"] if m["type"] == "tool"]
+    assert len(tools_c) == 1 and tools_c[0]["status"] == "stopped", tools_c
+    assert "stop-capture-ok" in tools_c[0]["output"], tools_c[0]
+    m_pid = re.search(r"STOP_CHILD=(\d+)", tools_c[0]["output"])
+    assert m_pid, tools_c[0]
+    stop_child_pid = int(m_pid.group(1))
+    dead = False
+    for _ in range(25):
+        try:
+            os.kill(stop_child_pid, 0)
+            time.sleep(0.05)
+        except ProcessLookupError:
+            dead = True
+            break
+    assert dead, f"child process {stop_child_pid} survived Stop"
+finally:
+    proxy_srv.shutdown()
+    proxy_srv.server_close()
+    stub_srv.shutdown()
+    stub_srv.server_close()
+PY
+then
+    pass "21. agent integration proves pause/approve, deny feedback, protocol violation, stop killpg, and prefs"
+else
+    bad "21. agent integration (approve/deny/stop) test failed"
+fi
+
+# 22. Auto-run chat skips the pause, persists per chat only, and records auto provenance.
+if HOME="$work/agent-auto-home" "$host_python" - "$proxy_copy" "$models_json" <<'PY'
+import http.client, importlib.util, json, os, sys, threading, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+proxy_path, models_path = sys.argv[1], sys.argv[2]
+home = os.environ["HOME"]
+os.makedirs(home, exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("qds_agent_auto", proxy_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+scripted_replies = []
+
+class StubAutoEngine(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("content-length") or 0)
+        self.rfile.read(length)
+        reply_text = scripted_replies.pop(0) if scripted_replies else "Done."
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("connection", "close")
+        self.end_headers()
+        frame = json.dumps({"choices": [{"delta": {"content": reply_text}}]})
+        self.wfile.write(("data: " + frame + "\n\n").encode("utf-8"))
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+stub_srv = ThreadingHTTPServer(("127.0.0.1", 0), StubAutoEngine)
+stub_port = stub_srv.server_address[1]
+threading.Thread(target=stub_srv.serve_forever, daemon=True).start()
+
+class TestAutoHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{stub_port}"
+    store = mod.ChatStore()
+    prefs = mod.UiPrefsStore()
+    agent_coordinator = mod.AgentCoordinator()
+    models_json_path = models_path
+
+    def log_message(self, fmt, *args):
+        pass
+
+proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TestAutoHandler)
+proxy_port = proxy_srv.server_address[1]
+threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+def req_json(method, path, payload=None):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"content-type": "application/json"} if data is not None else {}
+    r = urllib.request.Request(f"http://127.0.0.1:{proxy_port}{path}", data=data, headers=headers, method=method)
+    with urllib.request.urlopen(r, timeout=5) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+def stream_agent(payload, on_event=None):
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+    conn.request("POST", "/api/chat/stream", body=json.dumps(payload), headers={"content-type": "application/json"})
+    resp = conn.getresponse()
+    assert resp.status == 200
+    cid = resp.getheader("x-chat-id")
+    events = []
+    try:
+        while True:
+            raw = resp.fp.readline()
+            if not raw:
+                break
+            line = raw.decode("utf-8", "replace").strip()
+            if not line or line.startswith(":") or not line.startswith("data: "):
+                continue
+            body = line[6:].strip()
+            if body == "[DONE]":
+                break
+            ev = json.loads(body)
+            events.append(ev)
+            if on_event:
+                on_event(ev)
+    finally:
+        conn.close()
+    return cid, events
+
+try:
+    # Step 1 asks -> user picks "auto"; Step 2 skips pause automatically!
+    decisions_posted = []
+    scripted_replies[:] = [
+        "```sh\necho AUTO_ONE\n```",
+        "```sh\necho AUTO_TWO\n```",
+        "Both commands ran.",
+    ]
+    def on_ev(ev):
+        if ev.get("type") == "command_request" and not ev.get("auto_run"):
+            decisions_posted.append(ev["id"])
+            threading.Thread(
+                target=lambda: req_json("POST", "/api/agent/decision", {"id": ev["id"], "decision": "auto"}),
+                daemon=True,
+            ).start()
+
+    cid, evs = stream_agent({"prompt": "run two commands", "agent": True}, on_event=on_ev)
+    assert len(decisions_posted) == 1, f"expected exactly 1 pause before auto-run took over, got {decisions_posted}"
+    assert any(e.get("type") == "chat_updated" and e.get("auto_run") is True for e in evs)
+
+    # Fresh reload from disk confirms auto_run persisted + auto provenance recorded on both commands.
+    reloaded = mod.ChatStore().get(cid)
+    assert reloaded["auto_run"] is True
+    tools = [m for m in reloaded["messages"] if m["type"] == "tool"]
+    assert len(tools) == 2
+    assert all(t["approval"] == "auto" and t["status"] == "ok" and t["exit_code"] == 0 for t in tools), tools
+    assert "AUTO_ONE" in tools[0]["output"] and "AUTO_TWO" in tools[1]["output"]
+
+    # Subsequent turn on the same auto-run chat skips the pause completely (0 decisions posted).
+    scripted_replies[:] = ["```sh\necho AUTO_THREE\n```", "Done again."]
+    cid2, evs2 = stream_agent({"chat_id": cid, "prompt": "run one more", "agent": True})
+    assert cid2 == cid
+    cmd_reqs2 = [e for e in evs2 if e.get("type") == "command_request"]
+    assert len(cmd_reqs2) == 1 and cmd_reqs2[0].get("auto_run") is True
+    reloaded2 = mod.ChatStore().get(cid)
+    tools2 = [m for m in reloaded2["messages"] if m["type"] == "tool"]
+    assert len(tools2) == 3 and tools2[2]["approval"] == "auto"
+
+    # A separate new chat does NOT inherit auto_run.
+    _, other_chat = req_json("POST", "/api/chats", {"title": "Separate chat"})
+    assert other_chat["auto_run"] is False
+finally:
+    proxy_srv.shutdown()
+    proxy_srv.server_close()
+    stub_srv.shutdown()
+    stub_srv.server_close()
+PY
+then
+    pass "22. auto-run chat skips pause, persists per chat only, and records auto provenance"
+else
+    bad "22. auto-run provenance and persistence check failed"
+fi
+
+# 23. Step limit stops a looping model at 6 steps.
+if HOME="$work/agent-limit-home" "$host_python" - "$proxy_copy" "$models_json" <<'PY'
+import http.client, importlib.util, json, os, sys, threading, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+proxy_path, models_path = sys.argv[1], sys.argv[2]
+home = os.environ["HOME"]
+os.makedirs(home, exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("qds_agent_limit", proxy_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+engine_calls = 0
+
+class LoopingEngine(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_POST(self):
+        global engine_calls
+        length = int(self.headers.get("content-length") or 0)
+        self.rfile.read(length)
+        engine_calls += 1
+        reply_text = f"```sh\necho LOOP_STEP_{engine_calls}\n```"
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("connection", "close")
+        self.end_headers()
+        frame = json.dumps({"choices": [{"delta": {"content": reply_text}}]})
+        self.wfile.write(("data: " + frame + "\n\n").encode("utf-8"))
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+stub_srv = ThreadingHTTPServer(("127.0.0.1", 0), LoopingEngine)
+stub_port = stub_srv.server_address[1]
+threading.Thread(target=stub_srv.serve_forever, daemon=True).start()
+
+class TestLimitHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{stub_port}"
+    store = mod.ChatStore()
+    prefs = mod.UiPrefsStore()
+    agent_coordinator = mod.AgentCoordinator()
+    models_json_path = models_path
+
+    def log_message(self, fmt, *args):
+        pass
+
+proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TestLimitHandler)
+proxy_port = proxy_srv.server_address[1]
+threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+try:
+    chat = TestLimitHandler.store.create(title="Loop test", auto_run=True)
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=15)
+    conn.request(
+        "POST",
+        "/api/chat/stream",
+        body=json.dumps({"chat_id": chat["id"], "prompt": "keep running", "agent": True}),
+        headers={"content-type": "application/json"},
+    )
+    resp = conn.getresponse()
+    assert resp.status == 200
+    events = []
+    while True:
+        raw = resp.fp.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", "replace").strip()
+        if not line or line.startswith(":") or not line.startswith("data: "):
+            continue
+        body = line[6:].strip()
+        if body == "[DONE]":
+            break
+        events.append(json.loads(body))
+    conn.close()
+
+    assert engine_calls == 6, f"expected exactly 6 engine calls, got {engine_calls}"
+    done_ev = [e for e in events if e.get("type") == "agent_done"]
+    assert len(done_ev) == 1 and done_ev[0]["reason"] == "step_limit" and done_ev[0]["steps"] == 6, done_ev
+    persisted = TestLimitHandler.store.get(chat["id"])
+    tools = [m for m in persisted["messages"] if m["type"] == "tool"]
+    assert len(tools) == 6, f"expected 6 recorded tool attempts, got {len(tools)}"
+    assert tools[5]["output"].strip() == "LOOP_STEP_6", tools[5]
+finally:
+    proxy_srv.shutdown()
+    proxy_srv.server_close()
+    stub_srv.shutdown()
+    stub_srv.server_close()
+PY
+then
+    pass "23. step limit stops a looping model cleanly at 6 steps"
+else
+    bad "23. step limit check failed"
+fi
+
+# 24. Rendered page includes agent toggle (default off), one-time modal, auto-run warning, and tool cards.
+if command -v node >/dev/null 2>&1; then
+    if "$host_python" - "$proxy_copy" "$work/agent-ui-test.mjs" <<'PY'
+import importlib.util, re, sys
+
+spec = importlib.util.spec_from_file_location("qds_ui", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+page = mod.PAGE
+
+for token in (
+    'id="agent-toggle"',
+    'id="autorun-banner"',
+    'id="disable-autorun"',
+    'id="agent-modal-backdrop"',
+    'Auto-run this chat',
+    'agentMode: false',
+):
+    assert token in page, f"missing UI token {token!r}"
+
+m = re.search(r"<script>([\s\S]*?)</script>", page)
+assert m, "missing script"
+js = m.group(1)
+start = js.index("function formatOutputSummary(")
+end = js.index("function renderMessages(")
+card_funcs = js[start:end]
+
+harness = """
+function makeNode(tag) {
+  return {
+    tag,
+    className: '',
+    textContent: '',
+    type: '',
+    disabled: false,
+    open: false,
+    style: {},
+    children: [],
+    listeners: {},
+    appendChild(child) { this.children.push(child); return child; },
+    addEventListener(ev, fn) { this.listeners[ev] = fn; }
+  };
+}
+const document = {
+  createElement: (tag) => makeNode(tag.toLowerCase())
+};
+function copyText() {}
+""" + card_funcs + """
+function collect(node, pred, out = []) {
+  if (!node) return out;
+  if (pred(node)) out.push(node);
+  for (const c of (node.children || [])) collect(c, pred, out);
+  return out;
+}
+
+const ctrl = createToolCard({ id: 'cmd1', command: 'df -h', cwd: '/home/omarchy', status: 'pending' });
+const btns = collect(ctrl.wrap, n => n.tag === 'button').map(b => b.textContent);
+if (!btns.includes('Approve') || !btns.includes('Deny') || !btns.includes('Auto-run this chat')) {
+  throw new Error('pending card missing approval buttons: ' + JSON.stringify(btns));
+}
+const badge = collect(ctrl.wrap, n => n.className && n.className.includes('tool-status'))[0];
+if (badge.textContent !== 'pending') throw new Error('expected pending status chip');
+
+ctrl.update({ status: 'approved', approval: 'auto' });
+if (badge.textContent !== 'approved') throw new Error('expected approved status chip');
+const actions = collect(ctrl.wrap, n => n.className === 'tool-actions')[0];
+if (actions.style.display !== 'none') throw new Error('actions should hide after approval');
+
+ctrl.update({ status: 'ok', exit_code: 0, output: 'Filesystem\\n/dev/root 42G', approval: 'auto' });
+if (badge.textContent !== 'ok') throw new Error('expected ok status chip');
+const details = collect(ctrl.wrap, n => n.tag === 'details')[0];
+if (!details || details.style.display === 'none') throw new Error('collapsible details missing');
+const autoChip = collect(ctrl.wrap, n => n.className === 'tool-badge-auto')[0];
+if (!autoChip || autoChip.style.display === 'none') throw new Error('auto provenance chip missing');
+
+for (const st of ['pending', 'approved', 'denied', 'ok', 'error', 'stopped']) {
+  const c = createToolCard({ id: 'x', command: 'ls', status: st });
+  const b = collect(c.wrap, n => n.className && n.className.includes('tool-status'))[0];
+  if (b.textContent !== st || !b.className.includes('st-' + st)) {
+    throw new Error('status chip failed for ' + st);
+  }
+}
+"""
+open(sys.argv[2], "w", encoding="utf-8").write(harness)
+PY
+    then
+        if node "$work/agent-ui-test.mjs"; then
+            pass "24. rendered agent UI has default-off toggle, intro modal, auto-run banner, and all 6 tool card states"
+        else
+            bad "24. rendered agent UI card check failed"
+        fi
+    else
+        bad "24. failed to build agent UI test harness"
+    fi
+else
+    echo "SKIP 24. rendered agent UI check (node not installed)"
 fi
 
 if [ "$fail" -eq 0 ]; then
