@@ -67,6 +67,9 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:test
 
+      - name: Embedded X11 and terminal tests
+        run: ./gradlew :termux-x11-app:testDebugUnitTest :terminal-emulator:testDebugUnitTest
+
       - name: Guest display-scale tests
         run: |
           python3 docs/omarchy/tools/complete-scale-test.py

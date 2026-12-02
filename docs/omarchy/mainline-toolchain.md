@@ -10,8 +10,8 @@ This is a coordinated toolchain update, not an incidental consequence of the
 rootfs changes. AGENTS.md records these requirements, the current module
 layout and the distinction between host tests and a bootable APK.
 
-The merge of current main preserves versionCode 30 / versionName
-0.0.30-alpha (standalone TensorFold keeps 0.1.1-alpha) and both `omdroid` and `tensorfold` product flavors. This feature
+The merge of current main preserves versionCode 31 / versionName
+0.0.31-alpha (standalone Omdroid Agent keeps versionCode 33 / 0.1.4-alpha) and both `omdroid` and `tensorfold` product flavors. This feature
 branch does not allocate a release version. `:app:lintDebug` checks both flavors;
 `:app:test` currently exposes debug unit tests only, so stale release XML is
 not evidence of release validation.
@@ -21,7 +21,7 @@ The submodule changes have their own upstream reviews:
 - [Embedded terminal update](https://github.com/zweck/termux-app/pull/1),
   pinned at `c8e3f7a8fa531399e34d6579d58120b6a361f4e1`.
 - [Embedded X11 update and IME coalescing](https://github.com/zweck/termux-x11/pull/2),
-  pinned at `dd04118cde459f2d6f3a3f805f640c344f6e08f1`.
+  pinned at `a05b4ed810634b68e8c619fe3f1be9714b38e68c`.
 
 Both exact commits were fetched successfully from empty repositories using
 only the upstream `zweck` URLs. `.gitmodules` retains those upstream URLs and
@@ -31,7 +31,7 @@ remain required before merging the parent PR**. Recheck the pins if those
 reviews are rebased or squashed. No personal fork is the permanent dependency.
 
 After merging main, host validation passed for both application flavors
-(498 tests each, one skip each), X11 (53 tests, including the 20 IME policy
+(539 tests each, one skip each), X11 (54 tests, including the 20 IME policy
 tests), and the terminal emulator (145 tests), with no failures or errors.
 Both flavors passed lint. These checks do not validate a standalone X11 or
 Termux APK, nor replace physical IME checks for the latest X11 lifecycle port.
@@ -43,3 +43,10 @@ TensorFold installation does not yet have its own migration UI; it fails closed
 with an update message. Desktop migration must be completed in Omdroid where
 available. Headless startup after this reconciliation still needs device
 validation; the earlier desktop evidence does not cover it.
+
+The first standalone Agent device test exposed a startup crash before its
+activity opened: the shared X11 library tried to create a context for the
+build's default desktop package. `LorieApp` now uses the installed application's
+identity, keeping each flavor's preferences private. A real application-startup
+regression fails with the original `NameNotFoundException` and passes with the
+fix. Parent CI now runs both embedded-module test suites explicitly.
