@@ -177,6 +177,22 @@ install_root_broker() {
     echo "Installed fake root: /etc/phoshdroid/omdroid-rootd.py omdroid_root.py sudo, /usr/local/bin/sudo -> /etc/phoshdroid/sudo"
 }
 
+# The signed graphics transaction has already created bin/ and lib/. Merge
+# directory contents, otherwise cp nests bin/bin and leaves helpers missing.
+# APK-synced copies of package-owned binaries must match the signed payload.
+install_native_overlay() {
+    local file tree
+    for file in lib/libaquamarine.so.15 bin/omdroid-text-focus-cursor.so; do
+        if ! cmp -s "$OVERLAY_DIR/etc/phoshdroid/$file" "$WORK/stage/etc/phoshdroid/$file"; then
+            echo "ERROR: native overlay differs from signed graphics package: $file" >&2
+            return 1
+        fi
+    done
+    for tree in bin lib; do
+        cp -a "$OVERLAY_DIR/etc/phoshdroid/$tree/." "$WORK/stage/etc/phoshdroid/$tree/"
+    done
+}
+
 # Package migrations read the pinned desktop scripts even when constructing
 # a headless image. Build them before the transaction; agent pruning below
 # removes the entire desktop payload from the final archive.
@@ -254,10 +270,9 @@ else
     cp -a "$OVERLAY_DIR/etc/phoshdroid/hardlinks.txt" "$WORK/stage/etc/phoshdroid/hardlinks.txt"
     # aquamarine with wl_touch (lib/README.md). start.sh puts /etc/phoshdroid/lib first
     # in LD_LIBRARY_PATH; the image copy in /opt/omarchy-android/aquamarine stays as is.
-    cp -a "$OVERLAY_DIR/etc/phoshdroid/lib" "$WORK/stage/etc/phoshdroid/lib"
     # The passive text-focus sensor and its supervisor (docs/omarchy/ime-text-focus.md).
     # start.sh runs the supervisor; the binary is built by rootfs/build-text-focus.sh.
-    cp -a "$OVERLAY_DIR/etc/phoshdroid/bin" "$WORK/stage/etc/phoshdroid/bin"
+    install_native_overlay
     # Apply signed package updates through pacman on the first guest start, using
     # the same payload as an APK update. Keep the package database authoritative.
     cp -a "$OVERLAY_DIR/etc/phoshdroid/packages" "$WORK/stage/etc/phoshdroid/packages"
