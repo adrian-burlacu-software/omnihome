@@ -264,7 +264,8 @@ Keep the PR in draft for the remaining device gates:
    migrated guest with retained old versions. Restart exclusion and copy
    cancellation pass. Further migration validation requires an attended
    Android reboot after installing the next test APK.
-2. Complete actual IME composition, dock/pointing-device, audible
+2. Complete predictive/non-Latin IME composition and physical keyboard visibility,
+   dock/pointing-device, audible
    audio and radio join/pair checks on the upgraded stack. These results are
    not inferred from injected keys or source-level tests.
 The controlled full-stack comparison is complete and exposes a startup
@@ -373,21 +374,30 @@ application-relaunch cycles without changing compositor PID/start time or
 creating a crash report. Android-to-Wayland and Wayland-to-Android Unicode and
 multiline clipboard transfers, X11 paste and key input, normal/password/nontext
 focus, and password purpose all pass. XWayland execute bits match the image
-without repairs. The updated helper verifies version 31. The successful run restored the
-original clipboard.
+without repairs. The updated helper verifies version 31. The successful run
+restored the original clipboard.
+
+Samsung on-screen keyboard taps (including Backspace correction and space)
+produce the exact expected text. Android reports the input view started while
+typing and stopped after Back. Some captures show a black key area while a
+later settled capture shows the keys; physical appearance still needs an
+on-device check. This does not validate predictive or non-Latin composition.
+Bidirectional shared-storage writes and portrait/landscape resizing pass with
+the same compositor PID/start time; original rotation settings were restored.
 
 The exact reference APK, a fresh desktop ready marker and all 634 original
-configuration hashes were verified after both the complete APK62 desktop/reset
-and clipboard/cursor runs.
-No Android reboot was performed for these checks.
+configuration hashes were verified after the complete APK62 desktop/reset,
+clipboard/cursor and both keyboard/platform runs. No Android reboot was
+performed for these checks.
 
 The current migration APK63 is built and signed. Earlier read-only preflight
 confirmed the retained disposable migration ledger and source documents; free
 space must be rechecked after the latest fresh-image tests.
 Final-cohort cancellation/retry, persisted document saves and migrated-root
 reset still require the separately approved boot boundary; they are not covered
-by fresh-guest reset. Actual IME composition, physical peripherals, audible audio
-and radio join/pair behavior remain separate checks.
+by fresh-guest reset. Predictive/non-Latin IME composition and physical keyboard
+visibility, physical peripherals, audible audio and radio join/pair behavior
+remain separate checks.
 
 Main's image-stamp integration records provenance for first extraction and
 staged host runtimes. Production refuses an existing marker before opening an
@@ -401,7 +411,12 @@ stamp and completes a 2B model download. Native Python/TLS, Vulkan loader and
 ICD, root-broker and sudo-link checks pass under Android PRoot. The download
 finished before the cancellation control was exercised, so this does not
 validate download cancellation. The fresh test app was removed and the exact
-reference APK/configuration hashes verified afterward.
+reference APK/configuration hashes verified afterward. A second fresh Agent
+run also starts the real engine on the Turnip Adreno 730 device, reaches both
+engine and proxy readiness, and returns `OK` for a bounded synthetic completion.
+The UI Stop action succeeds; test-only forwarding and the fresh app are
+removed, then the exact reference APK, fresh desktop readiness and all 634
+configuration hashes are verified.
 
 Build-chain failure-path checks verify assemble/test failures preserve their
 exit status and diagnostics, missing optional log matches do not abort a

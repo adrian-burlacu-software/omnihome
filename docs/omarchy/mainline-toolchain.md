@@ -45,7 +45,10 @@ the desktop launcher cannot migrate its guest. A dedicated standalone migration 
 follow-up work; an incompatible standalone guest is not silently modified.
 The current Agent APK passes first-download extraction, exact image stamping,
 complete model download and native Python/TLS/Vulkan/root-broker checks on
-Android. Full engine startup and inference are tracked separately.
+Android. A second fresh install starts the real engine and proxy on Adreno
+730 and returns `OK` for a bounded synthetic completion. The fresh test app is
+removed afterward, with reference APK, fresh desktop readiness and all 634
+original configuration hashes verified.
 
 The first standalone Agent device test exposed a startup crash before its
 activity opened: the shared X11 library tried to create a context for the
