@@ -7,6 +7,16 @@ on:
     branches: [main]
 
 jobs:
+  quickshell-loader:
+    name: Quickshell loader (host Qt harness)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install scanner harness dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev qt6-declarative-dev
+      - name: Check pinned scanner behavior and filesystem operations
+        run: python3 rootfs/quickshell-runtime/build.py --work "$RUNNER_TEMP/quickshell-loader" --test-only --jobs 2
+
   # Cheap and first: these exercise the scripts that ship inside the guest (the monitor watcher, the
   # fit rule, the session environment, the shared-storage bookmark hook) against fakes, with no
   # device, no Android and no GPU. A regression here used to surface only on hardware, a build and

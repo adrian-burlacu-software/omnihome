@@ -1,0 +1,22 @@
+diff --git i/src/core/scan.cpp w/src/core/scan.cpp
+index 9f33302..a1203cd 100644
+--- i/src/core/scan.cpp
++++ w/src/core/scan.cpp
+@@ -42,6 +42,17 @@ bool QmlScanner::hasFileContentChanged(const QString& path) const {
+ }
+ 
+ void QmlScanner::scanDir(const QDir& dir) {
++	// QDir equality checks the filesystem for different paths. Most calls
++	// revisit an identical path, so find that match without probing every
++	// unrelated directory first. Keep QDir equality and the fallback for
++	// different filters and aliases that resolve to the same directory.
++	// The extra linear string pass on a miss is deliberate: it avoids
++	// metadata probes on repeat visits. Consider an indexed path set only
++	// if profiling shows this miss path is hot, retaining QDir semantics.
++	for (const auto& scanned: this->scannedDirs) {
++		if (scanned.path() == dir.path() && scanned == dir) return;
++	}
++
+ 	if (this->scannedDirs.contains(dir)) return;
+ 	this->scannedDirs.push_back(dir);
+ 

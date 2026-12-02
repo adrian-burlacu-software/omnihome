@@ -1,0 +1,26 @@
+diff --git i/src/build/CMakeLists.txt w/src/build/CMakeLists.txt
+index c1ffa59..0a7fd5d 100644
+--- i/src/build/CMakeLists.txt
++++ w/src/build/CMakeLists.txt
+@@ -15,6 +15,8 @@ else()
+ 	set(CRASH_HANDLER_DEF 0)
+ endif()
+ 
++# Do not disclose builder paths through the diagnostic flag listing.
++string(REGEX REPLACE "-f(file|macro)-prefix-map=[^ ]+" "" QS_REPORTED_COMPILE_FLAGS "${CMAKE_CXX_FLAGS}")
+ configure_file(build.hpp.in build.hpp @ONLY ESCAPE_QUOTES)
+ 
+ target_include_directories(quickshell-build INTERFACE ${CMAKE_CURRENT_BINARY_DIR})
+diff --git i/src/build/build.hpp.in w/src/build/build.hpp.in
+index acc3c58..6c4ab6e 100644
+--- i/src/build/build.hpp.in
++++ w/src/build/build.hpp.in
+@@ -11,7 +11,7 @@
+ #define CRASH_HANDLER @CRASH_HANDLER_DEF@
+ #define BUILD_TYPE "@CMAKE_BUILD_TYPE@"
+ #define COMPILER "@CMAKE_CXX_COMPILER_ID@ (@CMAKE_CXX_COMPILER_VERSION@)"
+-#define COMPILE_FLAGS "@CMAKE_CXX_FLAGS@"
++#define COMPILE_FLAGS "@QS_REPORTED_COMPILE_FLAGS@"
+ #define BUILD_CONFIGURATION "@QS_BUILD_OPTIONS@"
+ #define CRASHREPORT_URL "@CRASHREPORT_URL@"
+ // NOLINTEND
