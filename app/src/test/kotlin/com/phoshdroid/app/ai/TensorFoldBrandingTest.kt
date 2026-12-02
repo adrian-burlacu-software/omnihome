@@ -176,4 +176,21 @@ class TensorFoldBrandingTest {
             assertEquals("@drawable/ic_tensorfold_brand_foreground", mono.getAttributeNS(androidNs, "drawable"))
         }
     }
+
+    @Test
+    fun `TensorFoldActivity builds every dialog from the live activity context and guards lifecycle`() {
+        val src = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/TensorFoldActivity.kt").readText()
+        assertFalse(
+            src.contains("createConfigurationContext"),
+            "TensorFoldActivity must never pass createConfigurationContext (null window token) to dialogs",
+        )
+        val builderMatches = Regex("""(?:MaterialAlertDialogBuilder|AlertDialog\.Builder)\(([^)]+)\)""").findAll(src).toList()
+        assertTrue(builderMatches.isNotEmpty(), "Expected at least one dialog builder in TensorFoldActivity")
+        for (match in builderMatches) {
+            val arg = match.groupValues[1].trim()
+            assertEquals("this", arg, "Dialog builder must use the live Activity context (`this`), got `$arg`")
+        }
+        assertTrue(src.contains("if (isFinishing || isDestroyed) return"))
+        assertTrue(src.contains("Looper.myLooper() != Looper.getMainLooper()"))
+    }
 }
