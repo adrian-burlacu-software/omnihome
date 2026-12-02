@@ -31,7 +31,7 @@ remain required before merging the parent PR**. Recheck the pins if those
 reviews are rebased or squashed. No personal fork is the permanent dependency.
 
 After merging main, host validation passed for both application flavors
-(539 tests each, one skip each), X11 (54 tests, including the 20 IME policy
+(554 tests each, one skip each), X11 (54 tests, including the 20 IME policy
 tests), and the terminal emulator (145 tests), with no failures or errors.
 Both flavors passed lint. These checks do not validate a standalone X11 or
 Termux APK, nor replace physical IME checks for the latest X11 lifecycle port.
@@ -40,9 +40,12 @@ TensorFold uses the selected guest root and separately versioned host runtime.
 It refuses an old or unconfirmed root before writing an overlay or preparing
 models. Fresh and confirmed compatible roots are supported. An old standalone
 TensorFold installation does not yet have its own migration UI; it fails closed
-with an update message. Desktop migration must be completed in Omdroid where
-available. Headless startup after this reconciliation still needs device
-validation; the earlier desktop evidence does not cover it.
+with an update message. The standalone package has separate app storage, so
+the desktop launcher cannot migrate its guest. A dedicated standalone migration flow remains
+follow-up work; an incompatible standalone guest is not silently modified.
+The current Agent APK passes first-download extraction, exact image stamping,
+complete model download and native Python/TLS/Vulkan/root-broker checks on
+Android. Full engine startup and inference are tracked separately.
 
 The first standalone Agent device test exposed a startup crash before its
 activity opened: the shared X11 library tried to create a context for the

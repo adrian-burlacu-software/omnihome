@@ -213,7 +213,7 @@ The fresh-image and reset runs each restored the exact reference APK and
 verified all 634 original configuration files unchanged.
 
 APK49 was superseded without a device migration run. The current migration
-candidate is APK59, built from the same complete images as APK58; its identity
+candidate is APK63, built from the same complete images as APK62; its identity
 and remaining reboot-dependent test are recorded below.
 
 The retained RC2 fixture was originally extracted by the old code. Its two
@@ -300,7 +300,7 @@ dependency PRs remain prerequisites.
 
 See [toolchain and dependency review](mainline-toolchain.md) for the explicit
 Gradle/AGP/Kotlin/NDK update, upstream submodule PRs and their remaining landing
-gate. Both current application flavors pass lint and 539 tests each (one skip
+gate. Both current application flavors pass lint and 554 tests each (one skip
 each), X11 passes 54 tests, and the terminal emulator passes 145 tests.
 
 The AT-SPI launcher uses its supported `--launch-immediately` argument and
@@ -314,7 +314,7 @@ and the RC2 cursor without changing their source behavior. The latest hashes
 are in the graphics manifest and runtime properties; the package `20261130-6`
 and APK identities above remain the historical device-tested artifacts.
 Full host/QEMU tests and API/ABI probes pass for the rebuilt binaries.
-APK58 now validates the rebuilt desktop package on Android, as recorded below.
+APK62 now validates the rebuilt desktop package on Android, as recorded below.
 The headless integration fails closed for incompatible/unconfirmed roots;
 standalone Agent migration has no independent UI yet.
 
@@ -340,7 +340,9 @@ flavors' test results, failing instead of accepting missing reports.
 ## Current complete-artifact validation
 
 The APKs preserve main's Omdroid version 31 / `0.0.31-alpha` and Agent version
-33 / `0.1.4-alpha`, including the root-tool approval UI from `e726bb2`.
+33 / `0.1.4-alpha`, including the root-tool approval UI and image stamps from main at `94c6510`.
+These test APKs were built from `f00d230`; later evidence-only edits do not
+change their source or artifact identity.
 The local test builds change only the guest selector to isolate all writes.
 Both full images were generated through the production signed-package pipeline;
 all 142 APK overlay manifest files and flavor-specific assets were checked.
@@ -352,39 +354,54 @@ and its dependencies while rejecting desktop programs.
 |---|---|
 | Desktop image | `fecf390938688feead220ced462e39f2d5bfde93b4c1733dbf9d81fa3a034818` |
 | Agent image | `57c96249c2fa836716bd117db23bd4b3b7e490493c48bb39e4be143ef5b34b3a` |
-| Desktop test APK58 | `5dcbe2470ae2da04ec66437bf551b1f65da15fd6da5617d8e855f2e8331d0117` |
-| Agent test APK58 | `e6e5d4409fe9b3eacfd66b993fb360c02add8d93accdd63603aa958a27b503c1` |
-| Migration test APK59 | `200dc83a1250b4f55cea270fa0668ae36b8df6f569abdaf253fd547f7c590b4e` |
+| Desktop test APK62 | `78109ed36dfc7dedb4a5658dc0a8a686d4eed0f6dc63dc7f24f4d267bd278102` |
+| Agent test APK62 | `6f209f95be7e14345b8a0c90c86357a6b80078eb355352d3bdec428500d2876c` |
+| Migration test APK63 | `7b19ce32e08da92595d74d58d505e72ac545b6a19731fdc3fe45c6fc0ad0271e` |
 
-Desktop APK58 passes on a fresh disposable guest and again after the production
+Desktop APK62 passes on a fresh disposable guest and again after the production
 factory reset: exact 656-package, signed-runtime, provider and default checks;
 GTK/Papers rendering and close; browser WebGL1/2 and close; terminal input,
 Omaview and application launches. The main shell process remained unchanged
-through the application sequence. Actual Android Back dismissed the keyboard
-and restored the browser viewport. The launcher scroll/insets/retry touch test
-also passes. Desktop and browser captures were reviewed.
+through the application sequence. The launcher scroll/insets/retry touch test
+also passes. Desktop and browser captures were reviewed. The production reset
+records versionCode 31, asset `rootfs.bin` and the exact image digest in its
+extraction marker. The prior APK58 run separately verified Android Back
+dismissed the keyboard and restored the browser viewport.
 
-The reset image then passes three XWayland cursor hide/show, config-reload and
+The reset image in APK62 passes three XWayland cursor hide/show, config-reload and
 application-relaunch cycles without changing compositor PID/start time or
 creating a crash report. Android-to-Wayland and Wayland-to-Android Unicode and
 multiline clipboard transfers, X11 paste and key input, normal/password/nontext
 focus, and password purpose all pass. XWayland execute bits match the image
-without repairs. The first attempt stopped before changing the clipboard
-because its older helper required version 27; the updated helper verifies
-version 31. The successful run restored the original clipboard.
+without repairs. The updated helper verifies version 31. The successful run restored the
+original clipboard.
 
-The exact reference APK and all 634 original configuration hashes were verified
-after both desktop tests. One test process ended during the restoration's final
-readiness polling; an independent check verified the installed reference hash,
-a fresh ready marker and all original configuration hashes before further tests.
+The exact reference APK, a fresh desktop ready marker and all 634 original
+configuration hashes were verified after both the complete APK62 desktop/reset
+and clipboard/cursor runs.
 No Android reboot was performed for these checks.
 
-The current migration APK is built and signed. Read-only preflight confirms the
-retained disposable migration ledger, source documents and copy-space budget.
+The current migration APK63 is built and signed. Earlier read-only preflight
+confirmed the retained disposable migration ledger and source documents; free
+space must be rechecked after the latest fresh-image tests.
 Final-cohort cancellation/retry, persisted document saves and migrated-root
 reset still require the separately approved boot boundary; they are not covered
 by fresh-guest reset. Actual IME composition, physical peripherals, audible audio
 and radio join/pair behavior remain separate checks.
+
+Main's image-stamp integration records provenance for first extraction and
+staged host runtimes. Production refuses an existing marker before opening an
+image asset; installed guests retain signed staged migration and managed
+overlay updates rather than in-place archive replacement. Fifteen additional
+tests cover image stamps, existing-root protection and interrupted extraction.
+
+Agent APK62 starts successfully after the X11 context-identity fix, extracts
+its fresh headless image on the first model download, records the exact image
+stamp and completes a 2B model download. Native Python/TLS, Vulkan loader and
+ICD, root-broker and sudo-link checks pass under Android PRoot. The download
+finished before the cancellation control was exercised, so this does not
+validate download cancellation. The fresh test app was removed and the exact
+reference APK/configuration hashes verified afterward.
 
 Build-chain failure-path checks verify assemble/test failures preserve their
 exit status and diagnostics, missing optional log matches do not abort a
