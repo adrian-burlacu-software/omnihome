@@ -99,6 +99,9 @@
     <string name="tf_models_heading">Models</string>
     <string name="tf_model_weights">%1$.2f GiB weights · needs at least %2$.2f GiB free RAM</string>
     <string name="tf_model_details">%1$s · %2$s · %3$s</string>
+    <string name="tf_model_details_not_installed">%1$s · %2$s · %3$s · %4$s</string>
+    <string name="tf_status_not_installed">Not installed</string>
+    <string name="tf_fallback_to_installed">Previously selected model is not installed; switched to %1$s. Tap Start to launch.</string>
     <string name="tf_thermal_notice">Sustained local inference warms the device. The session stays active while the screen is off.</string>
     <string name="tf_progress_extracting_termux">Extracting Termux environment\u2026</string>
     <string name="tf_progress_extracting_rootfs">Extracting guest image\u2026</string>

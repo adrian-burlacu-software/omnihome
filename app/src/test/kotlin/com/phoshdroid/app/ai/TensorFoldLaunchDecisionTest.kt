@@ -7,6 +7,17 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TensorFoldLaunchDecisionTest {
+    private val model2b =
+        ModelEntry(
+            id = "qwen35-2b-mlx4",
+            name = "Qwen3.5-2B",
+            arch = "qwen35_hybrid",
+            weightsGib = 1.4,
+            path = "Qwen3.5-2B-MLX-4bit",
+            status = ModelEntry.STATUS_EXPECTED,
+            licence = "Apache-2.0",
+        )
+
     private val model9b =
         ModelEntry(
             id = "qwen35-9b-mlx4",
@@ -149,6 +160,53 @@ class TensorFoldLaunchDecisionTest {
                 availMemBytes = 8L * RamGate.BYTES_PER_GIB,
             )
         assertEquals(TensorFoldStartAction.Start(model = model9b, stopDesktopFirst = true), action)
+    }
+
+    @Test
+    fun `start is blocked with models directory message when no catalogue model is installed`() {
+        val action =
+            TensorFoldLaunchDecision.decideStart(
+                selectedModel = model9b,
+                startInProgress = false,
+                headlessSessionRunning = false,
+                desktopSessionRunning = false,
+                availMemBytes = 12L * RamGate.BYTES_PER_GIB,
+                installedPaths = emptySet(),
+                catalogueModels = listOf(model2b, model9b),
+            )
+        val blocked = assertInstanceOf(TensorFoldStartAction.ModelNotInstalled::class.java, action)
+        assertTrue(blocked.message.contains("~/models"))
+        assertTrue(blocked.message.contains("5.57 GiB"))
+    }
+
+    @Test
+    fun `start falls back to the first installed model instead of launching a missing selection`() {
+        val action =
+            TensorFoldLaunchDecision.decideStart(
+                selectedModel = model2b,
+                startInProgress = false,
+                headlessSessionRunning = false,
+                desktopSessionRunning = false,
+                availMemBytes = 12L * RamGate.BYTES_PER_GIB,
+                installedPaths = setOf(model9b.path),
+                catalogueModels = listOf(model2b, model9b),
+            )
+        assertEquals(TensorFoldStartAction.FallbackToInstalled(model9b), action)
+    }
+
+    @Test
+    fun `start proceeds when the selected model is installed and passes the RAM gate`() {
+        val action =
+            TensorFoldLaunchDecision.decideStart(
+                selectedModel = model9b,
+                startInProgress = false,
+                headlessSessionRunning = false,
+                desktopSessionRunning = false,
+                availMemBytes = 8L * RamGate.BYTES_PER_GIB,
+                installedPaths = setOf(model9b.path),
+                catalogueModels = listOf(model2b, model9b),
+            )
+        assertEquals(TensorFoldStartAction.Start(model = model9b, stopDesktopFirst = false), action)
     }
 
     @Test

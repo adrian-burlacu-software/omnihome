@@ -34,6 +34,8 @@ import com.google.android.material.button.MaterialButton
 import com.phoshdroid.app.ai.AiModelFile
 import com.phoshdroid.app.ai.ModelCatalogue
 import com.phoshdroid.app.ai.ModelEntry
+import com.phoshdroid.app.ai.ModelSelection
+import com.phoshdroid.app.ai.ModelSelectionResult
 import com.phoshdroid.app.ai.RamGate
 import com.phoshdroid.app.ai.TensorFoldEndpoints
 import com.phoshdroid.app.ai.TensorFoldEntryAction
@@ -76,11 +78,15 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var progressLogTail: TextView
     private lateinit var errorCard: LinearLayout
     private lateinit var errorText: TextView
+    private lateinit var noModelsCard: LinearLayout
+    private lateinit var noModelsText: TextView
     private lateinit var modelListContainer: LinearLayout
     private lateinit var chatWebView: WebView
 
     private var catalogue: ModelCatalogue? = null
     private var selectedModelId: String? = null
+    private var installedModelPaths: Set<String> = emptySet()
+    private var noModelsMessage: String? = null
     private var activeJob: Job? = null
     private var webViewLoadedForCurrentSession = false
 
@@ -103,6 +109,8 @@ class TensorFoldActivity : AppCompatActivity() {
         progressLogTail = findViewById(R.id.progressLogTail)
         errorCard = findViewById(R.id.errorCard)
         errorText = findViewById(R.id.errorText)
+        noModelsCard = findViewById(R.id.noModelsCard)
+        noModelsText = findViewById(R.id.noModelsText)
         modelListContainer = findViewById(R.id.modelListContainer)
         chatWebView = findViewById(R.id.chatWebView)
 
@@ -156,12 +164,14 @@ class TensorFoldActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        refreshInstalledModels()
         refreshRamReadout()
         syncEntryState()
     }
 
     override fun onResume() {
         super.onResume()
+        refreshInstalledModels()
         refreshRamReadout()
         syncEntryState()
     }
@@ -215,12 +225,7 @@ class TensorFoldActivity : AppCompatActivity() {
         try {
             val loaded = assets.open(ModelCatalogue.ASSET_NAME).use(ModelCatalogue::parse)
             catalogue = loaded
-            val savedPath = AiModelFile(guestRootfsDir()).read()
-            val savedId = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_SELECTED_MODEL, null)
-            selectedModelId =
-                loaded.byPath(savedPath.orEmpty())?.id
-                    ?: loaded.byId(savedId.orEmpty())?.id
-                    ?: loaded.defaultModel()?.id
+            refreshInstalledModels()
             renderModelRows()
         } catch (e: Exception) {
             android.util.Log.e(TAG, "Failed to parse ${ModelCatalogue.ASSET_NAME}", e)
@@ -231,52 +236,117 @@ class TensorFoldActivity : AppCompatActivity() {
         }
     }
 
+    private fun refreshInstalledModels() {
+        val loaded = catalogue ?: return
+        val rootfs = guestRootfsDir()
+        installedModelPaths = ModelSelection.scanInstalledPaths(loaded, rootfs)
+        val savedPath = selectedModel()?.path ?: AiModelFile(rootfs).read()
+        val savedId = selectedModelId ?: getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_SELECTED_MODEL, null)
+        when (
+            val resolved =
+                ModelSelection.resolveSelection(
+                    models = loaded.models,
+                    installedPaths = installedModelPaths,
+                    savedPath = savedPath,
+                    savedId = savedId,
+                )
+        ) {
+            is ModelSelectionResult.Selected -> {
+                selectedModelId = resolved.model.id
+                noModelsMessage = null
+                if (resolved.fellBackFromMissing) {
+                    android.util.Log.i(
+                        TAG,
+                        "tensorfold: saved model '$savedPath' not installed; fell back to ${resolved.model.path}",
+                    )
+                    getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_SELECTED_MODEL, resolved.model.id)
+                        .apply()
+                }
+            }
+            is ModelSelectionResult.NoneInstalled -> {
+                selectedModelId = null
+                noModelsMessage = resolved.message
+            }
+        }
+    }
+
     private fun renderModelRows() {
         modelListContainer.removeAllViews()
         val entries = catalogue?.models.orEmpty()
         val inflater = LayoutInflater.from(this)
-        val selectable = !startInProgress && !ProotService.isHeadlessRunning()
+        val sessionBusy = startInProgress || ProotService.isHeadlessRunning()
         for (entry in entries) {
             val row = inflater.inflate(R.layout.item_tensorfold_model, modelListContainer, false)
-            val isSelected = entry.id == selectedModelId
+            val installed = entry.path in installedModelPaths
+            val isSelected = installed && entry.id == selectedModelId
+            val rowSelectable = installed && !sessionBusy
             row.setBackgroundResource(
                 if (isSelected) R.drawable.bg_model_card_selected else R.drawable.bg_model_card,
             )
-            row.findViewById<RadioButton>(R.id.modelRadio).isChecked = isSelected
+            val radio = row.findViewById<RadioButton>(R.id.modelRadio)
+            radio.isChecked = isSelected
+            radio.isEnabled = installed
             row.findViewById<TextView>(R.id.modelName).text = entry.name
 
             val statusView = row.findViewById<TextView>(R.id.modelStatus)
-            statusView.text = entry.statusLabel()
-            if (entry.status == ModelEntry.STATUS_VERIFIED_ADRENO_840) {
-                statusView.setTextColor(Color.parseColor("#9ce6cf"))
+            if (!installed) {
+                statusView.text = getString(R.string.tf_status_not_installed)
+                statusView.setTextColor(Color.parseColor("#f0b29a"))
             } else {
-                statusView.setTextColor(Color.parseColor("#d4c5bf"))
+                statusView.text = entry.statusLabel()
+                if (entry.status == ModelEntry.STATUS_VERIFIED_ADRENO_840) {
+                    statusView.setTextColor(Color.parseColor("#9ce6cf"))
+                } else {
+                    statusView.setTextColor(Color.parseColor("#d4c5bf"))
+                }
             }
 
             row.findViewById<TextView>(R.id.modelWeights).text =
                 getString(R.string.tf_model_weights, entry.weightsGib, RamGate.requiredGib(entry.weightsGib))
             row.findViewById<TextView>(R.id.modelDetails).text =
-                getString(R.string.tf_model_details, entry.arch, entry.licence, entry.path)
-
-            row.alpha = if (selectable) 1.0f else 0.65f
-            row.isEnabled = selectable
-            row.setOnClickListener {
-                if (!startInProgress && !ProotService.isHeadlessRunning()) {
-                    selectedModelId = entry.id
-                    getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_SELECTED_MODEL, entry.id)
-                        .apply()
-                    clearError()
-                    renderModelRows()
+                if (!installed) {
+                    getString(
+                        R.string.tf_model_details_not_installed,
+                        entry.statusLabel(),
+                        entry.arch,
+                        entry.licence,
+                        entry.path,
+                    )
+                } else {
+                    getString(R.string.tf_model_details, entry.arch, entry.licence, entry.path)
                 }
+
+            row.alpha =
+                when {
+                    !installed -> 0.50f
+                    sessionBusy -> 0.65f
+                    else -> 1.0f
+                }
+            row.isEnabled = rowSelectable
+            row.isClickable = rowSelectable
+            if (rowSelectable) {
+                row.setOnClickListener {
+                    if (!startInProgress && !ProotService.isHeadlessRunning()) {
+                        selectedModelId = entry.id
+                        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                            .edit()
+                            .putString(KEY_SELECTED_MODEL, entry.id)
+                            .apply()
+                        clearError()
+                        renderModelRows()
+                    }
+                }
+            } else {
+                row.setOnClickListener(null)
             }
             modelListContainer.addView(row)
         }
     }
 
     private fun selectedModel(): ModelEntry? =
-        selectedModelId?.let { catalogue?.byId(it) } ?: catalogue?.defaultModel()
+        selectedModelId?.let { catalogue?.byId(it) }
 
     private fun availableMemoryBytes(): Long {
         val am = getSystemService(ActivityManager::class.java) ?: return 0L
@@ -373,6 +443,10 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     private fun startSelectedModel() {
+        val loaded = catalogue
+        if (loaded != null) {
+            installedModelPaths = ModelSelection.scanInstalledPaths(loaded, guestRootfsDir())
+        }
         val availBytes = availableMemoryBytes()
         refreshRamReadout()
         val decision =
@@ -382,6 +456,8 @@ class TensorFoldActivity : AppCompatActivity() {
                 headlessSessionRunning = ProotService.isHeadlessRunning(),
                 desktopSessionRunning = ProotService.isDesktopRunning(),
                 availMemBytes = availBytes,
+                installedPaths = installedModelPaths,
+                catalogueModels = loaded?.models.orEmpty(),
             )
         when (decision) {
             TensorFoldStartAction.NoModelSelected -> {
@@ -389,6 +465,26 @@ class TensorFoldActivity : AppCompatActivity() {
                     status = getString(R.string.tf_status_stopped),
                     detail = getString(R.string.tf_error_no_model),
                 )
+            }
+            is TensorFoldStartAction.ModelNotInstalled -> {
+                selectedModelId = null
+                noModelsMessage = decision.message
+                updateStartStopButton(running = false)
+                renderModelRows()
+            }
+            is TensorFoldStartAction.FallbackToInstalled -> {
+                selectedModelId = decision.model.id
+                noModelsMessage = null
+                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_SELECTED_MODEL, decision.model.id)
+                    .apply()
+                showFailure(
+                    status = getString(R.string.tf_status_stopped),
+                    detail = getString(R.string.tf_fallback_to_installed, decision.model.name),
+                )
+                updateStartStopButton(running = false)
+                renderModelRows()
             }
             TensorFoldStartAction.AlreadyRunning -> Unit
             is TensorFoldStartAction.RefusedByRam -> {
@@ -596,6 +692,7 @@ class TensorFoldActivity : AppCompatActivity() {
         progressCard.visibility = View.GONE
         clearError()
         statusLine.text = getString(R.string.tf_status_stopped)
+        refreshInstalledModels()
         updateStartStopButton(running = false)
         refreshRamReadout()
         renderModelRows()
@@ -762,8 +859,24 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     private fun updateStartStopButton(running: Boolean) {
-        startStopButton.text =
-            getString(if (running) R.string.tf_action_stop else R.string.tf_action_start)
+        if (running) {
+            startStopButton.text = getString(R.string.tf_action_stop)
+            startStopButton.isEnabled = true
+            startStopButton.alpha = 1.0f
+            noModelsCard.visibility = View.GONE
+        } else {
+            startStopButton.text = getString(R.string.tf_action_start)
+            val missingMsg = noModelsMessage
+            val canStart = missingMsg == null && selectedModelId != null
+            startStopButton.isEnabled = canStart
+            startStopButton.alpha = if (canStart) 1.0f else 0.45f
+            if (missingMsg != null) {
+                noModelsText.text = missingMsg
+                noModelsCard.visibility = View.VISIBLE
+            } else {
+                noModelsCard.visibility = View.GONE
+            }
+        }
     }
 
     private fun requestNotificationPermission() {
