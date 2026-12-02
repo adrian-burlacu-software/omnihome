@@ -468,7 +468,7 @@ class ModelDownloader(
         private const val READ_TIMEOUT_MS = 30_000
         private const val PROGRESS_EMIT_INTERVAL_MS = 200L
         private const val MAX_REDIRECTS = 10
-        private const val USER_AGENT = "TensorFold-Android/1.0"
+        private const val USER_AGENT = "OmarchyAgent-Android/1.0"
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 
         fun sha256Of(file: File, cancelled: AtomicBoolean = AtomicBoolean(false)): String {
