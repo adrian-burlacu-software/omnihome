@@ -61,7 +61,8 @@ done
 say() { printf '\n=== %s ===\n' "$*"; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-for f in cursor_focus_core.hpp cursor_focus_core.cpp xfixes_watcher.hpp xfixes_watcher.cpp \
+for f in cursor_focus_core.hpp cursor_focus_core.cpp cursor_buffer_access.hpp \
+         xfixes_watcher.hpp xfixes_watcher.cpp \
          omdroid-text-focus-cursor.cpp selftest.cpp; do
     [ -f "$SRC_DIR/$f" ] || fail "missing $SRC_DIR/$f"
 done
@@ -111,19 +112,27 @@ docker exec "$CONTAINER" bash -lc '
     XCB_CFLAGS=$(pkg-config --cflags xcb xcb-xfixes)
     XCB_LIBS=$(pkg-config --libs xcb xcb-xfixes)
 
-    g++ -std=c++23 -O2 -fPIC -Wall -Wextra -Werror \
+    # Keep assertion and debug file names independent of the builder account.
+    path_flags=(-ffile-prefix-map=/src=/usr/src/omdroid
+                -fmacro-prefix-map=/src=/usr/src/omdroid
+                -ffile-prefix-map=/build=/usr/src/omdroid-build
+                -fmacro-prefix-map=/build=/usr/src/omdroid-build
+                "-ffile-prefix-map=$HOME=/usr/src/builder"
+                "-fmacro-prefix-map=$HOME=/usr/src/builder")
+
+    g++ "${path_flags[@]}" -std=c++23 -O2 -fPIC -Wall -Wextra -Werror \
         -c /src/text-focus-cursor/cursor_focus_core.cpp -o /build/obj/core.o
-    g++ -std=c++23 -O2 -fPIC -Wall -Wextra -Werror $XCB_CFLAGS \
+    g++ "${path_flags[@]}" -std=c++23 -O2 -fPIC -Wall -Wextra -Werror $XCB_CFLAGS \
         -c /src/text-focus-cursor/xfixes_watcher.cpp -o /build/obj/xfixes.o
-    g++ -std=c++23 -O2 -fPIC -Wall -Wextra -Werror $HYPR_CFLAGS \
+    g++ "${path_flags[@]}" -std=c++23 -O2 -fPIC -Wall -Wextra -Werror $HYPR_CFLAGS \
         -c /src/text-focus-cursor/omdroid-text-focus-cursor.cpp -o /build/obj/plugin.o
 
-    g++ -std=c++23 -O2 -shared -fPIC -s \
+    g++ "${path_flags[@]}" -std=c++23 -O2 -shared -fPIC -s \
         -o /build/omdroid-text-focus-cursor.so \
         /build/obj/core.o /build/obj/xfixes.o /build/obj/plugin.o \
         $XCB_LIBS -lpthread
 
-    g++ -std=c++23 -O2 -Wall -Wextra -Werror -rdynamic \
+    g++ "${path_flags[@]}" -std=c++23 -O2 -Wall -Wextra -Werror -rdynamic \
         -o /build/omdroid-text-focus-cursor-selftest \
         /src/text-focus-cursor/selftest.cpp /src/text-focus-cursor/cursor_focus_core.cpp \
         -ldl
