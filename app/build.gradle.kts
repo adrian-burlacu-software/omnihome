@@ -13,8 +13,8 @@ android {
         applicationId = "com.phoshdroid.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.0.30-alpha"
+        versionCode = 31
+        versionName = "0.0.31-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -35,8 +35,8 @@ android {
             // The standalone app has its own release line: the APK must report the version
             // of the release it was published under, not Omdroid's. versionCode stays in
             // step so an update still replaces an older install in place.
-            versionCode = 30
-            versionName = "0.1.1-alpha"
+            versionCode = 31
+            versionName = "0.1.2-alpha"
         }
     }
 
