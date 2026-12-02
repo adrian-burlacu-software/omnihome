@@ -21,6 +21,10 @@ enum class TensorFoldEntryAction {
 sealed class TensorFoldStartAction {
     data object NoModelSelected : TensorFoldStartAction()
 
+    data class ModelNotInstalled(val message: String) : TensorFoldStartAction()
+
+    data class FallbackToInstalled(val model: ModelEntry) : TensorFoldStartAction()
+
     data object AlreadyRunning : TensorFoldStartAction()
 
     data class RefusedByRam(val check: RamCheckResult.Refused) : TensorFoldStartAction()
@@ -84,7 +88,14 @@ object TensorFoldLaunchDecision {
         }
 
     /**
-     * Decides whether a Start tap may launch a headless session, enforcing the RAM gate first.
+     * Decides whether a Start tap may launch a headless session, enforcing model installation
+     * (when [installedPaths] is supplied) and the RAM gate first.
+     *
+     * When [installedPaths] is provided:
+     * - If none of [catalogueModels] is installed, returns [TensorFoldStartAction.ModelNotInstalled].
+     * - If [selectedModel] is missing on disk while another model is installed, returns
+     *   [TensorFoldStartAction.FallbackToInstalled] so the UI updates its selection instead of
+     *   starting a missing checkpoint.
      */
     fun decideStart(
         selectedModel: ModelEntry?,
@@ -92,8 +103,28 @@ object TensorFoldLaunchDecision {
         headlessSessionRunning: Boolean,
         desktopSessionRunning: Boolean,
         availMemBytes: Long,
+        installedPaths: Set<String>? = null,
+        catalogueModels: List<ModelEntry> = emptyList(),
     ): TensorFoldStartAction {
         if (startInProgress || headlessSessionRunning) return TensorFoldStartAction.AlreadyRunning
+        if (installedPaths != null) {
+            val models = catalogueModels.ifEmpty { listOfNotNull(selectedModel) }
+            val resolved =
+                ModelSelection.resolveSelection(
+                    models = models,
+                    installedPaths = installedPaths,
+                    savedPath = selectedModel?.path,
+                )
+            when (resolved) {
+                is ModelSelectionResult.NoneInstalled ->
+                    return TensorFoldStartAction.ModelNotInstalled(resolved.message)
+                is ModelSelectionResult.Selected -> {
+                    if (selectedModel == null || resolved.fellBackFromMissing) {
+                        return TensorFoldStartAction.FallbackToInstalled(resolved.model)
+                    }
+                }
+            }
+        }
         if (selectedModel == null) return TensorFoldStartAction.NoModelSelected
         val ram = RamGate.check(availMemBytes = availMemBytes, model = selectedModel)
         if (ram is RamCheckResult.Refused) return TensorFoldStartAction.RefusedByRam(ram)
