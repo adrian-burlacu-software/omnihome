@@ -36,6 +36,16 @@ class ProotCommandBuilder(
         )
 
     /**
+     * Headless session command (e.g. TensorFold local inference): reuses the exact
+     * same proot sandbox, uid 1000 identity and binds as [buildLoginCommand], running
+     * [startupScript] without starting cage, Hyprland or Quickshell.
+     */
+    fun buildHeadlessCommand(
+        startupScript: String = HEADLESS_AI_SCRIPT,
+        bindSdcard: Boolean = false,
+    ): List<String> = buildLoginCommand(startupScript = startupScript, bindSdcard = bindSdcard)
+
+    /**
      * The fake-root broker, started next to the session by [ProotService].
      *
      * Everything matches [buildLoginCommand] — same rootfs, same binds, same
@@ -200,6 +210,46 @@ class ProotCommandBuilder(
     }
 
     /**
+     * Environment for a headless guest session (no Wayland/Hyprland/X11 display stack).
+     *
+     * Carries the proot loader, guest identity, Vulkan/Mesa library paths and GPU mode
+     * selection so `/etc/phoshdroid/ai/omdroid-ai.sh` and `vulkan_tf` can initialize Adreno
+     * KGSL without dragging in compositor or toolkit variables.
+     */
+    fun buildHeadlessEnvironment(
+        bindSdcard: Boolean = false,
+        gpu: GpuMode = GpuMode.KGSL,
+        gpuSource: String = GpuModeRule.SOURCE_SETTING,
+    ): Map<String, String> {
+        val mesa = "/opt/omarchy-android/mesa"
+        val env =
+            mutableMapOf(
+                "HOME" to "/home/omarchy",
+                "USER" to "omarchy",
+                "LOGNAME" to "omarchy",
+                "XDG_RUNTIME_DIR" to "/run/user/1000",
+                "LANG" to "C.UTF-8",
+                "LC_ALL" to "C.UTF-8",
+                "TERM" to "xterm-256color",
+                "OMARCHY_PATH" to "/usr/share/omarchy",
+                "OMARCHY_PROOT" to "1",
+                "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LD_LIBRARY_PATH" to "$nativeLibDir:$mesa/root/usr/lib",
+                "LIBGL_DRIVERS_PATH" to "$mesa/root/usr/lib/dri",
+                "PROOT_TMP_DIR" to "$prefixDir/tmp",
+                "TMPDIR" to "/tmp",
+                "PROOT_LOADER" to "$nativeLibDir/libproot-loader.so",
+            )
+        env.putAll(gpuEnvironment(gpu, mesa) - "HYPRLAND_ANDROID_DMABUF")
+        env["OMDROID_GPU"] = gpu.value
+        env["OMDROID_GPU_SOURCE"] = gpuSource
+        if (bindSdcard) {
+            env["OMARCHY_SHARE"] = "storage"
+        }
+        return env
+    }
+
+    /**
      * The variables that differ between the two GPU modes (contract section 9). Everything else in
      * [buildEnvironment] is the same in both: the nested Wayland path (`AQ_*`, `HYPRLAND_SHM_DAMAGE`,
      * the surfaceless EGL switches) does not depend on the GPU vendor.
@@ -235,5 +285,8 @@ class ProotCommandBuilder(
     companion object {
         /** The broker the rootfs overlay installs; ProotService runs it as the root proot's program. */
         const val BROKER_SCRIPT = "/etc/phoshdroid/omdroid-rootd.py"
+
+        /** The headless TensorFold inference entry point inside the guest overlay. */
+        const val HEADLESS_AI_SCRIPT = "/etc/phoshdroid/ai/omdroid-ai.sh"
     }
 }

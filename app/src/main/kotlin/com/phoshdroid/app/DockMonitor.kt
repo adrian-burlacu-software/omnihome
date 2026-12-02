@@ -155,7 +155,7 @@ class DockMonitor(
         applyUiMode(status)
 
         if (!relaunch || !displayChanged) return
-        if (!ProotService.isRunning()) return
+        if (!ProotService.isDesktopRunning()) return
         if (status.docked) {
             moveSession(status)
         } else {

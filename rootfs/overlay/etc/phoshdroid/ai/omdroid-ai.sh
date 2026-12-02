@@ -1,0 +1,120 @@
+#!/bin/bash
+# Headless TensorFold session entry point.
+# Runs as uid 1000 inside proot without a desktop stack.
+# Starts the local chat proxy on 8081 and runs vulkan_tf serve on 8080.
+
+set -u
+
+export HOME="${HOME:-/home/omarchy}"
+export USER="${USER:-omarchy}"
+export LOGNAME="${LOGNAME:-omarchy}"
+export LANG="${LANG:-C.UTF-8}"
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+
+export PATH="$HOME/.local/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
+export VK_ICD_FILENAMES=/opt/omarchy-android/mesa/freedreno_icd.json
+export VULKAN_TF_PREFILL_CHUNK=8
+export VULKAN_TF_NO_VISION=1
+export VULKAN_TF_NO_PACK=1
+
+MODELS_DIR="$HOME/models"
+MODEL_CONFIG="$HOME/.config/omdroid/ai-model"
+DEFAULT_MODEL_9B="Qwen3.5-9B-MLX-4bit"
+FALLBACK_MODEL_2B="Qwen3.5-2B-MLX-4bit"
+PROXY_SCRIPT="/etc/phoshdroid/ai/qwen-demo-server.py"
+
+TF_BIN="$(command -v vulkan_tf 2>/dev/null || true)"
+if [ -z "$TF_BIN" ] || [ ! -x "$TF_BIN" ]; then
+    echo "omdroid-ai: engine binary not found: looked for vulkan_tf in $HOME/.local/bin and /usr/local/bin" >&2
+    exit 1
+fi
+
+MODEL_CHOICE=""
+MODEL_FROM_CONFIG=0
+if [ -f "$MODEL_CONFIG" ]; then
+    IFS= read -r raw_choice < "$MODEL_CONFIG" || true
+    raw_choice="${raw_choice%$'\r'}"
+    raw_choice="${raw_choice#"${raw_choice%%[![:space:]]*}"}"
+    raw_choice="${raw_choice%"${raw_choice##*[![:space:]]}"}"
+    if [ -n "$raw_choice" ]; then
+        MODEL_CHOICE="$raw_choice"
+        MODEL_FROM_CONFIG=1
+    fi
+fi
+
+if [ "$MODEL_FROM_CONFIG" -eq 1 ]; then
+    case "$MODEL_CHOICE" in
+        */*|.|..)
+            echo "omdroid-ai: invalid model name in $MODEL_CONFIG: $MODEL_CHOICE" >&2
+            exit 1
+            ;;
+    esac
+    MODEL_DIR="$MODELS_DIR/$MODEL_CHOICE"
+    if [ ! -d "$MODEL_DIR" ]; then
+        echo "omdroid-ai: model directory not found: $MODEL_DIR" >&2
+        exit 1
+    fi
+else
+    if [ -d "$MODELS_DIR/$DEFAULT_MODEL_9B" ]; then
+        MODEL_CHOICE="$DEFAULT_MODEL_9B"
+        MODEL_DIR="$MODELS_DIR/$DEFAULT_MODEL_9B"
+    elif [ -d "$MODELS_DIR/$FALLBACK_MODEL_2B" ]; then
+        MODEL_CHOICE="$FALLBACK_MODEL_2B"
+        MODEL_DIR="$MODELS_DIR/$FALLBACK_MODEL_2B"
+    else
+        echo "omdroid-ai: model directory not found: $MODELS_DIR/$DEFAULT_MODEL_9B (fallback $MODELS_DIR/$FALLBACK_MODEL_2B also missing)" >&2
+        exit 1
+    fi
+fi
+
+STATE_DIR="$HOME/.local/state/omdroid"
+mkdir -p "$STATE_DIR"
+UI_LOG="$STATE_DIR/ai-ui.log"
+AI_LOG="$STATE_DIR/ai.log"
+
+python3 "$PROXY_SCRIPT" --port 8081 --engine http://127.0.0.1:8080 \
+    > "$UI_LOG" 2>&1 &
+PROXY_PID=$!
+
+ENGINE_PID=""
+TEE_PID=""
+cleanup() {
+    if [ -n "$ENGINE_PID" ]; then
+        kill "$ENGINE_PID" 2>/dev/null || true
+        wait "$ENGINE_PID" 2>/dev/null || true
+    fi
+    exec 4>&- 2>/dev/null || true
+    if [ -n "$TEE_PID" ]; then
+        wait "$TEE_PID" 2>/dev/null || true
+    fi
+    if [ -n "${PROXY_PID:-}" ]; then
+        kill "$PROXY_PID" 2>/dev/null || true
+        wait "$PROXY_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+trap "exit 130" INT
+trap "exit 143" TERM
+
+# Tee engine output to ai.log while keeping cleanup traps active so the chat
+# proxy always exits when the engine ends or receives a signal.
+exec 3>&1
+exec 4> >(tee "$AI_LOG" >&3 3>&-)
+TEE_PID=$!
+exec 3>&-
+
+(
+    exec 4>&-
+    exec "$TF_BIN" serve "$MODEL_DIR" \
+        --no-pack \
+        --max-context 2048 \
+        --host 127.0.0.1 \
+        --port 8080
+) >&4 2>&1 &
+ENGINE_PID=$!
+exec 4>&-
+
+wait "$ENGINE_PID"
+rc=$?
+ENGINE_PID=""
+exit "$rc"
