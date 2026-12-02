@@ -20,6 +20,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.phoshdroid.app.extraction.AssetExtractor
+import com.phoshdroid.app.extraction.GuestImage
+import com.phoshdroid.app.extraction.GuestImageInstaller
+import com.phoshdroid.app.extraction.GuestImageOutcome
 import com.phoshdroid.app.launch.DisplayGeometry
 import com.phoshdroid.app.launch.DisplayLaunch
 import com.phoshdroid.app.launch.DockState
@@ -473,26 +476,36 @@ class LauncherActivity : AppCompatActivity() {
             logLaunch("stopped previous session")
         }
 
-        // Phase 1: Extract Termux bootstrap
+        // Phase 1: Extract the Termux bootstrap, or skip it when its marker
+        // names this APK version and this asset (GuestImageInstaller). A
+        // bootstrap that changed between releases is re-extracted over the
+        // prefix; a launch on the same version never reads the 91 MB asset.
         val bootstrapDir = File(filesDir, "usr")
-        // The marker is the whole readiness test: the host no longer ships a
-        // compositor, so there is no weston library to check for.
-        val prefixReady = File(bootstrapDir, ".extraction_complete").exists()
-        if (!prefixReady) {
-            showProgress(getString(R.string.extracting_termux))
-            progressBar.isIndeterminate = true
-            val extracted =
-                withContext(Dispatchers.IO) {
-                    assets.open("bootstrap.bin").use { input ->
-                        extractor.extract(input, -1, bootstrapDir)
-                    }
-                }
-            if (!extracted) {
-                showError("Failed to extract Termux environment.")
-                return false
+        val bootstrapOutcome =
+            withContext(Dispatchers.IO) {
+                GuestImageInstaller.ensure(
+                    targetDir = bootstrapDir,
+                    image = GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
+                    openAsset = { assets.open("bootstrap.bin") },
+                    extractor = extractor,
+                    onWillExtract = {
+                        runOnUiThread {
+                            showProgress(getString(R.string.extracting_termux))
+                            progressBar.isIndeterminate = true
+                        }
+                    },
+                )
             }
+        if (bootstrapOutcome is GuestImageOutcome.Failed) {
+            android.util.Log.e(
+                "Phoshdroid",
+                "launch: bootstrap extraction failed",
+                bootstrapOutcome.cause,
+            )
+            showError("Failed to extract Termux environment.")
+            return false
         }
-        logLaunch("prefix-extracted already=$prefixReady")
+        logLaunch("prefix-extracted outcome=$bootstrapOutcome")
         // Create symlinks from prefix/bin to native lib dir binaries
         // (native lib dir is the only place Android allows exec)
         val nativeLibDir = applicationInfo.nativeLibraryDir
@@ -517,15 +530,42 @@ class LauncherActivity : AppCompatActivity() {
         // that hung phosh at "Preparing your desktop".
         val prefixDir = "$filesDir/usr"
         val rootfsDir = File(prefixDir, "var/lib/proot-distro/installed-rootfs/${ProotService.DISTRO_NAME}")
-        if (!File(rootfsDir, ".extraction_complete").exists()) {
-            showProgress(getString(R.string.extracting_rootfs))
-
-            val availableBytes = StatFs(filesDir.absolutePath).availableBytes
-            // The Omarchy guest is ~900 MB as a zstd asset and ~3.4 GB extracted;
-            // the required free space is a per-flavour BuildConfig value because an
-            // agent APK ships a much smaller guest than the desktop one.
-            val requiredBytes = BuildConfig.GUEST_IMAGE_REQUIRED_BYTES
-            if (availableBytes < requiredBytes) {
+        // Clean up any leftover staging dir from older APK versions that
+        // used the two-phase layout, plus the pmOS guest from the Phosh
+        // build, so we reclaim that disk space. Both paths are dead on a
+        // current install, so this is two cheap stat calls per launch.
+        withContext(Dispatchers.IO) {
+            File(filesDir, "rootfs").deleteRecursively()
+            File(prefixDir, "var/lib/proot-distro/installed-rootfs/postmarketos").deleteRecursively()
+        }
+        // The Omarchy guest is ~900 MB as a zstd asset and ~3.4 GB extracted;
+        // the required free space is a per-flavour BuildConfig value because an
+        // agent APK ships a much smaller guest than the desktop one. The same
+        // rule gates a first extraction and a re-extraction over an old tree.
+        val requiredBytes = BuildConfig.GUEST_IMAGE_REQUIRED_BYTES
+        val availableBytes = StatFs(filesDir.absolutePath).availableBytes
+        val rootfsOutcome =
+            withContext(Dispatchers.IO) {
+                GuestImageInstaller.ensure(
+                    targetDir = rootfsDir,
+                    // GUEST_IMAGE_ASSET is rootfs.bin in every flavour that has desktop
+                    // mode (the tensorfold APK removes LauncherActivity from its manifest).
+                    image = GuestImage(BuildConfig.GUEST_IMAGE_ASSET, BuildConfig.VERSION_CODE.toLong()),
+                    openAsset = { assets.open(BuildConfig.GUEST_IMAGE_ASSET) },
+                    requiredBytes = requiredBytes,
+                    availableBytes = availableBytes,
+                    extractor = extractor,
+                    keepExisting = GuestImageInstaller::keepGuestHome,
+                    onWillExtract = {
+                        runOnUiThread {
+                            showProgress(getString(R.string.extracting_rootfs))
+                            progressBar.isIndeterminate = true
+                        }
+                    },
+                )
+            }
+        when (rootfsOutcome) {
+            is GuestImageOutcome.NoSpace -> {
                 showError(
                     getString(
                         R.string.error_no_space,
@@ -535,31 +575,19 @@ class LauncherActivity : AppCompatActivity() {
                 )
                 return false
             }
-
-            progressBar.isIndeterminate = true
-            rootfsDir.mkdirs()
-            // Clean up any leftover staging dir from older APK versions that
-            // used the two-phase layout, plus the pmOS guest from the Phosh
-            // build, so we reclaim that disk space.
-            withContext(Dispatchers.IO) {
-                File(filesDir, "rootfs").deleteRecursively()
-                File(prefixDir, "var/lib/proot-distro/installed-rootfs/postmarketos").deleteRecursively()
-            }
-            val extracted =
-                withContext(Dispatchers.IO) {
-                    // GUEST_IMAGE_ASSET is rootfs.bin in every flavour that has desktop
-                    // mode (the tensorfold APK removes LauncherActivity from its manifest).
-                    assets.open(BuildConfig.GUEST_IMAGE_ASSET).use { input ->
-                        extractor.extract(input, -1, rootfsDir)
-                    }
-                }
-            if (!extracted) {
+            is GuestImageOutcome.Failed -> {
+                android.util.Log.e(
+                    "Phoshdroid",
+                    "launch: rootfs extraction failed",
+                    rootfsOutcome.cause,
+                )
                 showError("Failed to extract postmarketOS.")
                 return false
             }
+            is GuestImageOutcome.Extracted -> logLaunch("rootfs-extracted sha=${rootfsOutcome.sha256}")
+            GuestImageOutcome.Skipped -> logLaunch("rootfs-extracted skipped")
         }
 
-        logLaunch("rootfs-extracted")
         val desktopUpdate = DesktopUpdate(rootfsDir)
         statusText.text = getString(R.string.updating_desktop)
         try {

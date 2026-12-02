@@ -111,9 +111,16 @@ flavour ships — `rootfs.bin` for `omdroid`, `rootfs-agent.bin` for `tensorfold
 `LauncherActivity` installs them and the tensorfold manifest removes that
 activity) — and the launchers read the name from `BuildConfig.GUEST_IMAGE_ASSET`,
 with `GUEST_IMAGE_REQUIRED_BYTES` as the matching free-space precheck.
-`AssetExtractor` is unchanged: it sniffs zstd/gzip from the stream. Both images
-share the same overlay files, so an APK update reaches either guest through the
-same `GuestOverlay` cold-start sync.
+`AssetExtractor` sniffs zstd/gzip from the stream and returns the asset's
+sha256 as it extracts. Each tree's `.extraction_complete` then records which
+image produced it (`versionCode`, `asset`, `sha256`): a launch on the same
+version skips without hashing, a new `versionCode` hashes the asset once and
+skips only if the digest matches, and a changed image re-extracts over the
+existing tree — system files are replaced, while under the guest home
+`home/omarchy/` a file that is already there wins, so the user's configs,
+chats and models survive an image update and the image's new defaults still
+arrive. Both images share the same overlay files, so an APK update reaches
+either guest through the same `GuestOverlay` cold-start sync.
 
 ## Milestones
 

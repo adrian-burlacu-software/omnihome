@@ -69,6 +69,9 @@ import com.phoshdroid.app.ai.TensorFoldReadinessDecision
 import com.phoshdroid.app.ai.TensorFoldStartAction
 import com.phoshdroid.app.ai.TensorFoldWaitPhase
 import com.phoshdroid.app.extraction.AssetExtractor
+import com.phoshdroid.app.extraction.GuestImage
+import com.phoshdroid.app.extraction.GuestImageInstaller
+import com.phoshdroid.app.extraction.GuestImageOutcome
 import com.phoshdroid.app.launch.GuestOverlay
 import com.phoshdroid.app.launch.GuestOverlayAssets
 import com.phoshdroid.app.launch.SessionPrep
@@ -1527,24 +1530,30 @@ class TensorFoldActivity : AppCompatActivity() {
         val bootstrapDir = prefixDir()
         val extractor = AssetExtractor()
 
-        if (!File(bootstrapDir, ".extraction_complete").exists()) {
-            showProgress(
-                status = getString(R.string.tf_status_extracting),
-                detail = getString(R.string.tf_progress_extracting_termux),
-            )
-            val extracted =
-                withContext(Dispatchers.IO) {
-                    assets.open("bootstrap.bin").use { input ->
-                        extractor.extract(input, -1, bootstrapDir)
-                    }
-                }
-            if (!extracted) {
-                showFailure(
-                    status = getString(R.string.tf_status_stopped),
-                    detail = getString(R.string.tf_error_extract_bootstrap),
+        val bootstrapOutcome =
+            withContext(Dispatchers.IO) {
+                GuestImageInstaller.ensure(
+                    targetDir = bootstrapDir,
+                    image = GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
+                    openAsset = { assets.open("bootstrap.bin") },
+                    extractor = extractor,
+                    onWillExtract = {
+                        runOnUiThread {
+                            showProgress(
+                                status = getString(R.string.tf_status_extracting),
+                                detail = getString(R.string.tf_progress_extracting_termux),
+                            )
+                        }
+                    },
                 )
-                return false
             }
+        if (bootstrapOutcome is GuestImageOutcome.Failed) {
+            android.util.Log.e(TAG, "tensorfold: bootstrap extraction failed", bootstrapOutcome.cause)
+            showFailure(
+                status = getString(R.string.tf_status_stopped),
+                detail = getString(R.string.tf_error_extract_bootstrap),
+            )
+            return false
         }
 
         val nativeLibDir = applicationInfo.nativeLibraryDir
@@ -1563,41 +1572,59 @@ class TensorFoldActivity : AppCompatActivity() {
         }
 
         val rootfsDir = guestRootfsDir()
-        if (!File(rootfsDir, ".extraction_complete").exists()) {
-            showProgress(
-                status = getString(R.string.tf_status_extracting),
-                detail = getString(R.string.tf_progress_extracting_rootfs),
-            )
-            val availableBytes = StatFs(filesDir.absolutePath).availableBytes
-            if (availableBytes < BuildConfig.GUEST_IMAGE_REQUIRED_BYTES) {
+        // The flavour names its guest image (rootfs.bin for the desktop APK,
+        // rootfs-agent.bin for Omdroid Agent); the extractor takes the stream
+        // and sniffs the codec, so nothing below depends on the name. The
+        // marker names that image, so a new APK re-extracts over the old tree:
+        // system files are replaced, the user's home files win over the
+        // image's, and chats/models the image does not carry survive.
+        val requiredBytes = BuildConfig.GUEST_IMAGE_REQUIRED_BYTES
+        val availableBytes = StatFs(filesDir.absolutePath).availableBytes
+        val rootfsOutcome =
+            withContext(Dispatchers.IO) {
+                GuestImageInstaller.ensure(
+                    targetDir = rootfsDir,
+                    image = GuestImage(BuildConfig.GUEST_IMAGE_ASSET, BuildConfig.VERSION_CODE.toLong()),
+                    openAsset = { assets.open(BuildConfig.GUEST_IMAGE_ASSET) },
+                    requiredBytes = requiredBytes,
+                    availableBytes = availableBytes,
+                    extractor = extractor,
+                    keepExisting = GuestImageInstaller::keepGuestHome,
+                    onWillExtract = {
+                        runOnUiThread {
+                            showProgress(
+                                status = getString(R.string.tf_status_extracting),
+                                detail = getString(R.string.tf_progress_extracting_rootfs),
+                            )
+                        }
+                    },
+                )
+            }
+        when (rootfsOutcome) {
+            is GuestImageOutcome.NoSpace -> {
                 showFailure(
                     status = getString(R.string.tf_status_stopped),
                     detail =
                         getString(
                             R.string.error_no_space,
-                            formatSize(BuildConfig.GUEST_IMAGE_REQUIRED_BYTES),
+                            formatSize(requiredBytes),
                             formatSize(availableBytes),
                         ),
                 )
                 return false
             }
-            rootfsDir.mkdirs()
-            val extracted =
-                withContext(Dispatchers.IO) {
-                    // The flavour names its guest image (rootfs.bin for the desktop APK,
-                    // rootfs-agent.bin for Omdroid Agent); the extractor takes the stream
-                    // and sniffs the codec, so nothing below depends on the name.
-                    assets.open(BuildConfig.GUEST_IMAGE_ASSET).use { input ->
-                        extractor.extract(input, -1, rootfsDir)
-                    }
-                }
-            if (!extracted) {
+            is GuestImageOutcome.Failed -> {
+                android.util.Log.e(TAG, "tensorfold: rootfs extraction failed", rootfsOutcome.cause)
                 showFailure(
                     status = getString(R.string.tf_status_stopped),
                     detail = getString(R.string.tf_error_extract_rootfs),
                 )
                 return false
             }
+            is GuestImageOutcome.Extracted ->
+                android.util.Log.i(TAG, "tensorfold: rootfs-extracted sha=${rootfsOutcome.sha256}")
+            GuestImageOutcome.Skipped ->
+                android.util.Log.i(TAG, "tensorfold: rootfs-extracted skipped")
         }
 
         if (File(rootfsDir, ".extraction_complete").exists()) {
