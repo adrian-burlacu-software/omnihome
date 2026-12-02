@@ -62,17 +62,25 @@ class TensorFoldManifestAndOverlayTest {
         val documentsProvider =
             providers.single { it.getAttributeNS(androidNs, "name") == "com.phoshdroid.app.storage.OmdroidDocumentsProvider" }
 
+        val appElement = doc.getElementsByTagName("application").item(0) as Element
+        val tfActivity = activities.single { it.getAttributeNS(androidNs, "name") == "com.phoshdroid.app.TensorFoldActivity" }
+        assertEquals("@style/Theme.TensorFold", tfActivity.getAttributeNS(androidNs, "theme"))
+        assertEquals("@string/tensorfold_launcher_label", tfActivity.getAttributeNS(androidNs, "label"))
+
         when (packageName) {
             "com.phoshdroid.app" -> {
+                assertEquals("@style/Theme.Phoshdroid", appElement.getAttributeNS(androidNs, "theme"))
                 assertEquals(
                     setOf("com.phoshdroid.app.LauncherActivity", "com.phoshdroid.app.TensorFoldActivity"),
                     launcherNames,
                 )
                 val mainLauncher = activities.single { it.getAttributeNS(androidNs, "name") == "com.phoshdroid.app.LauncherActivity" }
                 assertEquals("singleTask", mainLauncher.getAttributeNS(androidNs, "launchMode"))
+                assertEquals("", mainLauncher.getAttributeNS(androidNs, "theme"))
                 assertEquals("com.phoshdroid.app.documents", documentsProvider.getAttributeNS(androidNs, "authorities"))
             }
             "com.phoshdroid.tensorfold" -> {
+                assertEquals("@style/Theme.TensorFold", appElement.getAttributeNS(androidNs, "theme"))
                 assertEquals(setOf("com.phoshdroid.app.TensorFoldActivity"), launcherNames)
                 assertFalse("com.phoshdroid.app.LauncherActivity" in allActivityNames)
                 assertFalse("com.termux.x11.MainActivity" in allActivityNames)

@@ -81,6 +81,8 @@
     <string name="notification_channel_description">Shows when the Omdroid desktop is running</string>
 
     <!-- Headless TensorFold mode -->
+    <!-- Launcher icon label inside the Omdroid APK (overridden to "TensorFold" in the standalone flavour). -->
+    <string name="tensorfold_launcher_label">Omdroid AI</string>
     <string name="tensorfold_label">TensorFold</string>
     <string name="tf_notification_title">TensorFold is running</string>
     <string name="tf_notification_text">Local inference session active</string>

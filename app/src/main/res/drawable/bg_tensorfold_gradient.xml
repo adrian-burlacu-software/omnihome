@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TensorFold brand flourish: left-to-right indigo to magenta linear gradient. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="0"
+        android:endColor="@color/tf_accent"
+        android:startColor="@color/tf_primary"
+        android:type="linear" />
+</shape>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Standalone TensorFold adaptive icon background: indigo to magenta linear gradient. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="0"
+        android:endColor="#E85D9E"
+        android:startColor="#4C5BF5"
+        android:type="linear" />
+</shape>
