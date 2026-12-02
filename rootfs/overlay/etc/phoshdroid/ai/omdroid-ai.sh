@@ -13,7 +13,21 @@ export LC_ALL="${LC_ALL:-C.UTF-8}"
 
 AI_BIN_DIR="/etc/phoshdroid/ai/bin"
 export PATH="$AI_BIN_DIR:$HOME/.local/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
-export VK_ICD_FILENAMES=/opt/omarchy-android/mesa/freedreno_icd.json
+# Honour OMDROID_GPU from the host instead of silently overriding the Vulkan ICD.
+# Software mode drops the KGSL ICD; kgsl or an unset value keeps any caller-supplied
+# VK_ICD_FILENAMES and otherwise defaults to the bundled freedreno ICD.
+case "${OMDROID_GPU:-}" in
+    software)
+        unset VK_ICD_FILENAMES
+        ;;
+    kgsl|"")
+        export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/opt/omarchy-android/mesa/freedreno_icd.json}"
+        ;;
+    *)
+        echo "omdroid-ai: unsupported OMDROID_GPU value: $OMDROID_GPU (expected kgsl or software)" >&2
+        exit 1
+        ;;
+esac
 export VULKAN_TF_PREFILL_CHUNK=8
 export VULKAN_TF_NO_VISION=1
 export VULKAN_TF_NO_PACK=1

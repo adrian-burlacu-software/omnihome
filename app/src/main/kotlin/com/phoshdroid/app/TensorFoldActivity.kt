@@ -933,11 +933,8 @@ class TensorFoldActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val stoppedCleanly =
                 withContext(Dispatchers.IO) {
-                    val deadline = SystemClock.elapsedRealtime() + PREVIOUS_SESSION_STOP_TIMEOUT_MS
-                    while (ProotService.isRunning() && SystemClock.elapsedRealtime() < deadline) {
-                        Thread.sleep(100)
-                    }
-                    !ProotService.isHeadlessRunning() || ProotService.currentHeadlessModelPath != entry.path
+                    val stopped = ProotService.awaitStopped(PREVIOUS_SESSION_STOP_TIMEOUT_MS)
+                    stopped && (!ProotService.isHeadlessRunning() || ProotService.currentHeadlessModelPath != entry.path)
                 }
             if (!stoppedCleanly) {
                 showDownloadError(
@@ -1338,17 +1335,17 @@ class TensorFoldActivity : AppCompatActivity() {
         activeJob =
             lifecycleScope.launch {
                 try {
-                    if (stopDesktopFirst || ProotService.isRunning()) {
+                    if (stopDesktopFirst || ProotService.isRunning() || ProotService.isStopping()) {
+                        val needsStop = stopDesktopFirst || ProotService.isRunning()
                         showProgress(
                             status = getString(R.string.tf_status_starting),
                             detail = getString(R.string.tf_progress_stopping_desktop),
                         )
                         withContext(Dispatchers.IO) {
-                            ProotService.stop(applicationContext)
-                            val deadline = SystemClock.elapsedRealtime() + PREVIOUS_SESSION_STOP_TIMEOUT_MS
-                            while (ProotService.isRunning() && SystemClock.elapsedRealtime() < deadline) {
-                                Thread.sleep(100)
+                            if (needsStop) {
+                                ProotService.stop(applicationContext)
                             }
+                            ProotService.awaitStopped(PREVIOUS_SESSION_STOP_TIMEOUT_MS)
                         }
                     }
 

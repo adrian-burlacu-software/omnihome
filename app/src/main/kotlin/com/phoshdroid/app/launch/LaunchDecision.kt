@@ -15,25 +15,25 @@ enum class LaunchAction {
 /**
  * The one launch rule, shared by `onCreate`, `onNewIntent` and `onResume`.
  *
- * Round 2 tied the hand-over to `bootstrapCompleted`, a per-process flag that
- * nothing clears. After the notification's Stop action, a guest exit or a
- * guest crash the flag was still set, so the next icon tap forwarded the user
- * to an X display nothing was drawing on. The rule now also asks whether the
- * session is alive: a completed bootstrap with a dead session is a fresh start,
- * not a hand-over.
+ * Handing over to the X11 display activity is only valid when a [SessionKind.DESKTOP]
+ * session is live AND this process completed desktop bootstrap for it. Any other live
+ * session kind (such as [SessionKind.AI]), a stopped or crashed desktop, or an earlier
+ * failed bootstrap all take the [LaunchAction.START] path instead of forwarding onto a
+ * blank X11 surface.
  */
 object LaunchDecision {
     fun decide(
         bootstrapInProgress: Boolean,
         bootstrapCompleted: Boolean,
-        sessionRunning: Boolean,
+        activeKind: SessionKind?,
     ): LaunchAction =
         when {
             bootstrapInProgress -> LaunchAction.WAIT
-            bootstrapCompleted && sessionRunning -> LaunchAction.FORWARD
-            // Everything else — a fresh process, a stopped session, a session
-            // that exited or crashed, an earlier bootstrap that failed — starts
-            // a session. A failed bootstrap never sets bootstrapCompleted.
+            bootstrapCompleted && activeKind == SessionKind.DESKTOP -> LaunchAction.FORWARD
+            // Everything else — a fresh process, a non-desktop session (e.g. AI),
+            // a stopped session, a session that exited or crashed, an earlier bootstrap
+            // that failed — starts a desktop session. A failed bootstrap never sets
+            // bootstrapCompleted.
             else -> LaunchAction.START
         }
 }

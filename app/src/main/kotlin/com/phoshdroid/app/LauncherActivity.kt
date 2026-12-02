@@ -121,7 +121,7 @@ class LauncherActivity : AppCompatActivity() {
             return
         }
 
-        when (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.isRunning())) {
+        when (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.activeKind())) {
             LaunchAction.WAIT -> {
                 // A previous LauncherActivity instance in this process already
                 // kicked off bootstrap — it is extracting or suspended in
@@ -164,7 +164,7 @@ class LauncherActivity : AppCompatActivity() {
             showSessionEnded(endedExitCode)
             return
         }
-        when (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.isRunning())) {
+        when (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.activeKind())) {
             LaunchAction.WAIT -> logLaunch("decision wait")
             LaunchAction.FORWARD -> {
                 logLaunch("decision forward")
@@ -184,7 +184,7 @@ class LauncherActivity : AppCompatActivity() {
         // (Android backed our startActivity call out as BAL_BLOCK). Only
         // FORWARD acts here: a START from onResume would restart the session
         // every time an error screen is resumed.
-        if (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.isRunning()) ==
+        if (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.activeKind()) ==
             LaunchAction.FORWARD
         ) {
             logLaunch("decision forward")
@@ -196,6 +196,7 @@ class LauncherActivity : AppCompatActivity() {
     private fun startBootstrap() {
         if (bootstrapInProgress) return
         bootstrapInProgress = true
+        bootstrapCompleted = false
         // A Start again or an icon tap clears whatever the error screen showed.
         startAgainButton.visibility = View.GONE
         showProgress(getString(R.string.preparing_desktop))
@@ -205,7 +206,7 @@ class LauncherActivity : AppCompatActivity() {
                 // bootstrap() returning false means the error screen is up: the
                 // flag stays unset, so the next icon tap takes the START path
                 // again instead of forwarding to a display nothing draws on.
-                if (bootstrap()) bootstrapCompleted = true
+                if (bootstrap() && ProotService.isDesktopRunning()) bootstrapCompleted = true
             } catch (e: Exception) {
                 showError("Startup failed: ${e.message}\n\n${e.stackTraceToString()}", copyable = true)
             } finally {
@@ -258,7 +259,7 @@ class LauncherActivity : AppCompatActivity() {
         val lastId = prefs.getInt("last_id", -1)
 
         if (lastW != 0 && (lastW != currentW || lastH != currentH || lastId != currentId)) {
-            val freshProcess = !bootstrapCompleted && !bootstrapInProgress && !ProotService.isRunning()
+            val freshProcess = !bootstrapCompleted && !bootstrapInProgress && !ProotService.isDesktopRunning()
             val restart = RESTART_SESSION_ON_DISPLAY_SHIFT && !freshProcess
             android.util.Log.i(
                 "Phoshdroid",
@@ -456,17 +457,18 @@ class LauncherActivity : AppCompatActivity() {
         val filesDir = applicationContext.filesDir
         val extractor = AssetExtractor()
 
-        // A START that finds a live session (a Stop that has not reached the
-        // service yet, or a guest exit is still being noticed) stops it first:
-        // one X server, one guest, one session. Off the main thread, bounded —
-        // a guest that will not die must not hang the launch forever.
-        if (ProotService.isRunning()) {
+        // A START that finds a live or stopping session (a different session kind
+        // such as headless AI, a Stop that has not reached the service yet, or a
+        // guest exit still finishing) waits for it to exit first: one X server,
+        // one guest, one session. Off the main thread, bounded — a guest that will
+        // not die must not hang the launch forever.
+        if (ProotService.isRunning() || ProotService.isStopping()) {
+            val wasRunning = ProotService.isRunning()
             withContext(Dispatchers.IO) {
-                ProotService.stop(applicationContext)
-                val deadline = System.currentTimeMillis() + PREVIOUS_SESSION_STOP_TIMEOUT_MS
-                while (ProotService.isRunning() && System.currentTimeMillis() < deadline) {
-                    Thread.sleep(100)
+                if (wasRunning) {
+                    ProotService.stop(applicationContext)
                 }
+                ProotService.awaitStopped(PREVIOUS_SESSION_STOP_TIMEOUT_MS)
             }
             logLaunch("stopped previous session")
         }
@@ -807,7 +809,9 @@ class LauncherActivity : AppCompatActivity() {
             // display nothing drew on.
             val reason = decision.reason.name.lowercase()
             logLaunch("failed $reason")
-            ProotService.stop(this)
+            if (ProotService.isDesktopRunning()) {
+                ProotService.stop(this)
+            }
             // A guest that died during this launch is told by its exit code, like the ended screen.
             when (
                 val screen =
@@ -950,7 +954,7 @@ class LauncherActivity : AppCompatActivity() {
                         markerPresent = marker.exists(),
                         instanceDirAgeMs = instanceFirstSeen?.let { now - it },
                         elapsedMs = now - startedAt,
-                        sessionAlive = ProotService.isRunning(),
+                        sessionAlive = ProotService.isDesktopRunning(),
                         requireMarker = requireMarker,
                     )
                 // Retain the old polling bound for session death, old images
@@ -1083,9 +1087,9 @@ class LauncherActivity : AppCompatActivity() {
         /** Lines of `<prefix>/tmp/omarchy-session.log` shown under an error. */
         private const val SESSION_LOG_TAIL_LINES = 20
 
-        // Per-process flag: true once bootstrap() has run to completion.
-        // Resets when the process is killed (fold/unfold restarts the whole
-        // process via AlarmManager).
+        // Per-process flag: true once desktop bootstrap() has run to completion.
+        // Cleared whenever the desktop session ends, is replaced by another kind,
+        // or a new bootstrap begins; also resets when the process is killed.
         @Volatile
         private var bootstrapCompleted = false
 
@@ -1104,6 +1108,15 @@ class LauncherActivity : AppCompatActivity() {
 
         /** How long a START waits for the previous session to die before carrying on. */
         private const val PREVIOUS_SESSION_STOP_TIMEOUT_MS = 5_000L
+
+        /**
+         * Clears the desktop bootstrap-completed flag when the desktop session ends
+         * or is replaced, so a later launch starts cleanly instead of forwarding to
+         * a blank X11 surface.
+         */
+        fun clearDesktopBootstrapCompleted() {
+            bootstrapCompleted = false
+        }
 
         /**
          * Read-only view of bootstrapInProgress for DisplayShiftMonitor.
