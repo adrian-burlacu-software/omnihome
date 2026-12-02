@@ -492,9 +492,9 @@ AGENT_EXCLUDE_PATHS=(
     usr/share/perl5
     usr/bin/perl
     usr/bin/perl*
-    usr/lib/git-core
-    usr/bin/git
-    usr/bin/git-*
+    # git stays: an agent that can clone and diff is useful, and it is already in the pinned
+    # bundle. Only the GUI helper goes; gitk needs Tk, which the image does not carry.
+    usr/bin/gitk
     usr/share/git-core
     # --- guest services: no systemd, no udev, no package database ---
     usr/lib/systemd
