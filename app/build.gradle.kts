@@ -48,8 +48,8 @@ android {
             // The standalone app has its own release line: the APK must report the version
             // of the release it was published under, not Omdroid's. versionCode stays in
             // step so an update still replaces an older install in place.
-            versionCode = 33
-            versionName = "0.1.4-alpha"
+            versionCode = 34
+            versionName = "0.1.5-alpha"
             // Omdroid Agent ships the headless guest image, not the desktop one
             // (rootfs/package-omarchy-rootfs.sh --variant agent): ~980 MB extracted,
             // so the free-space precheck is a third of the desktop's.
