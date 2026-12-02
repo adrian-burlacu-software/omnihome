@@ -14,9 +14,9 @@
         android:id="@+id/modelRadio"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:buttonTint="@color/tf_primary"
         android:clickable="false"
-        android:focusable="false"
-        android:buttonTint="#e0703f" />
+        android:focusable="false" />
 
     <LinearLayout
         android:layout_width="0dp"
@@ -36,7 +36,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:textColor="#efe6e2"
+                android:textColor="@color/tf_on_surface"
                 android:textSize="16sp"
                 android:textStyle="bold" />
 
@@ -47,8 +47,9 @@
                 android:background="@drawable/bg_status_badge"
                 android:paddingHorizontal="8dp"
                 android:paddingVertical="3dp"
-                android:textColor="#efe6e2"
-                android:textSize="11sp" />
+                android:textColor="@color/tf_on_surface_variant"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <TextView
@@ -56,7 +57,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:textColor="#c7b6b0"
+            android:textColor="@color/tf_on_surface_variant"
             android:textSize="13sp" />
 
         <TextView
@@ -64,7 +65,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:textColor="#8d7d77"
+            android:textColor="@color/tf_on_surface_variant"
             android:textSize="12sp" />
     </LinearLayout>
 
