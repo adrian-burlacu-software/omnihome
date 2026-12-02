@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">TensorFold</string>
-    <string name="tensorfold_launcher_label">TensorFold</string>
-    <string name="notification_channel_name">TensorFold Service</string>
-    <string name="notification_channel_description">Shows when TensorFold is running</string>
-    <string name="share_root_title">TensorFold</string>
-    <string name="share_root_summary">The Linux home inside TensorFold</string>
+    <string name="app_name">Omarchy Agent</string>
+    <string name="tensorfold_launcher_label">Omarchy Agent</string>
+    <string name="notification_channel_name">Omarchy Agent Service</string>
+    <string name="notification_channel_description">Shows when Omarchy Agent is running</string>
+    <string name="share_root_title">Omarchy Agent</string>
+    <string name="share_root_summary">The Linux home inside Omarchy Agent</string>
 </resources>

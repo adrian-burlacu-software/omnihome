@@ -254,7 +254,7 @@ class TensorFoldActivity : AppCompatActivity() {
             val text = errorText.text?.toString().orEmpty()
             if (text.isNotEmpty()) {
                 val clipboard = getSystemService(ClipboardManager::class.java)
-                clipboard.setPrimaryClip(ClipData.newPlainText("TensorFold Error", text))
+                clipboard.setPrimaryClip(ClipData.newPlainText("Omarchy Agent Error", text))
                 Toast.makeText(this, getString(R.string.tf_copied), Toast.LENGTH_SHORT).show()
             }
         }

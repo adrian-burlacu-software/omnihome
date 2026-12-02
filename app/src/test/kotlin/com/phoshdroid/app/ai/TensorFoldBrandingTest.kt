@@ -139,14 +139,14 @@ class TensorFoldBrandingTest {
     }
 
     @Test
-    fun `flavour string resources give Omdroid AI in Omdroid and TensorFold in standalone flavour`() {
+    fun `flavour string resources give Omdroid Agent in Omdroid and Omarchy Agent in standalone flavour`() {
         val mainStrings = parseStringsXml("app/src/main/res/values/strings.xml")
         val tfStrings = parseStringsXml("app/src/tensorfold/res/values/strings.xml")
 
         assertEquals("Omdroid", mainStrings["app_name"])
-        assertEquals("Omdroid AI", mainStrings["tensorfold_launcher_label"])
-        assertEquals("TensorFold", tfStrings["app_name"])
-        assertEquals("TensorFold", tfStrings["tensorfold_launcher_label"])
+        assertEquals("Omdroid Agent", mainStrings["tensorfold_launcher_label"])
+        assertEquals("Omarchy Agent", tfStrings["app_name"])
+        assertEquals("Omarchy Agent", tfStrings["tensorfold_launcher_label"])
 
         val desktopTheme = File(repoRoot, "app/src/main/res/values/themes.xml").readText()
         assertTrue(desktopTheme.contains("""name="Theme.Phoshdroid""""))
