@@ -1,0 +1,282 @@
+#!/usr/bin/env node
+// Screenshots of the built UI in headless Chromium, driven over the DevTools protocol, against
+// the real proxy and verify/stub-engine.py. Nothing leaves 127.0.0.1.
+//
+//   node verify/screens.mjs [--proxy <qwen-demo-server.py>] [--out <dir>] [--browser <path>]
+//
+// When the proxy has no web/ route (pre-v2), a small front server serves the bundle and
+// forwards /api/* to it, so the page stays same-origin either way.
+
+import { spawn } from 'node:child_process';
+import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer, request } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, extname, join, normalize, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const webDir = resolve(here, '..');
+const aiDir = resolve(webDir, '..');
+const argv = process.argv.slice(2);
+const opt = (name, fallback) => {
+  const i = argv.indexOf(name);
+  return i >= 0 && i + 1 < argv.length ? argv[i + 1] : fallback;
+};
+const proxySrc = resolve(opt('--proxy', join(aiDir, 'qwen-demo-server.py')));
+const outDir = resolve(opt('--out', join(tmpdir(), 'omdroid-chat-ui-shots')));
+const browserBin = opt('--browser', ['/usr/bin/chromium', '/usr/sbin/chromium', '/usr/bin/google-chrome-stable'].find((p) => existsSync(p)));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const children = [];
+process.on('exit', () => children.forEach((c) => c.kill('SIGTERM')));
+const freePort = () =>
+  new Promise((res) => {
+    const s = createNetServer();
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => res(port));
+    });
+  });
+function launch(cmd, args, env, readyRe) {
+  return new Promise((res, rej) => {
+    const child = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    children.push(child);
+    let log = '';
+    const onData = (b) => {
+      log += b.toString();
+      const m = readyRe && log.match(readyRe);
+      if (m) res(m);
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.once('exit', (code) => rej(new Error(`${cmd} exited ${code}: ${log.slice(-300)}`)));
+    if (!readyRe) res(null);
+  });
+}
+async function waitHttp(url) {
+  for (let i = 0; i < 150; i += 1) {
+    try {
+      const r = await fetch(url);
+      await r.arrayBuffer();
+      return;
+    } catch {
+      await sleep(100);
+    }
+  }
+  throw new Error(`no answer from ${url}`);
+}
+
+// ---- servers
+const sandbox = mkdtempSync(join(tmpdir(), 'omdroid-chat-ui-shots-'));
+const home = join(sandbox, 'home');
+mkdirSync(join(home, 'models', 'Qwen3.5-9B-MLX-4bit'), { recursive: true });
+const sandAi = join(sandbox, 'ai');
+mkdirSync(join(sandAi, 'web'), { recursive: true });
+cpSync(proxySrc, join(sandAi, 'qwen-demo-server.py'));
+cpSync(join(aiDir, 'models.json'), join(sandAi, 'models.json'));
+cpSync(join(webDir, 'index.html'), join(sandAi, 'web', 'index.html'));
+cpSync(join(webDir, 'assets'), join(sandAi, 'web', 'assets'), { recursive: true });
+
+const stubPort = Number((await launch('python3', [join(here, 'stub-engine.py'), '0'], {}, /listening on (\d+)/))[1]);
+const proxyPort = await freePort();
+await launch(
+  'python3',
+  [join(sandAi, 'qwen-demo-server.py'), '--port', String(proxyPort), '--engine', `http://127.0.0.1:${stubPort}`],
+  { HOME: home, TENSORFOLD_MODELS_JSON: join(sandAi, 'models.json'), PYTHONDONTWRITEBYTECODE: '1' },
+  null,
+);
+const API = `http://127.0.0.1:${proxyPort}`;
+await waitHttp(`${API}/api/status`);
+
+let origin = API;
+const servesWeb = (await (await fetch(`${API}/`)).text()).includes('/assets/');
+if (!servesWeb) {
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+  const front = createServer((req, res) => {
+    if (req.url.startsWith('/api/')) {
+      const up = request(`${API}${req.url}`, { method: req.method, headers: req.headers }, (r) => {
+        res.writeHead(r.statusCode, r.headers);
+        r.pipe(res);
+      });
+      req.pipe(up);
+      return;
+    }
+    const rel = req.url === '/' ? 'index.html' : normalize(req.url.split('?')[0]).replace(/^\/+/, '');
+    const file = join(sandAi, 'web', rel);
+    if (!file.startsWith(join(sandAi, 'web')) || !existsSync(file) || !statSync(file).isFile()) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
+    createReadStream(file).pipe(res);
+  });
+  const frontPort = await freePort();
+  await new Promise((r) => front.listen(frontPort, '127.0.0.1', r));
+  origin = `http://127.0.0.1:${frontPort}`;
+}
+
+// Seed the sidebar, newest last: the app opens the most recent chat on load.
+const post = (path, body) =>
+  fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+for (const title of ['Shell debugging checklist', 'Python timestamp helper', 'Battery drain on standby']) {
+  await (await post('/api/chats', { title })).arrayBuffer();
+}
+await (await post('/api/chat/stream', { prompt: 'How do I check free disk space?', agent: false })).text();
+
+// ---- browser
+const devtools = await launch(
+  browserBin,
+  [
+    '--headless=new',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${join(sandbox, 'chrome')}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-networking',
+    '--disable-component-update',
+    '--disable-extensions',
+    '--disable-sync',
+    '--hide-scrollbars',
+    '--disable-gpu',
+    'about:blank',
+  ],
+  {},
+  /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/\S+)/,
+);
+const targets = await (await fetch(`http://127.0.0.1:${devtools[2]}/json/list`)).json();
+const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
+await new Promise((res, rej) => {
+  ws.onopen = res;
+  ws.onerror = rej;
+});
+let seq = 0;
+const waiting = new Map();
+const requests = [];
+ws.onmessage = (m) => {
+  const msg = JSON.parse(m.data);
+  if (msg.method === 'Network.requestWillBeSent') requests.push(msg.params.request.url);
+  const w = msg.id && waiting.get(msg.id);
+  if (!w) return;
+  waiting.delete(msg.id);
+  if (msg.error) w.rej(new Error(JSON.stringify(msg.error)));
+  else w.res(msg.result);
+};
+const cdp = (method, params = {}) =>
+  new Promise((res, rej) => {
+    const id = (seq += 1);
+    waiting.set(id, { res, rej });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+const js = async (expr) => {
+  const r = await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(`${expr}: ${r.exceptionDetails.text}`);
+  return r.result.value;
+};
+async function until(expr, what, ms = 15000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (await js(expr)) return;
+    await sleep(100);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+const click = (sel) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('no ${sel}'); el.click(); return true; })()`);
+async function type(text) {
+  await js(`document.querySelector('textarea[aria-label="Message input"]').focus()`);
+  await cdp('Input.insertText', { text });
+}
+async function viewport(width, height, scheme) {
+  await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width < 900 });
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
+  await sleep(300);
+}
+mkdirSync(outDir, { recursive: true });
+const shots = [];
+async function shot(name) {
+  await sleep(250);
+  const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
+  const file = join(outDir, `${name}.png`);
+  writeFileSync(file, Buffer.from(data, 'base64'));
+  shots.push(file);
+}
+
+await cdp('Page.enable');
+await cdp('Network.enable');
+await cdp('Runtime.enable');
+await viewport(412, 892, 'dark');
+await cdp('Page.navigate', { url: `${origin}/` });
+await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat');
+await shot('01-chat-dark');
+await viewport(412, 892, 'light');
+await shot('02-chat-light');
+
+await viewport(412, 892, 'dark');
+await click('button[aria-label="Toggle conversations sidebar"]');
+await sleep(400);
+await shot('03-sidebar-open-dark');
+await click('button[aria-label="Close sidebar"]');
+await sleep(300);
+await click('button[aria-label="Chat settings"]');
+await until(`!!document.querySelector('[aria-labelledby="settings-dialog-title"]')`, 'settings sheet');
+await shot('03b-settings-sheet-dark');
+await click('button[aria-label="Close settings"]');
+await sleep(300);
+await click('button[aria-label="Toggle conversations sidebar"]');
+await sleep(400);
+await click('.sidebar__new-btn');
+await sleep(400);
+if (await js(`!!document.querySelector('button[aria-label="Close sidebar"]') && getComputedStyle(document.querySelector('button[aria-label="Close sidebar"]')).display !== 'none' && !!document.querySelector('.sidebar--open')`)) {
+  await click('button[aria-label="Close sidebar"]');
+  await sleep(300);
+}
+
+await type('long-stream');
+await click('button[aria-label="Send message"]');
+await until(`!!document.querySelector('.meta-live') && /tok\\/s/.test(document.querySelector('.meta-live').textContent)`, 'live tok/s');
+await sleep(800);
+await shot('04-streaming-dark');
+await click('button[aria-label="Stop generation"]');
+await until(`!!document.querySelector('.badge-truncated') && !!document.querySelector('button[aria-label="Send message"]')`, 'truncated badge', 8000);
+await shot('05-stopped-truncated-dark');
+
+await click('#agent-mode-toggle');
+await until(`!!document.querySelector('[aria-labelledby="agent-intro-title"]')`, 'agent intro card');
+await shot('06-agent-intro-dark');
+await click('[aria-labelledby="agent-intro-title"] .btn--primary');
+await until(`document.querySelector('#agent-mode-toggle').getAttribute('aria-checked') === 'true'`, 'agent on');
+await type('Which kernel is this phone running?');
+await click('button[aria-label="Send message"]');
+await until(`!!document.querySelector('.tool-card[data-tool-status="pending"]')`, 'pending approval card');
+await shot('07-agent-approval-pending-dark');
+await viewport(412, 892, 'light');
+await shot('08-agent-approval-pending-light');
+
+// Soft keyboard open: the layout viewport shrinks; the composer must stay on screen.
+await viewport(412, 470, 'dark');
+const composer = await js(`(() => { const r = document.querySelector('.composer-box').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom), innerHeight]; })()`);
+await shot('09-keyboard-open-dark');
+
+await click('.tool-card[data-tool-status="pending"] .btn--primary');
+await until(`!!document.querySelector('.tool-card[data-tool-status="ok"]') && !!document.querySelector('button[aria-label="Send message"]')`, 'approved command result');
+await viewport(1280, 800, 'light');
+await shot('10-desktop-docked-light');
+await click('button[aria-label="Export chat"]');
+await until(`!!document.querySelector('.export-popover')`, 'export menu');
+await click('.export-popover__item:nth-of-type(3)');
+await until(`/Copied Markdown/.test(document.querySelector('.export-popover').textContent)`, 'copy feedback', 4000);
+await shot('10b-export-menu-copied-light');
+await sleep(1200);
+await viewport(1280, 800, 'dark');
+await shot('11-desktop-docked-dark');
+
+const offBox = requests.filter((u) => !u.startsWith(origin) && !u.startsWith('data:') && !u.startsWith('about:'));
+console.log(`page requests: ${requests.length}, outside ${origin}: ${offBox.length ? offBox.join(' ') : 'none'}`);
+console.log(`origin ${origin} (${servesWeb ? 'proxy web/ route' : 'front server'})`);
+console.log(`composer box top/bottom/innerHeight with keyboard open: ${composer.join('/')}`);
+for (const f of shots) console.log(f);
+ws.close();
+children.forEach((c) => c.kill('SIGTERM'));
+await sleep(800);
+rmSync(sandbox, { recursive: true, force: true, maxRetries: 5 });
+process.exit(0);
