@@ -18,11 +18,27 @@ android {
         applicationId = "com.phoshdroid.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.0.27-alpha-mainline-candidate"
+        versionCode = 29
+        versionName = "0.0.29-alpha"
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    flavorDimensions += "product"
+    productFlavors {
+        // Default Omdroid APK: desktop mode (LauncherActivity) plus headless TensorFold
+        // mode (TensorFoldActivity) as a second launcher entry.
+        create("omdroid") {
+            dimension = "product"
+            isDefault = true
+        }
+        // Standalone TensorFold APK: own applicationId, adaptive icon and label, with
+        // TensorFoldActivity as the sole launcher entry and desktop mode stripped.
+        create("tensorfold") {
+            dimension = "product"
+            applicationId = "com.phoshdroid.tensorfold"
+        }
     }
 
     androidResources {
@@ -107,8 +123,10 @@ val syncGuestOverlay =
             include("packages/**")
             // R11 per-feature trees, each with an optional session-start.sh hook that
             // start.sh runs (mem: memory and software GPU, share: Android storage,
-            // complete: Omarchy features under Android, audio: native output controls).
-            include("mem/**", "share/**", "complete/**", "audio/**")
+            // complete: Omarchy features under Android, audio: native output controls),
+            // plus ai (headless TensorFold entry: omdroid-ai.sh, qwen-demo-server.py,
+            // models.json), synced recursively into /etc/phoshdroid/ai/ on cold start.
+            include("mem/**", "share/**", "complete/**", "audio/**", "ai/**")
         }
         into(guestOverlayAssetDir.map { it.dir("etc/phoshdroid") })
         inputs.file(rootProject.file("rootfs/package-desktop.py"))
@@ -145,6 +163,11 @@ val syncGuestOverlay =
 // GuestOverlay.ASSET_ROOT reads. Every task that reads the assets (each variant's
 // merge/package, and lint's report model) must wait for the copy, or Gradle
 // flags an implicit dependency on the task's output.
+//
+// Both flavours (`omdroid` and `tensorfold`) share `main`'s asset source set
+// (rootfs.bin, bootstrap.bin, models.json, and guest-overlay): the tensorfold
+// flavour intentionally packages the same guest image for now; a slim
+// desktop-free guest image is a later M3 step and is explicitly out of scope here.
 val guestOverlayAssetsRoot = layout.buildDirectory.dir("generated/guestOverlay")
 android.sourceSets.getByName("main").assets.directories.add(guestOverlayAssetsRoot.get().asFile.absolutePath)
 
@@ -154,6 +177,24 @@ tasks.matching {
         it.name.contains("lint", ignoreCase = true)
 }.configureEach {
     dependsOn(syncGuestOverlay)
+}
+
+// Product flavours split AGP's generated debug lint task into `lintOmdroidDebug` and
+// `lintTensorfoldDebug`. Provide the `:app:lintDebug` aggregate gate so CI and local
+// verification keep working unchanged across both flavours.
+// Serialize the two lintAnalyze tasks: AGP 8.7.3's GradleDetector/TomlUtilities shares a
+// non-thread-safe map across in-process workers and throws ConcurrentModificationException
+// when two flavour lintAnalyze tasks run concurrently.
+afterEvaluate {
+    tasks.findByName("lintAnalyzeTensorfoldDebug")?.mustRunAfter("lintAnalyzeOmdroidDebug")
+    tasks.findByName("lintReportTensorfoldDebug")?.mustRunAfter("lintReportOmdroidDebug")
+    if (tasks.findByName("lintDebug") == null) {
+        tasks.register("lintDebug") {
+            group = "verification"
+            description = "Runs Android Lint on all debug product flavours."
+            dependsOn(tasks.matching { it.name == "lintOmdroidDebug" || it.name == "lintTensorfoldDebug" })
+        }
+    }
 }
 
 // guava:24.1-jre (pulled in by termux-shared) and androidx.* both bring ListenableFuture.

@@ -135,6 +135,15 @@ for tree in mem share complete audio; do
         cp -a "$OVERLAY_DIR/etc/phoshdroid/$tree" "$WORK/stage/etc/phoshdroid/$tree"
     fi
 done
+# Headless TensorFold session tree (launched directly as
+# /etc/phoshdroid/ai/omdroid-ai.sh; not a desktop start.sh hook tree).
+if [ -d "$OVERLAY_DIR/etc/phoshdroid/ai" ]; then
+    cp -a "$OVERLAY_DIR/etc/phoshdroid/ai" "$WORK/stage/etc/phoshdroid/ai"
+    chmod 755 "$WORK/stage/etc/phoshdroid/ai/omdroid-ai.sh" \
+        "$WORK/stage/etc/phoshdroid/ai/qwen-demo-server.py"
+    chmod 644 "$WORK/stage/etc/phoshdroid/ai/models.json"
+    echo "Installed /etc/phoshdroid/ai: $(cd "$WORK/stage/etc/phoshdroid/ai" && printf '%s\n' * | tr '\n' ' ' | sed 's/ $//')"
+fi
 chmod 755 "$WORK/stage/etc/phoshdroid/start.sh" "$WORK/stage/etc/phoshdroid/session-child.sh" \
     "$WORK/stage/etc/phoshdroid/omarchy-plugin-index.sh" \
     "$WORK/stage/etc/phoshdroid/omarchy-watch.py" \

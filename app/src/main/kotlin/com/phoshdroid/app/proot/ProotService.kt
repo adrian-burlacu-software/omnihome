@@ -1,20 +1,28 @@
 package com.phoshdroid.app.proot
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.os.Environment
+import android.os.FileObserver
 import android.os.Handler
 import android.os.IBinder
-import android.os.FileObserver
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
-import android.os.Environment
 import androidx.core.app.NotificationCompat
 import com.phoshdroid.app.LauncherActivity
 import com.phoshdroid.app.PhoshdroidApp
 import com.phoshdroid.app.R
+import com.phoshdroid.app.TensorFoldActivity
+import com.phoshdroid.app.ime.HardwareKeyboardUse
+import com.phoshdroid.app.ime.ImeAction
+import com.phoshdroid.app.ime.ImeFocusRule
+import com.phoshdroid.app.ime.TextFocusState
+import com.phoshdroid.app.ime.TextFocusWatcher
 import com.phoshdroid.app.launch.DockStatusReader
 import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
@@ -24,20 +32,32 @@ import com.phoshdroid.app.launch.MemorySignals
 import com.phoshdroid.app.launch.ProcessLimits
 import com.phoshdroid.app.launch.SessionAction
 import com.phoshdroid.app.launch.SessionRequest
-import com.phoshdroid.app.ime.HardwareKeyboardUse
-import com.phoshdroid.app.ime.ImeAction
-import com.phoshdroid.app.ime.ImeFocusRule
-import com.phoshdroid.app.ime.TextFocusState
-import com.phoshdroid.app.ime.TextFocusWatcher
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.settings.AndroidControls
 import com.phoshdroid.app.settings.PhoshdroidPreferences
 import com.phoshdroid.app.storage.ShareRule
 import com.termux.x11.MainActivity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.io.FileWriter
 import java.util.TimeZone
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+
+/** Which guest workload [ProotService] is hosting. */
+enum class SessionMode {
+    DESKTOP,
+    TENSORFOLD,
+}
+
+/** Reported when a headless TensorFold session exits on its own. */
+data class HeadlessExitEvent(
+    val exitCode: Int,
+    val outputTail: String,
+    val atMs: Long,
+)
 
 /**
  * Owns the host-side process of the desktop: the proot guest running the
@@ -74,6 +94,10 @@ class ProotService : Service() {
     private var bindSdcard = true
     private var gpu = GpuMode.KGSL
     private var gpuSource = GpuModeRule.SOURCE_SETTING
+    private var sessionMode = SessionMode.DESKTOP
+    private var headlessScript = ProotCommandBuilder.HEADLESS_AI_SCRIPT
+    private var headlessModelName: String? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     // Set when Android's child-process limit is on and this app cannot lift it: the foreground
     // notification then carries the adb command (ProcessLimits.instruction).
@@ -136,19 +160,42 @@ class ProotService : Service() {
         }
 
         val prefs = PhoshdroidPreferences(this)
-        width = intent.getIntExtra(EXTRA_WIDTH, 0)
-        height = intent.getIntExtra(EXTRA_HEIGHT, 0)
-        sessionDisplayId = intent.getIntExtra(EXTRA_DISPLAY, -1).takeIf { it >= 0 }
-        // The launcher resolves the scale from the window it predicted (UiScale)
-        // and passes the integer; the density fallback covers an older caller.
-        scale =
-            intent.getIntExtra(EXTRA_SCALE, 0).takeIf { it in 1..2 }
-                ?: UiScale.resolve(
-                    prefs.uiScale,
-                    resources.displayMetrics.densityDpi,
-                    minOf(width, height),
-                )
-        refreshMhz = prefs.refreshMhz
+        val requestedMode =
+            if (intent.getStringExtra(EXTRA_SESSION_MODE) == MODE_TENSORFOLD) {
+                SessionMode.TENSORFOLD
+            } else {
+                SessionMode.DESKTOP
+            }
+        if (requestedMode == SessionMode.TENSORFOLD && GuestRuntimeAccess.availableRoot(this) == null) {
+            android.util.Log.e("ProotService", "Headless session requires a confirmed compatible runtime")
+            stopSession()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (prootProcess != null && sessionMode != requestedMode) {
+            stopSession()
+        }
+        sessionMode = requestedMode
+        headlessScript =
+            intent.getStringExtra(EXTRA_HEADLESS_SCRIPT)
+                ?: ProotCommandBuilder.HEADLESS_AI_SCRIPT
+        headlessModelName = intent.getStringExtra(EXTRA_MODEL_NAME)
+
+        if (sessionMode == SessionMode.DESKTOP) {
+            width = intent.getIntExtra(EXTRA_WIDTH, 0)
+            height = intent.getIntExtra(EXTRA_HEIGHT, 0)
+            sessionDisplayId = intent.getIntExtra(EXTRA_DISPLAY, -1).takeIf { it >= 0 }
+            // The launcher resolves the scale from the window it predicted (UiScale)
+            // and passes the integer; the density fallback covers an older caller.
+            scale =
+                intent.getIntExtra(EXTRA_SCALE, 0).takeIf { it in 1..2 }
+                    ?: UiScale.resolve(
+                        prefs.uiScale,
+                        resources.displayMetrics.densityDpi,
+                        minOf(width, height),
+                    )
+            refreshMhz = prefs.refreshMhz
+        }
         // Android storage at ~/Phone (contract section 10): the tri-state rule decides (`on` by
         // default, `auto` follows all-files access, `off` disables sharing). One log line, so a
         // device round can read the decision and the grant state together.
@@ -218,6 +265,12 @@ class ProotService : Service() {
             )
         } catch (e: Exception) {
             android.util.Log.w("ProotService", "Could not sync guest time zone", e)
+        }
+
+        if (sessionMode == SessionMode.TENSORFOLD) {
+            acquireWakeLock()
+            startHeadlessProot()
+            return
         }
 
         startRequestWatcher()
@@ -516,11 +569,142 @@ class ProotService : Service() {
         if (wait) done.await(GUEST_STOP_WAIT_S * 2 + 1, java.util.concurrent.TimeUnit.SECONDS)
     }
 
+    @SuppressLint("WakelockTimeout")
+    private fun acquireWakeLock() {
+        try {
+            val existing = wakeLock
+            if (existing != null && existing.isHeld) return
+            val powerManager = getSystemService(PowerManager::class.java) ?: return
+            wakeLock =
+                powerManager
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:tensorfold")
+                    .apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+        } catch (e: Exception) {
+            android.util.Log.w("ProotService", "Could not acquire TensorFold wake lock", e)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let { lock ->
+                if (lock.isHeld) lock.release()
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("ProotService", "Could not release TensorFold wake lock", e)
+        } finally {
+            wakeLock = null
+        }
+    }
+
+    @Synchronized private fun startHeadlessProot() {
+        val script = headlessScript
+        android.util.Log.i("ProotService", "Starting headless TensorFold proot with script: $script")
+        active = true
+        currentMode = SessionMode.TENSORFOLD
+        currentHeadlessModelName = headlessModelName
+        lastHeadlessOutput = ""
+        val launched =
+            manager?.loginHeadless(
+                startupScript = script,
+                bindSdcard = bindSdcard,
+                gpu = gpu,
+                gpuSource = gpuSource,
+            )
+        prootProcess = launched
+
+        Thread({
+            val (exitCode, outputTail) = runHeadlessProcess(launched)
+            if (stopping || prootProcess !== launched) return@Thread
+            finishHeadlessSession(exitCode, outputTail)
+        }, "ProotHeadlessMonitor").start()
+    }
+
+    /**
+     * Streams headless guest output line-by-line into `<prefix>/tmp/omdroid-ai.log` and keeps a
+     * bounded tail in memory so the UI can show progress or a readable startup failure immediately.
+     */
+    private fun runHeadlessProcess(proc: Process?): Pair<Int, String> {
+        val tail = ArrayDeque<String>(HEADLESS_LOG_TAIL_LINES)
+        val logFile = File(prefixDir, "tmp/$HEADLESS_LOG_FILE")
+        val logWriter =
+            try {
+                logFile.parentFile?.mkdirs()
+                FileWriter(logFile, false)
+            } catch (_: Exception) {
+                null
+            }
+        try {
+            proc?.inputStream?.bufferedReader()?.use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    android.util.Log.i("ProotService.AI", line)
+                    try {
+                        logWriter?.write("$line\n")
+                        logWriter?.flush()
+                    } catch (_: Exception) {
+                    }
+                    if (tail.size == HEADLESS_LOG_TAIL_LINES) tail.removeFirst()
+                    tail.addLast(line)
+                    lastHeadlessOutput = tail.joinToString("\n")
+                }
+            }
+        } catch (e: java.io.IOException) {
+            val note = "<headless read interrupted: ${e.message}>"
+            if (tail.size == HEADLESS_LOG_TAIL_LINES) tail.removeFirst()
+            tail.addLast(note)
+        } finally {
+            try {
+                logWriter?.close()
+            } catch (_: Exception) {
+            }
+        }
+        val exitCode =
+            try {
+                proc?.waitFor() ?: -1
+            } catch (_: InterruptedException) {
+                -1
+            }
+        val outputTail = tail.joinToString("\n")
+        lastHeadlessOutput = outputTail
+        android.util.Log.i("ProotService", "headless proot exited ($exitCode)")
+        try {
+            File(prefixDir, "tmp/proot-exit.log").writeText("exit=$exitCode\n$outputTail")
+        } catch (_: Exception) {
+        }
+        return exitCode to outputTail
+    }
+
+    private fun finishHeadlessSession(
+        exitCode: Int,
+        outputTail: String,
+    ) {
+        Handler(Looper.getMainLooper()).post {
+            if (stopping) return@post
+            val now = System.currentTimeMillis()
+            lastExitCode = exitCode
+            lastExitAtMs = now
+            lastHeadlessOutput = outputTail
+            active = false
+            currentMode = null
+            currentHeadlessModelName = null
+            prootProcess = null
+            releaseWakeLock()
+            _headlessExitEvents.value = HeadlessExitEvent(exitCode = exitCode, outputTail = outputTail, atMs = now)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            android.util.Log.i("Phoshdroid", "launch: headless session ended exit=$exitCode")
+            stopSelf()
+        }
+    }
+
     @Synchronized private fun startProot() {
         val prefs = PhoshdroidPreferences(this)
         val startupScript = prefs.customStartupScript ?: DEFAULT_STARTUP_SCRIPT
         android.util.Log.i("ProotService", "Starting proot with script: $startupScript")
         active = true
+        currentMode = SessionMode.DESKTOP
         val startedAtMs = SystemClock.elapsedRealtime()
         prootProcess =
             manager?.login(
@@ -611,6 +795,8 @@ class ProotService : Service() {
             lastExitCode = 0
             lastExitAtMs = System.currentTimeMillis()
             active = false
+            currentMode = null
+            releaseWakeLock()
             stopRequestWatcher()
             stopForeground(STOP_FOREGROUND_REMOVE)
             when (action) {
@@ -673,6 +859,8 @@ class ProotService : Service() {
             lastExitCode = exitCode
             lastExitAtMs = System.currentTimeMillis()
             active = false
+            currentMode = null
+            releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             val shown =
                 try {
@@ -699,6 +887,9 @@ class ProotService : Service() {
     @Synchronized private fun stopSession() {
         stopping = true
         active = false
+        currentMode = null
+        currentHeadlessModelName = null
+        releaseWakeLock()
         stopRequestWatcher()
         stopTextFocusWatcher()
         // Main thread (the notification Stop and onDestroy): no waiting here. A guest that already
@@ -740,6 +931,47 @@ class ProotService : Service() {
     }
 
     private fun buildNotification(): Notification {
+        val stopIntent =
+            PendingIntent.getService(
+                this,
+                2,
+                Intent(this, ProotService::class.java).apply {
+                    action = ACTION_STOP
+                },
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+
+        if (sessionMode == SessionMode.TENSORFOLD) {
+            val contentIntent =
+                PendingIntent.getActivity(
+                    this,
+                    3,
+                    Intent(this, TensorFoldActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            val contentText =
+                headlessModelName?.takeIf { it.isNotBlank() }?.let {
+                    getString(R.string.tf_notification_text_model, it)
+                } ?: getString(R.string.tf_notification_text)
+            val builder =
+                NotificationCompat
+                    .Builder(this, PhoshdroidApp.CHANNEL_ID)
+                    .setContentTitle(getString(R.string.tf_notification_title))
+                    .setContentText(contentText)
+                    .setSmallIcon(android.R.drawable.ic_menu_manage)
+                    .setContentIntent(contentIntent)
+                    .setOngoing(true)
+                    .addAction(0, getString(R.string.action_stop), stopIntent)
+            limitsNote?.let { note ->
+                builder
+                    .setContentText(getString(R.string.notification_limits_short))
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(note))
+            }
+            return builder.build()
+        }
+
         // Tapping the notification body brings the user back to
         // LauncherActivity, which forwards straight to the display activity once
         // bootstrap is done. A plain startActivity from the service is BAL-blocked
@@ -762,16 +994,6 @@ class ProotService : Service() {
                 1,
                 Intent(this, LauncherActivity::class.java).apply {
                     action = LauncherActivity.ACTION_SETTINGS
-                },
-                PendingIntent.FLAG_IMMUTABLE,
-            )
-
-        val stopIntent =
-            PendingIntent.getService(
-                this,
-                2,
-                Intent(this, ProotService::class.java).apply {
-                    action = ACTION_STOP
                 },
                 PendingIntent.FLAG_IMMUTABLE,
             )
@@ -799,10 +1021,17 @@ class ProotService : Service() {
         const val ACTION_STOP = "com.phoshdroid.app.STOP"
         const val DISTRO_NAME = com.phoshdroid.app.BuildConfig.GUEST_DISTRO
         const val DEFAULT_STARTUP_SCRIPT = "/etc/phoshdroid/start.sh"
+        const val HEADLESS_LOG_FILE = "omdroid-ai.log"
+        private const val HEADLESS_LOG_TAIL_LINES = 60
         private const val EXTRA_WIDTH = "width"
         private const val EXTRA_HEIGHT = "height"
         private const val EXTRA_SCALE = "scale"
         private const val EXTRA_DISPLAY = "display"
+        private const val EXTRA_SESSION_MODE = "session_mode"
+        private const val EXTRA_HEADLESS_SCRIPT = "headless_script"
+        private const val EXTRA_MODEL_NAME = "model_name"
+        private const val MODE_DESKTOP = "desktop"
+        private const val MODE_TENSORFOLD = "tensorfold"
 
         /** How long a process may take to die after SIGTERM before it is killed. */
         private const val GUEST_STOP_WAIT_S = 3L
@@ -816,6 +1045,21 @@ class ProotService : Service() {
         // guest (finishSession).
         @Volatile
         private var active = false
+
+        @Volatile
+        private var currentMode: SessionMode? = null
+
+        @Volatile
+        var currentHeadlessModelName: String? = null
+            private set
+
+        /** Last lines emitted by the current or most recent headless TensorFold session. */
+        @Volatile
+        var lastHeadlessOutput: String = ""
+            private set
+
+        private val _headlessExitEvents = MutableStateFlow<HeadlessExitEvent?>(null)
+        val headlessExitEvents: StateFlow<HeadlessExitEvent?> = _headlessExitEvents.asStateFlow()
 
         /** Exit code of the last guest that ended on its own; [Int.MIN_VALUE] if none yet. */
         @Volatile
@@ -852,6 +1096,16 @@ class ProotService : Service() {
             check(!hasLiveProcesses()) { "The desktop is still stopping; try again shortly" }
         }
 
+        fun activeSessionMode(): SessionMode? = if (active) currentMode else null
+
+        fun isDesktopRunning(): Boolean = active && currentMode == SessionMode.DESKTOP
+
+        fun isHeadlessRunning(): Boolean = active && currentMode == SessionMode.TENSORFOLD
+
+        fun clearHeadlessExitEvent() {
+            _headlessExitEvents.value = null
+        }
+
         fun start(
             context: Context,
             width: Int,
@@ -860,13 +1114,34 @@ class ProotService : Service() {
             displayId: Int? = null,
         ) {
             active = true
+            currentMode = SessionMode.DESKTOP
             val intent =
                 Intent(context, ProotService::class.java).apply {
+                    putExtra(EXTRA_SESSION_MODE, MODE_DESKTOP)
                     putExtra(EXTRA_WIDTH, width)
                     putExtra(EXTRA_HEIGHT, height)
                     putExtra(EXTRA_SCALE, scale)
                     // Absent means "the default display": an undocked launch never asks for one.
                     if (displayId != null) putExtra(EXTRA_DISPLAY, displayId)
+                }
+            context.startForegroundService(intent)
+        }
+
+        fun startHeadless(
+            context: Context,
+            script: String = ProotCommandBuilder.HEADLESS_AI_SCRIPT,
+            modelName: String? = null,
+        ) {
+            active = true
+            currentMode = SessionMode.TENSORFOLD
+            currentHeadlessModelName = modelName
+            lastHeadlessOutput = ""
+            _headlessExitEvents.value = null
+            val intent =
+                Intent(context, ProotService::class.java).apply {
+                    putExtra(EXTRA_SESSION_MODE, MODE_TENSORFOLD)
+                    putExtra(EXTRA_HEADLESS_SCRIPT, script)
+                    if (!modelName.isNullOrBlank()) putExtra(EXTRA_MODEL_NAME, modelName)
                 }
             context.startForegroundService(intent)
         }

@@ -1,0 +1,309 @@
+diff --git a/engines/vulkan_tf/src/kernels_math.zig b/engines/vulkan_tf/src/kernels_math.zig
+index 74b0290..14ae262 100644
+--- a/engines/vulkan_tf/src/kernels_math.zig
++++ b/engines/vulkan_tf/src/kernels_math.zig
+@@ -89,9 +89,9 @@ fn dotQ8WordOnly(b: *spv.Builder, word: u32, x_v4: u32, dot_q_in: u32) u32 {
+     return dq;
+ }
+ 
+-// 1. FP16 GEMV (1 row/wave32, 4 rows/WG): grid=(ceil(N/4), 1, 1), local=(32, 4, 1)
++// 1. FP16 GEMV (1 row/wave32, 4 rows/WG): grid=(ceil(N/4), 1, 1), local=(128, 1, 1)
+ pub fn buildGemvF16(a: std.mem.Allocator) ![]u32 {
+-    var b = spv.Builder.init(a, 32, 4, 1);
++    var b = spv.Builder.init(a, 128, 1, 1);
+     defer b.deinit();
+ 
+     const tu32 = b.typeU32();
+@@ -102,8 +102,10 @@ pub fn buildGemvF16(a: std.mem.Allocator) ![]u32 {
+     const k_dim = b.loadSlotU32Lo(3);
+     const n_dim = b.loadSlotU32Hi(3);
+ 
+-    const lane = b.localIdX();
+-    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), b.localIdY());
++    const lid = b.localIdX();
++    const lane = b.and32(lid, b.constU32(31));
++    const wy = b.shr32(lid, b.constU32(5));
++    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), wy);
+ 
+     const oob = b.ifBegin(b.uGe(row, n_dim));
+     b.ret();
+@@ -171,9 +173,9 @@ pub fn buildGemvF16(a: std.mem.Allocator) ![]u32 {
+     return try b.finish();
+ }
+ 
+-// 2. BF16 GEMV (1 row/wave32, 4 rows/WG): grid=(ceil(N/4), 1, 1), local=(32, 4, 1)
++// 2. BF16 GEMV (1 row/wave32, 4 rows/WG): grid=(ceil(N/4), 1, 1), local=(128, 1, 1)
+ pub fn buildGemvBf16(a: std.mem.Allocator) ![]u32 {
+-    var b = spv.Builder.init(a, 32, 4, 1);
++    var b = spv.Builder.init(a, 128, 1, 1);
+     defer b.deinit();
+ 
+     const tu32 = b.typeU32();
+@@ -184,8 +186,10 @@ pub fn buildGemvBf16(a: std.mem.Allocator) ![]u32 {
+     const k_dim = b.loadSlotU32Lo(3);
+     const n_dim = b.loadSlotU32Hi(3);
+ 
+-    const lane = b.localIdX();
+-    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), b.localIdY());
++    const lid = b.localIdX();
++    const lane = b.and32(lid, b.constU32(31));
++    const wy = b.shr32(lid, b.constU32(5));
++    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), wy);
+ 
+     const oob = b.ifBegin(b.uGe(row, n_dim));
+     b.ret();
+@@ -253,9 +257,9 @@ pub fn buildGemvBf16(a: std.mem.Allocator) ![]u32 {
+     return try b.finish();
+ }
+ 
+-// 3. MLX Q4 affine GEMV (1 row/wave32, v4u32 + 8x v4f32 burst X for max LPDDR5X MLP): grid=(ceil(N/4), 1, 1), local=(32, 4, 1)
++// 3. MLX Q4 affine GEMV (1 row/wave32, v4u32 + 8x v4f32 burst X for max LPDDR5X MLP): grid=(ceil(N/4), 1, 1), local=(128, 1, 1)
+ pub fn buildGemvQ4(a: std.mem.Allocator, group_size: u32, scale_is_bf16: bool) ![]u32 {
+-    var b = spv.Builder.init(a, 32, 4, 1);
++    var b = spv.Builder.init(a, 128, 1, 1);
+     defer b.deinit();
+ 
+     const tu32 = b.typeU32();
+@@ -268,8 +272,10 @@ pub fn buildGemvQ4(a: std.mem.Allocator, group_size: u32, scale_is_bf16: bool) !
+     const k_dim = b.loadSlotU32Lo(5);
+     const n_dim = b.loadSlotU32Hi(5);
+ 
+-    const lane = b.localIdX();
+-    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), b.localIdY());
++    const lid = b.localIdX();
++    const lane = b.and32(lid, b.constU32(31));
++    const wy = b.shr32(lid, b.constU32(5));
++    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), wy);
+ 
+     const oob = b.ifBegin(b.uGe(row, n_dim));
+     b.ret();
+@@ -368,9 +374,9 @@ pub fn buildGemvQ4(a: std.mem.Allocator, group_size: u32, scale_is_bf16: bool) !
+     return try b.finish();
+ }
+ 
+-// 4. MLX Q8 affine GEMV (1 row/wave32, v4u32 + 4x v4f32 burst X): grid=(ceil(N/4), 1, 1), local=(32, 4, 1)
++// 4. MLX Q8 affine GEMV (1 row/wave32, v4u32 + 4x v4f32 burst X): grid=(ceil(N/4), 1, 1), local=(128, 1, 1)
+ pub fn buildGemvQ8(a: std.mem.Allocator, group_size: u32, scale_is_bf16: bool) ![]u32 {
+-    var b = spv.Builder.init(a, 32, 4, 1);
++    var b = spv.Builder.init(a, 128, 1, 1);
+     defer b.deinit();
+ 
+     const tu32 = b.typeU32();
+@@ -383,8 +389,10 @@ pub fn buildGemvQ8(a: std.mem.Allocator, group_size: u32, scale_is_bf16: bool) !
+     const k_dim = b.loadSlotU32Lo(5);
+     const n_dim = b.loadSlotU32Hi(5);
+ 
+-    const lane = b.localIdX();
+-    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), b.localIdY());
++    const lid = b.localIdX();
++    const lane = b.and32(lid, b.constU32(31));
++    const wy = b.shr32(lid, b.constU32(5));
++    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), wy);
+ 
+     const oob = b.ifBegin(b.uGe(row, n_dim));
+     b.ret();
+@@ -480,9 +488,9 @@ pub fn buildGemvQ8(a: std.mem.Allocator, group_size: u32, scale_is_bf16: bool) !
+     return try b.finish();
+ }
+ 
+-// 5. Batched Q4 affine GEMM (4 M-rows x 4 N-rows per WG): grid=(ceil(N/4), ceil(M/4), 1), local=(32, 4, 1)
++// 5. Batched Q4 affine GEMM (4 M-rows x 4 N-rows per WG): grid=(ceil(N/4), ceil(M/4), 1), local=(128, 1, 1)
+ pub fn buildGemmQ4(a: std.mem.Allocator, group_size: u32, scale_is_bf16: bool) ![]u32 {
+-    var b = spv.Builder.init(a, 32, 4, 1);
++    var b = spv.Builder.init(a, 128, 1, 1);
+     defer b.deinit();
+ 
+     const tu32 = b.typeU32();
+@@ -496,8 +504,10 @@ pub fn buildGemmQ4(a: std.mem.Allocator, group_size: u32, scale_is_bf16: bool) !
+     const n_dim = b.loadSlotU32Hi(5);
+     const m_dim = b.loadSlotU32Lo(6);
+ 
+-    const lane = b.localIdX();
+-    const n_row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), b.localIdY());
++    const lid = b.localIdX();
++    const lane = b.and32(lid, b.constU32(31));
++    const wy = b.shr32(lid, b.constU32(5));
++    const n_row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), wy);
+     const m0 = b.shl32(b.workgroupIdY(), b.constU32(2));
+ 
+     const oob = b.ifBegin(b.logicalOr(b.uGe(n_row, n_dim), b.uGe(m0, m_dim)));
+@@ -1169,9 +1179,9 @@ fn extractTfq3Bit(b: *spv.Builder, w0: u32, w1: u32, w2: u32, comptime i: u32) u
+     return b.uToF(b.typeF32(), q_u32);
+ }
+ 
+-// 10. Native 3-bit packed block GEMV (1 row/wave32, 8x v4f32 burst X): grid=(ceil(N/4), 1, 1), local=(32, 4, 1)
++// 10. Native 3-bit packed block GEMV (1 row/wave32, 8x v4f32 burst X): grid=(ceil(N/4), 1, 1), local=(128, 1, 1)
+ pub fn buildGemvTfq3(a: std.mem.Allocator) ![]u32 {
+-    var b = spv.Builder.init(a, 32, 4, 1);
++    var b = spv.Builder.init(a, 128, 1, 1);
+     defer b.deinit();
+ 
+     const tu32 = b.typeU32();
+@@ -1184,8 +1194,10 @@ pub fn buildGemvTfq3(a: std.mem.Allocator) ![]u32 {
+     const k_dim = b.loadSlotU32Lo(5);
+     const n_dim = b.loadSlotU32Hi(5);
+ 
+-    const lane = b.localIdX();
+-    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), b.localIdY());
++    const lid = b.localIdX();
++    const lane = b.and32(lid, b.constU32(31));
++    const wy = b.shr32(lid, b.constU32(5));
++    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), wy);
+ 
+     const oob = b.ifBegin(b.uGe(row, n_dim));
+     b.ret();
+diff --git a/engines/vulkan_tf/src/kernels_ops.zig b/engines/vulkan_tf/src/kernels_ops.zig
+index c505b92..e7285e3 100644
+--- a/engines/vulkan_tf/src/kernels_ops.zig
++++ b/engines/vulkan_tf/src/kernels_ops.zig
+@@ -1101,7 +1101,7 @@ fn emitGqaFastPath(
+ }
+ 
+ fn buildGqaAttnImpl(a: std.mem.Allocator, comptime is_prefill: bool) ![]u32 {
+-    var b = Builder.init(a, 32, 8, 1);
++    var b = Builder.init(a, 256, 1, 1);
+     defer b.deinit();
+ 
+     const tu32 = b.typeU32();
+@@ -1130,8 +1130,9 @@ fn buildGqaAttnImpl(a: std.mem.Allocator, comptime is_prefill: bool) ![]u32 {
+     const softcap = loadParamF32(&b, params, 28);
+ 
+     const head = b.workgroupIdX();
+-    const lane = b.localIdX();
+-    const wy = b.localIdY();
++    const lid = b.localIdX();
++    const lane = b.and32(lid, b.constU32(31));
++    const wy = b.shr32(lid, b.constU32(5));
+ 
+     var q_idx: u32 = undefined;
+     var eff_kv_len: u32 = undefined;
+diff --git a/engines/vulkan_tf/src/kernels_pack.zig b/engines/vulkan_tf/src/kernels_pack.zig
+index bfb8b77..41a918c 100644
+--- a/engines/vulkan_tf/src/kernels_pack.zig
++++ b/engines/vulkan_tf/src/kernels_pack.zig
+@@ -281,7 +281,7 @@ pub fn buildGemvQk4Nt(a: std.mem.Allocator) ![]u32 {
+ }
+ 
+ fn buildGemvQk4Ex(a: std.mem.Allocator, comptime nontemporal: bool) ![]u32 {
+-    var b = spv.Builder.init(a, 32, QK4_ROWS_PER_WG, 1);
++    var b = spv.Builder.init(a, 32 * QK4_ROWS_PER_WG, 1, 1);
+     defer b.deinit();
+ 
+     const tu32 = b.typeU32();
+@@ -292,8 +292,10 @@ fn buildGemvQk4Ex(a: std.mem.Allocator, comptime nontemporal: bool) ![]u32 {
+     const k_dim = b.loadSlotU32Lo(3);
+     const n_dim = b.loadSlotU32Hi(3);
+ 
+-    const lane = b.localIdX();
+-    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), b.localIdY());
++    const lid = b.localIdX();
++    const lane = b.and32(lid, b.constU32(31));
++    const wy = b.shr32(lid, b.constU32(5));
++    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), wy);
+ 
+     const oob = b.ifBegin(b.uGe(row, n_dim));
+     b.ret();
+@@ -391,7 +393,7 @@ pub fn buildGemvQk4Row2Nt(a: std.mem.Allocator) ![]u32 {
+ }
+ 
+ fn buildGemvQk4Row2Ex(a: std.mem.Allocator, comptime nontemporal: bool) ![]u32 {
+-    var b = spv.Builder.init(a, 32, QK4_ROW2_ROWS_PER_WG / 2, 1);
++    var b = spv.Builder.init(a, 32 * (QK4_ROW2_ROWS_PER_WG / 2), 1, 1);
+     defer b.deinit();
+ 
+     const tu32 = b.typeU32();
+@@ -405,8 +407,10 @@ fn buildGemvQk4Row2Ex(a: std.mem.Allocator, comptime nontemporal: bool) ![]u32 {
+     const k_dim = b.loadSlotU32Lo(3);
+     const n_dim = b.loadSlotU32Hi(3);
+ 
+-    const lane = b.localIdX();
+-    const r0 = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(3)), b.shl32(b.localIdY(), b.constU32(1)));
++    const lid = b.localIdX();
++    const lane = b.and32(lid, b.constU32(31));
++    const wy = b.shr32(lid, b.constU32(5));
++    const r0 = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(3)), b.shl32(wy, b.constU32(1)));
+     const r1 = b.uadd(r0, b.constU32(1));
+ 
+     const oob = b.ifBegin(b.uGe(r0, n_dim));
+@@ -525,9 +529,9 @@ fn buildGemvQk4Row2Ex(a: std.mem.Allocator, comptime nontemporal: bool) ![]u32 {
+     return try b.finish();
+ }
+ 
+-// Low-VGPR small-M QK4 GEMM (8 M-rows x 4 N-rows/WG, 1 tile/step, 0 scratch spills): grid=(ceil(N/4), ceil(M/8), 1), local=(32, 4, 1)
++// Low-VGPR small-M QK4 GEMM (8 M-rows x 4 N-rows/WG, 1 tile/step, 0 scratch spills): grid=(ceil(N/4), ceil(M/8), 1), local=(128, 1, 1)
+ pub fn buildGemmQk4M8(a: std.mem.Allocator) ![]u32 {
+-    var b = spv.Builder.init(a, 32, QK4_ROWS_PER_WG, 1);
++    var b = spv.Builder.init(a, 32 * QK4_ROWS_PER_WG, 1, 1);
+     defer b.deinit();
+ 
+     const tu32 = b.typeU32();
+@@ -540,8 +544,10 @@ pub fn buildGemmQk4M8(a: std.mem.Allocator) ![]u32 {
+     const n_dim = b.loadSlotU32Hi(3);
+     const m_dim = b.loadSlotU32Lo(4);
+ 
+-    const lane = b.localIdX();
+-    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), b.localIdY());
++    const lid = b.localIdX();
++    const lane = b.and32(lid, b.constU32(31));
++    const wy = b.shr32(lid, b.constU32(5));
++    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), wy);
+     const m0 = b.shl32(b.workgroupIdY(), b.constU32(3));
+ 
+     const oob = b.ifBegin(b.logicalOr(b.uGe(row, n_dim), b.uGe(m0, m_dim)));
+@@ -1680,7 +1686,7 @@ fn extractTfqBits(b: *spv.Builder, words: []const u32, comptime bits: u32, compt
+ }
+ 
+ fn emitGemvTfqBits(a: std.mem.Allocator, comptime bits: u32) ![]u32 {
+-    var b = spv.Builder.init(a, 32, QK4_ROWS_PER_WG, 1);
++    var b = spv.Builder.init(a, 32 * QK4_ROWS_PER_WG, 1, 1);
+     defer b.deinit();
+ 
+     const tu32 = b.typeU32();
+@@ -1693,8 +1699,10 @@ fn emitGemvTfqBits(a: std.mem.Allocator, comptime bits: u32) ![]u32 {
+     const k_dim = b.loadSlotU32Lo(5);
+     const n_dim = b.loadSlotU32Hi(5);
+ 
+-    const lane = b.localIdX();
+-    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), b.localIdY());
++    const lid = b.localIdX();
++    const lane = b.and32(lid, b.constU32(31));
++    const wy = b.shr32(lid, b.constU32(5));
++    const row = b.uadd(b.shl32(b.workgroupIdX(), b.constU32(2)), wy);
+ 
+     const oob = b.ifBegin(b.uGe(row, n_dim));
+     b.ret();
+diff --git a/engines/vulkan_tf/src/main.zig b/engines/vulkan_tf/src/main.zig
+index 614f720..7155142 100644
+--- a/engines/vulkan_tf/src/main.zig
++++ b/engines/vulkan_tf/src/main.zig
+@@ -1025,7 +1025,11 @@ fn cmdServe(a: std.mem.Allocator, model_dir: []const u8, rest: []const [:0]const
+         drafter_opt = try drafter_mod.DFlashDrafter.init(a, &ctx, &m, ddir);
+     }
+ 
+-    var vis_opt = if (!gguf.isGgufPath(model_dir))
++    const skip_vision = if (os.getEnv("VULKAN_TF_NO_VISION")) |s|
++        (std.mem.eql(u8, s, "1") or std.mem.eql(u8, s, "true"))
++    else
++        false;
++    var vis_opt = if (!skip_vision and !gguf.isGgufPath(model_dir))
+         (vision_mod.VisionEncoder.tryInit(a, &ctx, model_dir) catch null)
+     else
+         null;
+diff --git a/engines/vulkan_tf/src/model.zig b/engines/vulkan_tf/src/model.zig
+index dfc9f19..335fa20 100644
+--- a/engines/vulkan_tf/src/model.zig
++++ b/engines/vulkan_tf/src/model.zig
+@@ -820,7 +820,12 @@ pub const Model = struct {
+         if (cache_path_opt) |cp| ctx.savePipelineCacheFile(cp);
+ 
+         const max_context: u32 = if (opts.max_context == 0) 8192 else opts.max_context;
+-        const max_rows: u32 = @max(@as(u32, 1), if (opts.max_prefill_chunk == 0) 256 else opts.max_prefill_chunk);
++        var max_rows: u32 = @max(@as(u32, 1), if (opts.max_prefill_chunk == 0) 256 else opts.max_prefill_chunk);
++        if (os.getEnv("VULKAN_TF_PREFILL_CHUNK")) |ev| {
++            if (std.fmt.parseInt(u32, std.mem.trim(u8, ev, " \t\r\n"), 10)) |v| {
++                if (v > 0) max_rows = v;
++            } else |_| {}
++        }
+ 
+         var has_any_wmma = (p.gemm_wmma_f16_nt != null or p.gemm_wmma_bf16 != null or p.gemm_wmma_qk4 != null or p.gemm_wmma_qk4_m16 != null or p.gemm_wmma_qk4_m16_v4 != null or p.gemm_wmma_128x64_qk4_256_k64_v4 != null);
+         for (0..3) |gi| {
