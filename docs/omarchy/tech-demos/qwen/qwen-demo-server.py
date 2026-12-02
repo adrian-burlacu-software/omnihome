@@ -113,34 +113,80 @@ fetch('/api/status').then(r => r.json()).then(d => {
   statusEl.textContent = d.model ? ('serving ' + d.model) : 'engine up';
 }).catch(() => { statusEl.textContent = 'engine not reachable yet'; });
 
+let active = null;
+
+send.addEventListener('click', (e) => {
+  if (active) { e.preventDefault(); active.abort(); }
+});
+
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (!text || send.disabled) return;
+  if (!text || active) return;
   input.value = '';
   bubble(text, 'me');
-  send.disabled = true;
   const out = bubble('', 'it');
-  meta(out, 'thinking\u2026');
+  meta(out, 'waiting for first token\u2026');
   const t0 = performance.now();
+  const ctrl = new AbortController();
+  active = ctrl;
+  send.textContent = 'Stop';
+  let first = null, tokens = 0, answer = '';
   try {
-    const r = await fetch('/api/chat', {
+    const r = await fetch('/api/chat/stream', {
       method: 'POST',
       headers: {'content-type': 'application/json'},
-      body: JSON.stringify({prompt: text})
+      body: JSON.stringify({prompt: text}),
+      signal: ctrl.signal
     });
-    const d = await r.json();
-    out.textContent = d.answer || '(empty answer)';
+    if (!r.ok || !r.body) throw new Error('stream failed: HTTP ' + r.status);
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buf += dec.decode(chunk.value, {stream: true});
+      let cut;
+      while ((cut = buf.indexOf('\n\n')) >= 0) {
+        const frame = buf.slice(0, cut);
+        buf = buf.slice(cut + 2);
+        const line = frame.split('\n').filter(l => l.startsWith('data: '))[0];
+        if (!line) continue;
+        const data = line.slice(6).trim();
+        if (!data || data === '[DONE]') continue;
+        let j = null;
+        try { j = JSON.parse(data); } catch (_) { continue; }
+        const piece = ((((j.choices || [])[0] || {}).delta) || {}).content || '';
+        if (!piece) continue;
+        if (first === null) first = performance.now();
+        answer += piece;
+        tokens += 1;
+        out.textContent = answer;
+        log.scrollTop = log.scrollHeight;
+        if (tokens % 3 === 0) {
+          const el = (performance.now() - first) / 1000;
+          meta(out, tokens + ' tok \u00b7 ' + (tokens / Math.max(el, 0.001)).toFixed(1) + ' tok/s');
+        }
+      }
+    }
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
-    const tps = d.completion_tokens ? (d.completion_tokens / (d.completion_ms / 1000)).toFixed(1) : '?';
-    meta(out, d.tokens_per_sec ? (d.tokens_per_sec + ' tok/s decode \u00b7 ' + secs + ' s total')
-                               : (secs + ' s total'));
+    const ttft = first === null ? '\u2014' : ((first - t0) / 1000).toFixed(1);
+    const decode = first === null ? 0 : (performance.now() - first) / 1000;
+    meta(out, tokens + ' tok \u00b7 first token ' + ttft + ' s \u00b7 ' +
+         (tokens / Math.max(decode, 0.001)).toFixed(1) + ' tok/s \u00b7 ' + secs + ' s total');
+    if (!answer) out.textContent = '(empty answer)';
   } catch (err) {
-    out.textContent = 'request failed: ' + err;
-    out.classList.add('err');
-    meta(out, '');
+    if (err && err.name === 'AbortError') {
+      meta(out, 'stopped' + (answer ? ' after ' + tokens + ' tok' : ''));
+    } else {
+      out.classList.add('err');
+      out.textContent = 'request failed: ' + err;
+      meta(out, '');
+    }
   } finally {
-    send.disabled = false;
+    active = null;
+    send.textContent = 'Send';
     input.focus();
   }
 });
@@ -161,6 +207,43 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("content-length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _stream_engine(self, payload):
+        data = json.dumps(payload).encode()
+        req = urllib.request.Request(
+            self.engine + "/v1/chat/completions", data=data,
+            headers={"content-type": "application/json",
+                     "accept": "text/event-stream"})
+        try:
+            upstream = urllib.request.urlopen(req, timeout=600)
+        except urllib.error.HTTPError as error:
+            self._json(502, {"error": "engine HTTP %s" % error.code,
+                             "detail": error.read()[:400].decode(errors="replace")})
+            return
+        except Exception as error:
+            self._json(502, {"error": str(error)})
+            return
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("cache-control", "no-cache")
+        self.send_header("x-accel-buffering", "no")
+        self.send_header("connection", "close")
+        self.end_headers()
+        tokens = 0
+        try:
+            with upstream as response:
+                for raw in response:
+                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                    if not line:
+                        continue
+                    if line.startswith("data: ") and "[DONE]" not in line:
+                        tokens += 1
+                    self.wfile.write((line + "\n\n").encode())
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            print("demo: client disconnected mid-stream after %d chunks" % tokens, flush=True)
+            return
+        print("demo: stream finished, %d chunks" % tokens, flush=True)
 
     def _engine(self, path, payload=None, timeout=600):
         data = json.dumps(payload).encode() if payload is not None else None
@@ -188,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path != "/api/chat":
+        if self.path not in ("/api/chat", "/api/chat/stream"):
             self._json(404, {"error": "not found"})
             return
         try:
@@ -204,6 +287,10 @@ class Handler(BaseHTTPRequestHandler):
                 "max_tokens": int(body.get("max_tokens") or 256),
                 "temperature": 0,
             }
+            if self.path == "/api/chat/stream":
+                payload["stream"] = True
+                self._stream_engine(payload)
+                return
             reply = self._engine("/v1/chat/completions", payload)
             choice = (reply.get("choices") or [{}])[0]
             answer = (choice.get("message") or {}).get("content", "")
