@@ -1702,11 +1702,12 @@ spec = importlib.util.spec_from_file_location("qds_v2_prose", proxy_path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
-# System prompt declares schema, greeting rule, and two worked examples (greeting + disk space).
+# System prompt leads with the mode decision, declares the schema, and shows prose and tool examples.
 prompt = mod.AGENT_SYSTEM_PROMPT
 assert '"tool": "shell"' in prompt and "```json" in prompt
-assert "greeting" in prompt.lower() and "yourself" in prompt.lower()
-assert "Hello!" in prompt and "df -h" in prompt
+assert prompt.lstrip().startswith("You can talk"), "the decision must come first, not last"
+assert "When in doubt, choose prose" in prompt and "yourself" in prompt.lower()
+assert "Hi!" in prompt and "df -h" in prompt and '"root": true' in prompt
 
 recorded = []
 
