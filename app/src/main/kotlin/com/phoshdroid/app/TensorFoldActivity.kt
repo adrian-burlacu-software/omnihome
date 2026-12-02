@@ -25,12 +25,14 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.phoshdroid.app.ai.AiModelFile
 import com.phoshdroid.app.ai.ModelCatalogue
 import com.phoshdroid.app.ai.ModelEntry
@@ -88,6 +90,7 @@ class TensorFoldActivity : AppCompatActivity() {
     private var installedModelPaths: Set<String> = emptySet()
     private var noModelsMessage: String? = null
     private var activeJob: Job? = null
+    private var ramWarningDialog: AlertDialog? = null
     private var webViewLoadedForCurrentSession = false
 
     private val notificationPermissionLauncher =
@@ -177,6 +180,8 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        ramWarningDialog?.dismiss()
+        ramWarningDialog = null
         activeJob?.cancel()
         activeJob = null
         // Never stop ProotService here: the foreground service + wake lock keep inference alive
@@ -348,16 +353,18 @@ class TensorFoldActivity : AppCompatActivity() {
     private fun selectedModel(): ModelEntry? =
         selectedModelId?.let { catalogue?.byId(it) }
 
-    private fun availableMemoryBytes(): Long {
-        val am = getSystemService(ActivityManager::class.java) ?: return 0L
+    private fun readMemoryInfo(): Pair<Long, Long> {
+        val am = getSystemService(ActivityManager::class.java) ?: return 0L to 0L
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        return info.availMem
+        return info.availMem to info.totalMem
     }
 
     private fun refreshRamReadout() {
-        val availGib = availableMemoryBytes().toDouble() / RamGate.BYTES_PER_GIB
-        ramLine.text = getString(R.string.tf_free_ram, availGib)
+        val (availBytes, totalBytes) = readMemoryInfo()
+        val availGib = availBytes.toDouble() / RamGate.BYTES_PER_GIB
+        val totalGib = totalBytes.toDouble() / RamGate.BYTES_PER_GIB
+        ramLine.text = getString(R.string.tf_free_ram, availGib, totalGib)
     }
 
     private fun observeHeadlessExits() {
@@ -442,12 +449,12 @@ class TensorFoldActivity : AppCompatActivity() {
         }
     }
 
-    private fun startSelectedModel() {
+    private fun startSelectedModel(confirmLowRam: Boolean = false) {
         val loaded = catalogue
         if (loaded != null) {
             installedModelPaths = ModelSelection.scanInstalledPaths(loaded, guestRootfsDir())
         }
-        val availBytes = availableMemoryBytes()
+        val (availBytes, totalBytes) = readMemoryInfo()
         refreshRamReadout()
         val decision =
             TensorFoldLaunchDecision.decideStart(
@@ -456,6 +463,8 @@ class TensorFoldActivity : AppCompatActivity() {
                 headlessSessionRunning = ProotService.isHeadlessRunning(),
                 desktopSessionRunning = ProotService.isDesktopRunning(),
                 availMemBytes = availBytes,
+                totalMemBytes = totalBytes,
+                confirmLowRam = confirmLowRam,
                 installedPaths = installedModelPaths,
                 catalogueModels = loaded?.models.orEmpty(),
             )
@@ -487,17 +496,34 @@ class TensorFoldActivity : AppCompatActivity() {
                 renderModelRows()
             }
             TensorFoldStartAction.AlreadyRunning -> Unit
-            is TensorFoldStartAction.RefusedByRam -> {
-                android.util.Log.i(TAG, "tensorfold: start refused by RAM gate: ${decision.check.message}")
+            is TensorFoldStartAction.BlockedByRam -> {
+                android.util.Log.i(TAG, "tensorfold: start blocked by RAM gate: ${decision.check.message}")
                 showFailure(
                     status = getString(R.string.tf_status_stopped),
                     detail = decision.check.message,
                 )
             }
+            is TensorFoldStartAction.ConfirmLowRam -> {
+                android.util.Log.i(TAG, "tensorfold: showing low-RAM confirmation: ${decision.check.message}")
+                showLowRamConfirmation(decision.check.message)
+            }
             is TensorFoldStartAction.Start -> {
                 launchHeadlessSession(decision.model, decision.stopDesktopFirst)
             }
         }
+    }
+
+    private fun showLowRamConfirmation(message: String) {
+        ramWarningDialog?.dismiss()
+        ramWarningDialog =
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.tf_ram_warn_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.tf_action_start_anyway) { _, _ ->
+                    startSelectedModel(confirmLowRam = true)
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
     }
 
     private fun launchHeadlessSession(

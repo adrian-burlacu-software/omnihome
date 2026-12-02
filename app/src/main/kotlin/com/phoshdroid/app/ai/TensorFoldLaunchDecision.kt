@@ -27,7 +27,13 @@ sealed class TensorFoldStartAction {
 
     data object AlreadyRunning : TensorFoldStartAction()
 
-    data class RefusedByRam(val check: RamCheckResult.Refused) : TensorFoldStartAction()
+    data class BlockedByRam(val check: RamCheckResult.Block) : TensorFoldStartAction()
+
+    data class ConfirmLowRam(
+        val model: ModelEntry,
+        val stopDesktopFirst: Boolean,
+        val check: RamCheckResult.ProceedWithWarning,
+    ) : TensorFoldStartAction()
 
     data class Start(
         val model: ModelEntry,
@@ -103,6 +109,8 @@ object TensorFoldLaunchDecision {
         headlessSessionRunning: Boolean,
         desktopSessionRunning: Boolean,
         availMemBytes: Long,
+        totalMemBytes: Long,
+        confirmLowRam: Boolean = false,
         installedPaths: Set<String>? = null,
         catalogueModels: List<ModelEntry> = emptyList(),
     ): TensorFoldStartAction {
@@ -126,12 +134,34 @@ object TensorFoldLaunchDecision {
             }
         }
         if (selectedModel == null) return TensorFoldStartAction.NoModelSelected
-        val ram = RamGate.check(availMemBytes = availMemBytes, model = selectedModel)
-        if (ram is RamCheckResult.Refused) return TensorFoldStartAction.RefusedByRam(ram)
-        return TensorFoldStartAction.Start(
-            model = selectedModel,
-            stopDesktopFirst = desktopSessionRunning,
-        )
+        return when (
+            val ram =
+                RamGate.check(
+                    availMemBytes = availMemBytes,
+                    totalMemBytes = totalMemBytes,
+                    model = selectedModel,
+                )
+        ) {
+            is RamCheckResult.Block -> TensorFoldStartAction.BlockedByRam(ram)
+            is RamCheckResult.ProceedWithWarning ->
+                if (confirmLowRam) {
+                    TensorFoldStartAction.Start(
+                        model = selectedModel,
+                        stopDesktopFirst = desktopSessionRunning,
+                    )
+                } else {
+                    TensorFoldStartAction.ConfirmLowRam(
+                        model = selectedModel,
+                        stopDesktopFirst = desktopSessionRunning,
+                        check = ram,
+                    )
+                }
+            is RamCheckResult.Proceed ->
+                TensorFoldStartAction.Start(
+                    model = selectedModel,
+                    stopDesktopFirst = desktopSessionRunning,
+                )
+        }
     }
 
     /**

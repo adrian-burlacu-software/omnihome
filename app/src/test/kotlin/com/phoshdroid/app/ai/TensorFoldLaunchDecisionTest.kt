@@ -29,6 +29,19 @@ class TensorFoldLaunchDecisionTest {
             licence = "Apache-2.0",
         )
 
+    private val model27b =
+        ModelEntry(
+            id = "qwen-27b-mlx4",
+            name = "Qwen-27B",
+            arch = "dense",
+            weightsGib = 15.5,
+            path = "Qwen-27B-MLX-4bit",
+            status = ModelEntry.STATUS_UNTESTED,
+            licence = "Apache-2.0",
+        )
+
+    private fun gib(value: Double): Long = (value * RamGate.BYTES_PER_GIB).toLong()
+
     @Test
     fun `entry waits when a headless start is already in progress`() {
         assertEquals(
@@ -93,7 +106,8 @@ class TensorFoldLaunchDecisionTest {
                 startInProgress = false,
                 headlessSessionRunning = false,
                 desktopSessionRunning = false,
-                availMemBytes = 12L * RamGate.BYTES_PER_GIB,
+                availMemBytes = gib(10.0),
+                totalMemBytes = gib(12.0),
             )
         assertEquals(TensorFoldStartAction.NoModelSelected, action)
     }
@@ -107,7 +121,8 @@ class TensorFoldLaunchDecisionTest {
                 startInProgress = true,
                 headlessSessionRunning = false,
                 desktopSessionRunning = false,
-                availMemBytes = 12L * RamGate.BYTES_PER_GIB,
+                availMemBytes = gib(10.0),
+                totalMemBytes = gib(12.0),
             ),
         )
         assertEquals(
@@ -117,23 +132,60 @@ class TensorFoldLaunchDecisionTest {
                 startInProgress = false,
                 headlessSessionRunning = true,
                 desktopSessionRunning = false,
-                availMemBytes = 12L * RamGate.BYTES_PER_GIB,
+                availMemBytes = gib(10.0),
+                totalMemBytes = gib(12.0),
             ),
         )
     }
 
     @Test
-    fun `start refuses when free RAM fails the RAM gate`() {
+    fun `start asks for low-RAM confirmation on ProceedWithWarning before user confirms`() {
         val action =
             TensorFoldLaunchDecision.decideStart(
                 selectedModel = model9b,
                 startInProgress = false,
                 headlessSessionRunning = false,
                 desktopSessionRunning = false,
-                availMemBytes = 5L * RamGate.BYTES_PER_GIB,
+                availMemBytes = gib(4.9),
+                totalMemBytes = gib(12.0),
+                confirmLowRam = false,
             )
-        val refused = assertInstanceOf(TensorFoldStartAction.RefusedByRam::class.java, action)
-        assertTrue(refused.check.message.contains("Qwen3.5-9B"))
+        val confirm = assertInstanceOf(TensorFoldStartAction.ConfirmLowRam::class.java, action)
+        assertEquals(model9b, confirm.model)
+        assertFalse(confirm.stopDesktopFirst)
+        assertTrue(confirm.check.message.contains("Qwen3.5-9B"))
+    }
+
+    @Test
+    fun `start proceeds after user confirms a ProceedWithWarning`() {
+        val action =
+            TensorFoldLaunchDecision.decideStart(
+                selectedModel = model9b,
+                startInProgress = false,
+                headlessSessionRunning = false,
+                desktopSessionRunning = false,
+                availMemBytes = gib(4.9),
+                totalMemBytes = gib(12.0),
+                confirmLowRam = true,
+            )
+        assertEquals(TensorFoldStartAction.Start(model = model9b, stopDesktopFirst = false), action)
+    }
+
+    @Test
+    fun `start blocks a 27B-class model on a 12 GiB device even when confirmLowRam is true`() {
+        val action =
+            TensorFoldLaunchDecision.decideStart(
+                selectedModel = model27b,
+                startInProgress = false,
+                headlessSessionRunning = false,
+                desktopSessionRunning = false,
+                availMemBytes = gib(8.0),
+                totalMemBytes = gib(12.0),
+                confirmLowRam = true,
+            )
+        val blocked = assertInstanceOf(TensorFoldStartAction.BlockedByRam::class.java, action)
+        assertTrue(blocked.check.message.contains("15.50 GiB"))
+        assertTrue(blocked.check.message.contains("12.00 GiB"))
     }
 
     @Test
@@ -144,7 +196,8 @@ class TensorFoldLaunchDecisionTest {
                 startInProgress = false,
                 headlessSessionRunning = false,
                 desktopSessionRunning = false,
-                availMemBytes = 8L * RamGate.BYTES_PER_GIB,
+                availMemBytes = gib(8.0),
+                totalMemBytes = gib(12.0),
             )
         assertEquals(TensorFoldStartAction.Start(model = model9b, stopDesktopFirst = false), action)
     }
@@ -157,7 +210,8 @@ class TensorFoldLaunchDecisionTest {
                 startInProgress = false,
                 headlessSessionRunning = false,
                 desktopSessionRunning = true,
-                availMemBytes = 8L * RamGate.BYTES_PER_GIB,
+                availMemBytes = gib(8.0),
+                totalMemBytes = gib(12.0),
             )
         assertEquals(TensorFoldStartAction.Start(model = model9b, stopDesktopFirst = true), action)
     }
@@ -170,7 +224,8 @@ class TensorFoldLaunchDecisionTest {
                 startInProgress = false,
                 headlessSessionRunning = false,
                 desktopSessionRunning = false,
-                availMemBytes = 12L * RamGate.BYTES_PER_GIB,
+                availMemBytes = gib(10.0),
+                totalMemBytes = gib(12.0),
                 installedPaths = emptySet(),
                 catalogueModels = listOf(model2b, model9b),
             )
@@ -187,7 +242,8 @@ class TensorFoldLaunchDecisionTest {
                 startInProgress = false,
                 headlessSessionRunning = false,
                 desktopSessionRunning = false,
-                availMemBytes = 12L * RamGate.BYTES_PER_GIB,
+                availMemBytes = gib(10.0),
+                totalMemBytes = gib(12.0),
                 installedPaths = setOf(model9b.path),
                 catalogueModels = listOf(model2b, model9b),
             )
@@ -202,7 +258,8 @@ class TensorFoldLaunchDecisionTest {
                 startInProgress = false,
                 headlessSessionRunning = false,
                 desktopSessionRunning = false,
-                availMemBytes = 8L * RamGate.BYTES_PER_GIB,
+                availMemBytes = gib(8.0),
+                totalMemBytes = gib(12.0),
                 installedPaths = setOf(model9b.path),
                 catalogueModels = listOf(model2b, model9b),
             )
