@@ -6,6 +6,9 @@
 # usage: ai-mode-test.sh
 # Exit status 0 when every check passes.
 set -u
+# Importing qwen-demo-server.py must not leave __pycache__ inside the overlay tree
+# that the packager copies into the guest image.
+export PYTHONDONTWRITEBYTECODE=1
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
@@ -1682,6 +1685,13 @@ PY
     fi
 else
     echo "SKIP 24. rendered agent UI check (node not installed)"
+fi
+
+stray="$(find "$ai_dir" -name '__pycache__' -o -name '*.pyc' 2>/dev/null | head -3)"
+if [ -z "$stray" ]; then
+    pass "25. the harness leaves no bytecode in the overlay tree"
+else
+    bad "25. harness wrote bytecode into the overlay: $stray"
 fi
 
 if [ "$fail" -eq 0 ]; then

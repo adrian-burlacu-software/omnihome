@@ -123,6 +123,9 @@ install_ai_overlay() {
         chmod 755 "$WORK/stage/etc/phoshdroid/ai/omdroid-ai.sh" \
             "$WORK/stage/etc/phoshdroid/ai/qwen-demo-server.py"
         chmod 644 "$WORK/stage/etc/phoshdroid/ai/models.json"
+        # Belt and braces: a host-side import of the proxy writes __pycache__ here.
+        find "$WORK/stage/etc/phoshdroid" \( -name '__pycache__' -o -name '*.pyc' \) \
+            -prune -exec rm -rf {} + 2>/dev/null || true
         if [ -f "$WORK/stage/etc/phoshdroid/ai/bin/vulkan_tf" ]; then
             chmod 755 "$WORK/stage/etc/phoshdroid/ai/bin/vulkan_tf"
         fi
