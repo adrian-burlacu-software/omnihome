@@ -17,31 +17,69 @@ PAGE = """<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Qwen3.5-9B on the phone GPU</title>
+<meta name="color-scheme" content="light dark">
+<title>TensorFold &middot; Local Chat</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: light dark;
+    --bg: #F6F7FC;
+    --surface: #FFFFFF;
+    --surface-variant: #EDEFFA;
+    --primary: #2336B8;
+    --on-primary: #FFFFFF;
+    --primary-container: #DFE4FF;
+    --on-primary-container: #101A6B;
+    --accent: #B02E6E;
+    --on-surface: #0B1030;
+    --on-surface-variant: #4A5170;
+    --outline: #C9CFE8;
+    --err-bg: #FDECF2;
+    --err-text: #7A103D;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #05071F;
+      --surface: #10142F;
+      --surface-variant: #1B2145;
+      --primary: #4C5BF5;
+      --on-primary: #FFFFFF;
+      --primary-container: #232B7A;
+      --on-primary-container: #E8EAF6;
+      --accent: #E85D9E;
+      --on-surface: #E8EAF6;
+      --on-surface-variant: #A9B0D0;
+      --outline: #2B3260;
+      --err-bg: #2A1226;
+      --err-text: #FFD6E5;
+    }
+  }
   * { box-sizing: border-box; }
   body { margin: 0; font: 16px/1.45 ui-sans-serif, system-ui, sans-serif;
-         background: #14100f; color: #efe6e2; display: flex; flex-direction: column; min-height: 100vh; }
-  header { padding: 14px 16px 10px; border-bottom: 1px solid #2c2422; }
-  h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .2px; }
-  .sub { margin-top: 3px; font-size: 12px; color: #a89791; }
+         background: var(--bg); color: var(--on-surface); display: flex; flex-direction: column; min-height: 100vh; }
+  header { position: relative; padding: 15px 16px 10px; background: var(--surface); border-bottom: 1px solid var(--outline); }
+  header::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+                   background: linear-gradient(90deg, var(--primary), var(--accent)); }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .2px; color: var(--on-surface); }
+  .sub { margin-top: 3px; font-size: 12px; color: var(--on-surface-variant); }
   #log { flex: 1; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
   .msg { max-width: 92%; padding: 10px 12px; border-radius: 14px; white-space: pre-wrap; word-wrap: break-word; }
-  .me { align-self: flex-end; background: #2f6f5e; color: #f2fffa; border-bottom-right-radius: 4px; }
-  .it { align-self: flex-start; background: #241d1b; border: 1px solid #352b28; border-bottom-left-radius: 4px; }
-  .meta { font-size: 11px; color: #8d7d77; margin-top: 5px; }
+  .me { align-self: flex-end; background: var(--primary); color: var(--on-primary); border-bottom-right-radius: 4px; }
+  .it { align-self: flex-start; background: var(--surface); color: var(--on-surface);
+        border: 1px solid var(--outline); border-bottom-left-radius: 4px; }
+  .meta { font-size: 11px; color: var(--on-surface-variant); margin-top: 5px; }
   form { display: flex; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-         border-top: 1px solid #2c2422; background: #181312; position: sticky; bottom: 0; }
-  input { flex: 1; padding: 12px 14px; border-radius: 12px; border: 1px solid #3a2f2c;
-          background: #1f1917; color: inherit; font: inherit; }
-  button { padding: 0 18px; border-radius: 12px; border: 0; background: #e0703f; color: #1b0f0a;
+         border-top: 1px solid var(--outline); background: var(--surface); position: sticky; bottom: 0; }
+  input { flex: 1; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--outline);
+          background: var(--surface-variant); color: var(--on-surface); font: inherit; }
+  input::placeholder { color: var(--on-surface-variant); opacity: 1; }
+  input:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+  button { padding: 0 18px; border-radius: 12px; border: 0; background: var(--primary); color: var(--on-primary);
            font: inherit; font-weight: 650; }
-  button[disabled] { opacity: .55; }
-  .err { color: #ff9f86; }
+  button[disabled] { background: var(--surface-variant); color: var(--on-surface-variant); }
+  .err { background: var(--err-bg); color: var(--err-text); border-color: var(--accent); }
 </style>
 <header>
-  <h1>Qwen3.5-9B &middot; TensorFold &middot; Vulkan</h1>
+  <h1>TensorFold &middot; Vulkan</h1>
   <div class="sub" id="status">checking engine&hellip;</div>
 </header>
 <div id="log"></div>

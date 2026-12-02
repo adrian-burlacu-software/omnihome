@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- TensorFold light theme tokens (default / non-night). Keep in sync with TensorFoldPalette.LIGHT. -->
+    <color name="tf_background">#F6F7FC</color>
+    <color name="tf_surface">#FFFFFF</color>
+    <color name="tf_surface_variant">#EDEFFA</color>
+    <color name="tf_primary">#2336B8</color>
+    <color name="tf_on_primary">#FFFFFF</color>
+    <color name="tf_primary_container">#DFE4FF</color>
+    <color name="tf_on_primary_container">#101A6B</color>
+    <color name="tf_accent">#B02E6E</color>
+    <color name="tf_on_surface">#0B1030</color>
+    <color name="tf_on_surface_variant">#4A5170</color>
+    <color name="tf_outline">#C9CFE8</color>
+    <color name="tf_error_surface">#FDECF2</color>
+    <color name="tf_on_error_surface">#7A103D</color>
+</resources>

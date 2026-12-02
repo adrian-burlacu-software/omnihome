@@ -1,0 +1,179 @@
+package com.phoshdroid.app.ai
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.w3c.dom.Element
+import java.io.File
+import java.util.Locale
+import javax.xml.parsers.DocumentBuilderFactory
+
+class TensorFoldBrandingTest {
+    private val repoRoot: File =
+        generateSequence(File("").absoluteFile) { it.parentFile }
+            .first { File(it, "app/src/main/AndroidManifest.xml").isFile }
+
+    private fun parseXml(relativePath: String) =
+        DocumentBuilderFactory
+            .newInstance()
+            .apply { isNamespaceAware = true }
+            .newDocumentBuilder()
+            .parse(File(repoRoot, relativePath))
+
+    private fun parseColorXml(relativePath: String): Map<String, Int> {
+        val doc = parseXml(relativePath)
+        val nodes = doc.getElementsByTagName("color")
+        return buildMap {
+            for (i in 0 until nodes.length) {
+                val el = nodes.item(i) as Element
+                val name = el.getAttribute("name")
+                val hex = el.textContent.trim().removePrefix("#")
+                require(hex.length == 6) { "Expected 6-digit hex for $name, got #$hex" }
+                put(name, (0xFF000000L or hex.toLong(16)).toInt())
+            }
+        }
+    }
+
+    private fun parseStringsXml(relativePath: String): Map<String, String> {
+        val doc = parseXml(relativePath)
+        val nodes = doc.getElementsByTagName("string")
+        return buildMap {
+            for (i in 0 until nodes.length) {
+                val el = nodes.item(i) as Element
+                put(el.getAttribute("name"), el.textContent)
+            }
+        }
+    }
+
+    private fun expectedColorMap(colors: TensorFoldColors): Map<String, Int> =
+        mapOf(
+            "tf_background" to colors.background,
+            "tf_surface" to colors.surface,
+            "tf_surface_variant" to colors.surfaceVariant,
+            "tf_primary" to colors.primary,
+            "tf_on_primary" to colors.onPrimary,
+            "tf_primary_container" to colors.primaryContainer,
+            "tf_on_primary_container" to colors.onPrimaryContainer,
+            "tf_accent" to colors.accent,
+            "tf_on_surface" to colors.onSurface,
+            "tf_on_surface_variant" to colors.onSurfaceVariant,
+            "tf_outline" to colors.outline,
+            "tf_error_surface" to colors.errorSurface,
+            "tf_on_error_surface" to colors.onErrorSurface,
+        )
+
+    private fun hex(argb: Int): String = String.format(Locale.US, "#%06X", argb and 0xFFFFFF)
+
+    @Test
+    fun `WCAG contrast calculator matches known reference ratios`() {
+        assertEquals(21.0, WcagContrast.ratio(0xFFFFFFFF.toInt(), 0xFF000000.toInt()), 0.01)
+        assertEquals(1.0, WcagContrast.ratio(0xFF4C5BF5.toInt(), 0xFF4C5BF5.toInt()), 0.001)
+        assertEquals(5.09, WcagContrast.ratio(TensorFoldPalette.DARK.onPrimary, TensorFoldPalette.DARK.primary), 0.05)
+        assertEquals(3.24, WcagContrast.ratio(TensorFoldPalette.DARK.onPrimary, TensorFoldPalette.DARK.accent), 0.05)
+    }
+
+    @Test
+    fun `every dark-theme UI pair meets the WCAG contrast gate`() {
+        val failures = mutableListOf<String>()
+        for (pair in TensorFoldPalette.uiContrastPairs(TensorFoldPalette.DARK)) {
+            val ratio = WcagContrast.ratio(pair.foreground, pair.background)
+            if (ratio < pair.minimumRatio) {
+                failures.add(
+                    "${pair.name}: ${hex(pair.foreground)} on ${hex(pair.background)} = " +
+                        String.format(Locale.US, "%.2f:1 (need >= %.1f:1)", ratio, pair.minimumRatio),
+                )
+            }
+        }
+        assertTrue(failures.isEmpty(), "Dark-theme contrast failures:\n${failures.joinToString("\n")}")
+    }
+
+    @Test
+    fun `every light-theme UI pair meets the WCAG contrast gate`() {
+        val failures = mutableListOf<String>()
+        for (pair in TensorFoldPalette.uiContrastPairs(TensorFoldPalette.LIGHT)) {
+            val ratio = WcagContrast.ratio(pair.foreground, pair.background)
+            if (ratio < pair.minimumRatio) {
+                failures.add(
+                    "${pair.name}: ${hex(pair.foreground)} on ${hex(pair.background)} = " +
+                        String.format(Locale.US, "%.2f:1 (need >= %.1f:1)", ratio, pair.minimumRatio),
+                )
+            }
+        }
+        assertTrue(failures.isEmpty(), "Light-theme contrast failures:\n${failures.joinToString("\n")}")
+    }
+
+    @Test
+    fun `light and dark XML colour resources match TensorFoldPalette tokens`() {
+        assertEquals(
+            expectedColorMap(TensorFoldPalette.LIGHT),
+            parseColorXml("app/src/main/res/values/colors_tensorfold.xml"),
+        )
+        assertEquals(
+            expectedColorMap(TensorFoldPalette.DARK),
+            parseColorXml("app/src/main/res/values-night/colors_tensorfold.xml"),
+        )
+    }
+
+    @Test
+    fun `chat page honours prefers-color-scheme with the brand tokens and zero external dependencies`() {
+        val serverPy = File(repoRoot, "rootfs/overlay/etc/phoshdroid/ai/qwen-demo-server.py").readText()
+
+        assertTrue(serverPy.contains("""<meta name="color-scheme" content="light dark">"""))
+        assertTrue(serverPy.contains("color-scheme: light dark;"))
+        assertTrue(serverPy.contains("@media (prefers-color-scheme: dark)"))
+        assertTrue(serverPy.contains("linear-gradient(90deg, var(--primary), var(--accent))"))
+
+        val requiredHexes =
+            (expectedColorMap(TensorFoldPalette.LIGHT).values + expectedColorMap(TensorFoldPalette.DARK).values)
+                .map(::hex)
+                .toSet()
+        for (colorHex in requiredHexes) {
+            assertTrue(
+                serverPy.contains(colorHex, ignoreCase = true),
+                "Expected chat page CSS to include brand token $colorHex",
+            )
+        }
+        assertFalse(serverPy.contains("https://"), "Chat page must stay dependency-free with no remote URLs")
+        assertFalse(serverPy.contains("@import"), "Chat page must not fetch external CSS or fonts")
+    }
+
+    @Test
+    fun `flavour string resources give Omdroid AI in Omdroid and TensorFold in standalone flavour`() {
+        val mainStrings = parseStringsXml("app/src/main/res/values/strings.xml")
+        val tfStrings = parseStringsXml("app/src/tensorfold/res/values/strings.xml")
+
+        assertEquals("Omdroid", mainStrings["app_name"])
+        assertEquals("Omdroid AI", mainStrings["tensorfold_launcher_label"])
+        assertEquals("TensorFold", tfStrings["app_name"])
+        assertEquals("TensorFold", tfStrings["tensorfold_launcher_label"])
+
+        val desktopTheme = File(repoRoot, "app/src/main/res/values/themes.xml").readText()
+        assertTrue(desktopTheme.contains("""name="Theme.Phoshdroid""""))
+        assertFalse(desktopTheme.contains("tf_primary"), "Omdroid desktop theme must stay untouched")
+    }
+
+    @Test
+    fun `standalone tensorfold adaptive icon uses indigo-to-magenta gradient and white monochrome-safe mark`() {
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val bgDoc = parseXml("app/src/tensorfold/res/drawable/ic_tensorfold_brand_background.xml")
+        val gradient = bgDoc.getElementsByTagName("gradient").item(0) as Element
+        assertEquals("#4C5BF5", gradient.getAttributeNS(androidNs, "startColor").uppercase(Locale.US))
+        assertEquals("#E85D9E", gradient.getAttributeNS(androidNs, "endColor").uppercase(Locale.US))
+
+        val fgDoc = parseXml("app/src/tensorfold/res/drawable/ic_tensorfold_brand_foreground.xml")
+        val path = fgDoc.getElementsByTagName("path").item(0) as Element
+        assertEquals("#FFFFFF", path.getAttributeNS(androidNs, "fillColor").uppercase(Locale.US))
+        assertTrue(path.getAttributeNS(androidNs, "pathData").isNotBlank())
+
+        for (mipmap in listOf("ic_launcher.xml", "ic_launcher_round.xml", "ic_launcher_tensorfold.xml")) {
+            val iconDoc = parseXml("app/src/tensorfold/res/mipmap-anydpi-v26/$mipmap")
+            val bg = iconDoc.getElementsByTagName("background").item(0) as Element
+            val fg = iconDoc.getElementsByTagName("foreground").item(0) as Element
+            val mono = iconDoc.getElementsByTagName("monochrome").item(0) as Element
+            assertEquals("@drawable/ic_tensorfold_brand_background", bg.getAttributeNS(androidNs, "drawable"))
+            assertEquals("@drawable/ic_tensorfold_brand_foreground", fg.getAttributeNS(androidNs, "drawable"))
+            assertEquals("@drawable/ic_tensorfold_brand_foreground", mono.getAttributeNS(androidNs, "drawable"))
+        }
+    }
+}
