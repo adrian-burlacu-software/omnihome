@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +23,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.ScrollView
@@ -34,6 +36,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
@@ -84,6 +87,7 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var headerTitle: TextView
     private lateinit var headerBar: LinearLayout
     private lateinit var headerDivider: View
+    private lateinit var contentFrame: FrameLayout
     private lateinit var statusLine: TextView
     private lateinit var ramLine: TextView
     private lateinit var startStopButton: MaterialButton
@@ -122,6 +126,9 @@ class TensorFoldActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         delegate.localNightMode = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
         super.onCreate(savedInstanceState)
+        // Draw edge-to-edge consistently on Android 12-16 so brandBanner extends behind the
+        // status bar and window.decorView's background fills the navigation bar area.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_tensorfold)
 
         rootContainer = findViewById(R.id.rootContainer)
@@ -129,6 +136,7 @@ class TensorFoldActivity : AppCompatActivity() {
         headerTitle = findViewById(R.id.headerTitle)
         headerBar = findViewById(R.id.headerBar)
         headerDivider = findViewById(R.id.headerDivider)
+        contentFrame = findViewById(R.id.contentFrame)
         statusLine = findViewById(R.id.statusLine)
         ramLine = findViewById(R.id.ramLine)
         startStopButton = findViewById(R.id.startStopButton)
@@ -151,14 +159,53 @@ class TensorFoldActivity : AppCompatActivity() {
         currentNightMode = isNightMode(resources.configuration)
         palette = TensorFoldPalette.forNightMode(currentNightMode)
 
-        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
-            val bars =
+        val bannerBaseLeft = brandBanner.paddingLeft
+        val bannerBaseTop = brandBanner.paddingTop
+        val bannerBaseRight = brandBanner.paddingRight
+        val bannerBaseBottom = brandBanner.paddingBottom
+        val headerBaseLeft = headerBar.paddingLeft
+        val headerBaseTop = headerBar.paddingTop
+        val headerBaseRight = headerBar.paddingRight
+        val headerBaseBottom = headerBar.paddingBottom
+        val contentBaseLeft = contentFrame.paddingLeft
+        val contentBaseTop = contentFrame.paddingTop
+        val contentBaseRight = contentFrame.paddingRight
+        val contentBaseBottom = contentFrame.paddingBottom
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
+            val edgeBars =
+                insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+                )
+            val bottomBars =
                 insets.getInsets(
                     WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime(),
                 )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            // Extend the brand gradient behind the status bar (and side cutouts) while keeping
+            // the title's own XML padding below the status-bar inset.
+            brandBanner.setPadding(
+                bannerBaseLeft + edgeBars.left,
+                bannerBaseTop + edgeBars.top,
+                bannerBaseRight + edgeBars.right,
+                bannerBaseBottom,
+            )
+            headerBar.setPadding(
+                headerBaseLeft + edgeBars.left,
+                headerBaseTop,
+                headerBaseRight + edgeBars.right,
+                headerBaseBottom,
+            )
+            // Keep scrollable content and chat WebView clear of the navigation/gesture area and
+            // IME while window.decorView fills the navigation-bar strip with `colors.background`.
+            contentFrame.setPadding(
+                contentBaseLeft + edgeBars.left,
+                contentBaseTop,
+                contentBaseRight + edgeBars.right,
+                contentBaseBottom + bottomBars.bottom,
+            )
             insets
         }
+        ViewCompat.requestApplyInsets(rootContainer)
 
         configureWebView()
         applyTheme(currentNightMode)
@@ -1026,15 +1073,23 @@ class TensorFoldActivity : AppCompatActivity() {
     private fun applyTheme(isNight: Boolean) {
         val colors = TensorFoldPalette.forNightMode(isNight)
         palette = colors
+        // Edge-to-edge (forced on targetSdk 35 and enabled via WindowCompat on API 31-34):
+        // decorView fills the bottom navigation/gesture bar with `colors.background`, while
+        // `brandBanner` draws the indigo -> magenta gradient behind the transparent status bar.
         window.decorView.setBackgroundColor(colors.background)
         @Suppress("DEPRECATION")
-        window.statusBarColor = colors.primary
+        window.statusBarColor = Color.TRANSPARENT
         @Suppress("DEPRECATION")
-        window.navigationBarColor = colors.background
+        window.navigationBarColor = Color.TRANSPARENT
+        window.isStatusBarContrastEnforced = false
         WindowInsetsControllerCompat(window, window.decorView).apply {
-            // White status-bar icons on the dark/indigo gradient banner in both themes;
-            // dark nav-bar icons on the light background, light icons on the dark background.
+            // White status-bar icons are intentional in BOTH light and dark themes because the
+            // indigo -> magenta brand gradient extends behind the status bar in both themes
+            // (#FFFFFF has 5.09:1..3.24:1 dark and 9.17:1..6.07:1 light contrast). Do not flip
+            // this to `!isNight`.
             isAppearanceLightStatusBars = false
+            // Navigation bar is backed by `colors.background`, so dark icons in light mode and
+            // light icons in dark mode.
             isAppearanceLightNavigationBars = !isNight
         }
 

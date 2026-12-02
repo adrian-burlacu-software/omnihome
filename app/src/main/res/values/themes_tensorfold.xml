@@ -16,8 +16,8 @@
         <item name="colorOutline">@color/tf_outline</item>
         <item name="android:colorBackground">@color/tf_background</item>
         <item name="android:windowBackground">@color/tf_background</item>
-        <item name="android:statusBarColor">@color/tf_primary</item>
-        <item name="android:navigationBarColor">@color/tf_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="materialAlertDialogTheme">@style/ThemeOverlay.TensorFold.Dialog</item>
     </style>
 
