@@ -225,10 +225,25 @@ val verifyTensorfoldGuestImage =
     tasks.register<Exec>("verifyTensorfoldGuestImage") {
         group = "verification"
         description = "Asserts assets/rootfs-agent.bin is the headless agent guest image."
+        // The guest images are gitignored build outputs and CI neither builds nor ships an APK,
+        // so the verifier runs only when an image is actually present. A present-but-wrong image
+        // still fails the build: that is the case this task exists for.
+        val imageFile =
+            layout.projectDirectory.file("src/main/assets/$agentGuestImage").asFile
+        onlyIf {
+            val present = imageFile.isFile
+            if (!present) {
+                logger.lifecycle(
+                    "verifyTensorfoldGuestImage: $agentGuestImage is not present " +
+                        "(gitignored build output; CI does not assemble APKs) - skipping verification",
+                )
+            }
+            present
+        }
         commandLine(
             "bash",
             rootProject.file("rootfs/verify-agent-image.sh").absolutePath,
-            layout.projectDirectory.file("src/main/assets/$agentGuestImage").asFile.absolutePath,
+            imageFile.absolutePath,
         )
         outputs.upToDateWhen { false }
     }
