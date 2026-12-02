@@ -80,6 +80,7 @@ done
 printf '%s\n' "$@" > "$TEST_RECORD/engine.args"
 {
     printf 'VK_ICD_FILENAMES=%s\n' "${VK_ICD_FILENAMES-}"
+    printf 'VK_ICD_FILENAMES_SET=%s\n' "${VK_ICD_FILENAMES+1}"
     printf 'VULKAN_TF_PREFILL_CHUNK=%s\n' "${VULKAN_TF_PREFILL_CHUNK-}"
     printf 'VULKAN_TF_NO_VISION=%s\n' "${VULKAN_TF_NO_VISION-}"
     printf 'VULKAN_TF_NO_PACK=%s\n' "${VULKAN_TF_NO_PACK-}"
@@ -93,13 +94,15 @@ EOF
 }
 
 run_case() {
-    # Usage: run_case <case_name>
+    # Usage: run_case <case_name> [KEY=VALUE ...]
     local name="$1"
+    shift
     local base="$work/$name"
     env -i \
         HOME="$base/home" \
         PATH="/usr/bin:/bin" \
         TEST_RECORD="$base/rec" \
+        "$@" \
         bash "$script" > "$base/stdout" 2> "$base/stderr"
 }
 
@@ -398,6 +401,50 @@ PY
     else
         echo "SKIP 13. page JavaScript parse check (node not installed)"
     fi
+fi
+
+# 14. OMDROID_GPU handling: software drops VK_ICD_FILENAMES; kgsl honours an existing value
+#     or falls back to freedreno; unsupported values fail cleanly without starting processes.
+make_sandbox "gpu-software" 1
+mkdir -p "$work/gpu-software/home/models/Qwen3.5-9B-MLX-4bit"
+run_case "gpu-software" \
+    OMDROID_GPU=software \
+    VK_ICD_FILENAMES=/opt/omarchy-android/mesa/freedreno_icd.json
+rc_gs=$?
+gs_set="$(grep '^VK_ICD_FILENAMES_SET=' "$work/gpu-software/rec/engine.env" 2>/dev/null || true)"
+
+make_sandbox "gpu-custom-icd" 1
+mkdir -p "$work/gpu-custom-icd/home/models/Qwen3.5-9B-MLX-4bit"
+run_case "gpu-custom-icd" \
+    OMDROID_GPU=kgsl \
+    VK_ICD_FILENAMES=/custom/turnip_icd.json
+rc_gc=$?
+gc_val="$(grep '^VK_ICD_FILENAMES=' "$work/gpu-custom-icd/rec/engine.env" 2>/dev/null || true)"
+
+make_sandbox "gpu-kgsl-default" 1
+mkdir -p "$work/gpu-kgsl-default/home/models/Qwen3.5-9B-MLX-4bit"
+run_case "gpu-kgsl-default" \
+    OMDROID_GPU=kgsl
+rc_gk=$?
+gk_val="$(grep '^VK_ICD_FILENAMES=' "$work/gpu-kgsl-default/rec/engine.env" 2>/dev/null || true)"
+
+make_sandbox "gpu-invalid" 1
+mkdir -p "$work/gpu-invalid/home/models/Qwen3.5-9B-MLX-4bit"
+run_case "gpu-invalid" \
+    OMDROID_GPU=virgl
+rc_gi=$?
+err_gi="$(cat "$work/gpu-invalid/stderr")"
+lines_gi="$(wc -l < "$work/gpu-invalid/stderr")"
+
+if [ "$rc_gs" -eq 0 ] && [ "$gs_set" = "VK_ICD_FILENAMES_SET=" ] &&
+   [ "$rc_gc" -eq 0 ] && [ "$gc_val" = "VK_ICD_FILENAMES=/custom/turnip_icd.json" ] &&
+   [ "$rc_gk" -eq 0 ] && [ "$gk_val" = "VK_ICD_FILENAMES=/opt/omarchy-android/mesa/freedreno_icd.json" ] &&
+   [ "$rc_gi" -ne 0 ] && [ "$lines_gi" -eq 1 ] && [ ! -s "$work/gpu-invalid/stdout" ] &&
+   printf '%s\n' "$err_gi" | grep -qF "virgl" &&
+   [ ! -e "$work/gpu-invalid/rec/proxy.calls" ] && [ ! -e "$work/gpu-invalid/rec/engine.args" ]; then
+    pass "14. OMDROID_GPU honoured (software unsets VK_ICD_FILENAMES, kgsl preserves existing or defaults to freedreno, unknown fails cleanly)"
+else
+    bad "14. OMDROID_GPU check failed (sw rc=$rc_gs set=[$gs_set]; custom rc=$rc_gc val=[$gc_val]; kgsl rc=$rc_gk val=[$gk_val]; bad rc=$rc_gi lines=$lines_gi err=[$err_gi])"
 fi
 
 if [ "$fail" -eq 0 ]; then
