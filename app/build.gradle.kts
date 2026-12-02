@@ -99,7 +99,17 @@ val syncGuestOverlay =
     tasks.register<Sync>("syncGuestOverlay") {
         from(rootProject.file("rootfs/overlay/etc/phoshdroid")) {
             // Android's asset merger drops these too; they must not enter the manifest.
-            exclude("**/__pycache__/**", "**/*.pyc")
+            exclude("**/__pycache__/**", "**/*.pyc", "**/node_modules/**")
+            // Only the built static bundle (index.html, assets/, README.md) ships inside the APK.
+            exclude(
+                "ai/web/src/**",
+                "ai/web/scripts/**",
+                "ai/web/verify/**",
+                "ai/web/package.json",
+                "ai/web/package-lock.json",
+                "ai/web/tsconfig.json",
+                "ai/web/vite.config.ts",
+            )
             include("start.sh", "session-child.sh", "omarchy-plugin-index.sh", "fit-x11.py", "omarchy-watch.py")
             include("omdroid-ui.sh")
             include("omdroid-backgrounds.sh")

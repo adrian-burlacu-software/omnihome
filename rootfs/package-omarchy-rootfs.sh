@@ -139,6 +139,17 @@ if [ -d "$OVERLAY_DIR/etc/phoshdroid/ai" ]; then
     if [ -f "$WORK/stage/etc/phoshdroid/ai/bin/README.md" ]; then
         chmod 644 "$WORK/stage/etc/phoshdroid/ai/bin/README.md"
     fi
+    if [ -d "$WORK/stage/etc/phoshdroid/ai/web" ]; then
+        rm -rf \
+            "$WORK/stage/etc/phoshdroid/ai/web/node_modules" \
+            "$WORK/stage/etc/phoshdroid/ai/web/src" \
+            "$WORK/stage/etc/phoshdroid/ai/web/scripts" \
+            "$WORK/stage/etc/phoshdroid/ai/web/verify" \
+            "$WORK/stage/etc/phoshdroid/ai/web/package.json" \
+            "$WORK/stage/etc/phoshdroid/ai/web/package-lock.json" \
+            "$WORK/stage/etc/phoshdroid/ai/web/tsconfig.json" \
+            "$WORK/stage/etc/phoshdroid/ai/web/vite.config.ts"
+    fi
     echo "Installed /etc/phoshdroid/ai: $(cd "$WORK/stage/etc/phoshdroid/ai" && printf '%s\n' * | tr '\n' ' ' | sed 's/ $//')"
 fi
 chmod 755 "$WORK/stage/etc/phoshdroid/start.sh" "$WORK/stage/etc/phoshdroid/session-child.sh" \
