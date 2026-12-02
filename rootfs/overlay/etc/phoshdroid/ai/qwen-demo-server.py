@@ -1105,7 +1105,7 @@ PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Omarchy Agent &middot; Local Chat</title>
+<title>Omdroid Agent &middot; Local Chat</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -1977,7 +1977,7 @@ PAGE = r"""<!doctype html>
     <div class="hdr-left">
       <button type="button" id="toggle-sb" class="tool-btn" aria-label="Toggle conversations">&#x2630;</button>
       <div class="hdr-titles">
-        <h1 id="page-title">Omarchy Agent &middot; Local Chat</h1>
+        <h1 id="page-title">Omdroid Agent &middot; Local Chat</h1>
         <div class="sub" id="status">checking engine&hellip;</div>
       </div>
     </div>
@@ -3117,7 +3117,7 @@ function createToolCard(initial) {
 function renderMessages() {
   logEl.textContent = '';
   const chat = state.currentChat;
-  pageTitleEl.textContent = (chat && chat.title && chat.title !== 'New chat') ? chat.title : 'Omarchy Agent \u00b7 Local Chat';
+  pageTitleEl.textContent = (chat && chat.title && chat.title !== 'New chat') ? chat.title : 'Omdroid Agent \u00b7 Local Chat';
   updateAgentControls();
   const msgs = chat ? (chat.messages || []) : [];
 
@@ -3125,7 +3125,7 @@ function renderMessages() {
     const card = document.createElement('div');
     card.className = 'empty-state';
     const h2 = document.createElement('h2');
-    h2.textContent = 'Omarchy Agent Local Chat';
+    h2.textContent = 'Omdroid Agent Local Chat';
     const p1 = document.createElement('p');
     p1.textContent = 'Conversations and settings are stored locally on this device.';
     const p2 = document.createElement('p');

@@ -39,7 +39,7 @@ forwards only when `bootstrapCompleted && activeKind == DESKTOP`; cross-kind swi
 through `SessionSwitchCoordinator`; `bootstrapCompleted` is cleared when a desktop session ends or is
 replaced. `omdroid-ai.sh` honours `OMDROID_GPU` instead of silently overriding `VK_ICD_FILENAMES`.
 
-**Renamed.** The standalone app is **Omarchy Agent** and the entry inside Omdroid is **Omdroid Agent**,
+**Renamed.** The standalone app is **Omdroid Agent** and the entry inside Omdroid is **Omdroid Agent**,
 on every user-visible surface — labels, notification, download channel, progress and error lines,
 share-root strings, page title. Package ids and the `tensorfold` flavour are unchanged, so an existing
 install upgrades in place. The bundled engine keeps its own name and provenance: it is still
