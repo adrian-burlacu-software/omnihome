@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "id": "qwen35-2b-mlx4",
+      "name": "Qwen3.5-2B",
+      "arch": "qwen35_hybrid",
+      "weights_gib": 1.4,
+      "path": "Qwen3.5-2B-MLX-4bit",
+      "status": "expected",
+      "licence": "Apache-2.0"
+    },
+    {
+      "id": "qwen35-9b-mlx4",
+      "name": "Qwen3.5-9B",
+      "arch": "qwen35_hybrid",
+      "weights_gib": 5.57,
+      "path": "Qwen3.5-9B-MLX-4bit",
+      "status": "verified-adreno840",
+      "licence": "Apache-2.0"
+    }
+  ]
+}
