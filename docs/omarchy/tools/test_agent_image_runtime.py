@@ -60,8 +60,14 @@ class AgentImageRuntimeTest(unittest.TestCase):
                                 if missing and name == "usr/bin/bash":
                                     continue
                                 info = tarfile.TarInfo(prefix + name)
-                                info.size = len(data)
-                                archive.addfile(info, io.BytesIO(data))
+                                if name == "usr/local/bin/sudo":
+                                    info.type = tarfile.SYMTYPE
+                                    info.linkname = "/etc/phoshdroid/sudo"
+                                    archive.addfile(info)
+                                else:
+                                    info.mode = 0o755
+                                    info.size = len(data)
+                                    archive.addfile(info, io.BytesIO(data))
                         result = subprocess.run(["bash", str(VERIFIER), str(image)], capture_output=True, text=True)
                         self.assertEqual(1 if missing else 0, result.returncode, result.stdout + result.stderr)
 

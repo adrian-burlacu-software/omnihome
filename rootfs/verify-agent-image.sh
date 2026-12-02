@@ -4,8 +4,10 @@
 # usage: rootfs/verify-agent-image.sh <image>
 #
 # The agent image (rootfs/package-omarchy-rootfs.sh --variant agent) carries the
-# headless TensorFold runtime and no desktop payload. This script is the check
-# for both halves, so a wrong image fails where it is built:
+# headless TensorFold runtime, the fake-root broker the host starts next to it
+# (with the sudo client and its /usr/local/bin link) and no desktop payload.
+# This script is the check for both halves, so a wrong image fails where it is
+# built:
 #   - the packager calls it before it reports success;
 #   - :app:assembleTensorfoldDebug calls it before it packages assets
 #     (app/build.gradle.kts, verifyTensorfoldGuestImage).
@@ -51,6 +53,9 @@ bad()  { printf 'FAIL %s\n' "$1"; fail=1; }
 
 # What the headless session starts and what proot binds over /proc:
 # omdroid-ai.sh -> python3 proxy -> vulkan_tf -> Vulkan loader -> freedreno ICD.
+# The host also starts the fake-root broker next to that session (a second
+# proot running python3 omdroid-rootd.py), and a root command reaches it through
+# /usr/local/bin/sudo -> /etc/phoshdroid/sudo, which imports omdroid_root.py.
 required=(
     ./usr/bin/bash
     ./usr/bin/python3
@@ -65,6 +70,10 @@ required=(
     ./etc/phoshdroid/fake-proc/loadavg
     ./etc/phoshdroid/fake-proc/uptime
     ./etc/phoshdroid/fake-proc/cpuinfo
+    ./etc/phoshdroid/omdroid-rootd.py
+    ./etc/phoshdroid/omdroid_root.py
+    ./etc/phoshdroid/sudo
+    ./usr/local/bin/sudo
     ./opt/omarchy-android/mesa/freedreno_icd.json
     ./opt/omarchy-android/mesa/root/usr/lib/libvulkan_freedreno.so
 )
@@ -76,7 +85,28 @@ for member in "${required[@]}"; do
     missing=$((missing + 1))
     bad "required member missing: $member"
 done
-[ "$missing" -eq 0 ] && pass "all ${#required[@]} required members present (python3, bash, ai tree, fake-proc, freedreno ICD)"
+[ "$missing" -eq 0 ] && pass "all ${#required[@]} required members present (python3, bash, ai tree, fake-proc, fake root, freedreno ICD)"
+
+# Fake root: the sudo on PATH must be a link to the client, made the same way
+# as in the desktop image, and the client must be executable because it runs
+# through that link (the broker is started as python3 omdroid-rootd.py and the
+# transport is imported, so their modes do not matter).
+mapfile -t shim_members < <(grep -E '^(\./)?(usr/local/bin/sudo|etc/phoshdroid/sudo)$' "$work/raw-members.txt")
+shim_listing=""
+if [ "${#shim_members[@]}" -gt 0 ]; then
+    shim_listing="$(tar "${tar_codec[@]}" -tvf "$image" "${shim_members[@]}" 2>/dev/null || true)"
+fi
+link_line="$(printf '%s\n' "$shim_listing" | grep -E ' (\./)?usr/local/bin/sudo -> ' || true)"
+shim_line="$(printf '%s\n' "$shim_listing" | grep -E ' (\./)?etc/phoshdroid/sudo$' || true)"
+if [ "${link_line:0:1}" = "l" ] && [ "${link_line##* -> }" = "/etc/phoshdroid/sudo" ]; then
+    pass "/usr/local/bin/sudo is a symlink to /etc/phoshdroid/sudo"
+else
+    bad "/usr/local/bin/sudo is not a symlink to /etc/phoshdroid/sudo: ${link_line:-absent}"
+fi
+case "$shim_line" in
+    -rwx*) pass "/etc/phoshdroid/sudo is executable (${shim_line%% *})" ;;
+    *) bad "/etc/phoshdroid/sudo is missing or not executable: ${shim_line:-absent}" ;;
+esac
 
 # The Vulkan loader: symlink and versioned library. The engine dlopen()s it
 # (its only DT_NEEDED is libc), so a loader that is only a dangling symlink

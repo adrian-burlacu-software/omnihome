@@ -675,6 +675,10 @@ def main(argv):
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(args.socket)
     os.chmod(args.socket, 0o600)
+    # The socket this broker made. Leaving removes the path only while it is still
+    # this one: the next session's broker unlinks a stale path and binds its own
+    # there, and a slow-dying broker must not take that one away.
+    mine = os.stat(args.socket)
     server.listen(16)
     print(
         "root-broker ready pid=%d socket=%s log=%s"
@@ -683,8 +687,15 @@ def main(argv):
     )
 
     def stop(_signum, _frame):
-        # The session is going away (or the broker is being stopped): leave
-        # without touching whatever a running command is doing.
+        # The session is going away (or the broker is being stopped): remove our
+        # socket so no stale path outlives the broker, then leave without touching
+        # whatever a running command is doing.
+        try:
+            now = os.stat(args.socket)
+            if (now.st_dev, now.st_ino) == (mine.st_dev, mine.st_ino):
+                os.unlink(args.socket)
+        except OSError:
+            pass
         os._exit(0)
 
     signal.signal(signal.SIGTERM, stop)

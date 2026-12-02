@@ -11,8 +11,9 @@
 #   --variant agent            the headless TensorFold guest -> app/src/main/assets/rootfs-agent.bin
 #
 # The agent variant is what the standalone Omdroid Agent flavour (`tensorfold`)
-# ships: bash, coreutils, Python 3, the Vulkan loader plus the freedreno ICD and
-# the /etc/phoshdroid/ai tree, with the desktop compositor, shell, browser,
+# ships: bash, coreutils, Python 3, the Vulkan loader plus the freedreno ICD,
+# the /etc/phoshdroid/ai tree and the fake-root broker with its sudo client,
+# with the desktop compositor, shell, browser,
 # fonts and GUI toolkits left out. AGENT_EXCLUDE_PATHS below is the whole
 # difference beyond the overlay. Both variants prepare the signed package
 # cohort; the agent variant removes desktop programs before archiving. rootfs/verify-agent-image.sh proves an agent
@@ -155,6 +156,27 @@ install_ai_overlay() {
     fi
 }
 
+# Fake root, the same in both variants (docs/omarchy/launch-contract.md section 7):
+# the broker the host's second proot runs (omdroid-rootd.py), the sudo client,
+# the transport every broker client imports (omdroid_root.py; the full variant's
+# fakeroot shim is the other client) and the image-time /usr/local/bin/sudo link.
+# The host starts a broker for the desktop session and for the headless agent
+# session alike, and each session entry (start.sh, ai/omdroid-ai.sh) relinks
+# sudo when it starts, so an updated install whose overlay sync only rewrote
+# /etc/phoshdroid picks the client up too. Self-contained like
+# install_ai_overlay (it reads only OVERLAY_DIR and WORK), so a harness can run
+# it against a scratch stage.
+install_root_broker() {
+    local file
+    for file in omdroid-rootd.py omdroid_root.py sudo; do
+        cp -a "$OVERLAY_DIR/etc/phoshdroid/$file" "$WORK/stage/etc/phoshdroid/$file"
+        chmod 755 "$WORK/stage/etc/phoshdroid/$file"
+    done
+    mkdir -p "$WORK/stage/usr/local/bin"
+    ln -sfn "/etc/phoshdroid/sudo" "$WORK/stage/usr/local/bin/sudo"
+    echo "Installed fake root: /etc/phoshdroid/omdroid-rootd.py omdroid_root.py sudo, /usr/local/bin/sudo -> /etc/phoshdroid/sudo"
+}
+
 # Package migrations read the pinned desktop scripts even when constructing
 # a headless image. Build them before the transaction; agent pruning below
 # removes the entire desktop payload from the final archive.
@@ -190,14 +212,17 @@ echo "Applying overlay ($VARIANT variant) ..."
 mkdir -p "$WORK/stage/etc/phoshdroid"
 if [ "$VARIANT" = "agent" ]; then
     # The headless session is the only consumer of an agent overlay: proot binds
-    # the fake /proc files, and omdroid-ai.sh runs out of /etc/phoshdroid/ai.
-    # Everything else in etc/phoshdroid/ is desktop scaffolding (session scripts,
-    # the fake-root broker, build shims, the UI installer, the Omamobile trees).
-    # The host's GuestOverlay sync still writes the whole tree from the APK on
-    # every cold start, so a stripped image never leaves those scripts missing at
-    # run time; the image simply does not carry them twice.
+    # the fake /proc files, omdroid-ai.sh runs out of /etc/phoshdroid/ai, and the
+    # host starts the fake-root broker next to it, so the broker, its sudo client
+    # and the /usr/local/bin/sudo link come too (install_root_broker). Everything
+    # else in etc/phoshdroid/ is desktop scaffolding (session scripts, build
+    # shims, the UI installer, the Omamobile trees). The host's GuestOverlay sync
+    # still writes the whole tree from the APK on every cold start, so a stripped
+    # image never leaves those scripts missing at run time; the image simply does
+    # not carry them twice.
     cp -a "$OVERLAY_DIR/etc/phoshdroid/fake-proc" "$WORK/stage/etc/phoshdroid/fake-proc"
     install_ai_overlay
+    install_root_broker
 else
     cp -a "$OVERLAY_DIR/etc/phoshdroid/start.sh" "$WORK/stage/etc/phoshdroid/start.sh"
     cp -a "$OVERLAY_DIR/etc/phoshdroid/session-child.sh" "$WORK/stage/etc/phoshdroid/session-child.sh"
@@ -213,14 +238,13 @@ else
     # dangling current/background symlink.
     cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-backgrounds.sh" "$WORK/stage/etc/phoshdroid/omdroid-backgrounds.sh"
     cp -a "$OVERLAY_DIR/etc/phoshdroid/backgrounds" "$WORK/stage/etc/phoshdroid/backgrounds"
-    # Fake root for Omarchy's scripts: the broker the host's second proot runs and
-    # the sudo client (docs/omarchy/launch-contract.md section 7).
-    cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-rootd.py" "$WORK/stage/etc/phoshdroid/omdroid-rootd.py"
-    cp -a "$OVERLAY_DIR/etc/phoshdroid/sudo" "$WORK/stage/etc/phoshdroid/sudo"
-    # Build tools: the client half of the broker protocol, the fakeroot shim makepkg
-    # calls for packaging, and the yay shim that installs yay-bin on first use
-    # (docs/omarchy/r6b-yay-report.md).
-    cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid_root.py" "$WORK/stage/etc/phoshdroid/omdroid_root.py"
+    # Fake root for Omarchy's scripts: the broker the host's second proot runs, the
+    # sudo client and their transport, plus the /usr/local/bin/sudo link; the same
+    # function installs them in the agent variant (install_root_broker).
+    install_root_broker
+    # Build tools: the fakeroot shim makepkg calls for packaging (the other client
+    # of the broker protocol in omdroid_root.py) and the yay shim that installs
+    # yay-bin on first use (docs/omarchy/r6b-yay-report.md).
     cp -a "$OVERLAY_DIR/etc/phoshdroid/fakeroot" "$WORK/stage/etc/phoshdroid/fakeroot"
     cp -a "$OVERLAY_DIR/etc/phoshdroid/yay" "$WORK/stage/etc/phoshdroid/yay"
     # Hard-link repair for guests an older extractor left without their hard-link
@@ -255,9 +279,6 @@ else
         "$WORK/stage/etc/phoshdroid/omdroid-backgrounds.sh" \
         "$WORK/stage/etc/phoshdroid/omdroid-text-focus-run.sh" \
         "$WORK/stage/etc/phoshdroid/omdroid-text-focus-a11y-run.sh" \
-        "$WORK/stage/etc/phoshdroid/omdroid-rootd.py" \
-        "$WORK/stage/etc/phoshdroid/omdroid_root.py" \
-        "$WORK/stage/etc/phoshdroid/sudo" \
         "$WORK/stage/etc/phoshdroid/fakeroot" \
         "$WORK/stage/etc/phoshdroid/yay" \
         "$WORK/stage/etc/phoshdroid/omdroid-repair-links.sh"
@@ -275,9 +296,9 @@ else
         omamobile-cell-watch omamobile-call-watch; do
         ln -sfn "/etc/phoshdroid/omamobile/bin/$helper" "$WORK/stage/usr/local/bin/$helper"
     done
-    # sudo: image-time link; start.sh relinks it every session so an updated
-    # install whose overlay sync only rewrote /etc/phoshdroid picks it up too.
-    ln -sfn "/etc/phoshdroid/sudo" "$WORK/stage/usr/local/bin/sudo"
+    # sudo: its image-time link is made by install_root_broker above; start.sh
+    # relinks it every session so an updated install whose overlay sync only
+    # rewrote /etc/phoshdroid picks it up too.
     # fakeroot and yay: same pattern. /usr/local/bin comes first in the session
     # PATH, so the shims win over the real fakeroot that base-devel installs and
     # over any /usr/bin/yay the AUR package leaves behind.

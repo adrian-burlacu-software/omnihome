@@ -301,6 +301,9 @@ class ProotService : Service() {
 
         if (sessionKind == SessionKind.AI) {
             acquireWakeLock()
+            // Fake root for the agent session too, exactly as for the desktop (launch contract
+            // section 7): the same broker command, socket and peer check, started before the guest.
+            startBroker()
             startHeadlessProot(gen)
             return
         }
@@ -529,26 +532,43 @@ class ProotService : Service() {
      * instead of the session's `-i 1000:1000`, running
      * /etc/phoshdroid/omdroid-rootd.py. The guest's `sudo` client talks to it
      * over a Unix socket under the shared /tmp, and it is the only way anything
-     * in the desktop can become root (the image has no sudo, and setuid does
+     * in the guest can become root (the image has no sudo, and setuid does
      * not work under proot).
      *
-     * It is deliberately decoupled from the desktop: a broker that fails to
+     * Both session kinds get one: the desktop and the headless agent session
+     * start it the same way, and it belongs to the session that started it
+     * ([detachActiveSession] hands it to the coordinator on every switch, stop
+     * and session end).
+     *
+     * It is deliberately decoupled from the session: a broker that fails to
      * start, or dies later, is logged and nothing else. The session runs either
      * way, and `sudo` answers with its one-line error while it is gone.
      */
     private fun startBroker() {
         val builder = commandBuilder ?: return
         if (brokerProcess != null) return
+        // The session's own environment: proot needs its loader, temp dir and libraries
+        // exactly as the session's proot gets them. The broker does not pass it on: every
+        // command it runs gets the environment its request carries.
         val env =
-            builder.buildEnvironment(
-                width = width,
-                height = height,
-                scale = scale,
-                refreshMhz = refreshMhz,
-                bindSdcard = bindSdcard,
-                gpu = gpu,
-                gpuSource = gpuSource,
-            )
+            when (sessionKind) {
+                SessionKind.AI ->
+                    builder.buildHeadlessEnvironment(
+                        bindSdcard = bindSdcard,
+                        gpu = gpu,
+                        gpuSource = gpuSource,
+                    )
+                SessionKind.DESKTOP ->
+                    builder.buildEnvironment(
+                        width = width,
+                        height = height,
+                        scale = scale,
+                        refreshMhz = refreshMhz,
+                        bindSdcard = bindSdcard,
+                        gpu = gpu,
+                        gpuSource = gpuSource,
+                    )
+            }
         val process =
             try {
                 ProcessBuilder(builder.buildRootBrokerCommand(bindSdcard))
@@ -730,8 +750,10 @@ class ProotService : Service() {
             currentHeadlessModelName = null
             currentHeadlessModelPath = null
             prootProcess = null
-            releaseWakeLock()
-            coordinator.completeIdleStopRequests()
+            // The broker belongs to this session and ends with it: off the main thread through the
+            // coordinator, exactly like the desktop session end (finishSession). This also releases
+            // the wake lock and resolves a Stop that was already on its way.
+            coordinator.stop(detachActiveSession(clearDesktopBootstrap = false))
             _headlessExitEvents.value = HeadlessExitEvent(exitCode = exitCode, outputTail = outputTail, atMs = now)
             stopForeground(STOP_FOREGROUND_REMOVE)
             android.util.Log.i("Phoshdroid", "launch: headless session ended exit=$exitCode")

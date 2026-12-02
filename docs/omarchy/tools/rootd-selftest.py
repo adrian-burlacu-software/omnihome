@@ -373,6 +373,46 @@ def broker_absent_fails_fast():
 
 
 @case
+def stopped_broker_removes_only_its_own_socket():
+    # Session switches start the next broker on the same path. A broker that is
+    # told to end removes its socket, but never the newer broker's.
+    path = os.path.join(
+        tempfile.mkdtemp(prefix="rootd-lifecycle-", dir=os.environ.get("TMPDIR")),
+        "omdroid-root",
+        "sock",
+    )
+
+    def start():
+        proc = subprocess.Popen(
+            [sys.executable, BROKER, "--socket", path],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        assert proc.stdout is not None
+        return proc, proc.stdout.readline()
+
+    old, old_ready = start()
+    new, new_ready = start()
+    try:
+        os.killpg(old.pid, 15)
+        old.wait(timeout=5)
+        kept = os.path.exists(path)
+        code, out, _ = run_client(["echo", "alive"], env_extra={"OMDROID_SUDO_SOCK": path})
+        os.killpg(new.pid, 15)
+        new.wait(timeout=5)
+        gone = not os.path.exists(path)
+    finally:
+        for proc in (old, new):
+            if proc.poll() is None:
+                proc.kill()
+    return (
+        b"ready" in old_ready and b"ready" in new_ready and kept and code == 0 and out == b"alive\n" and gone,
+        (old_ready, new_ready, kept, code, out, gone),
+    )
+
+
+@case
 def fakeroot_full_env_is_passed():
     # makepkg runs its package step as `fakeroot -- bash ... makepkg -F`, so the
     # shim must hand over the whole environment (no -E) and set FAKEROOTKEY.

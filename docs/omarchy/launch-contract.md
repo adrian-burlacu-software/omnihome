@@ -119,15 +119,23 @@ not work under proot) and `su`/`run0`/`pkexec` cannot help, but 70 of Omarchy's 
   exactly three differences — `-0` (fake root) instead of `-i 1000:1000`, `-w /root`, and
   `/usr/bin/python3 /etc/phoshdroid/omdroid-rootd.py` as the program. Same rootfs, same binds,
   same `--kill-on-exit`, so both proots see `<prefix>/tmp` as `/tmp`. It stops with the session.
+  The headless agent session (`ai/omdroid-ai.sh`) gets the same broker, started the same way
+  before its guest: its command differs from the headless command by the same three things, its
+  environment is the headless session's, and it stops when that session stops, is replaced or
+  ends on its own.
   Logs: `session: root-broker started` and `session: root-broker exited <code>` under logcat tag
   `ProotService`; the broker's own output is mirrored to `<prefix>/tmp/root-broker.log`.
   A broker that is missing or dies changes nothing else: the desktop and the session lifecycle
   never depend on it.
 - **Socket**: `/tmp/omdroid-root/sock` in the guest (directory 0700, socket 0600), one request per
   connection, concurrent connections allowed. One line per request in
-  `/tmp/omdroid-root/rootd.log`: time, `argv[0]`, exit code.
-- **Guest**: `/etc/phoshdroid/sudo` is linked to `/usr/local/bin/sudo` at image time, and again by
-  `start.sh` every session so an updated install picks it up. It sends argv, cwd, a whitelisted
+  `/tmp/omdroid-root/rootd.log`: time, `argv[0]`, exit code. It is outside the runtime dir, so the
+  host removes a leftover socket before every session (`SessionPrep`, the log stays); a broker
+  that is told to end removes its own socket while the path is still its own, and a new broker
+  unlinks the path before it binds. Peers other than the app's own uid are refused.
+- **Guest**: `/etc/phoshdroid/sudo` is linked to `/usr/local/bin/sudo` at image time (both image
+  variants), and again every session by `start.sh` (desktop) or `ai/omdroid-ai.sh` (agent) so an
+  updated install picks it up. It sends argv, cwd, a whitelisted
   environment and either the caller's terminal (a pty, so Ctrl+C/Z and window size behave) or
   plain pipes with stdin streamed. It never asks for a password.
 - **Two more clients of the same broker** (same socket, same request format, so nothing above

@@ -29,6 +29,9 @@ jobs:
       - name: Cursor SHM bounds (ASan and UBSan)
         run: bash rootfs/test-text-focus-cursor.sh
 
+      - name: Root broker protocol and socket ownership
+        run: python3 docs/omarchy/tools/rootd-selftest.py
+
   lint-and-test:
     runs-on: ubuntu-latest
     steps:
