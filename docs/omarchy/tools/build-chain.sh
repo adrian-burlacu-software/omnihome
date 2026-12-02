@@ -3,6 +3,10 @@
 # Touches nothing on the tablet. Log: /tmp/omarchy-build-chain.log
 # usage: build-chain.sh [--no-repack]
 set -euo pipefail
+case "${1:-}" in
+  ""|--no-repack) ;;
+  *) echo "usage: build-chain.sh [--no-repack]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/../../.." || exit 1
 LOG=/tmp/omarchy-build-chain.log
 A=app/src/main/assets/rootfs.bin
@@ -27,12 +31,16 @@ APK=app/build/outputs/apk/omdroid/debug/app-omdroid-debug.apk
   echo "image codec: $( [ "$TAROPT" = "--zstd" ] && echo zstd || echo gzip )"
   tar "$TAROPT" -tf "$A" > /tmp/omarchy-members.txt 2>/dev/null
   echo "members=$(wc -l < /tmp/omarchy-members.txt)"
-  echo "cage+wlroots members (want 2): $(grep -cE '^\./usr/bin/cage$|^\./usr/lib/libwlroots-0\.20\.so$' /tmp/omarchy-members.txt)"
+  graphics_members=$(grep -cE '^(\./)?(usr/bin/cage|usr/lib/libwlroots-0\.20\.so)$' /tmp/omarchy-members.txt || true)
+  echo "cage+wlroots members (want 2): $graphics_members"
+  [ "$graphics_members" = 2 ] || exit 1
   bad=0
   for f in start.sh session-child.sh fit-x11.py omarchy-watch.py omarchy-plugin-index.sh; do
-    i=$(tar "$TAROPT" -xOf "$A" "./etc/phoshdroid/$f" 2>/dev/null | sha256sum | cut -c1-16)
+    member=$(grep -E "^(\./)?etc/phoshdroid/$f$" /tmp/omarchy-members.txt)
+    [ "$(printf '%s\n' "$member" | wc -l)" = 1 ] || exit 1
+    i=$(tar "$TAROPT" -xOf "$A" "$member" 2>/dev/null | sha256sum | cut -c1-16)
     r=$(sha256sum "$O/$f" | cut -c1-16)
-    m=$(tar "$TAROPT" -tvf "$A" "./etc/phoshdroid/$f" 2>/dev/null | cut -c1-10)
+    m=$(tar "$TAROPT" -tvf "$A" "$member" 2>/dev/null | cut -c1-10)
     if [ "$i" = "$r" ]; then echo "image==repo $f $i $m"; else echo "IMAGE!=REPO $f image=$i repo=$r"; bad=1; fi
   done
   echo "overlay scripts in image: $([ $bad = 0 ] && echo MATCH || echo MISMATCH)"
