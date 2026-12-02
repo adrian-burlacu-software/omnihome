@@ -46,6 +46,19 @@ def inspect_elf(path):
             'soname': re.findall(r'\(SONAME\).*?\[(.*?)\]', dynamic)}
 
 
+def configure_vulkan(stage):
+    """Keep the session's ICD path valid after relocating Mesa under /opt."""
+    mesa = stage / 'opt/omarchy-android/mesa'
+    driver = mesa / 'root/usr/lib/libvulkan_freedreno.so'
+    if not driver.is_file():
+        raise ValueError('Missing bundled freedreno driver')
+    manifest = json.loads((mesa / 'root/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json').read_text())
+    manifest['ICD']['library_path'] = '/' + driver.relative_to(stage).as_posix()
+    target = mesa / 'freedreno_icd.json'
+    target.write_text(json.dumps(manifest, indent=2) + '\n')
+    return {'path': target.relative_to(stage).as_posix(), 'sha256': digest(target)}
+
+
 def assemble(stages, sysroot, output, version, release):
     if not re.fullmatch(r'[0-9][A-Za-z0-9.+_]*', version) or release < 1:
         raise ValueError('Invalid package version/release')
@@ -70,6 +83,7 @@ def assemble(stages, sysroot, output, version, release):
                 shutil.copy2(path, target)
             else:
                 raise ValueError('Unsupported stage member: ' + str(relative))
+    vulkan_configuration = configure_vulkan(stage)
     # Installed absolute links name guest paths, e.g. /opt/.../Hyprland.
     # Resolve those inside the payload rather than against the build host.
     for link in stage.rglob('*'):
@@ -130,7 +144,8 @@ def assemble(stages, sysroot, output, version, release):
     titlebars_version = source['components']['titlebars']['version']
     if not re.fullmatch(r'[0-9][A-Za-z0-9.+_]*', titlebars_version):
         raise ValueError('Invalid titlebars provider version')
-    manifest = dict(format=1, source=source, artifacts=artifacts, dependencies=proof)
+    manifest = dict(format=1, source=source, artifacts=artifacts, dependencies=proof,
+                    configurations=[vulkan_configuration])
     metadata = stage / 'usr/share/omdroid'
     metadata.mkdir(parents=True, exist_ok=True)
     (metadata / 'graphics-runtime.json').write_text(json.dumps(manifest, indent=2) + '\n')

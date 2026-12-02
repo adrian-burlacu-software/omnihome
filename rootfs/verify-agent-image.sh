@@ -87,6 +87,17 @@ for member in "${required[@]}"; do
 done
 [ "$missing" -eq 0 ] && pass "all ${#required[@]} required members present (python3, bash, ai tree, fake-proc, fake root, freedreno ICD)"
 
+# The descriptor must name the relocated driver, not the distro's /usr/lib.
+icd_manifest="$(grep -E '^(\./)?opt/omarchy-android/mesa/freedreno_icd\.json$' "$work/raw-members.txt")"
+if [ -n "$icd_manifest" ]; then
+    tar "${tar_codec[@]}" -xOf "$image" "$icd_manifest" > "$work/icd.json"
+    if python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["ICD"]["library_path"] == "/opt/omarchy-android/mesa/root/usr/lib/libvulkan_freedreno.so"' "$work/icd.json"; then
+        pass "freedreno descriptor names the bundled driver"
+    else
+        bad "freedreno descriptor does not name the bundled driver"
+    fi
+fi
+
 # Fake root: the sudo on PATH must be a link to the client, made the same way
 # as in the desktop image, and the client must be executable because it runs
 # through that link (the broker is started as python3 omdroid-rootd.py and the
@@ -147,7 +158,9 @@ fi
 # contains the letters does not count; the ALSA UCM profile named CAGE-PRO is
 # stripped by the packager for exactly this check.
 for token in cage hyprland quickshell chromium noto-cjk; do
-    hits="$(grep -Ei -- "(^|/)${token}([^a-z0-9]|$)" "$members" || true)"
+    # License notices are retained with the signed runtime's metadata, even
+    # when their component is removed from this image. They are not programs.
+    hits="$(grep -Ev '^\./usr/share/licenses/' "$members" | grep -Ei -- "(^|/)${token}([^a-z0-9]|$)" || true)"
     if [ -z "$hits" ]; then
         pass "no $token path"
     else

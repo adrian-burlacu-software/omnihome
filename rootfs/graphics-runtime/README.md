@@ -148,3 +148,12 @@ Earlier device results belong to the preceding package; this metadata-only
 rebuild has not repeated them. New package and migration hashes are recorded
 in `payload.json` and the APK runtime/update properties. A distribution APK
 still requires regeneration of the full image and package inputs together.
+
+Package `20261202-2` retains all 15 ELF files from that rebuild and adds the
+session's Vulkan descriptor to the signed payload. Mesa installs its original
+descriptor below the relocated `/opt` tree but names `/usr/lib` inside it;
+`package.py` derives `freedreno_icd.json` with the actual bundled library path.
+The configuration checksum is included in the graphics manifest, so the runtime
+target changes with it and installed guests receive the same correction through
+the signed migration transaction. The Agent image verifier checks the descriptor
+as well as the driver and its dependencies.

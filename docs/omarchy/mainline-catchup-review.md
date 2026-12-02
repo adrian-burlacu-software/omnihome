@@ -297,7 +297,7 @@ adds the newer Omdroid input fixes and is covered by the reconciliation tests.
 
 See [toolchain and dependency review](mainline-toolchain.md) for the explicit
 Gradle/AGP/Kotlin/NDK update, upstream submodule PRs and their remaining landing
-gate. Both current application flavors pass lint and 498 tests each (one skip
+gate. Both current application flavors pass lint and 539 tests each (one skip
 each), X11 passes 53 tests, and the terminal emulator passes 145 tests.
 
 The AT-SPI launcher uses its supported `--launch-immediately` argument and
@@ -314,3 +314,18 @@ Full host/QEMU tests and API/ABI probes pass for the rebuilt binaries.
 The current source has not yet produced another device-tested complete APK.
 The new headless integration fails closed for incompatible/unconfirmed roots;
 standalone TensorFold migration and headless device validation remain open.
+
+Complete-image validation found two additional integration faults. The native
+overlay now merges directory contents into the signed package's existing
+`bin`/`lib` trees, checking that shared native binaries match first. Package
+`20261202-2` adds the relocated Vulkan descriptor without changing the 15 ELF
+payloads. Agent pruning removes desktop hooks and editor theme examples while
+retaining license notices. Regression checks cover these actual packaging paths.
+
+A first model download now extracts and validates a fresh guest before writing
+model files. Both launchers share that initialization gate; another extraction,
+model writer, migration or reset cannot enter concurrently. Interrupted fresh
+extraction can retry, while an installed incompatible or unconfirmed guest
+still requires migration. Five new unit tests cover these cases. The local
+build and install helpers also use the product-flavor APK path and report both
+flavors' test results, failing instead of accepting missing reports.

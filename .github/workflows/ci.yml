@@ -108,5 +108,6 @@ jobs:
           python3 docs/omarchy/tools/test_image_packaging.py
           python3 docs/omarchy/tools/test_agent_image_runtime.py
           python3 docs/omarchy/tools/test_native_overlay.py
+          python3 docs/omarchy/tools/test_vulkan_manifest.py
           python3 docs/omarchy/tools/test_guest_update_plan.py
           python3 docs/omarchy/tools/test_user_elf_migration.py

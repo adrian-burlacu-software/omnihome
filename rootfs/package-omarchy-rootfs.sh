@@ -402,6 +402,7 @@ AGENT_EXCLUDE_PATHS=(
     usr/share/licenses/quickshell
     usr/share/pkgconfig/hyprland.pc
     usr/share/applications/org.quickshell.desktop
+    usr/share/libalpm/hooks/quickshell-check.hook
     usr/share/xdg-desktop-portal/hyprland-portals.conf
     usr/share/wayland-sessions
     opt/omarchy-android/hyprland
@@ -412,6 +413,7 @@ AGENT_EXCLUDE_PATHS=(
     home/omarchy/.config/quickshell
     home/omarchy/.local/state/omarchy
     home/omarchy/.local/share/applications
+    etc/skel/.local/share/nvim
     # --- browsers: the agent UI is an Android WebView on the host side ---
     usr/lib/chromium
     usr/bin/chromium
