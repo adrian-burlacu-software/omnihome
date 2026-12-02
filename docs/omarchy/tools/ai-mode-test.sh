@@ -286,7 +286,9 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
 
 assert data.get("version") == 1, f"bad version: {data.get('version')}"
 models = data.get("models")
-assert isinstance(models, list) and len(models) == 2, f"unexpected models list: {models}"
+# Three shipped models: two Qwen3.5 checkpoints and Gemma 4 E4B, which the engine's gemma4_unified
+# family supports but which nothing claims runs until it is measured on the Adreno.
+assert isinstance(models, list) and len(models) == 3, f"unexpected models list: {models}"
 required = {"id", "name", "arch", "weights_gib", "path", "status", "licence"}
 by_path = {}
 for m in models:
@@ -295,9 +297,15 @@ for m in models:
 
 assert by_path["Qwen3.5-2B-MLX-4bit"]["status"] == "expected"
 assert by_path["Qwen3.5-9B-MLX-4bit"]["status"] == "verified-adreno840"
+gemma = by_path["gemma-4-E4B-it-MLX-4bit"]
+assert gemma["status"] == "expected", gemma["status"]
+assert gemma["arch"] == "gemma4_unified_text", gemma["arch"]
+assert abs(gemma["weights_gib"] - 6.36) < 0.01, gemma["weights_gib"]
+assert gemma["licence"] == "Apache-2.0", gemma["licence"]
+assert gemma["id"] not in {by_path["Qwen3.5-2B-MLX-4bit"]["id"]}, "ids must be unique"
 PY
 then
-    pass "9. models.json valid with Qwen3.5-2B (expected) and Qwen3.5-9B (verified-adreno840)"
+    pass "9. models.json valid: Qwen3.5-2B (expected), Qwen3.5-9B (verified-adreno840), Gemma 4 E4B (expected)"
 else
     bad "9. models.json schema or entries invalid"
 fi

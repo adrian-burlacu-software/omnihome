@@ -86,6 +86,8 @@ AGENT_SYSTEM_PROMPT = (
     "  nano, grep, find, tar, gzip, sed, awk and the usual coreutils.\n"
     "- No unzip (use python3 -m zipfile -e <file> <dir>), no ripgrep (use grep -r), no node, no\n"
     "  compiler, and no package database: pacman cannot install anything.\n"
+    "- No third-party Python packages are installed. pip install <name> works if you need one;\n"
+    "  install it in the same command that uses it, and ask before anything large.\n"
     "- If a task needs software that is not there, say which and ask the user. Do not try five\n"
     "  different ways to install it.\n"
     "\n"
