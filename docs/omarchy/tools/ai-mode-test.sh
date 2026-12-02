@@ -367,37 +367,604 @@ else
     bad "12. bundled ai/bin/vulkan_tf binary or README check failed"
 fi
 
-if [ "$fail" -eq 0 ]; then
-    # The page lives inside a Python triple-quoted string, so a JS escape is parsed by Python
-    # first. A `\n` written for JavaScript becomes a real newline in the served source and
-    # kills the whole script (seen on device as "Uncaught SyntaxError"). Validate the page
-    # Python actually renders, not the file that holds it.
-    if command -v node >/dev/null 2>&1; then
-        RENDERED=$(mktemp --suffix=.js)
-        if python3 - "$RENDERED" <<'PY'
+# 13. Page JavaScript (as Python renders it) parses under node --check.
+# The page lives inside a Python triple-quoted string, so a JS escape is parsed by Python
+# first. Validate the page Python actually renders, not the raw source file.
+if command -v node >/dev/null 2>&1; then
+    RENDERED="$work/rendered-page.js"
+    if "$host_python" - "$proxy_copy" "$RENDERED" <<'PY'
 import importlib.util, re, sys
-spec = importlib.util.spec_from_file_location(
-    "qds", "rootfs/overlay/etc/phoshdroid/ai/qwen-demo-server.py")
+spec = importlib.util.spec_from_file_location("qds", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 match = re.search(r"<script>([\s\S]*?)</script>", module.PAGE)
 if not match:
     sys.exit("no <script> in the page")
-open(sys.argv[1], "w", encoding="utf-8").write(match.group(1))
+open(sys.argv[2], "w", encoding="utf-8").write(match.group(1))
 PY
-        then
-            if node --check "$RENDERED" >/dev/null 2>&1; then
-                pass "13. page JavaScript (as Python renders it) parses"
-            else
-                bad "13. page JavaScript fails to parse as rendered - check JS escapes inside the Python string"
-            fi
+    then
+        if node --check "$RENDERED" >/dev/null 2>&1; then
+            pass "13. page JavaScript (as Python renders it) parses"
         else
-            bad "13. could not render the page from qwen-demo-server.py"
+            bad "13. page JavaScript fails to parse as rendered - check JS escapes inside the Python string"
         fi
-        rm -f "$RENDERED"
     else
-        echo "SKIP 13. page JavaScript parse check (node not installed)"
+        bad "13. could not render the page from qwen-demo-server.py"
     fi
+else
+    echo "SKIP 13. page JavaScript parse check (node not installed)"
+fi
+
+# 14. Rendered page has zero login/password/token UI and zero innerHTML usage.
+if "$host_python" - "$proxy_copy" <<'PY'
+import importlib.util, re, sys
+
+path = sys.argv[1]
+src = open(path, "r", encoding="utf-8").read()
+assert "@import" not in src, "external @import found in server source"
+assert "https://" not in src, "remote https URL found in server source"
+
+spec = importlib.util.spec_from_file_location("qds", path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+page = module.PAGE
+
+forbidden = [
+    ("password", r"password"),
+    ("login", r"login"),
+    ("sign in", r"sign\s+in"),
+    ("auth token", r"auth\s+token"),
+    ("api key", r"api\s+key"),
+    ("innerHTML", r"innerHTML"),
+]
+for label, pat in forbidden:
+    m = re.search(pat, page, re.IGNORECASE)
+    assert m is None, f"forbidden UI token {label!r} matched {m.group(0)!r}"
+PY
+then
+    pass "14. rendered page contains no login/password/auth-token/api-key UI or innerHTML"
+else
+    bad "14. rendered page failed no-auth / safe-DOM check"
+fi
+
+# 15. Chat-store round trip and offline HTTP CRUD with HOME in a temp dir and no engine.
+if HOME="$work/store-home" "$host_python" - "$proxy_copy" "$models_json" <<'PY'
+import importlib.util, json, os, socket, sys, threading, urllib.error, urllib.request
+from http.server import ThreadingHTTPServer
+
+proxy_path, models_path = sys.argv[1], sys.argv[2]
+home = os.environ["HOME"]
+os.makedirs(os.path.join(home, "models", "Qwen3.5-9B-MLX-4bit"), exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("qds_store", proxy_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+store = mod.ChatStore()
+expected_dir = os.path.join(home, ".local", "share", "tensorfold", "chats")
+assert store.root == expected_dir, f"unexpected store root: {store.root}"
+
+# Direct store round trip: create, list, append (user, assistant, tool), update, delete.
+c1 = store.create(title="First chat")
+c2 = store.create(title="Second chat", system="be brief", temperature=0.4, max_tokens=128, seed=7)
+assert os.path.isfile(os.path.join(expected_dir, c1["id"] + ".json"))
+assert os.path.isfile(os.path.join(expected_dir, c2["id"] + ".json"))
+assert not any(n.startswith(".tmp-") for n in os.listdir(expected_dir)), "leftover temp file"
+
+listed = store.list_chats()
+assert len(listed) == 2 and {x["id"] for x in listed} == {c1["id"], c2["id"]}
+for entry in listed:
+    assert {"id", "title", "updated"}.issubset(entry.keys())
+
+store.append_message(c1["id"], "user", "hello", auto_title=False)
+store.append_message(c1["id"], "assistant", "hi there", truncated=False, stats={"tokens": 2})
+for st in ("ok", "error", "denied", "stopped"):
+    store.append_message(c1["id"], "tool", command="uname -a", output="Linux", status=st)
+
+try:
+    store.append_message(c1["id"], "tool", command="bad", output="", status="unknown")
+    raise AssertionError("expected ValueError for invalid tool status")
+except ValueError:
+    pass
+
+# Fresh store instance must see persisted JSON with message types intact.
+reloaded = mod.ChatStore().get(c1["id"])
+assert reloaded["title"] == "First chat"
+assert len(reloaded["messages"]) == 6
+assert reloaded["messages"][0]["type"] == "user"
+assert reloaded["messages"][1]["type"] == "assistant"
+assert reloaded["messages"][2]["type"] == "tool"
+assert reloaded["messages"][2]["command"] == "uname -a"
+assert reloaded["messages"][2]["output"] == "Linux"
+assert [m["status"] for m in reloaded["messages"][2:]] == ["ok", "error", "denied", "stopped"]
+
+# Path traversal IDs rejected.
+for bad_id in ("../escape", "a/b", ".hidden", ""):
+    try:
+        store.get(bad_id)
+        raise AssertionError(f"expected ValueError for {bad_id!r}")
+    except ValueError:
+        pass
+
+assert store.delete(c2["id"]) is True
+assert not os.path.exists(os.path.join(expected_dir, c2["id"] + ".json"))
+assert len(store.list_chats()) == 1
+
+# Find an unused closed port so the engine is guaranteed offline.
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+closed_port = s.getsockname()[1]
+s.close()
+
+class OfflineHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{closed_port}"
+    store = mod.ChatStore()
+    models_json_path = models_path
+
+    def log_message(self, fmt, *args):
+        pass
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), OfflineHandler)
+port = srv.server_address[1]
+t = threading.Thread(target=srv.serve_forever, daemon=True)
+t.start()
+
+def req(method, path, payload=None):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"content-type": "application/json"} if data is not None else {}
+    r = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(r, timeout=5) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode("utf-8"))
+
+try:
+    code, st = req("GET", "/api/status")
+    assert code == 503 and "error" in st
+
+    code, models_res = req("GET", "/api/models")
+    assert code == 200 and models_res["engine_up"] is False
+    by_id = {m["id"]: m for m in models_res["models"]}
+    assert by_id["qwen35-9b-mlx4"]["installed"] is True
+    assert by_id["qwen35-2b-mlx4"]["installed"] is False
+
+    code, created = req("POST", "/api/chats", {"title": "Offline chat", "temperature": 0.3, "max_tokens": 512})
+    assert code == 201 and created["title"] == "Offline chat" and created["max_tokens"] == 512
+
+    code, chat_list = req("GET", "/api/chats")
+    assert code == 200 and len(chat_list["chats"]) == 2
+
+    code, patched = req("PATCH", f"/api/chats/{created['id']}", {"title": "Renamed offline", "system": "sys prompt"})
+    assert code == 200 and patched["title"] == "Renamed offline" and patched["system"] == "sys prompt"
+
+    code, fetched = req("GET", f"/api/chats/{created['id']}")
+    assert code == 200 and fetched["title"] == "Renamed offline" and fetched["system"] == "sys prompt"
+
+    code, deleted = req("DELETE", f"/api/chats/{created['id']}")
+    assert code == 200 and deleted["deleted"] == created["id"]
+
+    code, missing = req("GET", f"/api/chats/{created['id']}")
+    assert code == 404
+
+    # Confirm no shell execution endpoint exists.
+    for exec_path in ("/api/exec", "/api/run", "/api/tool", "/api/shell"):
+        code, _ = req("POST", exec_path, {"command": "echo hi"})
+        assert code == 404, f"unexpected endpoint {exec_path} returned {code}"
+finally:
+    srv.shutdown()
+    srv.server_close()
+PY
+then
+    pass "15. chat-store round trip and offline HTTP CRUD pass with HOME in temp dir"
+else
+    bad "15. chat-store round trip or offline HTTP CRUD check failed"
+fi
+
+# 16. Functional streaming, persistence, edit/regenerate, and abort-truncation test against stub engine.
+if HOME="$work/stream-home" "$host_python" - "$proxy_copy" "$models_json" <<'PY'
+import http.client, importlib.util, json, os, sys, threading, time, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+proxy_path, models_path = sys.argv[1], sys.argv[2]
+home = os.environ["HOME"]
+os.makedirs(os.path.join(home, "models", "Qwen3.5-9B-MLX-4bit"), exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("qds_stream", proxy_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+recorded_requests = []
+
+class StubEngine(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):
+        if self.path == "/v1/models":
+            body = json.dumps({
+                "object": "list",
+                "data": [{"id": "stub-qwen", "context_length": 2048}],
+            }).encode("utf-8")
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def do_POST(self):
+        if self.path != "/v1/chat/completions":
+            self.send_response(404)
+            self.end_headers()
+            return
+        length = int(self.headers.get("content-length") or 0)
+        req_body = json.loads(self.rfile.read(length).decode("utf-8"))
+        recorded_requests.append(req_body)
+
+        if not req_body.get("stream"):
+            reply = {
+                "id": "stub",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "sync answer"}}],
+                "usage": {"completion_tokens": 2},
+                "tokens_per_sec": 12.5,
+            }
+            body = json.dumps(reply).encode("utf-8")
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        last_user = ""
+        for m in reversed(req_body.get("messages") or []):
+            if m.get("role") == "user":
+                last_user = m.get("content") or ""
+                break
+
+        if last_user == "long-stream":
+            pieces = [f"part{i} " for i in range(1, 13)]
+            delay = 0.06
+        elif last_user == "edited first":
+            pieces = ["edited ", "reply"]
+            delay = 0.02
+        else:
+            pieces = ["Hel", "lo ", "from ", "stub", "!"]
+            delay = 0.05
+
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("connection", "close")
+        self.end_headers()
+        try:
+            for idx, piece in enumerate(pieces):
+                if idx > 0:
+                    time.sleep(delay)
+                frame = json.dumps({"choices": [{"delta": {"content": piece}}]})
+                self.wfile.write(("data: " + frame + "\n\n").encode("utf-8"))
+                self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+stub_srv = ThreadingHTTPServer(("127.0.0.1", 0), StubEngine)
+stub_port = stub_srv.server_address[1]
+threading.Thread(target=stub_srv.serve_forever, daemon=True).start()
+
+class TestProxyHandler(mod.Handler):
+    engine = f"http://127.0.0.1:{stub_port}"
+    store = mod.ChatStore()
+    models_json_path = models_path
+
+    def log_message(self, fmt, *args):
+        pass
+
+proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), TestProxyHandler)
+proxy_port = proxy_srv.server_address[1]
+threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+def get_json(path):
+    with urllib.request.urlopen(f"http://127.0.0.1:{proxy_port}{path}", timeout=5) as r:
+        return r.status, json.loads(r.read().decode("utf-8"))
+
+def post_json(path, payload):
+    data = json.dumps(payload).encode("utf-8")
+    r = urllib.request.Request(
+        f"http://127.0.0.1:{proxy_port}{path}",
+        data=data,
+        headers={"content-type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(r, timeout=5) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+try:
+    # 1. /api/status shape unchanged
+    code, status = get_json("/api/status")
+    assert code == 200 and status == {"model": "stub-qwen"}, f"bad status: {status}"
+
+    # 2. /api/models reports context_length from running engine
+    code, models_info = get_json("/api/models")
+    assert code == 200 and models_info["engine_up"] is True and models_info["context_length"] == 2048
+
+    # 3. Non-streaming /api/chat still works
+    code, sync_res = post_json("/api/chat", {"prompt": "ping"})
+    assert code == 200 and sync_res["answer"] == "sync answer"
+    assert sync_res["completion_tokens"] == 2 and sync_res["tokens_per_sec"] == 12.5
+
+    # 4. Streaming arrives incrementally and persists chat + assistant message + params
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+    stream_body = json.dumps({
+        "prompt": "say hello",
+        "system": "You are concise.",
+        "temperature": 0.7,
+        "max_tokens": 128,
+        "seed": 42,
+        "model": "qwen35-9b-mlx4",
+    })
+    conn.request("POST", "/api/chat/stream", body=stream_body, headers={"content-type": "application/json"})
+    resp = conn.getresponse()
+    assert resp.status == 200
+    chat_id = resp.getheader("x-chat-id")
+    assert chat_id, "missing x-chat-id header"
+
+    arrived_times = []
+    chunks = []
+    while True:
+        raw = resp.fp.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8").strip()
+        if not line.startswith("data: "):
+            continue
+        data = line[6:].strip()
+        if data == "[DONE]":
+            break
+        parsed = json.loads(data)
+        piece = parsed["choices"][0]["delta"].get("content", "")
+        if piece:
+            arrived_times.append(time.monotonic())
+            chunks.append(piece)
+    conn.close()
+
+    assert "".join(chunks) == "Hello from stub!", f"unexpected stream: {chunks}"
+    assert len(arrived_times) == 5
+    span = arrived_times[-1] - arrived_times[0]
+    assert span >= 0.14, f"stream looked buffered, total span only {span:.3f}s"
+
+    # Verify engine received system prompt, params, seed, and model
+    last_req = recorded_requests[-1]
+    assert last_req["model"] == "qwen35-9b-mlx4"
+    assert last_req["temperature"] == 0.7
+    assert last_req["max_tokens"] == 128
+    assert last_req["seed"] == 42
+    assert last_req["messages"][0] == {"role": "system", "content": "You are concise."}
+    assert last_req["messages"][1] == {"role": "user", "content": "say hello"}
+
+    # Verify persisted chat JSON on disk
+    chat_file = os.path.join(home, ".local", "share", "tensorfold", "chats", chat_id + ".json")
+    assert os.path.isfile(chat_file), "chat file not created"
+    code, chat_obj = get_json(f"/api/chats/{chat_id}")
+    assert code == 200
+    assert len(chat_obj["messages"]) == 2
+    assert chat_obj["messages"][0]["type"] == "user" and chat_obj["messages"][0]["content"] == "say hello"
+    assert chat_obj["messages"][1]["type"] == "assistant"
+    assert chat_obj["messages"][1]["content"] == "Hello from stub!"
+    assert chat_obj["messages"][1]["truncated"] is False
+    assert chat_obj["messages"][1]["stats"]["tokens"] == 5
+
+    # 5. Regenerate replaces the last assistant message rather than duplicating user turn
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+    conn.request("POST", "/api/chat/stream", body=json.dumps({"chat_id": chat_id, "regenerate": True}),
+                 headers={"content-type": "application/json"})
+    resp = conn.getresponse()
+    assert resp.status == 200
+    resp.read()
+    conn.close()
+    _, after_regen = get_json(f"/api/chats/{chat_id}")
+    assert len(after_regen["messages"]) == 2
+
+    # 6. Edit-and-resend truncates from edit_index onward
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+    conn.request("POST", "/api/chat/stream", body=json.dumps({"chat_id": chat_id, "prompt": "edited first", "edit_index": 0}),
+                 headers={"content-type": "application/json"})
+    resp = conn.getresponse()
+    assert resp.status == 200
+    resp.read()
+    conn.close()
+    _, after_edit = get_json(f"/api/chats/{chat_id}")
+    assert len(after_edit["messages"]) == 2
+    assert after_edit["messages"][0]["content"] == "edited first"
+    assert after_edit["messages"][1]["content"] == "edited reply"
+
+    # 7. Client abort mid-stream persists partial answer marked truncated=True
+    _, abort_chat = post_json("/api/chats", {"title": "Abort test"})
+    abort_id = abort_chat["id"]
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=10)
+    conn.request("POST", "/api/chat/stream", body=json.dumps({"chat_id": abort_id, "prompt": "long-stream"}),
+                 headers={"content-type": "application/json"})
+    resp = conn.getresponse()
+    assert resp.status == 200
+    got_pieces = []
+    while len(got_pieces) < 3:
+        raw = resp.fp.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8").strip()
+        if line.startswith("data: "):
+            parsed = json.loads(line[6:].strip())
+            piece = parsed["choices"][0]["delta"].get("content", "")
+            if piece:
+                got_pieces.append(piece)
+    # Abort by closing both response and connection so the OS TCP socket actually closes.
+    resp.close()
+    conn.close()
+    assert len(got_pieces) == 3
+
+    # Wait briefly for proxy thread to observe disconnect and flush truncated record.
+    persisted = None
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        _, cur = get_json(f"/api/chats/{abort_id}")
+        if len(cur["messages"]) >= 2:
+            persisted = cur
+            break
+        time.sleep(0.05)
+
+    assert persisted is not None, "aborted partial assistant reply was not persisted"
+    assert persisted["messages"][0]["type"] == "user"
+    asst = persisted["messages"][1]
+    assert asst["type"] == "assistant"
+    assert asst["truncated"] is True, f"expected truncated=True, got {asst}"
+    full_12 = "".join(f"part{i} " for i in range(1, 13))
+    assert asst["content"].startswith("part1 part2 part3 "), f"partial answer lost chunks: {asst['content']!r}"
+    assert len(asst["content"]) < len(full_12), f"expected partial answer, got full text: {asst['content']!r}"
+finally:
+    proxy_srv.shutdown()
+    proxy_srv.server_close()
+    stub_srv.shutdown()
+    stub_srv.server_close()
+PY
+then
+    pass "16. functional stream test proves incremental SSE, persistence, edit/regenerate, and truncated abort capture"
+else
+    bad "16. functional streaming and persistence test failed"
+fi
+
+# 17. Rendered markdown renderer handles markdown features safely without HTML injection.
+if command -v node >/dev/null 2>&1; then
+    if "$host_python" - "$proxy_copy" "$work/md-test.mjs" <<'PY'
+import importlib.util, re, sys
+
+spec = importlib.util.spec_from_file_location("qds_md", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+m = re.search(r"<script>([\s\S]*?)</script>", mod.PAGE)
+assert m, "missing script"
+js = m.group(1)
+
+# Extract pure helper functions from the rendered script and exercise them in a minimal mock DOM.
+start = js.index("function isSafeUrl(")
+end = js.index("function formatShortTime(")
+md_funcs = js[start:end]
+exp_start = js.index("function buildMarkdownExport(")
+exp_end = js.index("exportMdBtn.addEventListener(")
+exp_func = js[exp_start:exp_end]
+
+harness = """
+function makeNode(tag) {
+  return {
+    tag,
+    className: '',
+    textContent: '',
+    href: '',
+    target: '',
+    rel: '',
+    type: '',
+    children: [],
+    listeners: {},
+    appendChild(child) {
+      if (child && child.tag === '#fragment') {
+        this.children.push(...child.children);
+      } else {
+        this.children.push(child);
+      }
+      return child;
+    },
+    addEventListener(ev, fn) { this.listeners[ev] = fn; }
+  };
+}
+const document = {
+  createElement: (tag) => makeNode(tag.toLowerCase()),
+  createTextNode: (text) => ({ tag: '#text', textContent: String(text) }),
+  createDocumentFragment: () => makeNode('#fragment')
+};
+function copyText() {}
+function formatStatsText() { return ''; }
+""" + md_funcs + "\n" + exp_func + """
+
+function collect(node, pred, out = []) {
+  if (!node) return out;
+  if (pred(node)) out.push(node);
+  for (const c of (node.children || [])) collect(c, pred, out);
+  return out;
+}
+function fullText(node) {
+  if (!node) return '';
+  if (node.tag === '#text') return node.textContent;
+  if (node.children && node.children.length) return node.children.map(fullText).join('');
+  return node.textContent || '';
+}
+
+const sample = [
+  '# Heading One',
+  '',
+  'A **bold** and *italic* and `inline_code` line with [safe](http://127.0.0.1:8081) and [bad](javascript:alert(1)).',
+  '',
+  '---',
+  '',
+  '- bullet one',
+  '- bullet two',
+  '',
+  '1. first',
+  '2. second',
+  '',
+  '```python',
+  'print("<script>alert(1)</script>")',
+  '```',
+  '',
+  '<script>alert(1)</script><img src=x onerror=alert(1)>'
+].join('\\n');
+
+const frag = renderMarkdown(sample);
+const h1s = collect(frag, n => n.tag === 'h1');
+if (h1s.length !== 1 || fullText(h1s[0]) !== 'Heading One') throw new Error('h1 failed');
+if (collect(frag, n => n.tag === 'strong').length !== 1) throw new Error('strong failed');
+if (collect(frag, n => n.tag === 'em').length !== 1) throw new Error('em failed');
+if (collect(frag, n => n.tag === 'hr').length !== 1) throw new Error('hr failed');
+if (collect(frag, n => n.tag === 'ul').length !== 1) throw new Error('ul failed');
+if (collect(frag, n => n.tag === 'ol').length !== 1) throw new Error('ol failed');
+const links = collect(frag, n => n.tag === 'a');
+if (links.length !== 1 || links[0].href !== 'http://127.0.0.1:8081') throw new Error('link sanitize failed');
+const copyBtns = collect(frag, n => n.tag === 'button' && n.className === 'code-copy');
+if (copyBtns.length !== 1) throw new Error('code copy button missing');
+if (collect(frag, n => n.tag === 'script' || n.tag === 'img').length !== 0) throw new Error('HTML injection occurred');
+const allText = fullText(frag);
+if (!allText.includes('<script>alert(1)</script>')) throw new Error('raw HTML should be rendered as literal text');
+
+const mdOut = buildMarkdownExport({
+  title: 'Demo',
+  temperature: 0,
+  max_tokens: 256,
+  seed: null,
+  system: 'be brief',
+  messages: [
+    { type: 'user', content: 'hi' },
+    { type: 'tool', command: 'ls', output: 'a.txt', status: 'ok' },
+    { type: 'assistant', content: 'done', truncated: false }
+  ]
+});
+if (!mdOut.includes('## User') || !mdOut.includes('## Tool (ok)') || !mdOut.includes('## Assistant')) {
+  throw new Error('markdown export missing expected sections');
+}
+"""
+open(sys.argv[2], "w", encoding="utf-8").write(harness)
+PY
+    then
+        if node "$work/md-test.mjs"; then
+            pass "17. markdown renderer and export pass safely with zero HTML injection"
+        else
+            bad "17. markdown renderer functional test failed"
+        fi
+    else
+        bad "17. failed to build markdown test harness"
+    fi
+else
+    echo "SKIP 17. markdown renderer functional check (node not installed)"
 fi
 
 if [ "$fail" -eq 0 ]; then
