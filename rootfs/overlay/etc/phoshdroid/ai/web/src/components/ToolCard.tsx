@@ -45,6 +45,7 @@ function renderStatusIcon(status: ToolCardState['status']) {
 
 export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
   const lineCount = card.output ? card.output.split('\n').length : 0;
+  const isRoot = card.root === true;
   const [expanded, setExpanded] = useState<boolean>(
     () => Boolean(card.output) && (card.status === 'error' || card.status === 'denied' || lineCount <= 6),
   );
@@ -75,15 +76,22 @@ export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
 
   return (
     <section
-      className={`tool-card tool-card--${card.status}`}
+      className={`tool-card tool-card--${card.status}${isRoot ? ' tool-card--root' : ''}`}
       data-tool-id={card.id}
       data-tool-status={card.status}
-      aria-label={`Shell tool: ${statusLabel}`}
+      data-tool-root={isRoot ? 'true' : undefined}
+      aria-label={`Shell tool${isRoot ? ' (root)' : ''}: ${statusLabel}`}
     >
       <div className="tool-card__head">
         <div className="tool-card__title">
           <Terminal size={14} className="tool-card__icon" aria-hidden="true" />
           <span className="tool-card__name">Shell</span>
+          {isRoot && (
+            <span className="tool-chip tool-chip--root" title="Runs as fake root through the guest sudo helper">
+              <ShieldAlert size={10} aria-hidden="true" />
+              <span>root</span>
+            </span>
+          )}
           {card.cwd && (
             <span className="tool-card__cwd" title={card.cwd}>
               {card.cwd}
@@ -127,6 +135,16 @@ export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
         </button>
       </div>
 
+      {isRoot && (
+        <div className="tool-card__root-banner" role="note">
+          <ShieldAlert size={13} aria-hidden="true" />
+          <span className="tool-card__root-banner-text">
+            {card.status === 'pending' ? 'Wants to run as root' : 'Root command'}
+          </span>
+          <span className="tool-card__root-via">via the guest sudo helper</span>
+        </div>
+      )}
+
       {card.protocolViolation && (
         <div className="tool-card__note" role="note">
           Protocol note: {card.protocolViolation.replace(/_/g, ' ')}
@@ -151,15 +169,19 @@ export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
           >
             Deny
           </button>
-          <button
-            type="button"
-            className="btn btn--accent-outline"
-            disabled={card.deciding || card.decisionExpired}
-            onClick={() => onDecision(card.id, 'auto')}
-          >
-            <Zap size={13} aria-hidden="true" />
-            <span>Auto-run this chat</span>
-          </button>
+          {isRoot ? (
+            <span className="tool-card__root-why">Root commands always ask; auto-run is not available.</span>
+          ) : (
+            <button
+              type="button"
+              className="btn btn--accent-outline"
+              disabled={card.deciding || card.decisionExpired}
+              onClick={() => onDecision(card.id, 'auto')}
+            >
+              <Zap size={13} aria-hidden="true" />
+              <span>Auto-run this chat</span>
+            </button>
+          )}
           {card.deciding && <span className="tool-card__deciding">Sending decision…</span>}
         </div>
       )}

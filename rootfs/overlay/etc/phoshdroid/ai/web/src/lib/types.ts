@@ -51,6 +51,7 @@ export interface ServerToolMessage {
   cwd?: string;
   why?: string;
   reason?: string;
+  root?: boolean;
   protocol_violation?: string;
   ts?: string;
 }
@@ -136,6 +137,8 @@ export interface ToolCardState {
   exitCode: number | null;
   output: string;
   approval?: ToolApproval;
+  /** True when the model asked for this command to run through the sudo client. */
+  root?: boolean;
   protocolViolation?: string;
   deciding?: boolean;
   decisionError?: string;

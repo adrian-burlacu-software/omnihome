@@ -17,6 +17,9 @@
   --ok-text: #115E38;
   --warn-bg: #FFF3DC;
   --warn-text: #7A4B00;
+  --root-accent: #A15C00;
+  --root-bg: #FFF0D6;
+  --root-text: #6B3A00;
   --code-bg: #E6E9F7;
   --scrim: rgba(5, 7, 31, 0.45);
   --shadow-sm: 0 1px 2px rgba(11, 16, 48, 0.06);
@@ -44,6 +47,9 @@
     --ok-text: #8AE6B8;
     --warn-bg: #2D2212;
     --warn-text: #FFD88A;
+    --root-accent: #FFB454;
+    --root-bg: #3A2A0E;
+    --root-text: #FFD79A;
     --code-bg: #0A0D24;
     --scrim: rgba(0, 0, 0, 0.65);
     --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
@@ -999,6 +1005,60 @@ textarea:focus-visible {
 
 .tool-card--running {
   border-color: var(--primary);
+}
+
+/* A root request is deliberately louder than an ordinary pending card: it takes a
+   second border, an amber accent and a stated reason, and it never offers auto-run. */
+.tool-card--root {
+  border-color: var(--root-accent);
+  box-shadow: inset 3px 0 0 var(--root-accent);
+}
+
+.tool-card--root.tool-card--pending {
+  border-color: var(--root-accent);
+}
+
+.tool-chip--root {
+  background: var(--root-bg);
+  color: var(--root-text);
+  border: 1px solid var(--root-accent);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.tool-card__root-banner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 7px 11px;
+  background: var(--root-bg);
+  color: var(--root-text);
+  border-top: 1px solid var(--root-accent);
+  border-bottom: 1px solid var(--root-accent);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.tool-card__root-banner-text {
+  font-weight: 700;
+}
+
+.tool-card__root-via {
+  font-weight: 400;
+  opacity: 0.85;
+}
+
+.tool-card__root-why {
+  flex-basis: 100%;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--root-text);
+}
+
+.tool-card--root .tool-card__cmd,
+.tool-card--root .tool-card__cmd code {
+  font-family: var(--font-mono);
 }
 
 .tool-card__head {

@@ -46,6 +46,7 @@ export interface ToolRequestInput {
   cwd?: string;
   why?: string;
   autoRun?: boolean;
+  root?: boolean;
   step?: number;
   protocolViolation?: string;
 }
@@ -59,15 +60,18 @@ export interface ToolResultInput {
   exitCode: number | null;
   output: string;
   approval?: ToolApproval;
+  root?: boolean;
   protocolViolation?: string;
 }
 
 /**
  * Creates a ToolCardState when a `tool_request` (or v1 `command_request`) arrives.
  * Auto-run requests start in `running`; interactive requests start in `pending`.
+ * A root request never starts in `running`: it always waits for an explicit approval.
  */
 export function createToolCardFromRequest(req: ToolRequestInput): ToolCardState {
-  const isAuto = Boolean(req.autoRun);
+  const root = req.root === true;
+  const isAuto = Boolean(req.autoRun) && !root;
   return {
     id: req.id,
     command: req.command,
@@ -77,6 +81,7 @@ export function createToolCardFromRequest(req: ToolRequestInput): ToolCardState 
     exitCode: null,
     output: '',
     approval: isAuto ? 'auto' : undefined,
+    root,
     protocolViolation: req.protocolViolation,
     deciding: false,
     autoRun: isAuto,
@@ -184,6 +189,7 @@ export function applyToolResult(
     exitCode: typeof res.exitCode === 'number' ? res.exitCode : null,
     output: res.output ?? '',
     approval: res.approval ?? existing?.approval,
+    root: res.root ?? existing?.root,
     protocolViolation: res.protocolViolation ?? existing?.protocolViolation,
     deciding: false,
     decisionError: undefined,
