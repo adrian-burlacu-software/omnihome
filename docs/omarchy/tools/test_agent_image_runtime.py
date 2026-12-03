@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tarfile
 import tempfile
@@ -28,11 +29,15 @@ class AgentImageRuntimeTest(unittest.TestCase):
                 "usr/share/omdroid/runtime-target": "target identity",
                 "etc/phoshdroid/ai/omdroid-ai.sh": "headless entry point",
                 "usr/share/licenses/omdroid-graphics-runtime/hyprland-LICENSE": "license notice",
+                "usr/bin/git": "git executable",
+                "usr/lib/git-core/git": "git backend",
+                "usr/lib/python3.14/ensurepip/_bundled/pip-26.2.1-py3-none-any.whl": "offline pip wheel",
             }
             removed = ["var/lib/pacman/local/hyprland-test/desc", "usr/bin/Hyprland",
                        "usr/share/omarchy/shell/shell.qml", "usr/share/fonts/font.ttf",
                        "usr/share/libalpm/hooks/quickshell-check.hook",
-                       "etc/skel/.local/share/nvim/lazy/theme/extras/hyprland/theme.conf"]
+                       "etc/skel/.local/share/nvim/lazy/theme/extras/hyprland/theme.conf",
+                       "usr/bin/gitk", "usr/bin/vapoursynth", "usr/lib/libvapoursynth.so"]
             for name, content in (retained | {name: "desktop" for name in removed}).items():
                 path = stage / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -45,7 +50,7 @@ class AgentImageRuntimeTest(unittest.TestCase):
                 self.assertFalse((stage / name).exists())
 
     def test_verifier_accepts_flat_and_dot_prefixed_archives_and_rejects_missing_runtime(self):
-        required = re.search(r"required=\(\n(.*?)\n\)", VERIFIER.read_text(), re.S)[1].split()
+        required = shlex.split(re.search(r"required=\(\n(.*?)\n\)", VERIFIER.read_text(), re.S)[1], comments=True)
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             library = work / "icd.so"

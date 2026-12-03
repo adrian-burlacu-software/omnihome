@@ -64,6 +64,19 @@ make_sandbox() {
 
     cat > "$home/.local/bin/python3" <<'EOF'
 #!/bin/bash
+# Module probes are short commands, not long-lived proxy processes.
+if [ "${1-}" = "-m" ]; then
+    printf '%s\n' "$*" >> "$TEST_RECORD/python-module.calls"
+    case "${2-}" in
+        pip) [ ! -e "$TEST_RECORD/pip-missing" ]; exit $? ;;
+        ensurepip)
+            [ ! -e "$TEST_RECORD/ensurepip-fails" ] || exit 1
+            rm -f "$TEST_RECORD/pip-missing"
+            exit 0
+            ;;
+        *) exit 2 ;;
+    esac
+fi
 printf '%s %s\n' "$$" "$*" >> "$TEST_RECORD/proxy.calls"
 printf '%s\n' "$$" > "$TEST_RECORD/proxy.pid"
 printf 'proxy-stub: listening on 8081\n'
@@ -2567,6 +2580,35 @@ if HOME="$work/root-persist-home" "$host_python" "$root_cases" persisted --proxy
 else
     bad "38. persisted root provenance check failed"
 fi
+
+# 39. First startup bootstraps pip offline; failure does not block inference.
+for pip_case in pip-bootstrap pip-bootstrap-fails; do
+    make_sandbox "$pip_case" 1
+    pip_base="$work/$pip_case"
+    mkdir -p "$pip_base/home/models/Qwen3.5-9B-MLX-4bit"
+    touch "$pip_base/rec/pip-missing"
+    [ "$pip_case" != pip-bootstrap-fails ] || touch "$pip_base/rec/ensurepip-fails"
+    run_case "$pip_case"
+    pip_rc=$?
+    if [ "$pip_rc" -ne 0 ] || [ ! -s "$pip_base/rec/engine.args" ] ||
+       ! grep -qxF -- '-m ensurepip --upgrade' "$pip_base/rec/python-module.calls"; then
+        bad "39. offline pip preparation blocked the engine: $pip_case"
+    elif [ "$pip_case" = pip-bootstrap-fails ]; then
+        if grep -qF 'could not bootstrap pip' "$pip_base/stderr"; then
+            pass "39. unavailable pip warns while the engine still runs"
+        else
+            bad "39. failed pip preparation did not report its limitation"
+        fi
+    else
+        run_case "$pip_case"
+        if [ "$?" -eq 0 ] && [ ! -e "$pip_base/rec/pip-missing" ] &&
+           [ "$(grep -cxF -- '-m ensurepip --upgrade' "$pip_base/rec/python-module.calls")" -eq 1 ]; then
+            pass "39. offline pip bootstrap runs once and a subsequent start reuses it"
+        else
+            bad "39. successful pip bootstrap repeated or the next start failed"
+        fi
+    fi
+done
 
 if [ "$fail" -eq 0 ]; then
     echo "VERDICT: PASS"

@@ -58,6 +58,27 @@ class GuestImageInstallerTest {
     private fun marker(): File = File(tempDir, GuestImageStamp.FILE_NAME)
 
     @Test
+    fun `interruption after payload extraction leaves no marker and fresh install can retry`() {
+        val image = GuestImage("rootfs.bin", 32)
+        val bytes = archive("etc/hostname" to "complete-payload")
+        val extractor = AssetExtractor(RecordingLinkCreator())
+        val outcome = GuestImageInstaller.ensure(
+            tempDir, image, { ByteArrayInputStream(bytes) }, extractor = extractor,
+            onProgress = { percent ->
+                if (percent == 100) {
+                    assertEquals("complete-payload", File(tempDir, "etc/hostname").readText())
+                    assertFalse(marker().exists(), "The extractor must not publish a bare marker")
+                    throw java.io.IOException("Interrupted before stamp publication")
+                }
+            },
+        )
+        assertTrue(outcome is GuestImageOutcome.Failed)
+        assertFalse(marker().exists())
+        assertTrue(GuestImageInstaller.installFresh(tempDir, image, { ByteArrayInputStream(bytes) }, extractor))
+        assertEquals(GuestImageStamp(32, "rootfs.bin", sha256(bytes)), GuestImageStamp.read(marker()))
+    }
+
+    @Test
     fun `fresh install stamps the actual image and retries an interrupted extraction`() {
         val image = GuestImage("rootfs-agent.bin", 33)
         val extractor = AssetExtractor(RecordingLinkCreator())
