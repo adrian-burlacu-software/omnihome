@@ -1,10 +1,10 @@
-# Mainline catch-up: draft review checkpoint
+# Mainline catch-up: review evidence
 
 Updated 2026-12-02. The desktop source now targets Omarchy 4.6.0-rc3.
 RC2 device results below are historical. RC3 images, migration, reset,
-application and automated input checks pass; physical checks are being completed
-before review readiness. PR #72 is merged; the
-changes from #84 and #85 have landed on main and those PRs are closed. Keep this PR in draft while its device gates remain open.
+application and automated input checks pass. The branch is ready for review;
+the remaining physical checks are listed as merge conditions below. PR #72 is
+merged; the changes from #84 and #85 have landed on main and those PRs are closed.
 
 ## What changes
 
@@ -131,6 +131,19 @@ The original clipboard is restored. Physical checks are separate. Each completed
 device run restores the exact reference APK and verifies all 634 original
 configuration files unchanged.
 
+The reset harness initially could not reach a control below the Settings
+viewport in Samsung desktop mode. Scrolling the actual preference panel
+completes the production reset. For application touch tests, the harness checks
+the display surface's real origin and dimensions: Samsung can still label a
+maximized window `freeform`. This is test navigation, not a changed reset path.
+
+The same inspection exposed loading artwork beneath the transparent Settings
+fragment. Settings now uses an empty host. Desktop APK70 passes cold and warm
+Settings checks on the tablet: launcher controls are absent, the reset dialog
+opens and cancels without changing image provenance, and both return paths
+reach the desktop. The exact reference APK and all 634 configuration hashes
+are verified afterward.
+
 The initial RC3 Agent passed fresh extraction, exact image stamping, model download,
 Python/TLS/Vulkan/Git checks and engine/proxy readiness. Its pip probe exposed
 Arch rejecting bootstrap into externally managed system Python. Startup now
@@ -159,6 +172,15 @@ entries, with the correct assets and native libraries for each flavor.
 | Agent image | `f9364512646771b3925ea57a78712bcafcd731a8defa40054e6b9f9b376454cf` |
 | Desktop test APK69 | `f9c83af474e20722fab1dbb093371fbb3e2e7694878ef0bde9c5db639f546793` |
 | Agent test APK67 | `3404fe84cc10cd42214627feb57134f41383a3167d1d85a55794632b6744138b` |
+| Settings follow-up APK70 | `98b494a8ed0137b3f6d5f63603fd1fff526964c03acf12933abc79fd995fb85b` |
+
+APK70 was built from `4723967b9ed6e73372cdfb1bc1c713c51c57ead6` and passes
+lint and 560 desktop tests (one conditional skip). The only functional source
+change since APK69 is the Settings view host. Comparing every APK member finds
+changes only in two DEX files and signing metadata; runtime images, assets,
+native libraries, Android manifest and resources are identical. The migration,
+reset and runtime results above therefore retain their explicit APK69 identity;
+APK70 adds the focused Settings validation without another reboot or reset.
 
 The tested runtime target is
 `56deb7bae64e6df075a38b04b6611408ee2441aae9d6677093afde90be9d255c`,
@@ -360,7 +382,7 @@ took 578.155 s through readiness (556.645 s migration + 21.510 s launch).
 After the final test36e failure, the exact reference APK and original text
 clipboard were restored; all 634 checked original config files were unchanged.
 
-## Review order and remaining gates
+## Review order and merge conditions
 
 [PR #72](https://github.com/zweck/omdroid/pull/72) has merged. Review and land
 [Termux app #1](https://github.com/zweck/termux-app/pull/1) and
@@ -368,13 +390,15 @@ clipboard were restored; all 634 checked original config files were unchanged.
 the startup-cover follow-up #83. The changes from #84 and #85 have already
 landed on main and those PRs are closed. Both dependency PRs are open for review. All
 checks must pass on each final head. Source reconciliation,
-ABI-matched integration and the RC2 XWayland cursor/input regression are complete.
-Keep the PR in draft for the remaining device gates:
+ABI-matched integration and the RC3 migration/reset/application/cursor/input
+regressions are complete. The PR is open for review. Predictive/non-Latin IME
+composition and physical keyboard visibility, dock/pointing-device behavior,
+audible audio and radio join/pair checks remain unverified before merge.
+These results are not inferred from injected keys or source-level tests.
+The hands-on test window ended with no physical pass recorded, and the exact
+reference desktop was restored. The final disposable RC3 guest is retained
+for those checks.
 
-1. Complete predictive/non-Latin IME composition and physical keyboard visibility,
-   dock/pointing-device, audible
-   audio and radio join/pair checks on the upgraded stack. These results are
-   not inferred from injected keys or source-level tests.
 The controlled full-stack comparison is complete and exposes a startup
 regression: median 13.720 → 20.682 s (50.7% slower). This remains a known
 limitation for review. Follow-up Perfetto measurements locate most additional
@@ -396,7 +420,7 @@ are not in Git. Rebuild with the documented package/image tools and reviewed
 signed graphics inputs. Checked-in manifests identify the tested local inputs;
 they do not distribute the local review APK or authorize a production signing
 key. Raw tablet traces, clipboard contents and user configuration are not
-published with this draft.
+published with this review.
 
 The parent uses project-owned `zweck/termux-app` and `zweck/termux-x11` URLs,
 with pins `c8e3f7a8fa531399e34d6579d58120b6a361f4e1` and

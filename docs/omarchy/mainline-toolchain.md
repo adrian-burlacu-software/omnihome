@@ -30,7 +30,7 @@ upstream reviews, but **maintainer review and landing on the upstream branches
 remain required before merging the parent PR**. Recheck the pins if those
 reviews are rebased or squashed. No personal fork is the permanent dependency.
 
-At RC3 implementation head `4897d436`, host validation passes for both application
+For the RC3 implementation and subsequent Settings repair, host validation passes for both application
 flavors (560 tests each, one skip each), X11 (54 tests, including the 20 IME
 policy tests), and the terminal emulator (145 tests), with no failures or errors.
 Both flavors pass lint. The local build includes the generated desktop payload;
