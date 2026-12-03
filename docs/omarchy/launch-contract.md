@@ -872,7 +872,9 @@ pins/custom repositories and Nautilus-dependent apps, and validates the complete
 package and graphics cohort. A payload-free metapackage is a valid package DB
 entry. The full old-image transaction and normal-launch migration pass on the
 tablet, including the actual Android restart boundary and confirmed migrated
-boot. Cancellation/reset and existing-document-URI writes remain device gates.
+boot. The RC3 Android lifecycle test also passes cancellation during copying
+and package installation, explicit retry, existing-document-URI writes into the
+confirmed new root, and reset of that migrated guest with retained old versions.
 
 Fresh images and unpublished upgrade clones share `browser_defaults.py`.
 It updates only the exact shipped Chromium flags (with its optional managed IME
@@ -910,7 +912,9 @@ without following symlinks. An interrupted reset resumes before root selection.
 Package directories can have no owner permissions. Reset repairs owner access
 on an inaccessible directory and retries only when its permission bits changed;
 other access failures still stop deletion and retain the reset request.
-Settings and launcher views share a singleTask activity. Returning from Settings
+Settings and launcher views share a singleTask activity. Settings uses an empty
+view host so the transparent preference fragment cannot expose loading artwork
+or progress controls beneath it. Returning from Settings
 (including after reset) removes its fragment and binds launcher views before any
 launch decision. Settings intents work on both cold and existing activities;
 onResume does not forward over a displayed settings screen.

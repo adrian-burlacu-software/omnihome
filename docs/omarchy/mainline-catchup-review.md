@@ -1,8 +1,9 @@
 # Mainline catch-up: draft review checkpoint
 
 Updated 2026-12-02. The desktop source now targets Omarchy 4.6.0-rc3.
-RC2 device results below are historical; RC3 image, migration and physical
-checks are being repeated before review readiness. PR #72 is merged; the
+RC2 device results below are historical. RC3 images, migration, reset,
+application and automated input checks pass; physical checks are being completed
+before review readiness. PR #72 is merged; the
 changes from #84 and #85 have landed on main and those PRs are closed. Keep this PR in draft while its device gates remain open.
 
 ## What changes
@@ -115,9 +116,20 @@ the source home and package database hashes are unchanged. An existing persisted
 document URI saves into the newly selected root while both old copies retain
 their original document. A force-stop/relaunch keeps the confirmed selection
 and saved contents. The launcher also waits for foreground before starting the
-desktop after the long upgrade. Reset and physical checks are being completed
-from that confirmed root. Each completed device run restores the exact reference
-APK and verifies all 634 original configuration files unchanged.
+desktop after the long upgrade. Production Settings reset then removes the
+disposable base and retained clones, preserves other guest directories, and
+extracts the exact current image with its version 32 stamp. Runtime, provider,
+default and application checks pass on the fresh root. GTK/Papers, PRoot,
+Chromium WebGL1/2 and close, terminal input, Omaview and application launches
+retain the same main shell process throughout the sequence.
+
+The fresh RC3 image also passes three XWayland cursor hide/show, config-reload
+and application-relaunch cycles with the same compositor and no new crash.
+Actual Android/Wayland clipboard transfers pass in both directions with Unicode
+and newlines; X11 paste/key input and normal/password/nontext focus pass.
+The original clipboard is restored. Physical checks are separate. Each completed
+device run restores the exact reference APK and verifies all 634 original
+configuration files unchanged.
 
 The initial RC3 Agent passed fresh extraction, exact image stamping, model download,
 Python/TLS/Vulkan/Git checks and engine/proxy readiness. Its pip probe exposed
@@ -197,9 +209,10 @@ Sources: [Aquamarine package change](https://github.com/omacom/omarchy-pkgs/comm
 
 ## Regression assessment against Omdroid
 
-Omdroid main `904be6bbd875b14087756225d455ac61c37c0cae` is now reconciled into
-this draft. Release 0.0.30, TensorFold flavors and IME resize coalescing are retained; final hardware validation
-remains separate. Both parent histories are retained, including the X11 fixes
+Omdroid main `eca53e5437bc91429d934f729d4fa2140f0ceaf5` is reconciled into
+this branch. Desktop 0.0.32, Agent 0.1.10, both product flavors and IME resize
+coalescing are retained; physical hardware validation remains separate.
+Both parent histories are retained, including the X11 fixes
 ported into the newer `lorie/` module layout.
 
 | Existing mainline fix | Reconciled behavior and regression coverage |
@@ -352,17 +365,13 @@ clipboard were restored; all 634 checked original config files were unchanged.
 [PR #72](https://github.com/zweck/omdroid/pull/72) has merged. Review and land
 [Termux app #1](https://github.com/zweck/termux-app/pull/1) and
 [Termux X11 #2](https://github.com/zweck/termux-x11/pull/2) before this PR, then
-the startup follow-ups #83–#85. Both dependency PRs are open for review. All
+the startup-cover follow-up #83. The changes from #84 and #85 have already
+landed on main and those PRs are closed. Both dependency PRs are open for review. All
 checks must pass on each final head. Source reconciliation,
 ABI-matched integration and the RC2 XWayland cursor/input regression are complete.
 Keep the PR in draft for the remaining device gates:
 
-1. Complete final-cohort Android package-install cancellation, successful
-   migration retry, persisted document-URI saves, and reset/recovery of a
-   migrated guest with retained old versions. Restart exclusion and copy
-   cancellation pass. Further migration validation requires an attended
-   Android reboot after installing the next test APK.
-2. Complete predictive/non-Latin IME composition and physical keyboard visibility,
+1. Complete predictive/non-Latin IME composition and physical keyboard visibility,
    dock/pointing-device, audible
    audio and radio join/pair checks on the upgraded stack. These results are
    not inferred from injected keys or source-level tests.
