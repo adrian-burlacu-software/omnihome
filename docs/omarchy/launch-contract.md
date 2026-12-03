@@ -150,6 +150,14 @@ not work under proot) and `su`/`run0`/`pkexec` cannot help, but 70 of Omarchy's 
   private storage, so `sudo` grants no privilege it did not already have. `systemctl` still does
   not work (there is no systemd in this guest).
 
+The headless Agent prepares `~/.local/share/omdroid/python` with `python3 -m venv`
+on first startup. The bundled ensurepip wheel supplies pip without network access;
+Arch system Python stays externally managed. The Agent exports that environment
+as `VIRTUAL_ENV` and puts its executables first on `PATH`, so the proxy and its
+unprivileged shell tools share the same package installation. Later starts reuse
+a working environment or retry an incomplete one. Bootstrap errors are retained
+in `~/.local/state/omdroid/python-bootstrap.log` and do not block inference.
+
 ## 8. Docking (monitor, keyboard, mouse)
 
 A monitor appearing is a dock; it going away is an undock. Neither is a reason to restart the

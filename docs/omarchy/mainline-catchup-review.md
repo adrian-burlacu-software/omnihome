@@ -105,6 +105,14 @@ The complete migration/reset and physical checks still need to pass with this
 fix. Each completed device run restored the exact reference APK and verified
 all 634 original configuration files unchanged.
 
+The RC3 Agent passed fresh extraction, exact image stamping, model download,
+Python/TLS/Vulkan/Git checks and engine/proxy readiness. Its pip probe exposed
+Arch rejecting bootstrap into externally managed system Python. Startup now
+creates and reuses a private environment from the bundled wheel, with a retained
+failure log and nonfatal fallback. Offline ARM validation and real-device
+inference remain separate checks; an engine-ready response alone is not an
+inference pass.
+
 ## RC2 update (historical)
 
 The desktop advances 51 upstream commits from the preceding `fa3c833` pin.
