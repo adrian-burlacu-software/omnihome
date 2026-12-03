@@ -4,6 +4,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import com.github.luben.zstd.ZstdInputStream
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import java.io.BufferedInputStream
 import java.io.File
@@ -44,6 +45,36 @@ internal object OsLinkCreator : LinkCreator {
     }
 }
 
+/** The shape of a tar member the extractor is about to materialise; see [MemberHooks]. */
+internal enum class MemberKind { DIRECTORY, SYMLINK, HARD_LINK, FILE }
+
+/**
+ * The overlay applier's seam into the one extraction loop. A full image runs with
+ * [NONE] and behaves exactly as before; `OverlayApplier` uses it to leave its own
+ * metadata out of the tree, back up what a member replaces, clear a path whose
+ * type changed and leave an identical file alone.
+ */
+internal interface MemberHooks {
+    /** True consumes the member without writing anything. */
+    fun skip(name: String): Boolean
+
+    /**
+     * Called just before [entry] is written at [file] (for a regular file, only
+     * once the keep-existing rule has let it through). False consumes the member
+     * without writing it.
+     */
+    fun beforeWrite(entry: TarArchiveEntry, file: File, kind: MemberKind): Boolean
+
+    companion object {
+        val NONE: MemberHooks =
+            object : MemberHooks {
+                override fun skip(name: String): Boolean = false
+
+                override fun beforeWrite(entry: TarArchiveEntry, file: File, kind: MemberKind): Boolean = true
+            }
+    }
+}
+
 class AssetExtractor internal constructor(private val linkCreator: LinkCreator) {
 
     constructor() : this(OsLinkCreator)
@@ -72,6 +103,16 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
         targetDir: File,
         keepExisting: (member: String) -> Boolean = { false },
         onProgress: (percent: Int) -> Unit = {}
+    ): String = extract(input, totalBytes, targetDir, keepExisting, onProgress, MemberHooks.NONE)
+
+    /** [extract] with the overlay applier's [hooks] around every member. */
+    internal fun extract(
+        input: InputStream,
+        totalBytes: Long,
+        targetDir: File,
+        keepExisting: (member: String) -> Boolean,
+        onProgress: (percent: Int) -> Unit,
+        hooks: MemberHooks,
     ): String {
         skippedLinks = 0
         targetDir.mkdirs()
@@ -99,20 +140,29 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
             TarArchiveInputStream(decompress(buffered)).use { tar ->
                 var entry = tar.nextEntry
                 while (entry != null) {
+                    if (hooks.skip(entry.name)) {
+                        // The reader skips the member's data on the next call.
+                        entry = tar.nextEntry
+                        continue
+                    }
                     val outFile = File(targetDir, entry.name)
                     if (entry.isDirectory) {
-                        createdDirs.add(outFile.path)
-                        outFile.mkdirs()
+                        if (hooks.beforeWrite(entry, outFile, MemberKind.DIRECTORY)) {
+                            createdDirs.add(outFile.path)
+                            outFile.mkdirs()
+                        }
                     } else if (entry.isSymbolicLink) {
                         ensureParent(outFile, createdDirs)
-                        try {
-                            linkCreator.create(entry.linkName, outFile.absolutePath)
-                        } catch (_: ErrnoException) {
-                            // `ln -sf` ignored its exit status, so a link the
-                            // kernel refuses leaves the member missing instead
-                            // of failing the whole extraction; count it so the
-                            // real-image test can see it.
-                            skippedLinks++
+                        if (hooks.beforeWrite(entry, outFile, MemberKind.SYMLINK)) {
+                            try {
+                                linkCreator.create(entry.linkName, outFile.absolutePath)
+                            } catch (_: ErrnoException) {
+                                // `ln -sf` ignored its exit status, so a link the
+                                // kernel refuses leaves the member missing instead
+                                // of failing the whole extraction; count it so the
+                                // real-image test can see it.
+                                skippedLinks++
+                            }
                         }
                     } else if (entry.isLink) {
                         // Hard-link member into the archive (terminfo and zoneinfo
@@ -123,24 +173,29 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
                         // device; copy the target instead (all copies together are
                         // only a few megabytes).
                         ensureParent(outFile, createdDirs)
-                        outFile.delete()
-                        val target = File(targetDir, entry.linkName)
-                        try {
-                            if (target.isFile) {
-                                target.copyTo(outFile, overwrite = true)
-                                if (target.canExecute()) {
-                                    outFile.setExecutable(true)
+                        if (hooks.beforeWrite(entry, outFile, MemberKind.HARD_LINK)) {
+                            outFile.delete()
+                            val target = File(targetDir, entry.linkName)
+                            try {
+                                if (target.isFile) {
+                                    target.copyTo(outFile, overwrite = true)
+                                    if (target.canExecute()) {
+                                        outFile.setExecutable(true)
+                                    }
+                                } else {
+                                    skippedLinks++
                                 }
-                            } else {
+                            } catch (_: Exception) {
                                 skippedLinks++
                             }
-                        } catch (_: Exception) {
-                            skippedLinks++
                         }
                     } else {
                         ensureParent(outFile, createdDirs)
-                        if (outFile.exists() && keepExisting(entry.name)) {
-                            // The user's file wins. Its archive member still has
+                        if ((outFile.exists() && keepExisting(entry.name)) ||
+                            !hooks.beforeWrite(entry, outFile, MemberKind.FILE)
+                        ) {
+                            // The user's file wins (or the overlay found the same
+                            // bytes already there). Its archive member still has
                             // to be consumed so the next header lands right, and
                             // the bytes still pass through the digest.
                             var remaining = entry.size
@@ -196,7 +251,7 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
      * bootstrap keeps its format. Unknown bytes fail loudly instead of letting
      * the tar reader report a truncated archive.
      */
-    private fun decompress(input: BufferedInputStream): InputStream {
+    internal fun decompress(input: BufferedInputStream): InputStream {
         input.mark(MAGIC_BYTES)
         val magic = ByteArray(MAGIC_BYTES)
         var read = 0
