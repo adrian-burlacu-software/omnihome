@@ -171,6 +171,20 @@ install_root_broker() {
     echo "Installed fake root: /etc/phoshdroid/omdroid-rootd.py omdroid_root.py sudo, /usr/local/bin/sudo -> /etc/phoshdroid/sudo"
 }
 
+install_bwrap_shim() {
+    # glycin, which gdk-pixbuf uses to decode SVG icons, runs its loader under
+    # bwrap. bwrap cannot create user namespaces under proot: it exits 1 with
+    # "Can't read /proc/sys/kernel/overflowuid", the icon never loads, and GTK
+    # aborts the whole process on its first fatal icon assertion - Brave died
+    # opening the save-image dialog this way. Nothing in this sandbox can use
+    # bwrap's isolation, so install the shim that discards the flags and execs
+    # the payload, and keep the real binary beside it.
+    if [ -e "$WORK/stage/usr/bin/bwrap" ] && ! grep -q "bwrap shim for proot" "$WORK/stage/usr/bin/bwrap" 2>/dev/null; then
+        mv "$WORK/stage/usr/bin/bwrap" "$WORK/stage/usr/bin/bwrap.real"
+    fi
+    install -Dm755 "$OVERLAY_DIR/etc/phoshdroid/bwrap-shim.sh" "$WORK/stage/usr/bin/bwrap"
+}
+
 # Fresh installs and APK updates must use the exact same pinned desktop. The
 # agent image has no desktop: it never starts the Omarchy shell, and
 # /usr/share/omarchy is in AGENT_EXCLUDE_PATHS, so the payload is not built or
@@ -213,6 +227,9 @@ else
     # sudo client and their transport, plus the /usr/local/bin/sudo link; the same
     # function installs them in the agent variant (install_root_broker).
     install_root_broker
+    # bwrap cannot sandbox anything under proot, and glycin aborts GTK apps when it
+    # fails; replace it with the flag-discarding shim (install_bwrap_shim).
+    install_bwrap_shim
     # Build tools: the fakeroot shim makepkg calls for packaging (the other client
     # of the broker protocol in omdroid_root.py) and the yay shim that installs
     # yay-bin on first use (docs/omarchy/r6b-yay-report.md).
