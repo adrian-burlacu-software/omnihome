@@ -129,6 +129,8 @@ object GuestRuntimeAccess {
         retryRequested = false
         migrationThread = Thread.currentThread()
         progress.begin()
+        val transaction = GuestPackageTransaction(File(app.applicationInfo.nativeLibraryDir),
+            File(app.filesDir, "guest-update-transactions"), File(app.filesDir, ".gu"))
         try {
             check(GuestUpdateService.isActive()) { "The desktop update service has stopped" }
             val source = state.roots.activeRoot()
@@ -143,9 +145,7 @@ object GuestRuntimeAccess {
                     "# Managed by Omdroid.\nnameserver 1.1.1.1\nnameserver 1.0.0.1\n" +
                         "nameserver 8.8.8.8\nnameserver 8.8.4.4\n",
                 )
-                GuestPackageTransaction(File(app.applicationInfo.nativeLibraryDir),
-                    File(app.filesDir, "guest-update-transactions"), File(app.filesDir, ".gu"))
-                    .run(source, clone, inputs, state.bundle, progress::stage)
+                transaction.run(source, clone, inputs, state.bundle, progress::stage)
                 progress.stage(GuestUpdateProgress.Stage.VERIFYING)
                 GuestRuntimeCompatibility.checkTarget(clone, state.requirement)
                 progress.stage(GuestUpdateProgress.Stage.DESKTOP_FILES)
@@ -157,7 +157,9 @@ object GuestRuntimeAccess {
         } finally {
             progress.finish()
             migrationThread = null
-            accessGate.endMutation()
+            // A timed-out cancellation must not admit reset/retry while its worker still writes.
+            // Retain the gate until the app process restarts in this exceptional case.
+            if (!transaction.hasLiveProcess) accessGate.endMutation()
         }
     }
 

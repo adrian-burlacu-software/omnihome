@@ -14,9 +14,33 @@ class GuestPackageTransactionTest {
     private val manifest = GuestUpdateBundle.Manifest("a".repeat(64), "b".repeat(64), 100, 200)
 
     @Test fun `progress polling can be interrupted and terminates the transaction`() {
-        val transaction = GuestPackageTransaction(parent, parent, parent)
+        val transaction = GuestPackageTransaction(parent, parent, parent) { child ->
+            GuestTransactionStop.stop(child, signal = { pid, signal ->
+                check(ProcessBuilder("kill", "-$signal", "$pid").start().waitFor() == 0)
+            })
+        }
         val progress = File(parent, "progress.properties").apply { writeText("format=1\nstage=downloading\n") }
-        val child = ProcessBuilder("sh", "-c", "exec sleep 30").start()
+        // Like PRoot, this supervisor owns cleanup of a worker. Killing only the
+        // supervisor bypasses its handler and leaves the worker alive.
+        val workerPid = File(parent, "worker.pid")
+        val script = """
+            import os, signal, sys, time
+            child = os.fork()
+            if child == 0:
+                time.sleep(30)
+                os._exit(0)
+            def stop(signum, frame):
+                os.kill(child, signal.SIGKILL)
+                os.waitpid(child, 0)
+                sys.exit(0)
+            signal.signal(signal.SIGQUIT, stop)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGQUIT})
+            with open(sys.argv[1], 'w') as stream:
+                stream.write(str(child))
+            while True:
+                time.sleep(1)
+        """.trimIndent()
+        val child = ProcessBuilder("python3", "-c", script, workerPid.path).start()
         val reported = CountDownLatch(1)
         val outcome = AtomicReference<Throwable?>()
         val worker = thread {
@@ -28,13 +52,19 @@ class GuestPackageTransactionTest {
         }
         try {
             assertTrue(reported.await(5, TimeUnit.SECONDS), "Progress must be reported while the child runs")
+            assertTrue(workerPid.isFile, "Supervisor must have registered its cleanup handler")
+            val descendant = ProcessHandle.of(workerPid.readText().toLong()).orElseThrow()
+            assertTrue(descendant.isAlive)
             worker.interrupt()
-            worker.join(5000)
+            worker.join(7000)
             assertFalse(worker.isAlive, "Cancel must interrupt the wait promptly")
             assertInstanceOf(InterruptedException::class.java, outcome.get())
             assertTrue(child.waitFor(5, TimeUnit.SECONDS), "Cancel must terminate the child")
+            assertFalse(descendant.isAlive, "Cancel must stop the supervised worker before returning")
+            assertFalse(transaction.hasLiveProcess)
         } finally {
             worker.interrupt()
+            if (workerPid.isFile) ProcessHandle.of(workerPid.readText().toLong()).ifPresent { it.destroyForcibly() }
             child.destroyForcibly()
             worker.join(5000)
             child.waitFor(5, TimeUnit.SECONDS)

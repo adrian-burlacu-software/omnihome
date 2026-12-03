@@ -9,7 +9,15 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /** Run only on a stopped, unpublished clone; root publication belongs to GuestRootUpdate. */
-class GuestPackageTransaction(private val nativeLibraryDir: File, private val work: File, private val runtimeParent: File) {
+class GuestPackageTransaction(
+    private val nativeLibraryDir: File,
+    private val work: File,
+    private val runtimeParent: File,
+    private val stopTransaction: (Process) -> Unit = { GuestTransactionStop.stop(it) },
+) {
+    private var process: Process? = null
+    val hasLiveProcess: Boolean get() = process?.isAlive == true
+
     fun run(source: File, candidate: File, inputs: File, manifest: GuestUpdateBundle.Manifest,
             onStage: (GuestUpdateProgress.Stage) -> Unit = {}): File {
         require(source.canonicalFile != candidate.canonicalFile) { "The original guest cannot be the migration target" }
@@ -55,6 +63,7 @@ class GuestPackageTransaction(private val nativeLibraryDir: File, private val wo
             put("LD_LIBRARY_PATH", nativeLibraryDir.absolutePath)
         }
         val child = process.redirectErrorStream(true).redirectOutput(log).start()
+        this.process = child
         child.outputStream.close()
         onStage(GuestUpdateProgress.Stage.CHECKING_PACKAGES)
         val status = awaitTransaction(child, File(state, "updates/${manifest.cohort}/progress.properties"), onStage)
@@ -68,6 +77,7 @@ class GuestPackageTransaction(private val nativeLibraryDir: File, private val wo
     }
 
     internal fun awaitTransaction(child: Process, progressFile: File, onStage: (GuestUpdateProgress.Stage) -> Unit): Int {
+        process = child
         var lastStage: GuestUpdateProgress.Stage? = null
         try {
             while (true) {
@@ -78,8 +88,11 @@ class GuestPackageTransaction(private val nativeLibraryDir: File, private val wo
                 if (finished) return child.exitValue()
             }
         } catch (error: InterruptedException) {
-            child.destroyForcibly()
-            Thread.currentThread().interrupt()
+            try {
+                stopTransaction(child)
+            } finally {
+                Thread.currentThread().interrupt()
+            }
             throw error
         }
     }

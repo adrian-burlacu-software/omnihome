@@ -90,6 +90,21 @@ now distinguishes short pip module probes from its long-running proxy stub;
 it verifies one-time offline bootstrap and continued startup on bootstrap
 failure.
 
+RC3 production images pass archive and native-overlay validation. The desktop
+and Agent APKs both pass lint and 555 unit tests each (one existing skip each).
+The Agent image removes a leftover VapourSynth fish hook; its verifier checks
+the pip 26.2.2 wheel actually bundled by locked Python 3.14.10.
+
+The RC3 migration test passed its restart boundary and copy cancellation/retry,
+then timed out waiting for package cancellation. A bounded Android reproduction
+identified an orphaned `gpg-agent` after force-killing PRoot; PRoot's `SIGQUIT`
+cleanup stopped both the transaction and the detached helper. Cancellation now
+uses that handler and waits for exit before releasing the mutation gate. A host
+regression covers supervised-child cleanup, repeated cancellation and timeout.
+The complete migration/reset and physical checks still need to pass with this
+fix. Each completed device run restored the exact reference APK and verified
+all 634 original configuration files unchanged.
+
 ## RC2 update (historical)
 
 The desktop advances 51 upstream commits from the preceding `fa3c833` pin.
