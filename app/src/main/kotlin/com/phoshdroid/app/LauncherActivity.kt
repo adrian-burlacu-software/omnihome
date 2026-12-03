@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.system.Os
 import android.view.View
 import android.view.WindowInsets
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -148,7 +149,9 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun showSettings() {
         showingSettings = true
-        setContentView(R.layout.activity_launcher)
+        // The preference fragment is transparent. Give it an empty host so
+        // launcher artwork and progress controls cannot show through it.
+        setContentView(FrameLayout(this))
         applySystemBarInsets()
         supportFragmentManager.beginTransaction()
             .replace(android.R.id.content, SettingsFragment()).commitNow()
