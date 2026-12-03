@@ -1,21 +1,21 @@
 {
   "format": 1,
-  "target_frozen_utc": "2026-12-01T03:25:46.065766+00:00",
+  "target_frozen_utc": "2026-12-03T02:49:14.935511+00:00",
   "repositories": {
     "omarchy": {
       "url": "https://pkgs.omarchy.org/rc/aarch64/omarchy.db",
-      "sha256": "e430d17481cf113278f0b004d86d068c6955c0483ac5d24d2514cfb4b29b39e7",
-      "bytes": 110875
+      "sha256": "a5a4cba853dc10bfcd8b041b0d92a687602fd743dc23cf468cff1b0d8c97ee67",
+      "bytes": 123767
     },
     "core": {
       "url": "https://arm-rc-mirror.omarchy.org/aarch64/core/core.db",
-      "sha256": "137f390c898e7fece4635076ac0b0f297e5de1e2ca6ec1825ef6af78bd4dc8a2",
-      "bytes": 257496
+      "sha256": "35aff8083b417a78b238d9af57350276d569b259cd553e5c397e936157747e4e",
+      "bytes": 257518
     },
     "extra": {
       "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/extra.db",
-      "sha256": "113a86cf0b1894dbd668b78d1d2e0ba88edb414ed5dd47eba995293f87d91237",
-      "bytes": 10813256
+      "sha256": "6a03f4986a61e6c437c7685c4cdb8e227f9c6f334ba9b27479fbc1a3635652cf",
+      "bytes": 10820750
     }
   },
   "packages": [
@@ -415,19 +415,19 @@
     },
     {
       "name": "bat",
-      "version": "0.26.1-3",
+      "version": "0.27.0-1",
       "repo": "extra",
-      "filename": "bat-0.26.1-3-aarch64.pkg.tar.xz",
-      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/bat-0.26.1-3-aarch64.pkg.tar.xz",
-      "sha256": "f795fe698a5b48f50994185bc75878838dde831f3a8181db6178dc54557db910",
-      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmqv710ACgkQdxk/FSvb5qaRqRAAq2IqLvVpjLv/08mSGESrkLTbIbxUz3hBAr4y1EM4gg9Pl/V3mhz8ty2CSEyjL345EG+27bgDpc0t9uAOD/F7SRHLW01DZvb5Hx9ZmE2PxOpHSE2sG3LgHIDveBuILomO7zbe2iPODVp465rd7yUCxAKl+mYUDw7M0NLj/C7U9U0tQGlLkRuGuTbtK5NDKzCYJTCaEjKNn57WOl4Qcxh1g3L6HNFvsQmAZDOZX6X6rMqmpnBj7pbb/Lor6r0wNRv44wQ3ltWD3panfdaiQA+eI3CsbjtrTsC3Ltd+RKpiLDlMXK80yYYaDOCtvCY/afm7PAAicuv6esgd5n35vubdDqKdy6VkI3i8bNtlTYBVgbHkKW5vgdeV7a7eXWgSD0lBgVX/agsTXThoPdtVt/CCJYGlE6VzdfOVhI0KWr4Z+pl1RxgbNd/VPAkxrstsmCH+m0SvAP7f6dNl/vDJFRizF3EzNMx3CMq69t9J4Ksseq07VZIRK1NjVfJVQ8nAYXAA5uB4d7q/IDglaGD+UWeCtBSu0K2Ld2dhkXcBKdjzlGDeVn1Op4OznFFUL456DuOvlw+P18vsTfkIiqd7srZzwMqb3fcwsQxCuyqJS+6urjQSJa7D8dAaG7rjBK48/tsIq/wuGO/ooIl2HjJ3JvTkCtLhwvT2QbUCxfDmndyaU58=",
+      "filename": "bat-0.27.0-1-aarch64.pkg.tar.xz",
+      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/bat-0.27.0-1-aarch64.pkg.tar.xz",
+      "sha256": "20381ba9db12c288510dab5ff9300b08cda04b63b65cf13437d09676485c7cf4",
+      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmsOIooACgkQdxk/FSvb5qZO5Q//VIA8Sr4M5gmwn4lTzXcCc58ZglMgf06llilD8tE4d9Z0h6zn2cQ3hLvjaft0YJ5vajpAvcNO90jblYTTupOzuq7uA4HBoGqp7SHU+PiP4Em0Mvj+MhE7dv+9WhMAZH0X4ErB+oqb1OgvtKpdTu5Y+Clcvj9zaalh7HbaLlJIXnZZ0E3fzQsIgn0MIXawrXcREjXtDtCSTocrkGBT7v9yTNZ3I7/elEjRp04coVQTAFp9MiL/bqwJ4gh4Oiy38HD121vRaTzX+Lxq0oyFRaU1Sq7oDMdkmgljkBfrrA9SMy2w5woAXOod0bs5YgRecR9TEZEPq38jkxwBhI8WVvPsZF9PwksGZ96Ba7YGgS/ADNRcqg1WV2oLl0X4ddlHcA7WsEZGIrGhPipeQ1qtBte43ORpYToiBB68HINQKqbr/mtt0rOwRzMyNNzEZ2cJkfXdhAG8w46+v0hzit7vqVronUFnhgAMG1qPt0wARhvoAXUtnXOVQHaT8Q/0h9HvtU/0cLmzq/6KOb7wjRzaMKHv24Dvr7/4kBTW0ChMHinrP4l9UFw3x1vPrWpXTF0h0HXRTBD74eLxtkwcGbul5fnd5doRqdXuNjSZJ1w+c0nAM3ykjNaumlAfuz/u3Tlylr42CWp6mjC2qbqu6o/uCrxXaPAo1D1W76hXd8FAbImVL+U=",
       "dependencies": [
         "libgcc",
         "glibc",
         "libgit2",
         "oniguruma",
         "zlib",
-        "libgit2.so=1.9-64"
+        "libgit2.so"
       ]
     },
     {
@@ -507,12 +507,12 @@
     },
     {
       "name": "btop",
-      "version": "1.4.8-1",
-      "repo": "extra",
-      "filename": "btop-1.4.8-1-aarch64.pkg.tar.xz",
-      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/btop-1.4.8-1-aarch64.pkg.tar.xz",
-      "sha256": "155776bddab2390eedfbd080992521cd34351a7ca7b0d2fc956de14967787f7b",
-      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmr57wcACgkQdxk/FSvb5qZzpBAAoTN4LVXRfZAVRZcYiv0gRXQIi7MroufNoraoP9kKnxpGuEqlCagqiYWNjsn+n9hkG59jHbPmUiqCvZjLLcrB1MIysedU77qJXBgaFyctAVkxiFAp7MfxuxZoOcEYgtwfv5ewLvRhbEAiwXXpxiIZYaC0SzLAkjdjpEpE5FBakxrEvx3jdNJZ4RR17x7+oucCMvQT9GPIM8NghT1AgdWCB73t2wSFifMv28vjT8PtYplcYhnsnwWwQ21rPu9MFI90gv1+Q8007aPF/6JWXiVgOOdi7uEMyfhX4klRCJuMMMRj4y3T7i0TiP9WuDndsHbehcTcqH2ENWgIwrezu2bGkyDjeO911ODV6wpvClzUbiHbeKRE5iCZ9dFQe0IUkgRYAnGK8FRYuWoLFOMlLVcf0+8m1QQdLQn3zteFVMCmfKYcsIF8ax7D9rG1neebfheFrcYdgb0I3K7k5jsX3GfGpTs3iKEVbLCc8d1wshjldnjICsV34ckQE7xBH+OsIbt7QHSv6PNHTUVxDqyS6Yd1H7CKE+XYE4KcdMznCRuUd5hdc9m3fmtQnOebwe4rBh5hZfJNX4NStFfyTbqa3dNw2ZRE4D+vRZ90dDDNt6TluEz1gUSYcZQRxfzuxC6AdIfZa4xSJm0f9s5U8dKYmmOnrLKO8JX8lhhaHUDhp4gYlNg=",
+      "version": "1.4.8-1.1",
+      "repo": "omarchy",
+      "filename": "btop-1.4.8-1.1-aarch64.pkg.tar.zst",
+      "url": "https://pkgs.omarchy.org/rc/aarch64/btop-1.4.8-1.1-aarch64.pkg.tar.zst",
+      "sha256": "22aa898e0274a7a703733973239f6597f6700ace5671bead4c312ff6343dd3ca",
+      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxA3FAAKCRDwE07mgMrFcR2xAPwKejHAzREOkXn7YsPD0BAyn5c+RV9BgyVwgq4Ve/+ChwEA5xUyP0u/VojQTC6D6pGSmrHEJSkOOlAW1ShkjEyUqgc=",
       "dependencies": [
         "glibc",
         "hicolor-icon-theme",
@@ -654,12 +654,12 @@
     },
     {
       "name": "chromium",
-      "version": "158.0.8127.88-3",
+      "version": "158.0.8127.107-2",
       "repo": "omarchy",
-      "filename": "chromium-158.0.8127.88-3-aarch64.pkg.tar.zst",
-      "url": "https://pkgs.omarchy.org/rc/aarch64/chromium-158.0.8127.88-3-aarch64.pkg.tar.zst",
-      "sha256": "fd92fd02f42ed44ebbd32ed7b25451069e1649c1781d89594883815f0d203b87",
-      "signature": null,
+      "filename": "chromium-158.0.8127.107-2-aarch64.pkg.tar.zst",
+      "url": "https://pkgs.omarchy.org/rc/aarch64/chromium-158.0.8127.107-2-aarch64.pkg.tar.zst",
+      "sha256": "d881ac53b76975302270b5f7da5873c3169322f354050de9b6b341dd1051b98c",
+      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxB+oAAKCRDwE07mgMrFcWtIAP4wgCABIBUW7ZMWZIhaDSvsoDRvbp/Lci/qT1pHBUHLtgEAiHUoOCRMSuiLUi4HcU9ycBvTY4R/BHunWEJo4Ki59ww=",
       "dependencies": [
         "alsa-lib",
         "at-spi2-core",
@@ -1379,12 +1379,12 @@
     },
     {
       "name": "folio",
-      "version": "0.7.6-1",
+      "version": "0.8.1-1",
       "repo": "omarchy",
-      "filename": "folio-0.7.6-1-aarch64.pkg.tar.zst",
-      "url": "https://pkgs.omarchy.org/rc/aarch64/folio-0.7.6-1-aarch64.pkg.tar.zst",
-      "sha256": "bd63ac6a868fe8530bf8f240396ac5ce8ec5891d42f1261ac6c69105d4ac58db",
-      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaw4CPAAKCRDwE07mgMrFcZbMAQCOwXgz/yAebRqTUtO41sW0uCoXjDPgN/gHeB3idYUcvAD9GuJ9kATMPBDBGPV5xY4zPHs7IHA46LRGlhUa95joDQM=",
+      "filename": "folio-0.8.1-1-aarch64.pkg.tar.zst",
+      "url": "https://pkgs.omarchy.org/rc/aarch64/folio-0.8.1-1-aarch64.pkg.tar.zst",
+      "sha256": "6c320d8c3282012511e89c7472f1f0dcb368bd61dab2e6d562158b3e33e17a48",
+      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxA3FQAKCRDwE07mgMrFceV/APwI3byVwFv1HZpOojDKXygSPUZNbIVFKFrZ6/NsA+FxmwEAr1chHFsKlszLPBqydsVmnLknEvyC4oSKV55yuAj2cgI=",
       "dependencies": [
         "glib2",
         "hicolor-icon-theme",
@@ -2833,12 +2833,12 @@
     },
     {
       "name": "hyprland",
-      "version": "0.57.2-11",
+      "version": "0.57.2-12",
       "repo": "omarchy",
-      "filename": "hyprland-0.57.2-11-aarch64.pkg.tar.zst",
-      "url": "https://pkgs.omarchy.org/rc/aarch64/hyprland-0.57.2-11-aarch64.pkg.tar.zst",
-      "sha256": "6058097a99531330ff9dd9e94af45d64116ae545649d1c32f75dd067cbceb72a",
-      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaw4CPQAKCRDwE07mgMrFcfxmAQCo+2MaTP9LzOVJ5EnTXI9ZT6v1vSrGmak7ZiT9djW/3gD+O41MRXaE550rxLGTkRDt82u5fpgRchekG3aR8eLIEAM=",
+      "filename": "hyprland-0.57.2-12-aarch64.pkg.tar.zst",
+      "url": "https://pkgs.omarchy.org/rc/aarch64/hyprland-0.57.2-12-aarch64.pkg.tar.zst",
+      "sha256": "d0cbc49893fb31827b9f46987e96a331fbba1712b8a0b317ce159a22ea1d5898",
+      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaw84QQAKCRDwE07mgMrFcXXyAQCT/src4WVqRWkbTon/nDALhSaIQNMchzGmM3c2LXYt3AD+Ndpc7Lhgg1EPDi8g7aPyy5sr9drJA3iee0exEXjk9g0=",
       "dependencies": [
         "cairo",
         "aquamarine>=0.16.0-1.2",
@@ -6303,12 +6303,12 @@
     },
     {
       "name": "libwacom",
-      "version": "2.20.0-1",
+      "version": "2.20.1-1",
       "repo": "extra",
-      "filename": "libwacom-2.20.0-1-aarch64.pkg.tar.xz",
-      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/libwacom-2.20.0-1-aarch64.pkg.tar.xz",
-      "sha256": "65244f94217eb53ae252696e94edc8767a7f9e00d2923a15bdf2e79ec6a5aa32",
-      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmqgIwQACgkQdxk/FSvb5qb8wxAArSItKrxT7HSEsJ/9/ieQEGoaQpWbSAozbBueVtI9n95XmznEVq1c8e2A00UrLX/blIBC9XTXGjhQKGmYk/+3K0kKhd8H/Xo6jv1B/lKd8RjjfZIp4+J4i5UG4NgXQb6BzYsLePcuzLcDsgOHqm+StubNmDZHPrNueipdA5lEOKasQcEpq/VnQstqhmJURyociYBGmJPuAljOGP8LH5kBfcD3YgI/tIJYLLhiQiUMAyIwkAjFe9J01bbJHLVR2Ck0lkIkujmRqwfEM/VAy58nAN2mVkebsdrEi3H0BvBE7o1blJxnkkHj2VhqQS13vrISdd5P0eNv4DR0VS3St/rzqcxVxiT5rL4nsXTEHdNyv7ijTilEtxcldtBUmnV3OLs2mtVE83KNZdWejT1b2OeFTuFIVsknVPf0xF6gyXb0ppN4xEwiNsTitRp8fFXQ6uDVeoylfxuAEOk93hGa72kbPGSCrg56N7aRYWDRwY5/p48y8ca3jxfP+/7GnTWuBAiNV+toFa/+ZXdIzARW65dbXCEY+i+fkZrRnG543PRglNYk50MPlYze+4OKrOz9WkGc3QeuszL2o9p3DG1jEgYom4tuLpgjovNTsTdm1URwLah+c/h6cZIA3BxUliVgo64CtmtWMQPGjrGdBgg/u1xyq8ZIvgq+5KnXfyt2uO0rNJ8=",
+      "filename": "libwacom-2.20.1-1-aarch64.pkg.tar.xz",
+      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/libwacom-2.20.1-1-aarch64.pkg.tar.xz",
+      "sha256": "793fbdab875c135c89237885d30ff116d5d3125c9db3edc82213a0a67c4f3a42",
+      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmsN+p0ACgkQdxk/FSvb5qY8Mw/+NsHxokiTSFReHBp1txGtfNesrKq9ePX7srLAcpcMe5RoABCJw97AS3Ak4vCf7rtVzQ/KJ/PICxAc06qZz8q2qriyioajt9nGAGI7Cw6fngpppfR5yIeHtjTRQ6pbA21gbW738D8jq5xXA0lYnzPUnNt3jiAgDlGkQxI9Meg6nYavBn52iQ5Ua6GJhT9qpLYgXmmH03DEyTOci3qoeS80fglTLZWyXb+1BkOKtqeqITMz2Cqgfe/uUJ4jysUX7EejXqAoBe3yVZ4kNDjCRkpfZzPkKvzeWzfyvrIM4TjyFzNG33ywB75d68a3K/HD0TWtjccz16rRnhFB1GAX9UJzcFViASvo/nhpeFvp0xHKgdYH3zdsv4f2eLZiAFuCat/evBPn/+E5mlsS3wh2y0TU5N4fO9QBrPmqFJub0ee+YbruaIDKFtK1pyvIDM9Ex1BVg1897s0630b5OonPb6Ujr4QZsTXByjjOYhrHFqQdD4RJ2+AsGTSFWjkr0sd634mNBOAnEkpZwJLW35PpXWwI900U5LK2UDY2arStD798EGbYYZdJBgpvYuRvO3e8ylkJJVF827p9VDj5zq1g0zf1bRy2e0dHwi5i64p/Ok54eOWYsVFh5xoPMlcVB0g3MvobHeIqEkOng8DS4bVGqyolwQh7k51qAJOlKpw4IPLSql4=",
       "dependencies": [
         "glib2",
         "libevdev",
@@ -7126,12 +7126,12 @@
     },
     {
       "name": "mbedtls3",
-      "version": "3.6.7-1",
+      "version": "3.6.8-1",
       "repo": "extra",
-      "filename": "mbedtls3-3.6.7-1-aarch64.pkg.tar.xz",
-      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/mbedtls3-3.6.7-1-aarch64.pkg.tar.xz",
-      "sha256": "82eeddb8a6c4ab63a32d041a19851d7691575dd49b57b9a6c4a7e709d1f26b56",
-      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmpzQiAACgkQdxk/FSvb5qYWbA/7BEYbnCaoRMKvlSckIPjn1tPWbThd3OAYgX/ZnxfD502PxS6tFZXTRwwfg8h5GlISdd4PiEkba8kMS7PPe7bdN42AUSfpLt3zzvREzRNUp2I5J1YY6aIHxUQ1OuUhBigFlbYXBHRPRplqSyMnOOnPVtW4cZLGcfeM0GezUpEiLFw/u9pDucycktP1w7E0AZPk4kTxQ4mZp9J7NfPJTJr/1OxtXRZhJz8RL0qsCn+TfaAmcMrUH8nELV71+VicAo59Hf4yzXSGHQvzjyRBfacrf3Jf6AwZeLmw9QQxUOukxMtm+jSzj33oivyjoPjEiEi/lZ3NzbkO6jaZpL5Ju0Snqa0f+DgBfT9CYDGFWtjkOMA+4ZUfsd6+xYGLr0ShHBVmYyAVBCjySxra/nIMZaKx4jT48AALrBJJsKvJWclNJf1LHEaMfBLSHRLnJWMrlbJCWgd91dAicKw6S7rJ2t07gYVdJcYhhqsJbo3zdN+DMhfwwBernOnDoZI97PXAYdVTvQrpCgHQnWj8Bu9Bg1ZH9TYFILY5BKSix/7QaD81/fxIItXSIuW7KXzDhiwlynQ1YpYjrdiVx/NZRLSyuImAM0XQve7gSIXlh12tjBCuPKit1y3BpwTto+3q/zEHjUDT1QyfbAntDufemmQruGclOkwxh9LKQJ3IKrFemI+YFH8=",
+      "filename": "mbedtls3-3.6.8-1-aarch64.pkg.tar.xz",
+      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/mbedtls3-3.6.8-1-aarch64.pkg.tar.xz",
+      "sha256": "50b6f51f3e4c40c5dd5889e477b552b5959e8072e6e3631700d2fc8844db5794",
+      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmsPYrwACgkQdxk/FSvb5qYL4A//WfiW/ML8B1gVzUewzQzlWw0WYXuU9vf05r+CXPP8aGInwy84/h4vbJj474XVKYL8c2dcRNzp2eBeU7dI+CyOUHBGaR0THipYprajlNhp/evSghetJg/pQfDg+/A0J9eeBDC8hZXcNvuC42zPLGt3amfUP4d3HyotPGC94MhnS2jK8TROJ0agdaJoBWuhEVtTZ0HwWOB1ThU0jF287l9FkKRCBtWwUWXsJVOtR4kx5KG4mBRCTeIsv7AxWmzgnTc//jeU3fupENxrNLeZGAIRPQNZQgQJJXBQI9G4vqehgSEXvbrd/ZnhbaeDIzfZc6hiC/AFhhFzI2HgV7CQVEW/RXOJ4AoZmB3snsuBWBU0jYu5HlvJSu6Gje7C6uAIWDuoVOVcKjMv4fq9Cj6xJ/fxjQTODw0qBe2uAHU0vb4o7QIG8MYPNB4nGwtSkAUlVxrN7CZf+hz1URut8Bi9sf6RgaxmSoWyQsd0ODLHWoOJc5uQvwD7dyb0JviXTwzdn8qXiS69AUFbzAF2O+u7wlEPkzRAc3h48V4wDXEYboZWiYJvFUCCLgtnF/SXnCEb0mm8M0Cm7VdjG+6PvASUNw803wcb//XQ6XzEBsF6GhpC9o8sdbmwjdEmHk4YMPfrPbOMLdU3trcau9gHRkDuexUjTL5S8KGBDH5H4p/reP25fnc=",
       "dependencies": [
         "glibc",
         "sh"
@@ -7544,12 +7544,12 @@
     },
     {
       "name": "noto-fonts",
-      "version": "1:2026.11.01-1",
+      "version": "1:2026.12.01-1",
       "repo": "extra",
-      "filename": "noto-fonts-1:2026.11.01-1-any.pkg.tar.xz",
-      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/noto-fonts-1:2026.11.01-1-any.pkg.tar.xz",
-      "sha256": "778358b6cb93bc6ee95edd80f169168144e305eaf80bf30af4ecbc015fe21221",
-      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmrnDQcACgkQdxk/FSvb5qZ51A//ey1mGtb1eo2ibbMRvfPe/YhG5jC6USaMhUcxvpMk0zsJyzJbjwx6/gKUeHyZo/mC3ivTgMp4iZ+cRHHgkk2T4MEHvX7h4aU9oWCnvrNhhEfPf85aZNJkHCYKaf+/d0Jh97MY7egPdJm74YVTlZC8Cl1JdDsbQeMXAHqmKDsm1wicHQpGbU9gELFoNNB2Mnk3KfjHfntVeTG6wroIzNFDwtanQckD+NKlbB2N9AcVOqMXZPXs/4TEc1vIIBq+lQYosrITTmekvqedObkaaUDw2BzQRzpQMAvqG30ynR2qg/N9kXFNb5VA+KZgNocRp0SK5o0DUA+GIxWI6sQCP1ksFeuXKjk8MSfdAUGjgkGHVXi5L5FRBm6BrcV+mqbfRRSkCpb4n8K9kh8PpQ21qlotWFqBNqqqSxXQjEv88XQ+UboOPNby1t4a6NAk+ALts+aLHig/Q3ywFp5NYQkFW29YTRprWIdc7GqL6MFv71NfzXtqWCOMRXPxTV30GEm1eUNjxuVvbFXx/xKdfVZ58rW7mPcI1E5g37q8NmpvzVvMBXTARGs1o7596ovUDZG6WGCD/VLwCqmNkAVPUWZMdWJ3w65M+i/smpQpReX0RKhYqc37XScUKEebKnOcvmmUVfQTk+PkW7IGhWfSEigiukGnLfoL4pGQiDNmu4YvaHM7Ppc=",
+      "filename": "noto-fonts-1:2026.12.01-1-any.pkg.tar.xz",
+      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/noto-fonts-1:2026.12.01-1-any.pkg.tar.xz",
+      "sha256": "98f4e55aa6b19810ec4f88f1530068430dab512b3560239e6eeff6c7d47ddd59",
+      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmsOhM4ACgkQdxk/FSvb5qbFVxAAjBxrwVK0ftymExEzCHMogVi7gvpKPFsWHz4PsTFpk58pIL9yUV63Z2U42kBqCe1xKrsDz8j4P5kWRoVOZFPF1Cp6p1kRxZ3IVoELjnuV2PN3mpUhNqQnF4xKq43Wz/M4fri68H1tYEnDyU2Zs/MsznPxNF2VG2RaYXq98v0hL8f+PXk0FkaagHoO6smHsm9fwCFj5ILtFEFJVmcs35KXZ8+eFBr9L/5P/eFNczbCL9Qyax7dKtNYrYpWgTUj0LhHhxUd8JO2uRIPuzwa5ELLavqcP/oWlgJHMbxGVjlbr991iMyUPMedkarwCu4PHLuDVCK3cXEQM8BSLiJf4DGVTULnM5HaWxky37UEZcl9YusOkkLbU/lBM/gw8u9SrzRsw7Rd0h+mbICasuHH2a0li38KkmSWdDMJi+HIRvgT9ll5UJRfU7w3skflk3RiM/31jy0fS8WS9xdVwF7agHzla0QWmWW2RrVMc/MYeejcs4FHSxQbV2X9Z4zX8AkwP68UfdlX2cVyshn++OT/76SuRsMdrbJ3AsagEn6vWNoIEaX9v5QR7Cv1IGS1DDrRt/aXKH6fnB4S7OPt6TXULt6walksOG8lFMgPF4hfWvuWBFp3kyJPtS6yXUxeXbO6028yM0d1LXrhRQgKQ3Y5g7B3hIQWJak96BIaYkA9pJea7eY=",
       "dependencies": []
     },
     {
@@ -7896,12 +7896,12 @@
     },
     {
       "name": "openssl",
-      "version": "4.1.0-1",
+      "version": "4.1.1-1",
       "repo": "core",
-      "filename": "openssl-4.1.0-1-aarch64.pkg.tar.xz",
-      "url": "https://arm-rc-mirror.omarchy.org/aarch64/core/openssl-4.1.0-1-aarch64.pkg.tar.xz",
-      "sha256": "00550b8d3a4ff7b5c6aff3904baabbd499b51056bfe6fa4635bc4e9a2e44ae93",
-      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmrzDBQACgkQdxk/FSvb5qaVZBAAvU/pPaGfOLoiMK07K5os0yERgTvJ3iSKOLWAdLmFXgn3dFYa4Cvxwu54prR63KtSO+ux6DgdPkSmqm4C/aOaP8q9klJFJwNcGSf+1pNaNEdVhJqrXx6SOm9KGK6fH9/GPL9ypmuO8oRUfZdmXHq6rMsuUhAqQ++Wm3/C5G5CMTEUkyMsQ8k6mKX862N0n/FrVBpeGcUBRGhKqILFTzSkuvTGNhyz9ESKo9pols87Wgh7qb9yFUmQ/S2/AS2t0LfH6ZvnWsNpJxazx03rJ+USDfLaU1Ay13GFWM3p60La1XsagDK12/b6WyEnZDqYrt4TIpkSfFKWF9nyRHT7Z3a21/DdmLpTIGGGXgyxsP266IUmIbwhd5g44ZN8e0UdTKyzIwcVXu/dFaCo/wOxWFItkM5OJlXnoJxX1fPSl+Ci3eqNG0a9ITmChuA2DNhuTnQUGsHncgpKY1aciu47pIYlJKC2QGN/eribf7sHW8Inkb2UobUeEZF0B5b46ZbrMMF/trSa/yFpAT2Hu4OI3+LRf/6sldUbB8aIwfJlUpMCBTUDJ9po1dem5PcqmO4OeW+6lsrSiTsIkMolzchOlrj0gh2vXVrIME2BNJrdq+i4MkRfG5VOZOHiScMU5TH7lQph9inXr55RSvQSQbYLV/VHgbYRIoOPOk4kQ0G4XGwvf0M=",
+      "filename": "openssl-4.1.1-1-aarch64.pkg.tar.xz",
+      "url": "https://arm-rc-mirror.omarchy.org/aarch64/core/openssl-4.1.1-1-aarch64.pkg.tar.xz",
+      "sha256": "2f201469046a709735bab331dffee38f0b60577a8cbd013e5c23311a1682dad6",
+      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmsPHRoACgkQdxk/FSvb5qaGUw/9GsAMslj8SRuuj42Wgad9jwQkQlkvLKG5QUITZnXMQ4jdxBTpQ1XBHI6+XbSm+obVa2ZOlUnCg2bFIu1siWjz+e2mI/HK+hZYIqE0kb92USZ1QjFABTyvyulFbeKixGo3L17YdhmQi6eB7ijmG8uNWDfBDzxtcV+XAQg3Uun0zUcKI0GLjCK/8KBFUjxpz59nRk+nJKRxPSi7c2r//0Fv/h3tbZUFojLufziLybxFkxTJQLalOU+ojq1kfMR4xHcHjYH2v8kIJQqRsqrq/ioZ4n4shDWh+4KxmTej2gu1QLpefTPDaEDqzvjMsgTUCrub1jnB43cBvfuc8Ctxf2qHPpmLxgz+pAqGqp+s3epM6sCgaOuvZF+1b75mCB29Ot51Skmdg7MWoN5+MTuHVcn9s2yoNHbL65XgUpHZVPTjqQs1aa+eLfhRz+ktKR057Hzzcm/NCNEjkhBTbKYjTv++DH/VqRuY2RskXRcVQ+wCnns8XGgwv2wUkYKf8a5plRP5zzsTkUeWOCyL+o5P3PC126LrtVEZWf8CzOEjzfTDc9mCYz5ZVr8Pxhiq1Ci7XNyvUrnEVrS17GWIGC0IrCISFMVf+bGQZZR9/0bdC5/lzxZ5Cbeua76nd/Xo/trOBrUgzyI1DpM7VdEczTDupo1KnrQ+ACWrZVOnWB5U7oQe/Ds=",
       "dependencies": [
         "brotli",
         "glibc",
@@ -7911,12 +7911,12 @@
     },
     {
       "name": "openssl-3",
-      "version": "3.5.9-2",
+      "version": "3.5.10-1",
       "repo": "core",
-      "filename": "openssl-3-3.5.9-2-aarch64.pkg.tar.xz",
-      "url": "https://arm-rc-mirror.omarchy.org/aarch64/core/openssl-3-3.5.9-2-aarch64.pkg.tar.xz",
-      "sha256": "47024588218118ba13ed610da728b2397a21edc0b7c6cb4c2609b038e703192f",
-      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmrzDCMACgkQdxk/FSvb5qZ/Zg/8DHAf17FvVuBj/cIcrPbdg0ayCr2QsJZtScyXeiCR6rEyNJFCmzEc3/tXFhOj7zhU43EPv+i76dYpC/e6n14RG1Ab2x4g2yeoIzaujWmeTCLIM/ztm+Dx26iumY9CrBX5C441yOywueN7yKyyFlx1IvPnZlV0GZM5xeoMpBZOXSisTV+KmW9cSJP6h2pCNxyN7966j7MYHHfUBpYW/toR0p3fkFlTB3KWrbgWuADEqD9CeF/d5kABwk3n54sIcT0doD9kRc4lTobcI4xBwiNGjA/4r1qpa7p7wUeNtCuOj5PlH3o+X2bKzp5dlXb64hP/ODkby8yBz4juMDEnxtPo2wSW1L0wyqaYL5XYXv6ilIJNQ/Cn5rgQ+wprUcQM/xnJvRgSOmc8IHkKBFOl+qUw/oJ6UHI1AXohHP6bDWgam0TwyGiT/eyLacvG10kFpezjMX7kUOKhaDv4qf3KrGvD5UgLA56k0M7YRoW/MOIG3eBo9IzFWyPBZwR2lo32KFIJAy86bagTndap9uvFFwVLPefSsQauBLvR04Y5tCLchtnm63REjI3RjEGHvptIAN5gYU5OL9qcBFrcVRS9gxm4Xi+W3LAf66srr2o8HbZh9FZQ+MRWW+JPxjDu/YZ7hUnJBrmDFZwKij9PqIQnSjgMmbEWm3EXQnOVHpjJ6YS/uxA=",
+      "filename": "openssl-3-3.5.10-1-aarch64.pkg.tar.xz",
+      "url": "https://arm-rc-mirror.omarchy.org/aarch64/core/openssl-3-3.5.10-1-aarch64.pkg.tar.xz",
+      "sha256": "9bf4cda0e87134f81ad7370661a9b7e2cb6131fb4cc6c9395da7d18e352ff51d",
+      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmsPGgkACgkQdxk/FSvb5qZ90A/+NIu/nYJUddXoTUTIksZ9Jcy0HLBtOmbNdQPQQVxP1zYmRLn4XTIO4oAk0vfuchLS3d0gu13UMNEkNcdfcLtOzDd1CUS9vrCTB0re5LvtLm+PHq1UU9owf92CXlmCJdu1Y1Hvn1iQT42+PpZ1fvNGPGlUFFmR3VHjZWFMQpIcus+6jnBcj2aevqz6kfOHdlZu9EH4mJ1yM1Ex2L9wnJ94sXFHf1jzPYzxBqIxvTNSxQ5DDuGjVxdlFhfBWW0ho2YrwC7kTpCbq19CpOLXhA8GPpbimuMZy5yivZWDhCoxBTCt82YSmQbK5uAzOmKCIpdHjwTCnKJfqnII0hFN+e8l3rUoh93evQt0czlNavS+Lb2qFZ6tPyMb2bjnR1XlM4/hnZNbhvEwnhLLi4XQuPINh+yPQL1U50ElD4Rr78HRa3NFWLOVwl2CAlncbrUvf4B4hgdkwhXh2/0nrrcj77DR9Gau6esrRlVkCRnKdsaEuZFN81jukMC6OVsSrvquk7O49C68nYsLONRobU7h4YOSsSKFDVGEm4ba12pD9NT1Bnd56fgQk+THl9HAzQjTNRJjFNXUFbwr/DCLx+5FvagLrDBqTP64UxkmN40JcUjiSTXXSC6elGOToqrNcRvCwymDjZW5orN0eaDpx0itcnGQNTFftWBw4ej9O57aloru4XM=",
       "dependencies": [
         "brotli",
         "glibc",
@@ -9005,12 +9005,12 @@
     },
     {
       "name": "sdl3",
-      "version": "3.4.20-2",
+      "version": "3.4.22-1",
       "repo": "extra",
-      "filename": "sdl3-3.4.20-2-aarch64.pkg.tar.xz",
-      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/sdl3-3.4.20-2-aarch64.pkg.tar.xz",
-      "sha256": "c7a23ea977306aa4665db6f624b4b0f5c09e09f97156fcb6edda21ee23b93498",
-      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmsMnt0ACgkQdxk/FSvb5qacZw//bJAwUZW4XwFVneLc48ijM9tMMsEnTbmXnt8mwb8XPQ0S7VoEI4QWJy6t8rVNfUVtTwL/r9P0IJzibn5QXL/8dHwb/c9Q6XMhl5nunA26hzmFAGoGlK3oCBR8irQ5RqJtUGinMXtEuVFjh4S7HPoS5BpoIr854IUvSBIF4OWqphtH9YbKLaECOImVwf5rgvlSs8YjMLnszls3X4J9MPBCtseGe296UU/X0GW0HRFO/O6gQLqZrsIKjcSMSuSNjalMv4MGd2+kTaMAeWHVngdJ0t4EKgTlDzu17yKxMlmL4fmTJ7kWBSupzUg53E65Ra5VOjxsADiOTG4tK44WwEFSTy16hu27Lu3/356s4drgqj0QLehhU44pxOgDPkQW6TXL0cvOm41pTh+95buf37MABTtQAeMgsHMwP3/qankSCztL5lfQ1DZ3lqBS32G/czWti5rpk6SrRPGPzxozORusDgKO4Gk6JBqCNZzk7xQd5ePkZIaYeuBnJ9DBdLjurvw77IsU0b8ThEl1i6+lOhCbY+GPP/dY2rYk8ucC6kKwkQquwac2Rk4U3Amehl1kkdbbpNrjxAYPcWyotl7x2N0UVA9okFrnh5v/vo5MCu0m77JudSmzSXNeUgvy5irLDsNQijUKYYqHOAJOtJjFpWEoXKeVh97+oJUh6TOEPHk1tDw=",
+      "filename": "sdl3-3.4.22-1-aarch64.pkg.tar.xz",
+      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/sdl3-3.4.22-1-aarch64.pkg.tar.xz",
+      "sha256": "81857afcdca51546a37bb7ba30ac864e94014a74cf1d5a08cc11825eab6229fd",
+      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmsPGfQACgkQdxk/FSvb5qZj+A//RRQkPE/W7X6pKcsqJeng89VAdJLgOtnd/sUcW0PoQ52g+bIIT4/EFkgkVm/vVjqP+fBw+3u9j38CrbIuwLrpBII3Dm2eSC77gov4JDPS3gCT8ugCirGUrD/0dLikrF2phNSwjD3kASEBOBIr2n4C1cosANXoXpOQCdpwNbsshWFaSfPZ2Ci6CfnnubNiIA1lrF3KojCuaNRT0N4WOWnWIPmX29CnvkqHxocy6jjiivWDQ5SJMML2WEslocvO6cTDKRDrxnWP7XSFZ4D48XGEs9hJJhNzS5C4909eaaeNfyesewgZ12r4d3MAzCFfR4RttA+QyuROCuYG3girqIaP3GcJ8sIxPRBkcG9Gp+LGFeCHNMCv7BJPTlhnzX6+UXCTuj/UW8X95N+OcXJVKBZz9tqvi/nTvCb0gbUakuR+7tFeyCparBe2y5z33OnOJNEhGRGIXcQXi/gpCRJNkO/+/y+XdbSgpujjRamfLVwUUj5fFQ5FACnKszywgsTzb8xRkRohVyug0SLDR50um0KLC6HP3xn6mOS4CkhO9sR3fb2ywqbo9tXtSlgrO7cBe4dCc4t9sCmBwYhu8qb5aFrNF65F17hO89tC3ylSifqCk+1EER03Puzy78DUaKYVWGavrwZxKSZEt0OLlDlv+w54w7DVdXNNe7i55+VcDGqa6Zg=",
       "dependencies": [
         "glibc",
         "libxext",
@@ -9870,12 +9870,12 @@
     },
     {
       "name": "uv",
-      "version": "0.13.10-1",
+      "version": "0.13.12-1",
       "repo": "extra",
-      "filename": "uv-0.13.10-1-aarch64.pkg.tar.xz",
-      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/uv-0.13.10-1-aarch64.pkg.tar.xz",
-      "sha256": "fae3e377f1bcbd7f37ffc2032c73d38c4cd7f9326f882ba75ad609aa4845f39a",
-      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmsHA9MACgkQdxk/FSvb5qaEURAAwvNLOe36DQOHDc//75ypFpRV+sB7GbYNPpTl8c7gXIxkTdTs43IT+L7XHU00keuylz0LmUJ03TTuZKeVUGdlEOo9qDFNUFwK47aG1xSO5cbZ2W8Iig8j/h+wWtJEWS2NQXB354VofFuL8BWxmc1cTIPbAqgCBxULKIMPVS7dsa7Zj6zkyrRfMHRaTZwQ6dKqJj9pyHMxfjcvvvLUHxzlqpDTNGGwjxKhcJWP97LMf/Rg+fog4NkQHIrMu7ddFok01eCTEOIaPMVgujPl3nOuID1UPa6hPOfbO3WXHraK4clqO1PPBya4kJ/bILSNAqI9hFd+hXKP7xaECwH22cUQlL1e+F95uobiTKjaqx6H+laXjGLpb9yPtno2kCaKtRCVk7otY3JXPnHjrdgHkeLxbuEiYbcLIiwMnd276ggnOf6/sTcJkVHdaNWtz5HrhxeFUMA62X0BebGc3WhrD54ANPp/UMujUk9f4QdVyBiD9O6V5STeEZUBESFPgqp4ZcshVV3/5y5QgCrW4iv4w+i1UIQIGvga878CEbWYTN3WhrpvYrJQ7cbdxtKVgjbLtrPmR8JkDv3GnTmIzfIVGbX7rnTSEiy7br2xjNOTvRnN4J7sHNmeq17Jga0gpLCpKPu7qRhJTqgUzjNYTzLjwjM1deAUG2TWeWq8ilxw8eKP2GA=",
+      "filename": "uv-0.13.12-1-aarch64.pkg.tar.xz",
+      "url": "https://arm-rc-mirror.omarchy.org/aarch64/extra/uv-0.13.12-1-aarch64.pkg.tar.xz",
+      "sha256": "3d608a314c808e6888af214eae67a47347b5d9035f26c5b073cf2205870346e9",
+      "signature": "iQIzBAABCgAdFiEEaLNTfzmjE7PldNBndxk/FSvb5qYFAmsQDVoACgkQdxk/FSvb5qaytA//ShymUXszEMFuCw+bYTBHISSWsLoxj61Zv4JgJG8yp5hJOpCx1UzgGvjjFveiOfbgGAOfv8aG76iCcGA7pl8cn2CLRVcNAzJCgja8uE5UNT5KzcOSh6rzLBhm53CBhhBUiU5npT40D4kIioy12C9uPQquBiHnqssC5zRPnGxDEI5pgjS34cFw/TAOsSWANrz+VWQDPDfUs0kpYb2OOcQkd26srtYmHWVLQythf0xp+SGcNQby4PcrGhtd49aAYeJDJs/RUqruSuSx8YatFmYUKOVJEjP16zI19W8Zyt92ybno2DIY+w6Ww4uvjBbbh5HQHi1F6GRO2WlQernQHQ4lnGm1lY7eThXsimOyq958Fl2dZMwrkBbSUn8odiHNpnWkfFEyzfASK/8PBRJn2QBBJtFkl2dXqTXcmTHSqrOucOUnzQyQocFpYoTlye/3wQEYHLbFJMsa6iktT7KEsTxf8bFXPCbKYSkGtgQfaqC4vdI9fT9NUkJCPy4wxBp4hHQ1VmhG72pV8eomPBQ6KEdScGb61+zkTBTxLJkuG8g+7NOTExAxloVcWKK8di1qqFEB1vt7CbOOF1YjS6AgfcOaJqGwKFWPWiMCVBxYadBQ4SzsAzoL+AjzElyEu/3sjcHdT5YOzYbXHre2npGXJHyOPREqW8E5dOlCwEm4nZFE3uw=",
       "dependencies": [
         "bzip2",
         "libgcc",

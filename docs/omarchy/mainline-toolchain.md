@@ -10,8 +10,8 @@ This is a coordinated toolchain update, not an incidental consequence of the
 rootfs changes. AGENTS.md records these requirements, the current module
 layout and the distinction between host tests and a bootable APK.
 
-The merge of current main preserves versionCode 31 / versionName
-0.0.31-alpha (standalone Omdroid Agent keeps versionCode 33 / 0.1.4-alpha) and both `omdroid` and `tensorfold` product flavors. This feature
+The merge of current main preserves versionCode 32 / versionName
+0.0.32-alpha (standalone Omdroid Agent keeps versionCode 39 / 0.1.10-alpha) and both `omdroid` and `tensorfold` product flavors. This feature
 branch does not allocate a release version. `:app:lintDebug` checks both flavors;
 `:app:test` currently exposes debug unit tests only, so stale release XML is
 not evidence of release validation.
@@ -30,7 +30,7 @@ upstream reviews, but **maintainer review and landing on the upstream branches
 remain required before merging the parent PR**. Recheck the pins if those
 reviews are rebased or squashed. No personal fork is the permanent dependency.
 
-After merging main, host validation passed for both application flavors
+Before the RC3/main refresh, host validation passed for both application flavors
 (554 tests each, one skip each), X11 (54 tests, including the 20 IME policy
 tests), and the terminal emulator (145 tests), with no failures or errors.
 Both flavors passed lint. These checks do not validate a standalone X11 or
@@ -43,7 +43,7 @@ TensorFold installation does not yet have its own migration UI; it fails closed
 with an update message. The standalone package has separate app storage, so
 the desktop launcher cannot migrate its guest. A dedicated standalone migration flow remains
 follow-up work; an incompatible standalone guest is not silently modified.
-The current Agent APK passes first-download extraction, exact image stamping,
+The prior RC2 Agent APK passes first-download extraction, exact image stamping,
 complete model download and native Python/TLS/Vulkan/root-broker checks on
 Android. A second fresh install starts the real engine and proxy on Adreno
 730 and returns `OK` for a bounded synthetic completion. The fresh test app is

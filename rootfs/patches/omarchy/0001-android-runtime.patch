@@ -258,7 +258,7 @@ index 57e44fa..5aefc69 100755
 
  attempts=0
 diff --git a/bin/omarchy-launch-terminal b/bin/omarchy-launch-terminal
-index 285baa7..a760cf2 100755
+index 5da7046..06cfd0f 100755
 --- a/bin/omarchy-launch-terminal
 +++ b/bin/omarchy-launch-terminal
 @@ -3,6 +3,10 @@
@@ -266,20 +266,20 @@ index 285baa7..a760cf2 100755
  # omarchy:args=[--pid=<terminal-pid>] [--dir=<dir>] [command...]
 
 +# PRoot has no systemd user session; retain mainline's argument fast paths.
-+launcher=(setsid uwsm-app --)
++launcher=(setsid uwsm-app -p OOMPolicy=continue --)
 +[[ ${OMARCHY_PROOT:-0} == 1 ]] && launcher=(setsid)
 +
  pid=""
  dir_override=""
  fast_app_id=""
-@@ -181,7 +185,7 @@ if (( can_fast_path )) && resolve_plain_terminal &&
-     term_args+=("$TERMINAL_EXEC_ARG" "${fast_cmd[@]}")
-   fi
-
--  exec setsid uwsm-app -- "$TERMINAL_EXEC" "${term_args[@]}"
+@@ -184,7 +188,7 @@ if (( can_fast_path )) && resolve_plain_terminal &&
+   # OOMPolicy=continue keeps the terminal, shell, and coding agent alive when
+   # the kernel cgroup OOM killer stops a single runaway child process; systemd
+   # scopes otherwise default to OOMPolicy=stop and SIGTERM the whole scope.
+-  exec setsid uwsm-app -p OOMPolicy=continue -- "$TERMINAL_EXEC" "${term_args[@]}"
 +  exec "${launcher[@]}" "$TERMINAL_EXEC" "${term_args[@]}"
  else
--  exec setsid uwsm-app -- xdg-terminal-exec --dir="$cwd" "${fallback_args[@]}"
+-  exec setsid uwsm-app -p OOMPolicy=continue -- xdg-terminal-exec --dir="$cwd" "${fallback_args[@]}"
 +  exec "${launcher[@]}" xdg-terminal-exec --dir="$cwd" "${fallback_args[@]}"
  fi
 diff --git a/bin/omarchy-launch-webapp b/bin/omarchy-launch-webapp

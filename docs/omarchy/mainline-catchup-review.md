@@ -1,18 +1,16 @@
 # Mainline catch-up: draft review checkpoint
 
-Updated 2026-12-02. The current desktop APK has passed fresh extraction,
-production factory reset, application and cursor/clipboard tests. The current
-artifact identities and evidence are recorded below; earlier results are
-explicitly historical. This is a development checkpoint, not a release
-candidate. PR #72 has merged. Keep this PR in draft while its remaining
-migration and physical-device gates are open.
+Updated 2026-12-02. The desktop source now targets Omarchy 4.6.0-rc3.
+RC2 device results below are historical; RC3 image, migration and physical
+checks are being repeated before review readiness. PR #72 is merged; the
+changes from #84 and #85 have landed on main and those PRs are closed. Keep this PR in draft while its device gates remain open.
 
 ## What changes
 
 The frozen Android guest moves to a locked, signed full package transaction
 with 656 packages (655 official packages plus the owned Android graphics
-runtime). The selected Omarchy release is **4.6.0-rc2**, source
-`c3bc97e5a35245fc57e81048227e214a1ca64ee5`.
+runtime). The selected Omarchy release is **4.6.0-rc3**, source
+`68a637db93ab5bdfcb839bff3005814445533ab4`.
 The cohort includes Qt 6.12.1, current Quickshell, FFmpeg 9.1, mpv 0.42,
 VapourSynth R81, Hyprland 0.57.2, aquamarine 0.16, and Android Mesa 27/LLVM 23.
 
@@ -57,7 +55,42 @@ the migration retry policy is unchanged.
 were tested in a separate 869-package guest. Those optional applications are not
 all included in the core image or claimed to work on Android.
 
-## RC2 update
+## RC3 update
+
+The source archive is pinned by commit and SHA-256. All eight Android and
+startup patches apply; only the terminal launcher needs adaptation. Native
+launches retain upstream `OOMPolicy=continue`, while PRoot launches use
+`setsid` without requiring a systemd user session. Behavioral checks exercise
+both launch routes, including quoted paths and argument fallback.
+
+RC3 includes the new automatic dock background, dock/bar/notification changes,
+and upstream terminal handling. Its package-list changes concern native HP
+audio and legacy NVIDIA hardware. The current RC repositories also advance
+12 of the 655 official packages: bat, btop, Chromium, Folio, Hyprland,
+libwacom, mbedtls3, Noto fonts, both OpenSSL packages, SDL3 and uv. Their
+archive hashes, signatures and exact package dependencies are pinned; the
+installed count remains 656 including the Android graphics package. None of
+the graphics package's ABI providers changes. Host boot and hardware
+migrations are not replayed on Android;
+existing customized desktop configuration continues through the preservation
+rules. Device validation must exercise both migrated and freshly reset RC3
+roots, including the dock.
+
+The current main merge retains desktop version 32 / `0.0.32-alpha` and Agent
+version 39 / `0.1.10-alpha`. It also incorporates the landed icon-scan and
+Quickshell-loader follow-ups. The loader work remains build preparation;
+this branch does not activate an unvalidated native loader.
+
+Review of the extraction-marker concern confirmed that `AssetExtractor`
+never writes a bare completion marker. A regression interrupts extraction
+at its final progress callback, verifies that no marker was published, then
+retries and checks the full image stamp. Legacy installed roots are never
+restamped as if they came from the current APK. The Agent startup harness
+now distinguishes short pip module probes from its long-running proxy stub;
+it verifies one-time offline bootstrap and continued startup on bootstrap
+failure.
+
+## RC2 update (historical)
 
 The desktop advances 51 upstream commits from the preceding `fa3c833` pin.
 The RC ARM repositories replace the earlier edge snapshot; all unchanged
@@ -301,8 +334,10 @@ dependency PRs remain prerequisites.
 
 See [toolchain and dependency review](mainline-toolchain.md) for the explicit
 Gradle/AGP/Kotlin/NDK update, upstream submodule PRs and their remaining landing
-gate. Both current application flavors pass lint and 554 tests each (one skip
-each), X11 passes 54 tests, and the terminal emulator passes 145 tests.
+gate. The RC2 application flavors passed lint and 554 tests each (one skip
+each). After the RC3/main refresh, desktop lint, 555 desktop tests (one
+existing skip), 54 X11 tests and 145 terminal tests pass. Combined flavor
+validation follows the rebuilt Agent image.
 
 The AT-SPI launcher uses its supported `--launch-immediately` argument and
 explicitly selects dbus-daemon so registry activation does not require systemd.
@@ -338,9 +373,9 @@ build and install helpers also use the product-flavor APK path and report both
 flavors' test results, failing instead of accepting missing reports.
 
 
-## Current complete-artifact validation
+## RC2 complete-artifact validation (historical)
 
-The APKs preserve main's Omdroid version 31 / `0.0.31-alpha` and Agent version
+Those RC2 APKs preserve then-current main's Omdroid version 31 / `0.0.31-alpha` and Agent version
 33 / `0.1.4-alpha`, including the root-tool approval UI and image stamps from main at `94c6510`.
 These test APKs were built from `f00d230`; later evidence-only edits do not
 change their source or artifact identity.
@@ -390,7 +425,7 @@ configuration hashes were verified after the complete APK62 desktop/reset,
 clipboard/cursor and both keyboard/platform runs. No Android reboot was
 performed for these checks.
 
-The current migration APK63 is built and signed. Earlier read-only preflight
+The RC2 migration APK63 was built and signed but superseded before installation by RC3. Earlier read-only preflight
 confirmed the retained disposable migration ledger and source documents; free
 space must be rechecked after the latest fresh-image tests.
 Final-cohort cancellation/retry, persisted document saves and migrated-root
