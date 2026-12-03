@@ -65,6 +65,15 @@ class TensorFoldBrandingTest {
 
     private fun hex(argb: Int): String = String.format(Locale.US, "#%06X", argb and 0xFFFFFF)
 
+    /** Everything except the system prompt's own source span: the prompt may name an endpoint for the
+     *  agent to curl, the served page must load nothing remote. */
+    private fun withoutSystemPrompt(source: String): String {
+        val start = source.indexOf("AGENT_SYSTEM_PROMPT = (")
+        if (start < 0) return source
+        val end = source.indexOf("\n)\n", start).let { if (it < 0) source.length else it }
+        return source.substring(0, start) + source.substring(end)
+    }
+
     @Test
     fun `WCAG contrast calculator matches known reference ratios`() {
         assertEquals(21.0, WcagContrast.ratio(0xFFFFFFFF.toInt(), 0xFF000000.toInt()), 0.01)
@@ -134,7 +143,10 @@ class TensorFoldBrandingTest {
                 "Expected chat page CSS to include brand token $colorHex",
             )
         }
-        assertFalse(serverPy.contains("https://"), "Chat page must stay dependency-free with no remote URLs")
+        assertFalse(
+            withoutSystemPrompt(serverPy).contains("https://"),
+            "Chat page must stay dependency-free with no remote URLs",
+        )
         assertFalse(serverPy.contains("@import"), "Chat page must not fetch external CSS or fonts")
     }
 
