@@ -185,6 +185,36 @@ install_bwrap_shim() {
     install -Dm755 "$OVERLAY_DIR/etc/phoshdroid/bwrap-shim.sh" "$WORK/stage/usr/bin/bwrap"
 }
 
+install_uv() {
+    # uv, Astral's Python tool runner, as a single static aarch64 binary. The guest
+    # image ships Python 3.14, and packages that pin an older interpreter (Hermes
+    # Agent wants <3.14) install cleanly through uv, which fetches its own. The
+    # image's pacman database is stale on purpose, so a tool this useful cannot wait
+    # for a repo sync. Pinned by release and digest; the cache makes a rebuild offline.
+    local version=0.13.12
+    local name="uv-aarch64-unknown-linux-gnu"
+    local url="https://github.com/astral-sh/uv/releases/download/${version}/${name}.tar.gz"
+    local sha=33566e9a9736a658745e843cae59e9d749c46b370ec1a96394a1bbae4cfc64bc
+    local cache="$CACHE_DIR/uv-${version}-aarch64.tar.gz"
+    if [ ! -f "$cache" ]; then
+        mkdir -p "$CACHE_DIR"
+        if ! curl -fsSL "$url" -o "$cache.part"; then
+            echo "uv download failed; continuing without it"
+            return 0
+        fi
+        if ! echo "$sha  $cache.part" | sha256sum -c - >/dev/null 2>&1; then
+            echo "uv digest mismatch; continuing without it"
+            rm -f "$cache.part"
+            return 0
+        fi
+        mv "$cache.part" "$cache"
+    fi
+    tar -xzf "$cache" -C "$WORK" "$name/uv" || { echo "uv extract failed"; return 0; }
+    install -Dm755 "$WORK/$name/uv" "$WORK/stage/usr/local/bin/uv"
+    rm -rf "$WORK/$name"
+    echo "Installed uv $(basename "$version") at usr/local/bin/uv"
+}
+
 # Fresh installs and APK updates must use the exact same pinned desktop. The
 # agent image has no desktop: it never starts the Omarchy shell, and
 # /usr/share/omarchy is in AGENT_EXCLUDE_PATHS, so the payload is not built or
@@ -230,6 +260,8 @@ else
     # bwrap cannot sandbox anything under proot, and glycin aborts GTK apps when it
     # fails; replace it with the flag-discarding shim (install_bwrap_shim).
     install_bwrap_shim
+    # A Python tool runner older than the image's interpreter (install_uv).
+    install_uv
     # Build tools: the fakeroot shim makepkg calls for packaging (the other client
     # of the broker protocol in omdroid_root.py) and the yay shim that installs
     # yay-bin on first use (docs/omarchy/r6b-yay-report.md).
