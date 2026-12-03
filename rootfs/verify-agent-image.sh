@@ -62,7 +62,7 @@ required=(
     # pip is bootstrapped offline at session start from this bundled wheel, and git is the one
     # tool the agent is expected to have for real work; both are cheap assertions that the
     # strip list has not quietly taken them away again.
-    ./usr/lib/python3.14/ensurepip/_bundled/pip-26.2.1-py3-none-any.whl
+    ./usr/lib/python3.14/ensurepip/_bundled/pip-26.2.2-py3-none-any.whl
     ./usr/bin/git
     ./usr/bin/tee
     ./usr/lib/python3.14/http/server.py

@@ -31,7 +31,7 @@ class AgentImageRuntimeTest(unittest.TestCase):
                 "usr/share/licenses/omdroid-graphics-runtime/hyprland-LICENSE": "license notice",
                 "usr/bin/git": "git executable",
                 "usr/lib/git-core/git": "git backend",
-                "usr/lib/python3.14/ensurepip/_bundled/pip-26.2.1-py3-none-any.whl": "offline pip wheel",
+                "usr/lib/python3.14/ensurepip/_bundled/pip-26.2.2-py3-none-any.whl": "offline pip wheel",
             }
             removed = ["var/lib/pacman/local/hyprland-test/desc", "usr/bin/Hyprland",
                        "usr/share/omarchy/shell/shell.qml", "usr/share/fonts/font.ttf",
