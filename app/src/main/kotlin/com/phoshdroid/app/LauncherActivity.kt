@@ -21,8 +21,12 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.phoshdroid.app.extraction.AssetExtractor
 import com.phoshdroid.app.extraction.GuestImage
+import com.phoshdroid.app.extraction.GuestImageChainOutcome
 import com.phoshdroid.app.extraction.GuestImageInstaller
 import com.phoshdroid.app.extraction.GuestImageOutcome
+import com.phoshdroid.app.extraction.GuestImageOverlay
+import com.phoshdroid.app.extraction.OverlayBackup
+import com.phoshdroid.app.extraction.ensureChain
 import com.phoshdroid.app.launch.DisplayGeometry
 import com.phoshdroid.app.launch.DisplayLaunch
 import com.phoshdroid.app.launch.DockState
@@ -543,18 +547,22 @@ class LauncherActivity : AppCompatActivity() {
         // the required free space is a per-flavour BuildConfig value because an
         // agent APK ships a much smaller guest than the desktop one. The same
         // rule gates a first extraction and a re-extraction over an old tree.
+        // A tree already on this base only takes the delta overlays it has not
+        // applied (docs/omarchy/image-updates-formats.md), each gated on its own
+        // size plus 20% against a fresh free-space reading.
         val requiredBytes = BuildConfig.GUEST_IMAGE_REQUIRED_BYTES
-        val availableBytes = StatFs(filesDir.absolutePath).availableBytes
         val rootfsOutcome =
             withContext(Dispatchers.IO) {
-                GuestImageInstaller.ensure(
+                GuestImageInstaller.ensureChain(
                     targetDir = rootfsDir,
                     // GUEST_IMAGE_ASSET is rootfs.bin in every flavour that has desktop
                     // mode (the tensorfold APK removes LauncherActivity from its manifest).
                     image = GuestImage(BuildConfig.GUEST_IMAGE_ASSET, BuildConfig.VERSION_CODE.toLong()),
                     openAsset = { assets.open(BuildConfig.GUEST_IMAGE_ASSET) },
+                    overlays = GuestImageOverlay.parseList(BuildConfig.GUEST_IMAGE_OVERLAYS),
+                    openOverlay = { overlay -> assets.open(overlay.asset) },
                     requiredBytes = requiredBytes,
-                    availableBytes = availableBytes,
+                    availableBytes = { StatFs(filesDir.absolutePath).availableBytes },
                     extractor = extractor,
                     keepExisting = GuestImageInstaller::keepGuestHome,
                     onWillExtract = {
@@ -563,30 +571,44 @@ class LauncherActivity : AppCompatActivity() {
                             progressBar.isIndeterminate = true
                         }
                     },
+                    onWillApply = {
+                        runOnUiThread {
+                            showProgress(getString(R.string.applying_image_update))
+                            progressBar.isIndeterminate = true
+                        }
+                    },
+                    log = { logLaunch("rootfs-chain $it") },
                 )
             }
         when (rootfsOutcome) {
-            is GuestImageOutcome.NoSpace -> {
+            is GuestImageChainOutcome.NoSpace -> {
                 showError(
                     getString(
                         R.string.error_no_space,
-                        formatSize(requiredBytes),
-                        formatSize(availableBytes),
+                        formatSize(rootfsOutcome.requiredBytes),
+                        formatSize(rootfsOutcome.availableBytes),
                     ),
                 )
                 return false
             }
-            is GuestImageOutcome.Failed -> {
+            is GuestImageChainOutcome.Failed -> {
+                val overlay = rootfsOutcome.overlay
                 android.util.Log.e(
                     "Phoshdroid",
-                    "launch: rootfs extraction failed",
+                    "launch: rootfs ${if (overlay == null) "extraction" else "overlay $overlay"} failed",
                     rootfsOutcome.cause,
                 )
-                showError("Failed to extract postmarketOS.")
+                showError(
+                    if (overlay == null) "Failed to extract postmarketOS." else getString(R.string.error_image_update, overlay),
+                )
                 return false
             }
-            is GuestImageOutcome.Extracted -> logLaunch("rootfs-extracted sha=${rootfsOutcome.sha256}")
-            GuestImageOutcome.Skipped -> logLaunch("rootfs-extracted skipped")
+            is GuestImageChainOutcome.Ready -> {
+                logLaunch(rootfsOutcome.extractedSha?.let { "rootfs-extracted sha=$it" } ?: "rootfs-extracted skipped")
+                if (rootfsOutcome.applied.isNotEmpty()) {
+                    logLaunch("rootfs-overlays applied=${rootfsOutcome.applied.joinToString(",")}")
+                }
+            }
         }
 
         val desktopUpdate = DesktopUpdate(rootfsDir)
@@ -870,6 +892,20 @@ class LauncherActivity : AppCompatActivity() {
         }
 
         withContext(Dispatchers.IO) { desktopUpdate.confirmBoot() }
+
+        // The session drew its ready marker on this tree, so the overlays it runs on
+        // are good: drop their rollback copies, all but the newest applied one
+        // (OverlayBackup). Never fatal: a failed prune is retried at the next ready.
+        if (decision.reason == ReadyReason.MARKER) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val pruned = OverlayBackup.prune(rootfsDir, OverlayBackup.newestApplied(rootfsDir))
+                    if (pruned.isNotEmpty()) logLaunch("overlay-backup pruned=${pruned.joinToString(",")}")
+                } catch (e: Exception) {
+                    android.util.Log.w("Phoshdroid", "launch: overlay-backup prune failed: ${e.message}", e)
+                }
+            }
+        }
 
         android.util.Log.e("Phoshdroid", "Launching X11 activity...")
         // Hand over only from RESUMED. A permission dialog pauses the

@@ -70,8 +70,12 @@ import com.phoshdroid.app.ai.TensorFoldStartAction
 import com.phoshdroid.app.ai.TensorFoldWaitPhase
 import com.phoshdroid.app.extraction.AssetExtractor
 import com.phoshdroid.app.extraction.GuestImage
+import com.phoshdroid.app.extraction.GuestImageChainOutcome
 import com.phoshdroid.app.extraction.GuestImageInstaller
 import com.phoshdroid.app.extraction.GuestImageOutcome
+import com.phoshdroid.app.extraction.GuestImageOverlay
+import com.phoshdroid.app.extraction.OverlayBackup
+import com.phoshdroid.app.extraction.ensureChain
 import com.phoshdroid.app.launch.GuestOverlay
 import com.phoshdroid.app.launch.GuestOverlayAssets
 import com.phoshdroid.app.launch.SessionPrep
@@ -1409,6 +1413,25 @@ class TensorFoldActivity : AppCompatActivity() {
             }
     }
 
+    /**
+     * The engine answered on this tree, so the overlays it runs on are good: drop
+     * their rollback copies, all but the newest applied one (OverlayBackup). Off the
+     * main thread and never fatal; a failed prune is retried at the next ready.
+     */
+    private fun pruneOverlayBackups() {
+        val rootfsDir = guestRootfsDir()
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val pruned = OverlayBackup.prune(rootfsDir, OverlayBackup.newestApplied(rootfsDir))
+                if (pruned.isNotEmpty()) {
+                    android.util.Log.i(TAG, "tensorfold: overlay-backup pruned=${pruned.joinToString(",")}")
+                }
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "tensorfold: overlay-backup prune failed: ${e.message}", e)
+            }
+        }
+    }
+
     private suspend fun pollUntilReady() {
         val startedAt = SystemClock.elapsedRealtime()
         while (lifecycleScope.isActive) {
@@ -1425,6 +1448,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 TensorFoldReadinessDecision.Ready -> {
                     engineReady = true
                     showChatReady()
+                    pruneOverlayBackups()
                     return
                 }
                 is TensorFoldReadinessDecision.Waiting -> {
@@ -1577,17 +1601,20 @@ class TensorFoldActivity : AppCompatActivity() {
         // and sniffs the codec, so nothing below depends on the name. The
         // marker names that image, so a new APK re-extracts over the old tree:
         // system files are replaced, the user's home files win over the
-        // image's, and chats/models the image does not carry survive.
+        // image's, and chats/models the image does not carry survive. A tree
+        // already on this base only takes the delta overlays it has not applied
+        // (none in the tensorfold flavour: its GUEST_IMAGE_OVERLAYS is empty).
         val requiredBytes = BuildConfig.GUEST_IMAGE_REQUIRED_BYTES
-        val availableBytes = StatFs(filesDir.absolutePath).availableBytes
         val rootfsOutcome =
             withContext(Dispatchers.IO) {
-                GuestImageInstaller.ensure(
+                GuestImageInstaller.ensureChain(
                     targetDir = rootfsDir,
                     image = GuestImage(BuildConfig.GUEST_IMAGE_ASSET, BuildConfig.VERSION_CODE.toLong()),
                     openAsset = { assets.open(BuildConfig.GUEST_IMAGE_ASSET) },
+                    overlays = GuestImageOverlay.parseList(BuildConfig.GUEST_IMAGE_OVERLAYS),
+                    openOverlay = { overlay -> assets.open(overlay.asset) },
                     requiredBytes = requiredBytes,
-                    availableBytes = availableBytes,
+                    availableBytes = { StatFs(filesDir.absolutePath).availableBytes },
                     extractor = extractor,
                     keepExisting = GuestImageInstaller::keepGuestHome,
                     onWillExtract = {
@@ -1598,33 +1625,58 @@ class TensorFoldActivity : AppCompatActivity() {
                             )
                         }
                     },
+                    onWillApply = {
+                        runOnUiThread {
+                            showProgress(
+                                status = getString(R.string.tf_status_extracting),
+                                detail = getString(R.string.tf_progress_applying_update),
+                            )
+                        }
+                    },
+                    log = { android.util.Log.i(TAG, "tensorfold: rootfs-chain $it") },
                 )
             }
         when (rootfsOutcome) {
-            is GuestImageOutcome.NoSpace -> {
+            is GuestImageChainOutcome.NoSpace -> {
                 showFailure(
                     status = getString(R.string.tf_status_stopped),
                     detail =
                         getString(
                             R.string.error_no_space,
-                            formatSize(requiredBytes),
-                            formatSize(availableBytes),
+                            formatSize(rootfsOutcome.requiredBytes),
+                            formatSize(rootfsOutcome.availableBytes),
                         ),
                 )
                 return false
             }
-            is GuestImageOutcome.Failed -> {
-                android.util.Log.e(TAG, "tensorfold: rootfs extraction failed", rootfsOutcome.cause)
+            is GuestImageChainOutcome.Failed -> {
+                val overlay = rootfsOutcome.overlay
+                android.util.Log.e(
+                    TAG,
+                    "tensorfold: rootfs ${if (overlay == null) "extraction" else "overlay $overlay"} failed",
+                    rootfsOutcome.cause,
+                )
                 showFailure(
                     status = getString(R.string.tf_status_stopped),
-                    detail = getString(R.string.tf_error_extract_rootfs),
+                    detail =
+                        if (overlay == null) {
+                            getString(R.string.tf_error_extract_rootfs)
+                        } else {
+                            getString(R.string.error_image_update, overlay)
+                        },
                 )
                 return false
             }
-            is GuestImageOutcome.Extracted ->
-                android.util.Log.i(TAG, "tensorfold: rootfs-extracted sha=${rootfsOutcome.sha256}")
-            GuestImageOutcome.Skipped ->
-                android.util.Log.i(TAG, "tensorfold: rootfs-extracted skipped")
+            is GuestImageChainOutcome.Ready -> {
+                android.util.Log.i(
+                    TAG,
+                    rootfsOutcome.extractedSha?.let { "tensorfold: rootfs-extracted sha=$it" }
+                        ?: "tensorfold: rootfs-extracted skipped",
+                )
+                if (rootfsOutcome.applied.isNotEmpty()) {
+                    android.util.Log.i(TAG, "tensorfold: rootfs-overlays applied=${rootfsOutcome.applied.joinToString(",")}")
+                }
+            }
         }
 
         if (File(rootfsDir, ".extraction_complete").exists()) {
