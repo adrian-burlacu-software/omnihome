@@ -498,10 +498,18 @@ AGENT_EXCLUDE_PATHS=(
     usr/share/perl5
     usr/bin/perl
     usr/bin/perl*
-    usr/lib/git-core
-    usr/bin/git
-    usr/bin/git-*
+    # git stays: an agent that can clone and diff is useful, and it is already in the pinned
+    # bundle. Only the GUI helper goes; gitk needs Tk, which the image does not carry.
+    usr/bin/gitk
     usr/share/git-core
+    # VapourSynth ships a CLI whose python module went with the site-packages strip, so the
+    # command exists and can never succeed. A model that finds it retries it; remove the whole
+    # package rather than leave a broken tool on PATH.
+    usr/bin/vapoursynth
+    usr/lib/libvapoursynth*
+    usr/share/licenses/vapoursynth
+    usr/share/mime/packages/vapoursynth.xml
+    etc/profile.d/vapoursynth.sh
     # --- guest services: no systemd, no udev, no package database ---
     usr/lib/systemd
     usr/share/systemd

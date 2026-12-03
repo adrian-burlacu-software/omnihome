@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/quickshell-mirror/quickshell.git",
+  "revision": "2b4501a282689792b62e94f3fb30d8f512324fe6",
+  "distributor_revision": "ba8cd4d884193a187bcc4f695488c78b2d8e0fa3",
+  "qt_version": "6.12.1",
+  "cli11_version": "2.7.2",
+  "patches": {
+    "0001-load-qtquick-611.patch": "23b65d205d825f11a1cd8501acbc6e50250d09a6ce607e2ff8b3cf5d438bd0ce",
+    "0002-layershell-cursor.patch": "a8b6ec580ff3136b37e95def6bc9c5895ceef59e5d47d30ec2d5977860b49df8",
+    "0003-neutral-build-diagnostics.patch": "ac5973c1bc70580fc04789f9280505e3ce69dde45c3b8f54a4890456abeb9309",
+    "0004-directory-fast-path.patch": "c31e339f2a96474596dd386158024b1eca0a622271f4ec7e3c14e7ca7f985c2b"
+  }
+}

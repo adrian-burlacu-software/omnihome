@@ -59,6 +59,11 @@ bad()  { printf 'FAIL %s\n' "$1"; fail=1; }
 required=(
     ./usr/bin/bash
     ./usr/bin/python3
+    # pip is bootstrapped offline at session start from this bundled wheel, and git is the one
+    # tool the agent is expected to have for real work; both are cheap assertions that the
+    # strip list has not quietly taken them away again.
+    ./usr/lib/python3.14/ensurepip/_bundled/pip-26.2.1-py3-none-any.whl
+    ./usr/bin/git
     ./usr/bin/tee
     ./usr/lib/python3.14/http/server.py
     ./etc/phoshdroid/ai/omdroid-ai.sh
@@ -157,7 +162,7 @@ fi
 # prefix of one (chromium-flags.conf), so a codec or config that merely
 # contains the letters does not count; the ALSA UCM profile named CAGE-PRO is
 # stripped by the packager for exactly this check.
-for token in cage hyprland quickshell chromium noto-cjk; do
+for token in cage hyprland quickshell chromium noto-cjk vapoursynth; do
     # License notices are retained with the signed runtime's metadata, even
     # when their component is removed from this image. They are not programs.
     hits="$(grep -Ev '^\./usr/share/licenses/' "$members" | grep -Ei -- "(^|/)${token}([^a-z0-9]|$)" || true)"

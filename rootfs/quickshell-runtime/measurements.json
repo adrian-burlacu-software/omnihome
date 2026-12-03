@@ -1,0 +1,132 @@
+{
+  "binaries": {
+    "control": {
+      "sha256": "ca9bf879925add4a8efe99d41c4fe8975e6909021f85d98f7b292c41a0b0ffa5",
+      "bytes": 10609976
+    },
+    "candidate": {
+      "sha256": "a7dc3022dd8bb956f7e15f601c290cb494438f08b5e6795e583d60b749b1bc3b",
+      "bytes": 10610456
+    },
+    "source_revision": "2b4501a282689792b62e94f3fb30d8f512324fe6",
+    "qt": "6.12.1",
+    "configuration": "Release, no PCH, all default runtime features, Omarchy load and cursor patches, neutral diagnostic flags",
+    "difference": "Same-path QDir comparison fast path only; identical dynamic symbol requirements"
+  },
+  "samples": [
+    {
+      "block": 1,
+      "variant": "control",
+      "run": 1,
+      "handover_ms": 20610
+    },
+    {
+      "block": 1,
+      "variant": "control",
+      "run": 2,
+      "handover_ms": 19986
+    },
+    {
+      "block": 1,
+      "variant": "control",
+      "run": 3,
+      "handover_ms": 21245
+    },
+    {
+      "block": 2,
+      "variant": "candidate",
+      "run": 1,
+      "handover_ms": 12050
+    },
+    {
+      "block": 2,
+      "variant": "candidate",
+      "run": 2,
+      "handover_ms": 12714
+    },
+    {
+      "block": 2,
+      "variant": "candidate",
+      "run": 3,
+      "handover_ms": 12740
+    },
+    {
+      "block": 3,
+      "variant": "candidate",
+      "run": 1,
+      "handover_ms": 12793
+    },
+    {
+      "block": 3,
+      "variant": "candidate",
+      "run": 2,
+      "handover_ms": 13050
+    },
+    {
+      "block": 3,
+      "variant": "candidate",
+      "run": 3,
+      "handover_ms": 12979
+    },
+    {
+      "block": 4,
+      "variant": "control",
+      "run": 1,
+      "handover_ms": 20828
+    },
+    {
+      "block": 4,
+      "variant": "control",
+      "run": 2,
+      "handover_ms": 20555
+    },
+    {
+      "block": 4,
+      "variant": "control",
+      "run": 3,
+      "handover_ms": 19897
+    }
+  ],
+  "traces": [
+    {
+      "block": 1,
+      "variant": "control",
+      "wall_ms": 21970.29395,
+      "shell_phase_ms": 17531.204316,
+      "proot_cpu_ms": 13198.162291,
+      "traced_stop_intervals": 149949,
+      "traced_stop_ms": 7965.846747,
+      "trace_sha256": "fc39af5cb7b16398289384d00b1657790c08689505143a26c4d8115df7362006"
+    },
+    {
+      "block": 2,
+      "variant": "candidate",
+      "wall_ms": 13623.164057,
+      "shell_phase_ms": 9135.82432,
+      "proot_cpu_ms": 6887.197028,
+      "traced_stop_intervals": 47041,
+      "traced_stop_ms": 4018.453424,
+      "trace_sha256": "83bbe27259489cefedbb4f2760e36b4733e4fad144a81339c0787c0b7c75157f"
+    },
+    {
+      "block": 3,
+      "variant": "candidate",
+      "wall_ms": 13075.151661,
+      "shell_phase_ms": 8634.51312,
+      "proot_cpu_ms": 6769.287145,
+      "traced_stop_intervals": 47062,
+      "traced_stop_ms": 4459.544,
+      "trace_sha256": "2f1f86c879a9d3e09e6ebdb719778cab96f8624656eb02596757db551db9de25"
+    },
+    {
+      "block": 4,
+      "variant": "control",
+      "wall_ms": 21864.034314,
+      "shell_phase_ms": 17400.487962,
+      "proot_cpu_ms": 13018.784255,
+      "traced_stop_intervals": 149955,
+      "traced_stop_ms": 7927.315177,
+      "trace_sha256": "01874e56bfa75cd6a7dca2096bc09ae92c9700aeb40795ea3eb00a962248ff82"
+    }
+  ]
+}

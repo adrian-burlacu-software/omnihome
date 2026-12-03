@@ -18,8 +18,8 @@ android {
         applicationId = "com.phoshdroid.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 31
-        versionName = "0.0.31-alpha"
+        versionCode = 32
+        versionName = "0.0.32-alpha"
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -54,8 +54,8 @@ android {
             // The standalone app has its own release line: the APK must report the version
             // of the release it was published under, not Omdroid's. versionCode stays in
             // step so an update still replaces an older install in place.
-            versionCode = 33
-            versionName = "0.1.4-alpha"
+            versionCode = 39
+            versionName = "0.1.10-alpha"
             // Omdroid Agent ships the headless guest image, not the desktop one
             // (rootfs/package-omarchy-rootfs.sh --variant agent): ~980 MB extracted,
             // so the free-space precheck is a third of the desktop's.

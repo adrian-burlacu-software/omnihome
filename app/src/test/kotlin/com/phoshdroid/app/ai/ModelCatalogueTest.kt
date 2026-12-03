@@ -42,6 +42,7 @@ class ModelCatalogueTest {
         assertEquals(ModelEntry.STATUS_VERIFIED_ADRENO_840, qwen9b.status)
         assertEquals("Apache-2.0", qwen9b.licence)
 
+
         assertEquals(qwen2b, catalogue.defaultModel())
         assertEquals(qwen9b, catalogue.byId("qwen35-9b-mlx4"))
         assertEquals(qwen9b, catalogue.byPath("Qwen3.5-9B-MLX-4bit"))

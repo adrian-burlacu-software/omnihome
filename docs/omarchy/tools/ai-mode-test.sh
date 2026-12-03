@@ -210,10 +210,12 @@ else
 fi
 
 # 7. Proxy started exactly once, logged under ~/.local/state/omdroid/, and killed on exit.
+# The record also captures the one-off `python3 -m pip --version` probe that bootstraps pip, so
+# count proxy invocations rather than every python call: the invariant is one proxy process.
 proxy_calls_file="$happy_rec/proxy.calls"
 proxy_count=0
-[ -f "$proxy_calls_file" ] && proxy_count="$(wc -l < "$proxy_calls_file")"
-proxy_line="$(cat "$proxy_calls_file" 2>/dev/null || true)"
+[ -f "$proxy_calls_file" ] && proxy_count="$(grep -c 'qwen-demo-server.py --port 8081' "$proxy_calls_file" || true)"
+proxy_line="$(grep 'qwen-demo-server.py --port 8081' "$proxy_calls_file" 2>/dev/null | head -1 || true)"
 proxy_pid="$(cat "$happy_rec/proxy.pid" 2>/dev/null || true)"
 ui_log="$happy_home/.local/state/omdroid/ai-ui.log"
 proxy_alive=0
@@ -1702,11 +1704,12 @@ spec = importlib.util.spec_from_file_location("qds_v2_prose", proxy_path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
-# System prompt declares schema, greeting rule, and two worked examples (greeting + disk space).
+# System prompt leads with the mode decision, declares the schema, and shows prose and tool examples.
 prompt = mod.AGENT_SYSTEM_PROMPT
 assert '"tool": "shell"' in prompt and "```json" in prompt
-assert "greeting" in prompt.lower() and "yourself" in prompt.lower()
-assert "Hello!" in prompt and "df -h" in prompt
+assert prompt.lstrip().startswith("You can talk"), "the decision must come first, not last"
+assert "When in doubt, choose prose" in prompt and "yourself" in prompt.lower()
+assert "Hi!" in prompt and "df -h" in prompt and '"root": true' in prompt
 
 recorded = []
 
