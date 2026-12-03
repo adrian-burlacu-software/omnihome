@@ -149,15 +149,23 @@ session (section 3 keeps a live size change alive too), and neither is a reason 
 window.
 
 **Who decides.** The host: `app/src/main/kotlin/com/phoshdroid/app/launch/DockState.kt` is the
-pure rule — an external, non-default display docks the device, presentation displays first, public
-before private. Android's `UI_MODE_TYPE_DESK` is reported in the `dock:` log line but never docks
-on its own (a charging stand sets it, and flipping the phone to the desktop layout with no monitor
-attached would be a regression). Input devices are reported, never a trigger.
+pure dock rule — an external, non-default display docks the device, presentation displays first,
+public before private — and that rule alone places the desktop. Android's `UI_MODE_TYPE_DESK` is
+reported in the `dock:` log line but never docks on its own (a charging stand sets it, and flipping
+the phone to the desktop layout with no monitor attached would be a regression).
 
 **The UI mode file.** The host owns `~/.config/omdroid/ui` in the guest
-(`<rootfs>/home/omarchy/.config/omdroid/ui`) and writes `desktop` while docked, `mobile` when not,
-at two moments: before a session starts (before `start.sh` runs `omdroid-ui.sh`) and on a dock
-change while one runs. It writes nothing when the file already holds that mode.
+(`<rootfs>/home/omarchy/.config/omdroid/ui`) and writes `desktop` only while a physical alphabetic
+keyboard is attached AND the built-in panel measures at least the threshold
+(`UiModePolicy`, default 6.5", a settings choice of 6.0-8.0"). The measurement is the built-in
+display's real pixels and its own `xdpi`/`ydpi`; a density that cannot be used is replaced by the
+logical `densityDpi`, and an unmeasurable panel stays `mobile`. A docked monitor with no keyboard
+therefore stays `mobile`: docking alone no longer changes the UI mode, so a foldable's cover panel
+cannot land in the desktop layout when the fold reports it as a second display. The host writes at
+two moments: before a session starts (before `start.sh` runs `omdroid-ui.sh`) and on a keyboard,
+fold or dock change while one runs. It writes nothing when the file already holds that mode, and
+the `dock: ui` log line carries `kb=`, `in=` (one decimal) and `thr=` so the measurement the rule
+used is visible from a device log.
 
 **The pin.** `~/.config/omdroid/ui-pin`, in the same directory, holds the user's choice: `auto`
 (the default when the file is missing or unreadable), `mobile` or `desktop`. While it names a mode

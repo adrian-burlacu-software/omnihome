@@ -15,8 +15,10 @@ import android.view.Display
  * [DockState.decide]. No decision lives here.
  *
  * Displays: every display, with `isDefault`, `FLAG_PRIVATE` and whether it came
- * from `DISPLAY_CATEGORY_PRESENTATION`, its real pixel size and its own density
- * (`createDisplayContext` so a DeX density override is what the desktop sees).
+ * from `DISPLAY_CATEGORY_PRESENTATION`, its real pixel size, its own density
+ * (`createDisplayContext` so a DeX density override is what the desktop sees)
+ * and its own physical xdpi/ydpi, which [DockState.diagonalInches] needs to
+ * measure the built-in panel for the UI mode rule.
  *
  * Inputs: extracted as pure [InputDeviceInfo] snapshots and classified by
  * [DockState.readInputs] — non-virtual devices only (`!isVirtual`), an
@@ -67,6 +69,11 @@ object DockStatusReader {
                     width = real.widthPixels,
                     height = real.heightPixels,
                     densityDpi = densityDpi,
+                    // The display's own physical density, which the UI mode rule
+                    // measures the panel with. May be zero or nonsense; DockState
+                    // falls back to densityDpi and then to "unknown".
+                    xdpi = real.xdpi,
+                    ydpi = real.ydpi,
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "dock: skipped display ${display.displayId}: ${e.message}")

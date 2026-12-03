@@ -5,10 +5,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import com.phoshdroid.app.launch.UiMode
+import com.phoshdroid.app.launch.UiModeFile
 import com.phoshdroid.app.proot.ProotService
 import com.phoshdroid.app.storage.ShareRule
 import java.io.File
@@ -23,6 +26,8 @@ class SettingsFragment : PreferenceFragmentCompat() {
             showResetConfirmation()
             true
         }
+
+        bindUiModePin()
 
         // Storage sharing is a tri-state (contract section 10): on by default, auto follows the
         // all-files grant, and off disables ~/Phone. MANAGE_EXTERNAL_STORAGE is only needed for
@@ -40,11 +45,70 @@ class SettingsFragment : PreferenceFragmentCompat() {
         }
     }
 
+    /**
+     * The `ui-pin` control writes the guest's own file (the guest applies the pin
+     * itself), so it is non-persistent in SharedPreferences: that file is the one
+     * answer both sides read, and a pin hand-edited inside Omarchy shows up here.
+     * Before the first extraction there is nowhere to write, so the change is
+     * refused with an explanation rather than stored where nothing reads it.
+     */
+    private fun bindUiModePin() {
+        val pref = findPreference<ListPreference>("ui_pin") ?: return
+        pref.isPersistent = false
+        refreshUiModePin()
+        pref.onPreferenceChangeListener =
+            Preference.OnPreferenceChangeListener { _, newValue ->
+                val rootfs = guestRootfs()
+                when {
+                    rootfs == null -> {
+                        Toast.makeText(
+                            requireContext(),
+                            "The desktop image is not extracted yet; set this after the first start",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        false
+                    }
+                    else ->
+                        try {
+                            UiModeFile(rootfs).writePin(newValue as String)
+                            refreshUiModePin()
+                            true
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                requireContext(),
+                                "Could not write ui-pin: ${e.message}",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            false
+                        }
+                }
+            }
+    }
+
+    /** The pin the guest will read, or `auto` when the file is missing. */
+    private fun refreshUiModePin() {
+        val pref = findPreference<ListPreference>("ui_pin") ?: return
+        val pin = guestRootfs()?.let { runCatching { UiModeFile(it).pin() }.getOrNull() }
+        pref.value = UiMode.normalisePin(pin)
+        pref.summary = pref.entry ?: ""
+    }
+
+    /** The extracted guest rootfs, or null before the first extraction. */
+    private fun guestRootfs(): File? {
+        val dir =
+            File(
+                requireContext().filesDir,
+                "usr/var/lib/proot-distro/installed-rootfs/${ProotService.DISTRO_NAME}",
+            )
+        return if (dir.isDirectory) dir else null
+    }
+
     override fun onResume() {
         super.onResume()
         findPreference<ListPreference>(ShareRule.KEY)?.let { pref ->
             pref.summary = storageSummary(pref.value)
         }
+        refreshUiModePin()
     }
 
     /** What the mode means right now, including the grant that decides `auto`. */

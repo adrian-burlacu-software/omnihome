@@ -12,6 +12,7 @@ import com.phoshdroid.app.launch.DockState
 import com.phoshdroid.app.launch.DockStatus
 import com.phoshdroid.app.launch.DockStatusReader
 import com.phoshdroid.app.launch.UiModeFile
+import com.phoshdroid.app.launch.UiModePolicy
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.launch.UiScaleFile
 import com.phoshdroid.app.settings.PhoshdroidPreferences
@@ -31,10 +32,10 @@ import java.io.File
  * filtered by [signature]; the rest are debounced, because plugging a monitor or
  * keyboard case in produces bursts of add/change events.
  *
- * Only display changes move the session or rewrite `ui-scale`; an input-only
- * change (attaching or removing a keyboard+touchpad case) updates only the guest's
- * UI mode file (`status.desk`), which the guest's `omarchy-watch.py` applies live
- * by restarting only the shell.
+ * Only display changes move the session or rewrite `ui-scale`; an input-only or
+ * built-in-panel change (attaching a keyboard, folding the phone) updates only the
+ * guest's UI mode file, which the guest's `omarchy-watch.py` applies live by
+ * restarting only the shell.
  *
  * The registration call itself only records and logs the state: the launcher owns
  * the launch decision, and re-launching the X activity on a process start would
@@ -166,25 +167,41 @@ class DockMonitor(
         }
     }
 
-    /** a2/b2: the guest's `~/.config/omdroid/ui` for the current desk state, with the pin rule. */
+    /** a2/b2/r13: the guest's `~/.config/omdroid/ui` for the current keyboard and panel, with the pin rule. */
     private fun applyUiMode(status: DockStatus) {
         val rootfs = guestRootfs()
         if (rootfs == null) {
             Log.i(TAG, "dock: ui not written, no guest rootfs yet")
             return
         }
+        val diagonal = status.builtinDiagonalInches
+        val threshold =
+            try {
+                PhoshdroidPreferences(app).uiModeThreshold
+            } catch (e: Exception) {
+                UiModePolicy.DEFAULT_THRESHOLD_INCHES
+            }
         val outcome =
             try {
-                UiModeFile(rootfs).apply(status.desk)
+                UiModeFile(rootfs).apply(
+                    keyboard = status.keyboard,
+                    diagonalInches = diagonal,
+                    thresholdInches = threshold,
+                )
             } catch (e: Exception) {
                 Log.w(TAG, "dock: ui write failed: ${e.message}")
                 return
             }
         val verb = if (outcome.written != null) "written" else "kept"
+        // kb/in/thr are the measurement the rule used: a device log alone has to
+        // show whether the fold reports a cover-sized or inner-sized diagonal.
         Log.i(
             TAG,
             "dock: ui ${outcome.effective} $verb (${outcome.reason}) " +
-                "desk=${if (status.desk) 1 else 0} kbd=${if (status.keyboard) 1 else 0} mouse=${if (status.mouse) 1 else 0}",
+                "kb=${if (status.keyboard) 1 else 0} " +
+                "in=${UiModePolicy.formatInches(diagonal)} " +
+                "thr=${UiModePolicy.formatInches(threshold)} " +
+                "mouse=${if (status.mouse) 1 else 0}",
         )
     }
 
@@ -270,7 +287,15 @@ class DockMonitor(
         ).joinToString("|")
 
     private fun signatureOf(status: DockStatus): String =
-        "${displaySignatureOf(status)}|${status.keyboard}|${status.mouse}"
+        "${displaySignatureOf(status)}|${status.keyboard}|${status.mouse}|${builtinSignatureOf(status)}"
+
+    /**
+     * The built-in panel's own shape. A fold's cover/inner swap changes it even
+     * when Android reports no external display, and the UI mode rule measures
+     * exactly this panel — without it in the signature a fold would be ignored.
+     */
+    private fun builtinSignatureOf(status: DockStatus): String =
+        status.builtin?.let { "${it.id}:${it.width}x${it.height}@${it.densityDpi}:${it.xdpi}x${it.ydpi}" } ?: "-"
 
     companion object {
         private const val TAG = "Phoshdroid"
