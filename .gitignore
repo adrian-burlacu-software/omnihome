@@ -30,3 +30,6 @@ app/src/main/assets/desktop.properties
 
 # Frontend build dependencies (static bundle under ai/web/ is committed)
 rootfs/overlay/etc/phoshdroid/ai/web/node_modules/
+
+# Generated per release by rootfs/image-update.py; the APK build syncs them in.
+rootfs/overlays/

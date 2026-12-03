@@ -5,11 +5,14 @@ to a field here is a change to both. Design and rationale: `image-updates.md`.
 
 ## 1. Manifest (`manifest.txt`, per staged tree)
 
-Plain text, UTF-8, LF, **sorted byte-wise by path**, one entry per line, exactly six fields:
+Plain text, UTF-8, LF, **sorted byte-wise by path**, one entry per line, exactly six **tab-separated**
+fields (a tab separator, because 40 paths in the desktop image contain a space — `Disk Usage.desktop`):
 
 ```
-<type> <mode> <size> <sha256> <path> <target>
+<type>\t<mode>\t<size>\t<sha256>\t<path>\t<target>
 ```
+
+A path containing a tab or newline cannot be expressed; the manifest generator refuses it by name.
 
 - `type`: `f` regular file, `d` directory, `l` symlink, `h` hard link.
 - `mode`: four octal digits, no prefix (`0755`, `0644`, `1777`).
