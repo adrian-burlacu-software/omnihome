@@ -34,6 +34,32 @@
         <item>2</item>
     </string-array>
 
+    <!-- r13: the UI mode follows the keyboard and the built-in screen size -->
+    <string-array name="ui_pin_entries">
+        <item>Auto (keyboard + screen size)</item>
+        <item>Mobile</item>
+        <item>Desktop</item>
+    </string-array>
+    <string-array name="ui_pin_values">
+        <item>auto</item>
+        <item>mobile</item>
+        <item>desktop</item>
+    </string-array>
+    <string-array name="ui_mode_threshold_entries">
+        <item>6.0 inches</item>
+        <item>6.5 inches</item>
+        <item>7.0 inches</item>
+        <item>7.5 inches</item>
+        <item>8.0 inches</item>
+    </string-array>
+    <string-array name="ui_mode_threshold_values">
+        <item>6.0</item>
+        <item>6.5</item>
+        <item>7.0</item>
+        <item>7.5</item>
+        <item>8.0</item>
+    </string-array>
+
     <string-array name="gpu_mode_entries">
         <item>Auto</item>
         <item>Adreno GPU (KGSL)</item>

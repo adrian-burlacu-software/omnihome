@@ -105,6 +105,25 @@ class PhoshdroidPreferences(context: Context) {
         get() = prefs.getBoolean("show_terminal", false)
         set(value) = prefs.edit().putBoolean("show_terminal", value).apply()
 
+    /**
+     * UI mode threshold in inches from the settings screen (default
+     * [com.phoshdroid.app.launch.UiModePolicy.DEFAULT_THRESHOLD_INCHES]). The
+     * policy expects a sane value; [com.phoshdroid.app.launch.UiModePolicy.normaliseThreshold]
+     * rejects garbage.
+     */
+    var uiModeThreshold: Double
+        get() = com.phoshdroid.app.launch.UiModePolicy.normaliseThreshold(
+            prefs.getString("ui_mode_threshold", null),
+        )
+        set(value) =
+            prefs
+                .edit()
+                .putString(
+                    "ui_mode_threshold",
+                    com.phoshdroid.app.launch.UiModePolicy.normaliseThreshold(value).toString(),
+                )
+                .apply()
+
     fun toProotConfig(): ProotConfig {
         return ProotConfig(
             scaleFactor = scaleFactor,

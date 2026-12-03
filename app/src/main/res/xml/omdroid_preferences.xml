@@ -11,6 +11,22 @@
             app:summary="Hyprland and GTK/Qt applications" />
 
         <ListPreference
+            app:key="ui_pin"
+            app:title="Interface Mode"
+            app:entries="@array/ui_pin_entries"
+            app:entryValues="@array/ui_pin_values"
+            app:defaultValue="auto"
+            app:summary="Auto follows the keyboard and the built-in screen size" />
+
+        <ListPreference
+            app:key="ui_mode_threshold"
+            app:title="Desktop Minimum Screen"
+            app:entries="@array/ui_mode_threshold_entries"
+            app:entryValues="@array/ui_mode_threshold_values"
+            app:defaultValue="6.5"
+            app:summary="With a physical keyboard attached, a built-in screen at least this big uses the desktop layout" />
+
+        <ListPreference
             app:key="refresh_mhz"
             app:title="Panel Refresh"
             app:entries="@array/refresh_entries"

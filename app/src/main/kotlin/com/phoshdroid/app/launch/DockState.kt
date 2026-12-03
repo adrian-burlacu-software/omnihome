@@ -1,6 +1,15 @@
 package com.phoshdroid.app.launch
 
-/** One display, as the dock decision sees it (a1). */
+import kotlin.math.hypot
+
+/**
+ * One display, as the dock decision sees it (a1).
+ *
+ * [xdpi]/[ydpi] are the display's own physical densities from `DisplayMetrics`
+ * (not the logical [densityDpi], which a density override can rewrite); the UI
+ * mode rule measures the built-in panel's diagonal from them. Zero or nonsense
+ * values are expected on some devices and handled by [DockState.diagonalInches].
+ */
 data class DisplayInfo(
     val id: Int,
     val isDefault: Boolean,
@@ -9,16 +18,18 @@ data class DisplayInfo(
     val width: Int,
     val height: Int,
     val densityDpi: Int,
+    val xdpi: Float = 0f,
+    val ydpi: Float = 0f,
 )
 
-/** The input devices Android reports, for the dock log line and desk UI decision. */
+/** The input devices Android reports, for the dock log line and the UI mode rule. */
 data class InputPresence(
     val keyboard: Boolean = false,
     val mouse: Boolean = false,
 )
 
 /**
- * One input device, as the dock/desk decision sees it — a pure mirror of the
+ * One input device, as the dock decision sees it — a pure mirror of the
  * `android.view.InputDevice` fields `DockStatusReader` extracts so unit tests
  * run on the JVM without Android classes.
  */
@@ -37,18 +48,16 @@ data class InputDeviceInfo(
  * [launchDisplayId] is the value to hand `ActivityOptions.setLaunchDisplayId`
  * (null when the target is private or there is no external display).
  *
- * [desk] is separate from [docked] and drives the guest UI mode (`UiModeFile`)
- * only: true when [docked] OR when both a physical [keyboard] and a physical
- * pointing device ([mouse] or touchpad) are attached. Keeping [docked]
- * display-only ensures a keyboard case never alters display selection or
- * scaling, and that a plain charging dock (which sets [deskMode]) never flips
- * a handheld phone into desktop layout.
+ * [keyboard] and [builtinDiagonalInches] are what the guest UI mode rule
+ * ([UiModePolicy]) reads; docking no longer decides the UI mode at all, so a
+ * monitor with no keyboard stays mobile and a foldable's cover panel can never
+ * flip to desktop just because Android reports a second display.
  *
  * [deskMode] is Android's `Configuration.UI_MODE_TYPE_DESK`. It is reported for
- * the log and for the report only; it never decides [docked] or [desk] on its
- * own, because a plain charging dock sets it too and flipping the phone's UI to
- * the desktop layout with no monitor or keyboard+pointer attached would be a
- * regression (see the round report).
+ * the log and for the report only; it never decides anything on its own,
+ * because a plain charging dock sets it too and flipping the phone's UI to the
+ * desktop layout with no monitor or keyboard attached would be a regression
+ * (see the round report).
  */
 data class DockStatus(
     val docked: Boolean,
@@ -62,18 +71,19 @@ data class DockStatus(
     val builtin: DisplayInfo? = null,
 ) {
     /**
-     * Whether the guest should show the desktop UI (for `UiModeFile` only):
-     * docked to an external monitor, OR sitting at a physical keyboard and pointer.
+     * The built-in panel's diagonal in inches, measured from its real pixels
+     * and its own xdpi/ydpi; null when no density is usable (an unknown size
+     * keeps the mobile layout).
      */
-    val desk: Boolean
-        get() = DockState.desk(docked = docked, keyboard = keyboard, mouse = mouse)
+    val builtinDiagonalInches: Double?
+        get() = DockState.diagonalInches(builtin)
 }
 
 /**
- * The dock and desk decisions (a1), pure: displays and inputs in, docked/desk
- * state and the target display out. The Android edge that feeds it lives in
- * `DockStatusReader`; the unit tests drive this object with dummy displays and
- * input devices.
+ * The dock decision and the built-in panel measurement (a1/r13), pure: displays
+ * and inputs in, docked state, the target display and the panel diagonal out.
+ * The Android edge that feeds it lives in `DockStatusReader`; the unit tests
+ * drive this object with dummy displays and input devices.
  *
  * A display counts as external when it is not [DockStatus.displayId]'s default
  * display. Public presentation displays win over private ones, then the lowest
@@ -97,20 +107,35 @@ object DockState {
     const val KEYBOARD_TYPE_ALPHABETIC = 2
 
     /**
-     * Whether the guest UI mode should be `desktop`: docked (an external monitor
-     * is present) OR the owner is sitting at a physical keyboard and pointer
-     * (mouse or touchpad).
+     * The built-in panel's diagonal in inches, or null when it cannot be
+     * measured: no display, a zero dimension, or no usable density.
      *
-     * Separate from [DockStatus.docked], which stays strictly display-only so
-     * display selection (`displayId`, `launchDisplayId`), scaling and session
-     * relocation never change without an external monitor, and a charging dock
-     * setting `UI_MODE_TYPE_DESK` cannot flip a handheld device to desktop mode.
+     * Uses the display's own [DisplayInfo.xdpi]/[DisplayInfo.ydpi] when both are
+     * sane (a physical density can be zero, or nonsense like 1.0, on some
+     * devices), else the logical [DisplayInfo.densityDpi] for both axes. If
+     * neither is usable the size is unknown, and the UI mode rule keeps mobile.
      */
-    fun desk(
-        docked: Boolean,
-        keyboard: Boolean,
-        mouse: Boolean,
-    ): Boolean = docked || (keyboard && mouse)
+    fun diagonalInches(display: DisplayInfo?): Double? {
+        if (display == null) return null
+        if (display.width <= 0 || display.height <= 0) return null
+        val ownX = display.xdpi.toDouble().takeIf { usableDpi(it) }
+        val ownY = display.ydpi.toDouble().takeIf { usableDpi(it) }
+        val own = if (ownX != null && ownY != null) ownX to ownY else null
+        val fallback = display.densityDpi.toDouble().takeIf { usableDpi(it) }
+        val x = own?.first ?: fallback ?: return null
+        val y = own?.second ?: fallback ?: return null
+        return hypot(display.width / x, display.height / y)
+    }
+
+    /**
+     * A density that can measure a screen. Real panels sit around 150-650 dpi;
+     * the window is wide enough for a 4K desktop monitor and narrow enough to
+     * reject the zero and 1.0 values some devices report.
+     */
+    private fun usableDpi(dpi: Double): Boolean = dpi.isFinite() && dpi in MIN_USABLE_DPI..MAX_USABLE_DPI
+
+    private const val MIN_USABLE_DPI = 50.0
+    private const val MAX_USABLE_DPI = 1200.0
 
     /**
      * Classifies connected input devices into [InputPresence].
