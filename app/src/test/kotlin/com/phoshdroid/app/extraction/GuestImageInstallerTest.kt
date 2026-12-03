@@ -105,6 +105,49 @@ class GuestImageInstallerTest {
     }
 
     @Test
+    fun `a stamp round-trips base and overlays and an old marker parses with none`() {
+        val chained = GuestImageStamp(36, "rootfs.bin", "abc123", base = "abc123", overlays = listOf(36L, 38L))
+
+        assertEquals(
+            "versionCode=36\nasset=rootfs.bin\nsha256=abc123\nbase=abc123\noverlays=36,38\n",
+            chained.encode(),
+        )
+        assertEquals(chained, GuestImageStamp.parse(chained.encode()))
+        // On the chain but nothing applied yet: the key is present and empty.
+        val onBase = GuestImageStamp(36, "rootfs.bin", "abc123", base = "abc123")
+        assertTrue(onBase.encode().endsWith("base=abc123\noverlays=\n"), onBase.encode())
+        assertEquals(onBase, GuestImageStamp.parse(onBase.encode()))
+        // Tolerant: unknown keys, spaces, unsorted or repeated versions, junk entries.
+        assertEquals(
+            chained,
+            GuestImageStamp.parse(
+                "versionCode=36\nasset=rootfs.bin\nsha256=ABC123\nfuture=1\nbase = ABC123\noverlays= 38, 36,x,36 \n",
+            ),
+        )
+
+        // What 0.0.35 wrote: no base, no overlays.
+        val legacy = GuestImageStamp.parse("versionCode=35\nasset=rootfs.bin\nsha256=abc123\n")!!
+        assertNull(legacy.base)
+        assertEquals(emptyList<Long>(), legacy.overlays)
+        assertEquals(GuestImageStamp(35, "rootfs.bin", "abc123"), legacy)
+        // A stamp outside the chain (the Termux prefix) encodes exactly as before.
+        assertEquals("versionCode=35\nasset=bootstrap.bin\nsha256=abc123\n", GuestImageStamp(35, "bootstrap.bin", "abc123").encode())
+    }
+
+    @Test
+    fun `a version bump with the same asset keeps the chain the tree records`() {
+        val bytes = archive("etc/hostname" to "guest")
+        GuestImageStamp(36, "rootfs.bin", sha256(bytes), base = sha256(bytes), overlays = listOf(36L)).write(marker())
+
+        assertSame(GuestImageOutcome.Skipped, ensure(versionCode = 37, bytes = bytes))
+
+        val stamp = GuestImageStamp.read(marker())!!
+        assertEquals(37L, stamp.versionCode)
+        assertEquals(sha256(bytes), stamp.base)
+        assertEquals(listOf(36L), stamp.overlays)
+    }
+
+    @Test
     fun `a marker that names no image parses as absent`() {
         // The bare marker every install up to this release carries.
         assertNull(GuestImageStamp.parse(""))
