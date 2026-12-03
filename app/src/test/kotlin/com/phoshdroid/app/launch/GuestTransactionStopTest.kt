@@ -31,7 +31,7 @@ class GuestTransactionStopTest {
         val child = Child(exitOnWait = true)
         val signals = mutableListOf<Pair<Int, Int>>()
         try {
-            GuestTransactionStop.stop(child, signal = { pid, signal ->
+            GuestTransactionStop.stop(child, tracees = { emptyList() }, signal = { pid, signal ->
                 signals += pid to signal
                 Thread.currentThread().interrupt()
             })
@@ -48,7 +48,7 @@ class GuestTransactionStopTest {
         val child = Child(exitOnWait = false)
         val started = System.nanoTime()
         val error = assertThrows(IllegalStateException::class.java) {
-            GuestTransactionStop.stop(child, timeoutMs = 20, signal = { _, _ -> })
+            GuestTransactionStop.stop(child, timeoutMs = 20, signal = { _, _ -> }, tracees = { listOf(4321) })
         }
         assertTrue(error.message!!.contains("restart the app"))
         assertTrue(child.isAlive)
@@ -59,5 +59,19 @@ class GuestTransactionStopTest {
         val child = Child(exitOnWait = true).apply { alive = false }
         GuestTransactionStop.stop(child, signal = { _, _ -> fail("Exited process was signalled") })
         assertEquals(0, child.waits)
+    }
+
+    @Test fun `blocked cleanup signal still kills all reported tracees before the tracer`() {
+        val child = Child(exitOnWait = false)
+        val signals = mutableListOf<Pair<Int, Int>>()
+        GuestTransactionStop.stop(child, timeoutMs = 1_000, tracees = {
+            assertEquals(1234, it)
+            listOf(4321, 4322)
+        }, signal = { pid, signal ->
+            signals += pid to signal
+            if (pid == 4322 && signal == 9) child.alive = false
+        })
+        assertEquals(listOf(1234 to 3, 4321 to 9, 4322 to 9), signals)
+        assertFalse(child.isAlive)
     }
 }

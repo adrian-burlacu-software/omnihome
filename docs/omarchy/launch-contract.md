@@ -894,9 +894,13 @@ Package migration runs behind a `dataSync` foreground service started from a
 visible launcher. Cancel/timeout interrupts copy/upgrade and leaves the old root
 selected. Package cancellation sends PRoot `SIGQUIT`, which kills all its
 tracees, including detached signing helpers, and waits up to five seconds for
-the tracer to exit. Repeated cancellation cannot interrupt that cleanup. It
-never force-kills only the tracer: device testing showed that leaves an orphaned
-`gpg-agent`. If cleanup times out, the mutation gate stays closed until the app
+the tracer to exit. Android ART can leave that signal blocked in the spawned
+process. While waiting, cancellation therefore also reads `/proc/*/status` and
+kills only workers whose `TracerPid` identifies this PRoot. It rescans while exit
+events drain and force-stops the tracer only after that scan is empty. This
+includes GPG helpers reparented to init; a descendant-only walk misses them.
+Repeated cancellation cannot interrupt cleanup. Killing only the tracer was
+reproduced on Android leaving an orphaned `gpg-agent`. If cleanup times out, the mutation gate stays closed until the app
 restarts, preventing reset or retry against a still-running package worker.
 A ready-marker failure stops actual tracked guest/broker processes
 before recovery. Factory reset, after its existing confirmation, stops and waits

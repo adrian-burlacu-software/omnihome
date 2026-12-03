@@ -15,7 +15,7 @@ class GuestPackageTransactionTest {
 
     @Test fun `progress polling can be interrupted and terminates the transaction`() {
         val transaction = GuestPackageTransaction(parent, parent, parent) { child ->
-            GuestTransactionStop.stop(child, signal = { pid, signal ->
+            GuestTransactionStop.stop(child, tracees = { com.phoshdroid.app.proot.ProcTree.descendants(it) }, signal = { pid, signal ->
                 check(ProcessBuilder("kill", "-$signal", "$pid").start().waitFor() == 0)
             })
         }
@@ -30,7 +30,10 @@ class GuestPackageTransactionTest {
                 time.sleep(30)
                 os._exit(0)
             def stop(signum, frame):
-                os.kill(child, signal.SIGKILL)
+                try:
+                    os.kill(child, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 os.waitpid(child, 0)
                 sys.exit(0)
             signal.signal(signal.SIGQUIT, stop)

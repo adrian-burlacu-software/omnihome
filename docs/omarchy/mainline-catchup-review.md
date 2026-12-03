@@ -98,9 +98,14 @@ the pip 26.2.2 wheel actually bundled by locked Python 3.14.10.
 The RC3 migration test passed its restart boundary and copy cancellation/retry,
 then timed out waiting for package cancellation. A bounded Android reproduction
 identified an orphaned `gpg-agent` after force-killing PRoot; PRoot's `SIGQUIT`
-cleanup stopped both the transaction and the detached helper. Cancellation now
-uses that handler and waits for exit before releasing the mutation gate. A host
-regression covers supervised-child cleanup, repeated cancellation and timeout.
+cleanup stopped both the transaction and the detached helper when launched
+from a shell. The full launcher retry exposed ART inheriting a blocked SIGQUIT
+mask into PRoot. An `app_process` probe reproduced the timeout through the actual
+APK method and confirmed that killing its kernel-reported tracees stops both
+workers. Cancellation now also identifies those tracees by `TracerPid`, including
+reparented helpers, and waits for exit before releasing the mutation gate. Host
+regressions cover supervised-child cleanup, detached-worker selection, blocked
+signals, repeated cancellation and timeout.
 The complete migration/reset and physical checks still need to pass with this
 fix. Each completed device run restored the exact reference APK and verified
 all 634 original configuration files unchanged.
