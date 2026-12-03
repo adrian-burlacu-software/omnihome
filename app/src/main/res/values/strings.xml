@@ -10,6 +10,8 @@
     <string name="action_stop">Stop</string>
     <string name="extracting_termux">Extracting Termux environment\u2026</string>
     <string name="extracting_rootfs">Extracting Omarchy\u2026</string>
+    <string name="applying_image_update">Updating Omarchy system files\u2026</string>
+    <string name="error_image_update">Failed to apply guest image update %1$d. Your files are safe; starting again retries it.</string>
     <string name="preparing_desktop">Preparing your desktop\u2026</string>
     <string name="starting_desktop">Starting desktop\u2026</string>
     <string name="error_no_space">Not enough storage space. Need %1$s, have %2$s.</string>
@@ -135,6 +137,7 @@
     <string name="tf_thermal_notice">Sustained local inference warms the device. The session stays active while the screen is off.</string>
     <string name="tf_progress_extracting_termux">Extracting Termux environment\u2026</string>
     <string name="tf_progress_extracting_rootfs">Extracting guest image\u2026</string>
+    <string name="tf_progress_applying_update">Updating guest image\u2026</string>
     <string name="tf_progress_syncing_overlay">Updating guest scripts\u2026</string>
     <string name="tf_progress_stopping_desktop">Stopping desktop session\u2026</string>
     <string name="tf_progress_starting_session">Starting Omdroid Agent session\u2026</string>
