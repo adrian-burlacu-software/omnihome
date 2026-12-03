@@ -30,11 +30,13 @@ upstream reviews, but **maintainer review and landing on the upstream branches
 remain required before merging the parent PR**. Recheck the pins if those
 reviews are rebased or squashed. No personal fork is the permanent dependency.
 
-Before the RC3/main refresh, host validation passed for both application flavors
-(554 tests each, one skip each), X11 (54 tests, including the 20 IME policy
-tests), and the terminal emulator (145 tests), with no failures or errors.
-Both flavors passed lint. These checks do not validate a standalone X11 or
-Termux APK, nor replace physical IME checks for the latest X11 lifecycle port.
+At RC3 implementation head `4897d436`, host validation passes for both application
+flavors (560 tests each, one skip each), X11 (54 tests, including the 20 IME
+policy tests), and the terminal emulator (145 tests), with no failures or errors.
+Both flavors pass lint. The local build includes the generated desktop payload;
+a checkout without it has a second conditional skip. These checks do not validate
+a standalone X11 or Termux APK, nor replace physical IME checks for the latest
+X11 lifecycle port.
 
 TensorFold uses the selected guest root and separately versioned host runtime.
 It refuses an old or unconfirmed root before writing an overlay or preparing
@@ -43,12 +45,15 @@ TensorFold installation does not yet have its own migration UI; it fails closed
 with an update message. The standalone package has separate app storage, so
 the desktop launcher cannot migrate its guest. A dedicated standalone migration flow remains
 follow-up work; an incompatible standalone guest is not silently modified.
-The prior RC2 Agent APK passes first-download extraction, exact image stamping,
+RC3 Agent APK67 passes first-download extraction, exact image stamping,
 complete model download and native Python/TLS/Vulkan/root-broker checks on
-Android. A second fresh install starts the real engine and proxy on Adreno
-730 and returns `OK` for a bounded synthetic completion. The fresh test app is
-removed afterward, with reference APK, fresh desktop readiness and all 634
-original configuration hashes verified.
+Android. The real engine and proxy start on Adreno 730 and return `OK` for
+a bounded synthetic completion. Startup bootstraps pip offline into a private
+Python environment, preserving Arch's externally managed system Python. The
+running proxy and its shell tool both use that environment, with pip 26.2.2
+and Git 2.56.1 verified. UI Stop succeeds and the fresh test app is removed,
+with the reference APK, fresh desktop readiness and all 634 original
+configuration hashes verified afterward.
 
 The first standalone Agent device test exposed a startup crash before its
 activity opened: the shared X11 library tried to create a context for the
