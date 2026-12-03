@@ -507,6 +507,7 @@ AGENT_EXCLUDE_PATHS=(
     # package rather than leave a broken tool on PATH.
     usr/bin/vapoursynth
     usr/lib/libvapoursynth*
+    usr/share/fish/vendor_conf.d/vapoursynth.fish
     usr/share/licenses/vapoursynth
     usr/share/mime/packages/vapoursynth.xml
     etc/profile.d/vapoursynth.sh

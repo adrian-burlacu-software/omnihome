@@ -37,7 +37,8 @@ class AgentImageRuntimeTest(unittest.TestCase):
                        "usr/share/omarchy/shell/shell.qml", "usr/share/fonts/font.ttf",
                        "usr/share/libalpm/hooks/quickshell-check.hook",
                        "etc/skel/.local/share/nvim/lazy/theme/extras/hyprland/theme.conf",
-                       "usr/bin/gitk", "usr/bin/vapoursynth", "usr/lib/libvapoursynth.so"]
+                       "usr/bin/gitk", "usr/bin/vapoursynth", "usr/lib/libvapoursynth.so",
+                       "usr/share/fish/vendor_conf.d/vapoursynth.fish"]
             for name, content in (retained | {name: "desktop" for name in removed}).items():
                 path = stage / name
                 path.parent.mkdir(parents=True, exist_ok=True)
