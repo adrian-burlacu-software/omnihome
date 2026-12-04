@@ -80,6 +80,32 @@ class SetupCacheTest(unittest.TestCase):
         self.assertTrue(menu.is_file())
         self.assertEqual(str(self.directory / "bin/omarchy-system-lock"), os.readlink(link))
 
+    def test_curated_installer_adoption_preserves_customizations_and_restores_upstream(self):
+        link = self.binary / "omarchy-pkg-add-curated"
+        ours = self.directory / "bin/omarchy-pkg-add-curated"
+        upstream = self.omarchy / "bin/omarchy-pkg-add-curated"
+        upstream.write_text("#!/bin/sh\nexit 0\n")
+        self.assertEqual(0, self.run_setup().returncode)
+        self.assertEqual(str(ours), os.readlink(link))
+        self.assertIn("setup: complete unchanged", self.run_setup().stdout)
+        link.unlink()
+        self.assertEqual(0, self.run_setup().returncode)
+        self.assertEqual(str(ours), os.readlink(link))
+        link.unlink()
+        link.write_text("custom launcher\n")
+        self.assertEqual(0, self.run_setup().returncode)
+        self.assertEqual("custom launcher\n", link.read_text())
+        link.unlink()
+        link.symlink_to("/custom/launcher")
+        self.assertEqual(0, self.run_setup().returncode)
+        self.assertEqual("/custom/launcher", os.readlink(link))
+        link.unlink()
+        link.symlink_to(upstream)
+        self.assertEqual(0, self.run_setup().returncode)
+        self.assertEqual(str(ours), os.readlink(link))
+        self.assertEqual(0, self.run_setup(OMDROID_COMPLETE="0").returncode)
+        self.assertEqual(str(upstream), os.readlink(link))
+
     def test_settings_payload_and_helper_changes_invalidate(self):
         self.run_setup()
         result = self.run_setup(OMDROID_COMPLETE_BANNERS="0")

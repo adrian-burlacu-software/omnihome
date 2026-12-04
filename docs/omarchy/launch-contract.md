@@ -739,6 +739,13 @@ image shim or our existing link; custom launchers are preserved. This includes
 the floating presentation terminals used by Install > AI, which otherwise fail
 before showing a window. This change does not grant Codex execution consent.
 
+Curated package installation under PRoot delegates to Omarchy's normal package
+installer and the existing guest `sudo` broker, including when the agent panel
+supplies `/dev/null` on stdin. Native sessions retain the polkit route. The
+managed link preserves custom launchers and is removed/restored when completeness
+setup is disabled. Package checks, signature verification and installer failures
+remain enforced; installing an agent does not enable its execution consent.
+
 ## 15. Text-input focus (guest -> host)
 
 The host cannot see whether anything inside the guest wants text input, so the guest publishes
