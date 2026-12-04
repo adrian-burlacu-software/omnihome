@@ -1,4 +1,5 @@
 import java.security.MessageDigest
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -294,6 +295,187 @@ tasks.matching {
     it.name.startsWith("mergeTensorfold") && it.name.endsWith("Assets")
 }.configureEach {
     dependsOn(verifyTensorfoldGuestImage)
+}
+
+// 0.0.36 was built and published with only rootfs.bin in the APK: LauncherActivity opened
+// assets/desktop.properties, the read threw, the "Desktop update failed" path refused to
+// boot, and the only thing that caught it was the APK being 105 MB smaller than the
+// previous release. verifyTensorfoldGuestImage covers the agent flavour; the desktop
+// flavour had no equivalent. This is it.
+//
+// The gate runs before the omdroid assets are merged or packaged and fails the build,
+// naming the file and the command that produces it. It reads the STAGED tree - what the
+// APK actually carries - so a regression in stageOmdroidAssets' excludes fails here too
+// instead of on a phone.
+//
+// Like verifyTensorfoldGuestImage it runs only when the guest image is present: rootfs.bin,
+// bootstrap.bin, desktop.bin and the overlays are gitignored build outputs and CI assembles
+// no APK, so a checkout without them is not a packaging attempt. A present rootfs.bin with
+// an incomplete set beside it always fails.
+val omdroidGuestImage = "rootfs.bin"
+
+// asset -> minimum bytes + what to run when it is missing or short.
+val omdroidRequiredAssets: List<Triple<String, Long, String>> =
+    listOf(
+        Triple("rootfs.bin", 900_000_000L, "run rootfs/package-omarchy-rootfs.sh"),
+        Triple("bootstrap.bin", 50_000_000L, "run rootfs/build-bootstrap.sh"),
+        Triple("desktop.bin", 10_000_000L, "run rootfs/package-desktop.py"),
+        Triple("models.json", 1L, "it is source-controlled, so a missing copy means the tree is wrong"),
+    )
+
+val verifyOmdroidAssets =
+    tasks.register("verifyOmdroidAssets") {
+        group = "verification"
+        description = "Fails the omdroid build when a guest asset is missing, truncated or malformed."
+        dependsOn(stageOmdroidAssets, syncGuestOverlay, syncGuestImageOverlays)
+
+        val sourceAssetsDir = layout.projectDirectory.dir("src/main/assets")
+        val stagedAssetsDir = stagedGuestAssetsRoot.map { it.dir("omdroid") }
+        val overlayManifestFile = guestOverlayManifest
+        val shippedOverlaysDir = guestImageOverlaysDir
+        val stagedOverlaysDir = guestImageOverlayAssetsRoot
+        val overlayFileName = guestImageOverlayName
+        val guestImageFile = layout.projectDirectory.file("src/main/assets/$omdroidGuestImage")
+        // A gate that goes "up to date" is not a gate.
+        outputs.upToDateWhen { false }
+        onlyIf {
+            val present = guestImageFile.asFile.isFile
+            if (!present) {
+                logger.lifecycle(
+                    "verifyOmdroidAssets: $omdroidGuestImage is not present (gitignored build output; " +
+                        "CI assembles no APK) - skipping. Run rootfs/package-omarchy-rootfs.sh to package for real.",
+                )
+            }
+            present
+        }
+
+        doLast {
+            val source = sourceAssetsDir.asFile
+            val staged = stagedAssetsDir.get().asFile
+            val problems = mutableListOf<String>()
+
+            for ((asset, minimumBytes, remedy) in omdroidRequiredAssets) {
+                val sourceFile = File(source, asset)
+                val sourceLength = if (sourceFile.isFile) sourceFile.length() else -1L
+                if (sourceLength < minimumBytes) {
+                    val state =
+                        if (sourceLength < 0) "is missing"
+                        else "is $sourceLength bytes, under the $minimumBytes byte floor"
+                    problems += "app/src/main/assets/$asset $state: $remedy"
+                    continue
+                }
+                val stagedFile = File(staged, asset)
+                if (!stagedFile.isFile || stagedFile.length() != sourceLength) {
+                    problems += "$asset did not reach the staged omdroid assets " +
+                        "(app/build/generated/guestAssets/omdroid/): stageOmdroidAssets dropped it"
+                }
+            }
+
+            // LauncherActivity reads this before every session through DesktopUpdate.Manifest.read:
+            // format=1, a 64-hex sha256 that must match desktop.bin, and a 40-hex commit. Any of
+            // those wrong and the desktop update throws, which refuses the boot.
+            val propertiesFile = File(staged, "desktop.properties")
+            if (!propertiesFile.isFile) {
+                problems += "app/src/main/assets/desktop.properties is missing: run rootfs/package-desktop.py"
+            } else {
+                val values = Properties()
+                propertiesFile.inputStream().use { values.load(it) }
+                val format = values.getProperty("format")
+                val expectedDigest = values.getProperty("sha256", "")
+                val commit = values.getProperty("commit", "")
+                val digestShape = Regex("[0-9a-f]{64}")
+                if (format != "1") {
+                    problems += "app/src/main/assets/desktop.properties has format=$format, expected format=1: " +
+                        "run rootfs/package-desktop.py"
+                }
+                if (!digestShape.matches(expectedDigest)) {
+                    problems += "app/src/main/assets/desktop.properties has no 64-hex sha256= entry: " +
+                        "run rootfs/package-desktop.py"
+                }
+                if (!Regex("[0-9a-f]{40}").matches(commit)) {
+                    problems += "app/src/main/assets/desktop.properties has no 40-hex commit= entry: " +
+                        "run rootfs/package-desktop.py"
+                }
+                val payloadFile = File(staged, "desktop.bin")
+                if (digestShape.matches(expectedDigest) && payloadFile.isFile) {
+                    val actual =
+                        MessageDigest.getInstance("SHA-256").run {
+                            payloadFile.inputStream().use { input ->
+                                val buffer = ByteArray(256 * 1024)
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    update(buffer, 0, count)
+                                }
+                            }
+                            digest().joinToString("") { "%02x".format(it) }
+                        }
+                    if (actual != expectedDigest) {
+                        problems += "app/src/main/assets/desktop.properties sha256 does not match desktop.bin " +
+                            "(manifest $expectedDigest, payload $actual): run rootfs/package-desktop.py so the " +
+                            "pair is written together"
+                    }
+                }
+            }
+
+            // Written by syncGuestOverlay. Empty or absent means GuestOverlay has nothing to
+            // sync and an existing install keeps the previous session's guest scripts.
+            val overlayManifest = overlayManifestFile.get().asFile
+            if (!overlayManifest.isFile || overlayManifest.length() == 0L) {
+                problems += "the guest overlay manifest (${overlayManifest.name}) is missing or empty: " +
+                    ":app:syncGuestOverlay produces it"
+            }
+
+            // Every overlay the build will ship: named rootfs-<versionCode>.tar.zst (the rule
+            // GUEST_IMAGE_OVERLAYS and syncGuestImageOverlays use) and not truncated, and it must
+            // reach the staged overlay root. No directory is legal: an APK ships an empty list.
+            val shippedOverlays = shippedOverlaysDir.listFiles()?.filter { it.isFile } ?: emptyList()
+            val stagedOverlays = stagedOverlaysDir.get().asFile
+            for (overlay in shippedOverlays) {
+                if (!overlayFileName.matches(overlay.name)) {
+                    problems += "rootfs/overlays/${overlay.name} does not parse as rootfs-<versionCode>.tar.zst: " +
+                        "an overlay the build cannot list is one the APK never applies " +
+                        "(rootfs/image-update.py diff names it for the versionCode it targets)"
+                } else if (overlay.length() < 1024L) {
+                    problems += "rootfs/overlays/${overlay.name} is ${overlay.length()} bytes, under the 1 KB floor: " +
+                        "the overlay was truncated, rebuild it with rootfs/image-update.py diff"
+                } else {
+                    val stagedOverlay = File(stagedOverlays, overlay.name)
+                    if (!stagedOverlay.isFile || stagedOverlay.length() != overlay.length()) {
+                        problems += "rootfs/overlays/${overlay.name} did not reach the staged overlay assets " +
+                            "(app/build/generated/guestImageOverlays/): syncGuestImageOverlays dropped it"
+                    }
+                }
+            }
+
+            if (problems.isNotEmpty()) {
+                throw GradleException(
+                    buildString {
+                        appendLine(
+                            "The omdroid assets are incomplete and this APK would not boot " +
+                                "(0.0.36 shipped exactly that):",
+                        )
+                        problems.forEach { appendLine("  - $it") }
+                    },
+                )
+            }
+            val sizes = omdroidRequiredAssets.joinToString(", ") { (asset, _, _) -> "$asset ${File(source, asset).length()}" }
+            logger.lifecycle(
+                "verifyOmdroidAssets: $sizes; desktop.properties matches desktop.bin; " +
+                    "${shippedOverlays.size} image overlay(s)",
+            )
+        }
+    }
+
+// Anything that merges or packages the omdroid assets waits for the gate. Tensorfold tasks
+// never depend on it: that flavour legitimately ships no desktop payload.
+tasks.matching {
+    (it.name.startsWith("mergeOmdroid") && it.name.endsWith("Assets")) ||
+        (it.name.startsWith("packageOmdroid") && it.name.endsWith("Assets")) ||
+        it.name.startsWith("bundleOmdroid") ||
+        it.name.startsWith("assembleOmdroid")
+}.configureEach {
+    dependsOn(verifyOmdroidAssets)
 }
 
 // Product flavours split AGP's generated debug lint task into `lintOmdroidDebug` and
