@@ -12,12 +12,12 @@ run on a phone.** The guest half ran on the host: the shimmed script, the real p
 |---|------|--------|-------|
 | 1 | Binary shipped (`ai/bin/llama-server` + MIT licence texts) | PASS | Release asset `fd1d073d…` verified; `llama-server` 15,752,408 B, sha256 `3b15521b…`; the same bytes sit in `app-tensorfold-debug.apk` at `assets/guest-overlay/etc/phoshdroid/ai/bin/llama-server` |
 | 2 | Backend abstraction (`InferenceBackend`, catalogue `backend`) | PASS | `InferenceBackendTest` 7/7 |
-| 3 | Supervisor (`omdroid-ai.sh` + `ai-engine` launch file) | PASS (host) | `GuestScript` 9/9 (shims); real `llama-server` under qemu: see row 8 |
-| 4 | Streaming, cancellation, error surfacing | PASS (host) | `ClassifyEngineSseLine` 3/3, `ProxyAgainstLlamaServerStream` 5/5 |
+| 3 | Supervisor (`omdroid-ai.sh` + `ai-engine` launch file) | PASS (host) | `GuestScript` 9/9 (shims); the real binary under qemu, row 8 |
+| 4 | Streaming, cancellation, error surfacing | PASS (host) | `ClassifyEngineSseLine` 3/3, `ProxyAgainstLlamaServerStream` 5/5; `ai-mode-test.sh` 38/38 PASS on the changed proxy (check 10 needed the tech-demo original synced) |
 | 5 | Gated catalogue entry | PASS | `ModelAvailabilityTest` 4/4 |
 | 6 | Page-size guard (app + guest) | PASS | `PageSizeGuardTest` 4/4, `GuestScript.test_refuses_a_16_kib_page_kernel…` |
-| 7 | Gates | PASS | `:app:test` 547 tests × 4 variants, 0 failures (522 before + 25 new); `:app:lintDebug` 0 errors in changed files (the 4 `ForegroundServiceType` errors in `ModelDownloadService.kt`/`ProotService.kt` predate this branch); `:app:assembleTensorfoldDebug` BUILD SUCCESSFUL |
-| 8 | Real `llama-server` started by the real script, through the real proxy | PARTIAL | qemu-user, 175 MB `qwen4exp-e256-x8.gguf` fixture: the real `omdroid-ai.sh` read the golden launch file and started the committed binary; every flag was accepted (`n_slots = 1`, `n_threads = 4`, UI disabled, `--cache-idle-slots requires --cache-ram, disabling`); model loaded in ~1 s; `/health` and `/v1/models` both answered 503 during load and 200 once loaded. No `expert pager` line was logged before the first request. The chat-through-proxy step and the pager check after it are PENDING (second run). Caveat: the fixture's training context is 256, so the server caps `n_ctx_slot` to 256 |
+| 7 | Gates | PASS | `:app:test` 547 tests × 4 variants, 0 failures, 2 skipped (522 before + 25 new); `:app:lintDebug` 0 errors in changed files (the 4 `ForegroundServiceType` errors in `ModelDownloadService.kt`/`ProotService.kt` predate this branch); `:app:assembleTensorfoldDebug` BUILD SUCCESSFUL. Re-run on `09809d0`, the last commit that touched app code: `:app:test :app:assembleTensorfoldDebug` rc 0. No agent image (`rootfs-agent.bin`) exists in any worktree, so the APK carries no guest image |
+| 8 | Real `llama-server` started by the real script, through the real proxy | PASS (qemu-user) | `RealLlamaServerThroughTheRealScript`: (/v1/models, /health) per poll `(None, None) → (503, 503) → (200, 200)`; tokens `'2343314a'` (random fixture) streamed through the real proxy; after the client hung up, the server logged `srv stop: cancel task, id_task = 0`; on SIGTERM to the script, `moe-pager: 136 hits, 16 misses (10.5 %) … read 5.1 MB` at exit, so the pager serves experts inside `llama-server`; no process left behind. First run, for the record: | qemu-user, 175 MB `qwen4exp-e256-x8.gguf` fixture: the real `omdroid-ai.sh` read the golden launch file and started the committed binary; every flag was accepted (`n_slots = 1`, `n_threads = 4`, UI disabled, `--cache-idle-slots requires --cache-ram, disabling`); model loaded in ~1 s; `/health` and `/v1/models` both answered 503 during load and 200 once loaded. No `expert pager` line was logged before the first request. The chat-through-proxy step and the pager check after it are PENDING (second run). Caveat: the fixture's training context is 256, so the server caps `n_ctx_slot` to 256 |
 | 9 | On the phone | NOT RUN | Steps in "First on-device run" |
 
 ## Premise corrections (sent to the parent before building)
@@ -165,8 +165,10 @@ Wiring:
   - the real script with shims: argv and environment exactly as written, the TensorFold path unchanged, every
     refusal, the SIGKILL hint;
   - the committed `llama-server` under qemu-user, launched by the real script from the golden file, through the real
-    proxy.
-- **Existing harness**: `ai-mode-test.sh` (proxy, store, agent loop, packager) on the final tree, see row 8 notes.
+    proxy: readiness, streaming, cancellation in the server, and pager reads (row 8). The fixture's training context
+    is 256 tokens, so the server caps `n_ctx_slot` at 256; nothing here measured the 4096 context.
+- **Existing harness**: `ai-mode-test.sh` 38/38 PASS on the final proxy (stream, store, agent loop, packager). Its check
+  10 requires the tech-demo original of the proxy to match the image copy, so the original carries the same change.
 - **Not tested**: anything on the phone, Qwen4 at real scale, memory and speed, proot, the pager's `O_DIRECT` reopen
   on Android storage, the download of 22 GB, `DockStatusReader`/`cpu_capacity` reads on the device. The activity
   wiring compiles and is exercised only through its pure parts.
@@ -180,20 +182,25 @@ Wiring:
    both shards into `~/models/Qwen4-35B-A3B-UD-IQ2_XXS-GGUF/` at their exact sizes.
 4. Close other apps, select "Qwen4-35B-A3B (llama.cpp)", Start. `adb logcat -s TensorFold` must show
    `wrote ai-engine port=… args=[…]` and `llama threads=…`.
-5. Watch `~/.local/state/omdroid/ai.log`:
-   - `load_model: loading model …`, then `model loaded`;
-   - the pager's `expert pager: N tensors` line. Expect 80 (fused gate_up, 40 layers) or 120, plus 2-3 if the MTP
-     block's experts load. 0 means the experts were not on the mapping;
-   - `/health` turning 200;
-   - VmRSS of `llama-server` against `resident_gib` 4.5.
-   For one short run add `GGML_MOE_VERIFY=1` and `GGML_MOE_STATS=1` to the launch file's `env=` lines (`GuestOverlay`
-   does not rewrite `~/.config`).
-6. Measure before trusting any figure: one 200-token answer (tok/s, time to first token). Then
+5. Watch `~/.local/state/omdroid/ai.log` for `load_model: loading model …`, then `model loaded`, then `/health`
+   turning 200, and VmRSS of `llama-server` against `resident_gib` 4.5.
+6. Check the pager registration. At its default verbosity `llama-server` hides the library's INFO lines, so the
+   `expert pager: N tensors, X MB demand-loaded` line needs `-lv 4` (measured under qemu: absent at `-lv 3`, present at
+   `-lv 4`). The app rewrites `ai-engine` at every Start, so do this by hand in the guest, with the session stopped:
+   ```sh
+   C=~/.config/omdroid/ai-engine
+   env $(grep '^env=' $C | cut -d= -f2-) GGML_MOE_STATS=1 GGML_MOE_VERIFY=1 \
+       /etc/phoshdroid/ai/bin/llama-server $(grep '^arg=' $C | cut -d= -f2-) -lv 4
+   ```
+   Expect 80 tensors (fused gate_up, 40 layers) or 120, plus 2-3 if the MTP block's experts load. 0 means the experts
+   are not on the mapping. Ctrl-C prints the `moe-pager:` statistics: miss %, MB read, seconds waited.
+7. Measure before trusting any figure: one 200-token answer (tok/s, time to first token). Then
    `llama-bench -m <shard1> -lm mmap -nr -ub 8 -t 4,6 -p 64 -n 32` from the release tarball.
 
 ## Most likely to break on hardware
 
-The pager's flash path under proot on Android storage. At load it reopens the GGUF through `/proc/self/fd/<fd>` with
+The pager's flash path under proot on Android storage. The pager itself now runs inside `llama-server` (row 8, under
+qemu on btrfs). At load it reopens the GGUF through `/proc/self/fd/<fd>` with
 `O_DIRECT` and asserts the open (`moe-pager-tv.inc:206-213`); its readers then `pread` 4 KiB-aligned expert pages from
 the app's encrypted f2fs `/data`. smolmaxxing proved this as the adb shell user, without proot, and the qemu run here
 is plain btrfs. If proot's `/proc/self/fd` translation or the storage refuses `O_DIRECT`, `llama-server` aborts at load
