@@ -100,8 +100,9 @@ They are all bigger than UD-Q4_K_M.
 
 How to read the columns:
 - **`--no-mmap` RSS** = the model shard read into anonymous memory, plus about 0.5 GiB for the KV cache, recurrent
-  state and compute buffers. Even the smallest quant needs about 9.6 GiB, so **`--no-mmap` is out for every
-  Qwen4 file.** The lazy PLE table stays mmapped either way (`llama-model-loader.cpp:1592`).
+  state and compute buffers. Even the smallest quant needs about 9.6 GiB, so **non-mmap loading is out for every
+  Qwen4 file.** In v1.1.1 that is `--load-mode none` or `dio`; there is no `--no-mmap` flag any more. The lazy PLE
+  table stays mmapped either way (`llama-model-loader.cpp:1592`).
 - **mmap hot floor** = dense + about 0.5 GiB. The page cache fills the rest of the RAM Android grants, so the RSS
   floats up to about 4.5-5 GiB.
 - **Experts cached at 4.5 GiB** = the share of routed-expert bytes that fit in a 4.5 GiB budget once the hot floor
@@ -167,8 +168,10 @@ Flags that matter:
 
 | Flag | Use | Why |
 |---|---|---|
-| `--no-mmap` / `--load-mode none` | **never** | Copies the whole model shard into RAM (≥ 9.6 GiB); OOM for every quant |
-| `--mlock` / `--load-mode mlock` | **never** | Would pin 9-22 GiB; fails or gets killed |
+| `--load-mode none` or `dio` (v1.1.1 has no `--no-mmap`; `-lm/--load-mode` replaced it) | **never** | Reads the whole model shard into RAM (≥ 9.6 GiB); OOM for every quant |
+| `--load-mode mlock` / `mmap+mlock` (the old `--mlock`) | **never** | Would pin 9-22 GiB; fails or gets killed |
+| `--load-mode auto` (default) / `mmap` | keep | mmap |
+| `-lzm/--lazy-mode auto` (default) | keep | "auto: on, but only for tensors larger than 4 GiB": the 10.7 GiB PLE table is read row by row on demand (requires mmap) |
 | repack (default on) / `-nr` | keep on for UD-IQ1/IQ2/Q2_K_XL; **`-nr` for any file with K-quant experts** | Section 2's repack trap |
 | `-ngl` | `0` (CPU build has no GPU) | Vulkan in section 4 |
 | `-c` | 4096-8192 is cheap | Only 10 of 40 layers keep a KV cache (2 KV heads x 256 x K+V x f16 ≈ 20 KiB/token, 80 MiB at 4096). The lightning indexer keeps at most 2048 positions per query |
