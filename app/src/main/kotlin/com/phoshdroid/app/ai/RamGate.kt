@@ -150,7 +150,7 @@ object RamGate {
         check(
             availMemBytes = availMemBytes,
             totalMemBytes = totalMemBytes,
-            weightsGib = model.weightsGib,
+            weightsGib = model.ramGib,
             modelName = model.name,
         )
 }

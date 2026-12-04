@@ -14,11 +14,13 @@ data class ModelDownloadSpec(
     val repo: String,
     val revision: String,
     val files: List<ModelFileSpec>,
+    /** A folder inside the repo holding [files] (`repo_dir`): GGUF repos keep one quant per folder. */
+    val repoDir: String? = null,
 ) {
     val totalBytes: Long = files.sumOf { it.bytes }
 
     fun fileUrl(file: ModelFileSpec, baseUrl: String = HUGGINGFACE_BASE_URL): String =
-        "${baseUrl.trimEnd('/')}/$repo/resolve/$revision/${file.path}"
+        "${baseUrl.trimEnd('/')}/$repo/resolve/$revision/${repoDir?.let { "$it/" } ?: ""}${file.path}"
 
     companion object {
         const val HUGGINGFACE_BASE_URL = "https://huggingface.co"
@@ -40,9 +42,19 @@ data class ModelEntry(
     val status: String,
     val licence: String,
     val download: ModelDownloadSpec? = null,
+    /** The engine that serves this entry (`backend`); absent in `models.json` means TensorFold. */
+    val backend: InferenceBackend = InferenceBackend.TENSORFOLD,
+    /** The llama.cpp launch fields, present exactly when [backend] is [InferenceBackend.LLAMACPP]. */
+    val llamaCpp: LlamaCppSpec? = null,
 ) {
     /** Exact total download size in bytes when [download] is present, else `0`. */
     val totalDownloadBytes: Long get() = download?.totalBytes ?: 0L
+
+    /**
+     * GiB the RAM gate checks. TensorFold holds its weights in memory, so it is [weightsGib]; llama.cpp
+     * pages experts from flash, so it is the resident estimate, never the (larger than RAM) file size.
+     */
+    val ramGib: Double get() = llamaCpp?.residentGib ?: weightsGib
 
     /** Readable status label for the picker row. */
     fun statusLabel(): String =
@@ -121,6 +133,9 @@ data class ModelCatalogue(
                     val status = requireNonBlankString(obj, "status", index)
                     val licence = requireNonBlankString(obj, "licence", index)
                     val download = parseDownloadSpec(obj, index)
+                    val backend = parseBackend(obj, index)
+                    val llamaCpp =
+                        if (backend == InferenceBackend.LLAMACPP) parseLlamaCppSpec(obj, index, download) else null
                     ModelEntry(
                         id = id,
                         name = name,
@@ -130,6 +145,8 @@ data class ModelCatalogue(
                         status = status,
                         licence = licence,
                         download = download,
+                        backend = backend,
+                        llamaCpp = llamaCpp,
                     )
                 }
 
@@ -198,7 +215,107 @@ data class ModelCatalogue(
                     ModelFileSpec(path = filePath, bytes = bytes, sha256 = sha256)
                 }
 
-            return ModelDownloadSpec(repo = repo, revision = revision, files = files)
+            val rawRepoDir = obj["repo_dir"]
+            val repoDir =
+                if (rawRepoDir == null) {
+                    null
+                } else {
+                    val dir =
+                        rawRepoDir as? String
+                            ?: throw IllegalArgumentException("Model entry $modelIndex 'repo_dir' must be a string")
+                    require(isValidModelDirName(dir)) {
+                        "Model entry $modelIndex has invalid repo_dir '$dir' (must be a single folder name)"
+                    }
+                    dir
+                }
+
+            return ModelDownloadSpec(repo = repo, revision = revision, files = files, repoDir = repoDir)
+        }
+
+        private fun parseBackend(
+            obj: Map<*, *>,
+            index: Int,
+        ): InferenceBackend {
+            val raw = obj["backend"] ?: return InferenceBackend.TENSORFOLD
+            val name =
+                raw as? String
+                    ?: throw IllegalArgumentException("Model entry $index 'backend' must be a string")
+            return try {
+                InferenceBackend.fromCatalogue(name)
+            } catch (e: IllegalArgumentException) {
+                throw IllegalArgumentException("Model entry $index has ${e.message}")
+            }
+        }
+
+        /**
+         * The fields a GGUF needs. Its `files` are required, because whether the entry can run is decided
+         * by those files being on disk, and `resident_gib` is required, because the RAM gate must never
+         * see the file size of a model that is larger than RAM by design.
+         */
+        private fun parseLlamaCppSpec(
+            obj: Map<*, *>,
+            index: Int,
+            download: ModelDownloadSpec?,
+        ): LlamaCppSpec {
+            val files =
+                download?.files
+                    ?: throw IllegalArgumentException(
+                        "Model entry $index (backend llamacpp) needs 'repo', 'revision' and 'files'",
+                    )
+            val modelFile = requireNonBlankString(obj, "model_file", index)
+            require(modelFile.endsWith(".gguf") && files.any { it.path == modelFile }) {
+                "Model entry $index 'model_file' must name one of its .gguf 'files' (got '$modelFile')"
+            }
+            val context = requireIntInRange(obj, "context", "context", index, LlamaCppSpec.MAX_CONTEXT)
+            val ubatch =
+                if (obj["ubatch"] == null) {
+                    LlamaCppSpec.DEFAULT_UBATCH
+                } else {
+                    requireIntInRange(obj, "ubatch", "ubatch", index, LlamaCppSpec.MAX_UBATCH)
+                }
+            val residentGib = requirePositiveNumber(obj, "resident_gib", index)
+            val pagerObj =
+                obj["pager"] as? Map<*, *>
+                    ?: throw IllegalArgumentException("Model entry $index (backend llamacpp) is missing object 'pager'")
+            val pool = requireIntInRange(pagerObj, "pool", "pager.pool", index, Int.MAX_VALUE)
+            val readers = requireIntInRange(pagerObj, "readers", "pager.readers", index, LlamaCppSpec.MAX_READERS)
+            val bias =
+                (pagerObj["bias"] as? Number)?.toDouble()
+                    ?: throw IllegalArgumentException("Model entry $index is missing number 'pager.bias'")
+            require(bias.isFinite() && bias >= 0.0 && bias <= 1.0) {
+                "Model entry $index 'pager.bias' must be a number from 0 to 1 (got $bias)"
+            }
+            val rawOverlap = pagerObj["overlap"]
+            val overlap =
+                if (rawOverlap == null) {
+                    false
+                } else {
+                    rawOverlap as? Boolean
+                        ?: throw IllegalArgumentException("Model entry $index 'pager.overlap' must be true or false")
+                }
+            return LlamaCppSpec(
+                modelFile = modelFile,
+                context = context,
+                ubatch = ubatch,
+                residentGib = residentGib,
+                pager = MoePagerSpec(pool = pool, bias = bias, readers = readers, overlap = overlap),
+            )
+        }
+
+        private fun requireIntInRange(
+            obj: Map<*, *>,
+            field: String,
+            label: String,
+            index: Int,
+            max: Int,
+        ): Int {
+            val raw =
+                obj[field] as? Number
+                    ?: throw IllegalArgumentException("Model entry $index is missing integer '$label'")
+            require(raw is Long && raw in 1L..max.toLong()) {
+                "Model entry $index '$label' must be an integer from 1 to $max (got $raw)"
+            }
+            return raw.toInt()
         }
 
         internal fun isValidModelDirName(name: String): Boolean =

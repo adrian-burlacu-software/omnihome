@@ -286,7 +286,7 @@ with open(sys.argv[1], "r", encoding="utf-8") as fh:
 
 assert data.get("version") == 1, f"bad version: {data.get('version')}"
 models = data.get("models")
-assert isinstance(models, list) and len(models) == 2, f"unexpected models list: {models}"
+assert isinstance(models, list) and len(models) == 3, f"unexpected models list: {models}"
 required = {"id", "name", "arch", "weights_gib", "path", "status", "licence"}
 by_path = {}
 for m in models:
@@ -295,9 +295,12 @@ for m in models:
 
 assert by_path["Qwen3.5-2B-MLX-4bit"]["status"] == "expected"
 assert by_path["Qwen3.5-9B-MLX-4bit"]["status"] == "verified-adreno840"
+qwen4 = by_path["Qwen4-35B-A3B-UD-IQ2_XXS-GGUF"]
+assert qwen4.get("backend") == "llamacpp" and qwen4["status"] == "untested", qwen4
+assert all(m.get("backend", "tensorfold") == "tensorfold" for m in models if m is not qwen4)
 PY
 then
-    pass "9. models.json valid with Qwen3.5-2B (expected) and Qwen3.5-9B (verified-adreno840)"
+    pass "9. models.json valid with Qwen3.5-2B (expected), Qwen3.5-9B (verified-adreno840) and Qwen4 GGUF (llamacpp, untested)"
 else
     bad "9. models.json schema or entries invalid"
 fi
