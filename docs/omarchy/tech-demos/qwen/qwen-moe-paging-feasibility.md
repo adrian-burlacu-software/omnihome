@@ -7,15 +7,19 @@ given), **[computed]** (arithmetic on the two above, method stated) or **[assume
 ## Verdict
 
 **Viable only under conditions.** On-demand expert paging is not speculative any more: a third-party
-engine reports **5.0 tok/s** decoding Qwen3.6-35B-A3B (Q4_K_M, 22.3 GB on disk) on a **12 GB Android
-phone** with a **3 GB expert cache**, output byte-identical to the resident model **[cited:
-github.com/Helldez/BigMoeOnEdge, docs/benchmarks.md §"Qwen3.6-35B-A3B"]**, and **5.2 tok/s** on the
-older Qwen3-30B-A3B with a 4 GB cache **[cited, same file]**. The conditions, all of which matter:
+engine reports, decoding Qwen MoE on a **12 GB Android phone**, output byte-identical to the resident
+model: **~1.6-1.7 tok/s with no cache**, **3.98 tok/s at the best fixed expert cache**, and **5.23 tok/s
+with a capped-auto cache** (**5.01** at k=6) **[cited: github.com/Helldez/BigMoeOnEdge,
+docs/benchmarks.md, "Benchmarks - Android (12 GB test phone)"; read directly, not from a summary]**.
+The conditions, all of which matter:
 
 1. **4-bit only.** Q4_K_M (0.648 bytes/param) or MLX affine 4-bit g64 (0.531). 8-bit is ~44 GB and
    cannot page at a useful rate even in principle.
-2. **A 3 GB expert cache, pinned or anonymous, not the page cache.** Measured: cache 0 → 1.7 tok/s,
-   2 GB → 4.3, 3 GB → 5.0 **[cited: BigMoeOnEdge]**. Plain `mmap` of the 22.3 GB file collapses to
+2. **A large expert cache, pinned or anonymous, not the page cache.** The read figures are the ones to
+   plan against: **480 MiB/token at a 2 GB cache (53 % hit) falling to 225 MiB at 4 GB (76 % hit)**
+   **[cited: BigMoeOnEdge]**. `mmap`-only is a trap in the aggregate - its median rate looks fine at
+   2.76 tok/s while aggregate throughput collapses to 0.36 on the model that cannot hold the cache
+   **[cited: idem]**. Plain `mmap` of the 22.3 GB file collapses to
    **0.1 tok/s** on this model **[cited: idem]** — the page cache is the wrong eviction policy.
 3. **Dense weights resident** (1.42 GB at Q4_K_M **[computed]**). They must not be re-read per token;
    keeping them out of the page cache was worth **3.2×** on a 5× RAM model **[cited: idem]**.
@@ -23,9 +27,14 @@ older Qwen3-30B-A3B with a 4 GB cache **[cited, same file]**. The conditions, al
    ~1 MiB through 4 lanes, prefetched while the previous layer computes **[cited: idem]**.
 5. **Do not trim top-k.** k=8 is the lossless setting; k=6 measured 5.8 tok/s vs 5.0 but changes the
    output **[cited: idem]**.
-6. **Engine work in tensorfold.** Today's engine is dense-only (`arch=qwen35_hybrid` **[measured:
-   docs/omarchy/tech-demo-qwen35.md]**). MoE routing, an expert cache, per-layer prefetch and overlap
-   do not exist in it yet; they are a substantial addition, not a flag.
+6. **Engine work in tensorfold, but less than "dense-only" suggests.** The shipped binary already carries
+   MoE kernels - `MoeWmma`, `MoeWmmaTiledQk`, `MoeGuSituQk`, `MoeDownCombineQk`, `MoeBucketGemvDownF`,
+   `MoeBucketGemvGuSituF` - plus top-k gating and expert handling **[measured: `strings` over
+   `rootfs/overlay/etc/phoshdroid/ai/bin/vulkan_tf`]**, and its architecture table names `qwen3_moe`.
+   So the routing math exists. What does not exist is a loader path proven against a sharded `qwen3_moe`
+   checkpoint, and the expert pager itself: cache, prefetch, intra-layer overlap. That is streaming
+   work on an existing kernel set, not a new kernel.
+   *(An earlier draft called the engine dense-only; the binary contradicts that.)*
 7. **Thermal honesty.** The Fold's GPU settles at **3.8–4.0 tok/s** after ~90 s on the 9B
    **[measured: tech-demo-qwen35.md]**. A 3B-active model does ~3.5× less work per token, so ~5 tok/s
    sustained is plausible — but it is the same order as the phone's demonstrated sustained ceiling.
