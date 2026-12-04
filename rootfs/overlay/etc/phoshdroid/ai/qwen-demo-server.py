@@ -923,6 +923,67 @@ def load_catalogue(override=None):
     return out
 
 
+def engine_error_message(raw):
+    """A one-line message from an engine error payload (dict, JSON text or plain text)."""
+    if isinstance(raw, str):
+        text = raw.strip()
+        try:
+            raw = json.loads(text)
+        except ValueError:
+            return text or "engine error"
+    if isinstance(raw, dict):
+        nested = raw.get("error")
+        inner = nested if isinstance(nested, dict) else raw
+        message = str(inner.get("message") or inner.get("type") or "").strip() or "engine error"
+        code = inner.get("code")
+        return "%s (%s)" % (message, code) if code is not None else message
+    if raw is None:
+        return "engine error"
+    return str(raw)
+
+
+def classify_engine_sse_line(line):
+    """Classify one line of the engine's /v1/chat/completions SSE stream.
+
+    Returns (kind, value):
+      ("token", text)    a content delta;
+      ("done", None)     data: [DONE];
+      ("error", message) an engine error frame. llama-server ends a failed stream with
+                         `data: {"error": {...}}` and no [DONE]; older builds send an
+                         `error: {...}` field line instead. Both are surfaced, never dropped;
+      ("other", None)    everything else: SSE comments (llama-server's keep-alive pings),
+                         role-only or empty deltas, reasoning deltas, unparseable data.
+    The caller feeds whole lines; urllib's line iterator has already joined frames split
+    across network chunks.
+    """
+    if not line:
+        return ("other", None)
+    if line.startswith("error:"):
+        return ("error", engine_error_message(line[6:]))
+    if not line.startswith("data:"):
+        return ("other", None)
+    body = line[5:].strip()
+    if not body:
+        return ("other", None)
+    if body == "[DONE]":
+        return ("done", None)
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return ("other", None)
+    if not isinstance(parsed, dict):
+        return ("other", None)
+    if parsed.get("error"):
+        return ("error", engine_error_message(parsed["error"]))
+    choices = parsed.get("choices")
+    first = choices[0] if isinstance(choices, list) and choices else None
+    delta = first.get("delta") if isinstance(first, dict) else None
+    piece = delta.get("content") if isinstance(delta, dict) else None
+    if isinstance(piece, str) and piece:
+        return ("token", piece)
+    return ("other", None)
+
+
 class ChatStore:
     """Thread-safe atomic JSON chat store under $HOME/.local/share/tensorfold/chats/."""
 
@@ -4449,20 +4510,12 @@ class Handler(BaseHTTPRequestHandler):
                         aborted = True
                         break
                     line = raw.decode("utf-8", "replace").rstrip("\r\n")
-                    if not line or not line.startswith("data: "):
-                        continue
-                    body_str = line[6:].strip()
-                    if not body_str or body_str == "[DONE]":
-                        continue
-                    piece = ""
-                    try:
-                        parsed = json.loads(body_str)
-                        choices = parsed.get("choices") or []
-                        delta = (choices[0] or {}).get("delta") if choices else None
-                        piece = (delta or {}).get("content") or ""
-                    except Exception:
-                        piece = ""
-                    if not piece:
+                    kind, piece = classify_engine_sse_line(line)
+                    if kind == "error":
+                        stream_error = piece
+                        print("demo: agent engine error mid-stream: %s" % piece, flush=True)
+                        break
+                    if kind != "token":
                         continue
                     if first_tok is None:
                         first_tok = time.monotonic()
@@ -5043,6 +5096,7 @@ class Handler(BaseHTTPRequestHandler):
         tokens = 0
         answer_parts = []
         aborted = False
+        engine_error = None
 
         try:
             with upstream as response:
@@ -5050,17 +5104,21 @@ class Handler(BaseHTTPRequestHandler):
                     line = raw.decode("utf-8", "replace").rstrip("\r\n")
                     if not line:
                         continue
-                    piece = ""
-                    if line.startswith("data: "):
-                        body_str = line[6:].strip()
-                        if body_str and body_str != "[DONE]":
-                            try:
-                                parsed = json.loads(body_str)
-                                choices = parsed.get("choices") or []
-                                delta = (choices[0] or {}).get("delta") if choices else None
-                                piece = (delta or {}).get("content") or ""
-                            except Exception:
-                                piece = ""
+                    kind, value = classify_engine_sse_line(line)
+                    if kind == "error":
+                        # The web UI renders {"type": "error"} events and drops an OpenAI error
+                        # frame, so translate it rather than forward it; llama-server sends no
+                        # [DONE] after one, and neither does this.
+                        engine_error = value
+                        print("demo: engine error mid-stream: %s" % value, flush=True)
+                        event = {"type": "error", "error": "Engine error", "detail": value}
+                        try:
+                            self.wfile.write(("data: " + json.dumps(event, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                            self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            aborted = True
+                        break
+                    piece = value if kind == "token" else ""
                     try:
                         self.wfile.write((line + "\n\n").encode("utf-8"))
                         self.wfile.flush()
@@ -5105,7 +5163,7 @@ class Handler(BaseHTTPRequestHandler):
                     chat_id,
                     "assistant",
                     answer,
-                    truncated=aborted,
+                    truncated=aborted or engine_error is not None,
                     stats=stats,
                 )
             except Exception as error:
