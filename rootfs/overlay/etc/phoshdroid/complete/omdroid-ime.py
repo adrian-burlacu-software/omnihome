@@ -209,14 +209,22 @@ class XKeyboard:
         # Each distinct character gets a stable key for the entire edit. Do not remap one
         # key between adjacent characters: X clients consume keymaps asynchronously.
         codes = list(range(135, 255))[:len(chars)]
-        saved = {}
+        saved = original[(135 - 8) * width.value:(135 - 8 + len(chars)) * width.value]
+        mappings = []
+        for ch in chars:
+            sym = ord(ch) if ord(ch) < 256 else 0x01000000 | ord(ch)
+            mappings.extend([sym] * width.value)
+        errors = self.errors
         try:
-            for code, ch in zip(codes, chars):
-                saved[code] = original[(code - 8) * width.value:(code - 7) * width.value]
-                sym = ord(ch) if ord(ch) < 256 else 0x01000000 | ord(ch)
-                self.x.XChangeKeyboardMapping(self.display, code, width.value,
-                                               (C.c_ulong * width.value)(*([sym] * width.value)), 1)
+            # One map notification per batch. Updating individual keys floods the
+            # client with synchronous keymap refreshes; it can still be processing
+            # those when the old map is restored and lose the entire commit.
+            if chars:
+                self.x.XChangeKeyboardMapping(self.display, 135, width.value,
+                                               (C.c_ulong * len(mappings))(*mappings), len(chars))
             self.x.XSync(self.display, 0)
+            if self.errors != errors:
+                raise OSError('X keymap rejected')
             if self.focused_pid() != pid:
                 raise ValueError('X focus changed')
             mapping = dict(zip(chars, codes))
@@ -226,9 +234,9 @@ class XKeyboard:
             # Keep mappings alive while clients consume MappingNotify and KeyPress events.
             time.sleep(.05)
         finally:
-            for code, values in saved.items():
-                self.x.XChangeKeyboardMapping(self.display, code, width.value,
-                                               (C.c_ulong * width.value)(*values), 1)
+            if chars:
+                self.x.XChangeKeyboardMapping(self.display, 135, width.value,
+                                               (C.c_ulong * len(saved))(*saved), len(chars))
             self.x.XSync(self.display, 0)
 
     def close(self):
@@ -254,7 +262,7 @@ def launch():
     for _ in range(240):
         for lock in sorted((RUNTIME / 'hypr').glob('*/hyprland.lock'), key=lambda p: p.stat().st_mtime, reverse=True):
             try:
-                result = ipc(lock.parent / '.socket.sock', '/eval hl.exec_cmd([[python3 /etc/phoshdroid/complete/omdroid-ime.py --supervise]])')
+                result = ipc(lock.parent / '.socket.sock', '/eval hl.exec_cmd([[python3 /etc/phoshdroid/complete/omdroid-ime.py --supervise > /tmp/omdroid-ime.log 2>&1]])')
                 if result.strip() == b'ok': return
             except (OSError, ValueError):
                 pass

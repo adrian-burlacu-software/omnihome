@@ -778,7 +778,8 @@ UTF-16-unit deletion; committing unchanged preedit does not type it twice.
   never replays edits after a transport failure. Ending the session closes the
   connection and removes its endpoint and focus marker. An idle peer disconnect
   is detected without waiting for a keystroke; a guest supervisor restarts a
-  failed receiver while the session endpoint exists.
+  failed receiver while the session endpoint exists. A disconnect also clears
+  Android composition so the next candidate cannot replace an unacknowledged edit.
 - Only the opaque focus generation is written to `omdroid-ime-focus`. Input and
   preedit text stay in process memory and socket/pipe buffers; neither is logged,
   stored on disk, passed in command arguments, or put on the clipboard. The guest
@@ -787,7 +788,8 @@ UTF-16-unit deletion; committing unchanged preedit does not type it twice.
 - Native Wayland input uses the owned `omdroid-ime-type` helper. It submits a
   bounded virtual-keyboard map with literal text on printable physical keycodes.
   XWayland input uses its own XTEST keyboard and temporary Unicode mappings,
-  restoring the borrowed mappings after each edit. Both routes preserve ordered
+  updating all keys in a batch with one map notification and restoring the
+  borrowed mappings after each edit. Both routes preserve ordered
   replacement/deletion. The passive focus sensor remains passive.
 - A password/PIN focus report selects a password Android editor; normal fields
   allow composition and predictions. All bridged fields disable personalized

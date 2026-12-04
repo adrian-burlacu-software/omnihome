@@ -69,16 +69,25 @@ class ImeBridge(private val runtime: File) : ImeEditSink {
 
     override fun reset() {
         epoch.incrementAndGet()
+        if (queue.isNotEmpty()) android.util.Log.w("Phoshdroid", "ime: pending edits cancelled on reset")
         queue.clear()
     }
 
     private fun submit(command: JSONObject): Boolean {
-        if (!running || !connected) return false
+        if (!running || !connected) {
+            android.util.Log.w("Phoshdroid", "ime: edit rejected without a guest connection")
+            return false
+        }
         val target = runCatching { if (focus.length() in 1..256) focus.readText().trim() else "" }.getOrDefault("")
-        if (target.isEmpty()) return false
+        if (target.isEmpty()) {
+            android.util.Log.w("Phoshdroid", "ime: edit rejected without guest focus")
+            return false
+        }
         val frame = command.put("v", 1).put("focus", target).toString().toByteArray(Charsets.UTF_8)
         if (frame.size > MAX_FRAME) return false
-        return queue.offer(Pending(epoch.get(), SystemClock.uptimeMillis(), frame))
+        return queue.offer(Pending(epoch.get(), SystemClock.uptimeMillis(), frame)).also {
+            if (!it) android.util.Log.w("Phoshdroid", "ime: full input queue; edit rejected")
+        }
     }
 
     private fun rejectPending() {
@@ -108,7 +117,13 @@ class ImeBridge(private val runtime: File) : ImeEditSink {
                         try {
                             while (running && client === socket) replies.put(input.readUnsignedByte())
                         } catch (_: Exception) {
-                            if (client === socket) connected = false
+                            if (client === socket) {
+                                connected = false
+                                if (running) {
+                                    android.util.Log.w("Phoshdroid", "ime: guest disconnected; composition reset")
+                                    rejectPending()
+                                }
+                            }
                             runCatching { socket.close() }
                         }
                     }, "DesktopImeReplies").apply { isDaemon = true; start() }
