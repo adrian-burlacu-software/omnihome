@@ -730,6 +730,15 @@ selection. The desktop packager and session start share the bwrap adapter instal
 so glycin sees the same shim after a fresh extraction or an APK overlay update.
 The signed official cohort supplies uv; no second unregistered download shadows it.
 
+The managed `uwsm-app` shim consumes UWSM unit properties such as
+`-p OOMPolicy=continue` before launching the child directly under PRoot. It
+preserves child arguments and exit status, rejects malformed/unsupported launcher
+options, and delegates unchanged outside PRoot. The packager and session startup
+install the same APK-synced helper. Adoption replaces only the exact known base
+image shim or our existing link; custom launchers are preserved. This includes
+the floating presentation terminals used by Install > AI, which otherwise fail
+before showing a window. This change does not grant Codex execution consent.
+
 ## 15. Text-input focus (guest -> host)
 
 The host cannot see whether anything inside the guest wants text input, so the guest publishes

@@ -20,6 +20,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 tests=(
   "ime-transport:python3 $here/test_ime_transport.py"
   "bwrap-overlay:python3 $here/test_bwrap_overlay.py"
+  "uwsm-launch:python3 $here/test_uwsm_launch.py"
   "session-env:bash $here/session-env-test.sh"
   "xwayland-display:python3 $here/test_xwayland_display.py"
   "backgrounds:bash $here/backgrounds-test.sh"

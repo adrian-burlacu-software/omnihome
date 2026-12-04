@@ -301,6 +301,7 @@ else
             cp -a "$OVERLAY_DIR/etc/phoshdroid/$tree" "$WORK/stage/etc/phoshdroid/$tree"
         fi
     done
+    bash "$OVERLAY_DIR/etc/phoshdroid/complete/omdroid-uwsm.sh" "$WORK/stage"
     # Headless TensorFold session tree; see install_ai_overlay above.
     install_ai_overlay
     chmod 755 "$WORK/stage/etc/phoshdroid/start.sh" "$WORK/stage/etc/phoshdroid/session-child.sh" \

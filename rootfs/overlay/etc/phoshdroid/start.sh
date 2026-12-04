@@ -28,6 +28,7 @@ export LANG=C.UTF-8 LC_ALL=C.UTF-8
 # pip-style installer that tries to save space with hard links.
 export UV_LINK_MODE=copy
 bash /etc/phoshdroid/complete/omdroid-bwrap.sh
+bash /etc/phoshdroid/complete/omdroid-uwsm.sh
 
 # Geometry arrives from the host as OMARCHY_OUTPUT_*; the Xlorie variables are
 # the fallback for a manual launch from a shell.
