@@ -69,6 +69,9 @@ required=(
     ./etc/phoshdroid/ai/qwen-demo-server.py
     ./etc/phoshdroid/ai/models.json
     ./etc/phoshdroid/ai/bin/vulkan_tf
+    ./etc/phoshdroid/ai/bin/llama-server
+    ./etc/phoshdroid/ai/bin/licenses/LICENSE-llama.cpp
+    ./etc/phoshdroid/ai/bin/licenses/LICENSE-smolmaxxing
     ./etc/phoshdroid/fake-proc/stat
     ./etc/phoshdroid/fake-proc/meminfo
     ./etc/phoshdroid/fake-proc/loadavg

@@ -130,6 +130,15 @@ install_ai_overlay() {
         if [ -f "$WORK/stage/etc/phoshdroid/ai/bin/vulkan_tf" ]; then
             chmod 755 "$WORK/stage/etc/phoshdroid/ai/bin/vulkan_tf"
         fi
+        # llama.cpp backend (docs/omarchy/llamacpp-backend.md): llama-server and the
+        # licence texts MIT requires beside it.
+        if [ -f "$WORK/stage/etc/phoshdroid/ai/bin/llama-server" ]; then
+            chmod 755 "$WORK/stage/etc/phoshdroid/ai/bin/llama-server"
+        fi
+        if [ -d "$WORK/stage/etc/phoshdroid/ai/bin/licenses" ]; then
+            chmod 755 "$WORK/stage/etc/phoshdroid/ai/bin/licenses"
+            find "$WORK/stage/etc/phoshdroid/ai/bin/licenses" -type f -exec chmod 644 {} +
+        fi
         if [ -f "$WORK/stage/etc/phoshdroid/ai/bin/README.md" ]; then
             chmod 644 "$WORK/stage/etc/phoshdroid/ai/bin/README.md"
         fi

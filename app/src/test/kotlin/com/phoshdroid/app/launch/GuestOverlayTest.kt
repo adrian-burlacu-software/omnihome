@@ -131,6 +131,20 @@ class GuestOverlayTest {
     }
 
     @Test
+    fun `sets the executable bit on the bundled llama-server but not on its licence texts`() {
+        GuestOverlay.sync(
+            mapOf(
+                "etc/phoshdroid/ai/bin/llama-server" to byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()),
+                "etc/phoshdroid/ai/bin/licenses/LICENSE-llama.cpp" to "MIT License\n".toByteArray(),
+            ),
+            guestRoot,
+        )
+
+        assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/ai/bin/llama-server")))
+        assertEquals('-', permissions(File(guestRoot, "etc/phoshdroid/ai/bin/licenses/LICENSE-llama.cpp"))[2])
+    }
+
+    @Test
     fun `rejects a path that tries to leave the guest root`() {
         val changed = GuestOverlay.sync(mapOf("../escape.sh" to "x".toByteArray()), guestRoot)
 
