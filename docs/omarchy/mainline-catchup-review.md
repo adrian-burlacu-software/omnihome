@@ -382,6 +382,14 @@ took 578.155 s through readiness (556.645 s migration + 21.510 s launch).
 After the final test36e failure, the exact reference APK and original text
 clipboard were restored; all 634 checked original config files were unchanged.
 
+## Composed input follow-up
+
+The input bridge now passes the real Android InputConnection suite in XWayland
+and native Wayland, including Chinese/predictive preedit, emoji deletion,
+password flags, native caret movement, stale-focus rejection, receiver recovery,
+long Unicode batches and Ctrl+A. The RC3 candidate is installed for the user's
+Samsung Keyboard retry. See [exact artifact identities and validation limits](ime-bridge-validation.md).
+
 ## Review order and merge conditions
 
 [PR #72](https://github.com/zweck/omdroid/pull/72) has merged. Review and land
@@ -389,15 +397,17 @@ clipboard were restored; all 634 checked original config files were unchanged.
 [Termux X11 #2](https://github.com/zweck/termux-x11/pull/2) before this PR, then
 the startup-cover follow-up #83. The changes from #84 and #85 have already
 landed on main and those PRs are closed. Both dependency PRs are open for review. All
-checks must pass on each final head. Source reconciliation,
-ABI-matched integration and the RC3 migration/reset/application/cursor/input
-regressions are complete. The PR is open for review. Predictive/non-Latin IME
-composition and physical keyboard visibility, dock/pointing-device behavior,
+checks must pass on each final head. Reconciliation through the earlier integration base and the RC3 migration/reset/
+application/cursor regressions are complete; newer main changes introduce
+conflicts that still require reconciliation and validation. The PR is open for
+review. Automated composed-input checks now pass, while the actual Samsung
+predictive/Chinese retry and physical keyboard visibility, dock/pointing-device behavior,
 audible audio and radio join/pair checks remain unverified before merge.
 These results are not inferred from injected keys or source-level tests.
-The hands-on test window ended with no physical pass recorded, and the exact
-reference desktop was restored. The final disposable RC3 guest is retained
-for those checks.
+The earlier hardware test window ended with no physical pass recorded and the
+reference desktop was restored. The latest input candidate is now installed in
+the disposable RC3 guest for the Samsung Keyboard retry. Physical hardware
+checks remain pending.
 
 The controlled full-stack comparison is complete and exposes a startup
 regression: median 13.720 → 20.682 s (50.7% slower). This remains a known
@@ -424,7 +434,7 @@ published with this review.
 
 The parent uses project-owned `zweck/termux-app` and `zweck/termux-x11` URLs,
 with pins `c8e3f7a8fa531399e34d6579d58120b6a361f4e1` and
-`a05b4ed810634b68e8c619fe3f1be9714b38e68c`. Fresh-repository fetches verify
+`10bbe3b32720c378a54524b1b7af751066c92ca3`. Fresh-repository fetches verify
 both exact pins from those URLs. Maintainer review and landing of the two
 dependency PRs remain prerequisites.
 
