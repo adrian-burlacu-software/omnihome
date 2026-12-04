@@ -5,7 +5,10 @@ root=${1:-/}
 shim="$root/etc/phoshdroid/bwrap-shim.sh"
 binary="$root/usr/bin/bwrap"
 test -f "$shim"
-if cmp -s "$shim" "$binary"; then exit 0; fi
+# diffutils/cmp is not installed in the locked guest; coreutils supplies sha256sum.
+if [ -f "$binary" ] && [ "$(sha256sum < "$shim")" = "$(sha256sum < "$binary")" ]; then
+    exit 0
+fi
 mkdir -p "$(dirname "$binary")"
 if [ -e "$binary" ] && ! grep -aFq 'bwrap shim for proot' "$binary"; then
     mv -f "$binary" "$binary.real"
