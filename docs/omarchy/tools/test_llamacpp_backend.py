@@ -437,7 +437,7 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
             deadline = time.monotonic() + 600
             ready = False
             while time.monotonic() < deadline and proc.poll() is None:
-                for path, seen in (("/health", health_codes), ("/v1/models", models_codes)):
+                for path, seen in (("/v1/models", models_codes), ("/health", health_codes)):
                     try:
                         with urllib.request.urlopen("http://127.0.0.1:%d%s" % (port, path), timeout=5) as r:
                             seen.append(r.status)
@@ -450,12 +450,8 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
                     break
                 time.sleep(0.5)
             self.assertTrue(ready, "llama-server never became healthy; log:\n" + (log.read_text()[-3000:] if log.exists() else ""))
-            loaded = log.read_text()
-            print("\n[real] /health codes seen: %s" % sorted(set(c for c in health_codes if c)), file=sys.stderr)
-            print("[real] /v1/models codes seen: %s" % sorted(set(c for c in models_codes if c)), file=sys.stderr)
-            pager_lines = [l for l in loaded.splitlines() if "expert pager" in l]
-            print("[real] pager: %s" % pager_lines[:2], file=sys.stderr)
-            self.assertTrue(pager_lines, "the pager registered nothing:\n" + loaded[-3000:])
+            pairs = list(zip(models_codes, health_codes))
+            print("\n[real] (/v1/models, /health) per poll until healthy: %s" % pairs, file=sys.stderr)
 
             conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=300)
             conn.request("POST", "/api/chat/stream", body=json.dumps({"prompt": "Hello"}),
@@ -466,7 +462,14 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
             print("[real] first tokens through the proxy: %r (done=%s)" % (text_out, done), file=sys.stderr)
             self.assertFalse([e for e in events if e.get("type") == "error"], events)
             self.assertTrue(text_out or done, events)
+            self.last = resp
+            resp.close()
             conn.close()
+            time.sleep(2)
+            loaded = log.read_text()
+            pager_lines = [l for l in loaded.splitlines() if "pager" in l.lower() and "pool 64" not in l]
+            print("[real] pager lines: %s" % pager_lines[:4], file=sys.stderr)
+            self.assertTrue(pager_lines, "the pager registered nothing:\n" + loaded[-3000:])
         finally:
             os.killpg(proc.pid, signal.SIGTERM)
             try:
