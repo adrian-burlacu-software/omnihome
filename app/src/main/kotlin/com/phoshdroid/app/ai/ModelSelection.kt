@@ -43,9 +43,29 @@ object ModelSelection {
         return catalogue.models
             .asSequence()
             .filter { ModelCatalogue.isValidModelDirName(it.path) }
-            .filter { File(modelsDir, it.path).isDirectory }
+            .filter { isInstalled(it, File(modelsDir, it.path)) }
             .map { it.path }
             .toSet()
+    }
+
+    /**
+     * TensorFold: the model directory exists (the downloader renames it into place only once complete,
+     * the rule this check has always had). llama.cpp: every catalogue file is also present at its exact
+     * byte size, because a GGUF missing a shard cannot load, and an entry offered as runnable that cannot
+     * run is worse than no entry. Sizes only: hashing 22 GB on every picker refresh is not an option, and
+     * the downloader verified the sha256 before the rename.
+     */
+    fun isInstalled(
+        entry: ModelEntry,
+        modelDir: File,
+    ): Boolean {
+        if (!modelDir.isDirectory) return false
+        if (entry.backend != InferenceBackend.LLAMACPP) return true
+        val files = entry.download?.files ?: return false
+        return files.all { spec ->
+            val file = File(modelDir, spec.path)
+            file.isFile && file.length() == spec.bytes
+        }
     }
 
     /**

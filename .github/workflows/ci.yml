@@ -96,3 +96,5 @@ jobs:
         run: python3 docs/omarchy/tools/test_vapoursynth_package.py
       - name: Guest audio tests
         run: python3 docs/omarchy/tools/test_audio.py
+      - name: llama.cpp backend guest tests
+        run: python3 docs/omarchy/tools/test_llamacpp_backend.py

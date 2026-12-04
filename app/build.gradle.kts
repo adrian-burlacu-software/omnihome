@@ -168,8 +168,9 @@ val syncGuestOverlay =
             // start.sh runs (mem: memory and software GPU, share: Android storage,
             // complete: Omarchy features under Android, audio: native output controls),
             // plus ai (headless TensorFold entry: omdroid-ai.sh, qwen-demo-server.py,
-            // models.json, and bin/vulkan_tf + bin/README.md), synced recursively into
-            // /etc/phoshdroid/ai/ on cold start. GuestOverlay marks ai/bin/vulkan_tf 0755.
+            // models.json, bin/vulkan_tf, bin/llama-server, bin/licenses/ + bin/README.md),
+            // synced recursively into /etc/phoshdroid/ai/ on cold start. GuestOverlay marks
+            // ai/bin/vulkan_tf and ai/bin/llama-server 0755.
             include("mem/**", "share/**", "complete/**", "audio/**", "ai/**")
         }
         into(guestOverlayAssetDir.map { it.dir("etc/phoshdroid") })

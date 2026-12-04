@@ -1,7 +1,9 @@
 #!/bin/bash
 # Headless TensorFold session entry point.
 # Runs as uid 1000 inside proot without a desktop stack.
-# Starts the local chat proxy on 8081 and runs vulkan_tf serve on 8080.
+# Starts the local chat proxy on 8081 and runs vulkan_tf serve on 8080, or, when the
+# host wrote ~/.config/omdroid/ai-engine for a GGUF model, llama-server on the port
+# that file names (docs/omarchy/llamacpp-backend.md).
 
 set -u
 
@@ -52,6 +54,43 @@ DEFAULT_MODEL_9B="Qwen3.5-9B-MLX-4bit"
 FALLBACK_MODEL_2B="Qwen3.5-2B-MLX-4bit"
 PROXY_SCRIPT="/etc/phoshdroid/ai/qwen-demo-server.py"
 
+# Backend. The host writes ENGINE_CONF only for a llama.cpp model and deletes it for a
+# TensorFold one, so without the file everything below is the TensorFold path as it was.
+# The file is read line by line, never sourced: backend=, port=, env=GGML_MOE_*=value
+# (nothing else is exported) and arg= (one llama-server argument per line, in order).
+ENGINE_CONF="$HOME/.config/omdroid/ai-engine"
+BACKEND="tensorfold"
+ENGINE_PORT=8080
+LLAMA_ARGS=()
+if [ -f "$ENGINE_CONF" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            ""|"#"*) ;;
+            backend=*) BACKEND="${line#backend=}" ;;
+            port=*) ENGINE_PORT="${line#port=}" ;;
+            env=GGML_MOE_*=*)
+                kv="${line#env=}"
+                case "${kv%%=*}" in
+                    *[!A-Z0-9_]*) echo "omdroid-ai: ignoring invalid key in $ENGINE_CONF: ${kv%%=*}" >&2 ;;
+                    *) export "$kv" ;;
+                esac
+                ;;
+            arg=*) LLAMA_ARGS+=("${line#arg=}") ;;
+            *) echo "omdroid-ai: ignoring unknown line in $ENGINE_CONF: $line" >&2 ;;
+        esac
+    done < "$ENGINE_CONF"
+    if [ "$BACKEND" != "llamacpp" ]; then
+        echo "omdroid-ai: unsupported backend in $ENGINE_CONF: $BACKEND (expected llamacpp)" >&2
+        exit 1
+    fi
+    case "$ENGINE_PORT" in
+        ""|*[!0-9]*)
+            echo "omdroid-ai: invalid port in $ENGINE_CONF: $ENGINE_PORT" >&2
+            exit 1
+            ;;
+    esac
+fi
+
 if [ -f "$AI_BIN_DIR/vulkan_tf" ] && [ ! -x "$AI_BIN_DIR/vulkan_tf" ]; then
     chmod 755 "$AI_BIN_DIR/vulkan_tf" 2>/dev/null || true
 fi
@@ -100,6 +139,46 @@ else
     fi
 fi
 
+LLAMA_BIN=""
+if [ "$BACKEND" = "llamacpp" ]; then
+    if [ -f "$AI_BIN_DIR/llama-server" ] && [ ! -x "$AI_BIN_DIR/llama-server" ]; then
+        chmod 755 "$AI_BIN_DIR/llama-server" 2>/dev/null || true
+    fi
+    LLAMA_BIN="$(command -v llama-server 2>/dev/null || true)"
+    if [ -z "$LLAMA_BIN" ] || [ ! -x "$LLAMA_BIN" ]; then
+        echo "omdroid-ai: engine binary not found: looked for llama-server in $AI_BIN_DIR, $HOME/.local/bin and /usr/local/bin" >&2
+        exit 1
+    fi
+    # The expert pager maps experts at 4 KiB boundaries and aborts at load on larger
+    # pages. The app refuses first; this covers every other way in.
+    page_size="$(getconf PAGESIZE 2>/dev/null || python3 -c "import os; print(os.sysconf(\"SC_PAGESIZE\"))" 2>/dev/null || true)"
+    if [ "$page_size" != "4096" ]; then
+        echo "omdroid-ai: refusing to start llama-server: the kernel page size is ${page_size:-unknown} bytes and the expert pager in this build only works with 4096-byte pages" >&2
+        exit 1
+    fi
+    # -lm mmap -nr keeps the weights on the file mapping: without -nr the CPU repack
+    # copies K-quant experts into RAM (an OOM for a model larger than RAM) and the
+    # pager registers nothing. Refuse a launch file that lost either.
+    has_nr=0
+    has_mmap=0
+    model_arg=""
+    prev=""
+    for a in "${LLAMA_ARGS[@]}"; do
+        case "$a" in -nr|--no-repack) has_nr=1 ;; esac
+        if [ "$prev" = "-lm" ] && [ "$a" = "mmap" ]; then has_mmap=1; fi
+        if [ "$prev" = "-m" ]; then model_arg="$a"; fi
+        prev="$a"
+    done
+    if [ "$has_nr" -ne 1 ] || [ "$has_mmap" -ne 1 ]; then
+        echo "omdroid-ai: refusing to start llama-server without -lm mmap -nr in $ENGINE_CONF" >&2
+        exit 1
+    fi
+    if [ -z "$model_arg" ] || [ ! -f "$model_arg" ]; then
+        echo "omdroid-ai: GGUF not found: ${model_arg:-no -m argument in $ENGINE_CONF}" >&2
+        exit 1
+    fi
+fi
+
 STATE_DIR="$HOME/.local/state/omdroid"
 mkdir -p "$STATE_DIR"
 UI_LOG="$STATE_DIR/ai-ui.log"
@@ -113,7 +192,7 @@ if ! python3 -m pip --version >/dev/null 2>&1; then
         echo "omdroid-ai: could not bootstrap pip; python package installs are unavailable" >&2
 fi
 
-python3 "$PROXY_SCRIPT" --port 8081 --engine http://127.0.0.1:8080 \
+python3 "$PROXY_SCRIPT" --port 8081 --engine "http://127.0.0.1:$ENGINE_PORT" \
     > "$UI_LOG" 2>&1 &
 PROXY_PID=$!
 
@@ -144,18 +223,29 @@ exec 4> >(tee "$AI_LOG" >&3 3>&-)
 TEE_PID=$!
 exec 3>&-
 
-(
-    exec 4>&-
-    exec "$TF_BIN" serve "$MODEL_DIR" \
-        --no-pack \
-        --max-context 2048 \
-        --host 127.0.0.1 \
-        --port 8080
-) >&4 2>&1 &
+if [ "$BACKEND" = "llamacpp" ]; then
+    echo "omdroid-ai: llama-server for $MODEL_CHOICE on 127.0.0.1:$ENGINE_PORT, pager pool ${GGML_MOE_POOL:-unset}" >&4
+    (
+        exec 4>&-
+        exec "$LLAMA_BIN" "${LLAMA_ARGS[@]}"
+    ) >&4 2>&1 &
+else
+    (
+        exec 4>&-
+        exec "$TF_BIN" serve "$MODEL_DIR" \
+            --no-pack \
+            --max-context 2048 \
+            --host 127.0.0.1 \
+            --port 8080
+    ) >&4 2>&1 &
+fi
 ENGINE_PID=$!
 exec 4>&-
 
 wait "$ENGINE_PID"
 rc=$?
 ENGINE_PID=""
+if [ "$BACKEND" = "llamacpp" ] && [ "$rc" -eq 137 ]; then
+    echo "omdroid-ai: llama-server was killed (SIGKILL), most likely by the low-memory killer: lower pager.pool for this model in models.json or close other apps" >&2
+fi
 exit "$rc"

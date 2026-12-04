@@ -22,7 +22,7 @@ class ModelCatalogueTest {
         val catalogue = bundledCatalogueFile.inputStream().use(ModelCatalogue::parse)
 
         assertEquals(1, catalogue.version)
-        assertEquals(2, catalogue.models.size)
+        assertEquals(3, catalogue.models.size)
 
         val qwen2b = catalogue.models[0]
         assertEquals("qwen35-2b-mlx4", qwen2b.id)
@@ -42,6 +42,15 @@ class ModelCatalogueTest {
         assertEquals(ModelEntry.STATUS_VERIFIED_ADRENO_840, qwen9b.status)
         assertEquals("Apache-2.0", qwen9b.licence)
 
+
+        val qwen4 = catalogue.models[2]
+        assertEquals("qwen4-35b-a3b-iq2xxs-gguf", qwen4.id)
+        assertEquals("qwen4exp", qwen4.arch)
+        assertEquals(InferenceBackend.LLAMACPP, qwen4.backend)
+        assertEquals(ModelEntry.STATUS_UNTESTED, qwen4.status)
+        assertEquals("Apache-2.0", qwen4.licence)
+        assertEquals(InferenceBackend.TENSORFOLD, qwen2b.backend)
+        assertEquals(InferenceBackend.TENSORFOLD, qwen9b.backend)
 
         assertEquals(qwen2b, catalogue.defaultModel())
         assertEquals(qwen9b, catalogue.byId("qwen35-9b-mlx4"))
