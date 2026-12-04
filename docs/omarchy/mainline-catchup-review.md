@@ -406,7 +406,7 @@ The bwrap shim reaches both fresh images and APK-updated guests through a shared
 installer; uv remains supplied by the signed package cohort.
 
 Both app flavors pass lint and 597 unit tests each (one conditional payload
-skip); embedded X11 passes 63 tests and all 14 guest harnesses pass. The
+skip); embedded X11 passes 63 tests and all 15 guest harnesses pass. The
 reconciled APK75 repeats all 64 Android composition cases. The actual Settings
 layout control writes all three modes to the selected test root and restores
 its original pin; the extraction stamp and original configurations are preserved.
@@ -447,6 +447,33 @@ intercepts package installation, so this validates menu-to-installer routing,
 not completed Codex/ChatGPT installation or account sign-in. Repeated shim
 adoption preserves the link. The guest images and native libraries match APK76;
 the active RC3 guest remains installed at the user's request.
+
+The agent-picker follow-up exercises a different route: its install progress
+runner attaches a PTY to stdout but supplies `/dev/null` on stdin. That selects
+native `pkexec`, which fails with `pkexec must be setuid root` under Android
+PRoot. The managed curated-package wrapper now calls Omarchy's normal installer
+and existing guest broker. It preserves package verification, deferred queues
+and failure status; native sessions still use the original helper. Managed-link
+adoption, custom-launcher preservation, cache invalidation and opt-out restoration
+are covered alongside the exact PTY/null-stdin combination.
+
+Both APK78 flavors pass lint, 597 unit tests each (one conditional skip), and
+all 149 overlay entries are verified. Source: `a07a7f20010142f65c9fca8d79b0372f5d8c279a`.
+
+| Artifact | SHA-256 |
+|---|---|
+| Desktop APK78 | `7d106bac16d68a6e9ab4f5d7835ab30416b2bf0c3d18537e6b189cb44a699955` |
+| Agent APK78 | `74ca3f037566bf1d5e49e880cdfe524c95cda5ca7d092c54055fc4a611f47193` |
+
+On the tablet, the actual upstream picker install function successfully installs
+`openai-codex 0.173.0-1` in 11.9 seconds, and the native CLI reports
+`codex-cli 0.173.0`. The package-presence check passes; no other package changes.
+The harness stops before account sign-in and the execution-consent marker is
+unchanged. ChatGPT's actual presentation installer still reaches its expected
+package command with installation intercepted. The APK/overlay identities,
+active RC3 guest, image stamp, stable compositor and all 634 original
+configuration hashes are verified; Android was not rebooted. APK78 remains
+installed with Codex available. Full ChatGPT installation is not claimed.
 
 The user confirmed Samsung predictive/Chinese input and Bluetooth keyboard/mouse
 use on APK74, then external-display output, docked input, return after undocking,
