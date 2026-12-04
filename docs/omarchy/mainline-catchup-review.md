@@ -3,7 +3,7 @@
 Updated 2026-12-03. The desktop source now targets Omarchy 4.6.0-rc3.
 RC2 device results below are historical. RC3 images, migration, reset,
 application and automated input checks pass. The branch is ready for review;
-the remaining physical checks are listed as merge conditions below. PR #72 is
+the dependency landing order is listed below. PR #72 is
 merged; the changes from #84 and #85 have landed on main and those PRs are closed.
 
 ## What changes
@@ -127,8 +127,8 @@ The fresh RC3 image also passes three XWayland cursor hide/show, config-reload
 and application-relaunch cycles with the same compositor and no new crash.
 Actual Android/Wayland clipboard transfers pass in both directions with Unicode
 and newlines; X11 paste/key input and normal/password/nontext focus pass.
-The original clipboard is restored. Physical checks are separate. Each completed
-device run restores the exact reference APK and verifies all 634 original
+The original clipboard is restored. Later physical checks are recorded below. Each completed
+migration/reset device run restores the exact reference APK and verifies all 634 original
 configuration files unchanged.
 
 The reset harness initially could not reach a control below the Settings
@@ -405,11 +405,32 @@ writers until complete. No delta assets are shipped by this RC3 candidate.
 The bwrap shim reaches both fresh images and APK-updated guests through a shared
 installer; uv remains supplied by the signed package cohort.
 
-Both app flavors pass lint and unit tests after reconciliation, and all 13 guest
-harnesses pass. Final APK/device validation is in progress. The PR is open for
-review. Actual Samsung predictive/Chinese input and Bluetooth keyboard/mouse use
-are confirmed on APK74. Dock/external-display behavior and audible audio remain
-unverified. These results are not inferred from injected keys or source tests.
+Both app flavors pass lint and 597 unit tests each (one conditional payload
+skip); embedded X11 passes 63 tests and all 13 guest harnesses pass. The
+reconciled APK75 repeats all 64 Android composition cases. The actual Settings
+layout control writes all three modes to the selected test root and restores
+its original pin; the extraction stamp and original configurations are preserved.
+Guest bwrap execution, uv 0.13.12, DNS/TLS/HTTPS and Wi-Fi association pass.
+The device test caught the absent `cmp` utility in the new bwrap installer;
+APK76 uses the already-available SHA-256 tool instead. Both APK76 flavors build
+and verify all 146 packaged overlay entries. The installed desktop APK76 boots
+without a reboot, preserves the original image stamp and all 634 checked
+original configurations, and passes two idempotent packaged-installer calls
+while retaining the real bwrap binary. Samsung Keyboard is selected and the
+temporary input method has been removed. The candidate remains installed in
+the separate test guest.
+
+The user confirmed Samsung predictive/Chinese input and Bluetooth keyboard/mouse
+use on APK74, then external-display output, docked input, return after undocking,
+and audible speaker output on APK75. The dock test retained the same compositor
+PID/start time with no crash. These are physical observations, not inferred from
+injected keys or source tests. APK76 changes only installer idempotence, with
+identical executable input behavior and native libraries; see
+[artifact comparison and input evidence](ime-bridge-validation.md).
+
+The code and hardware gates are complete. Maintainers must review/land both
+submodule PRs, preserve or refresh their exact pins, and require green checks on
+the final parent head before merging. All three PRs are open for review.
 
 The controlled full-stack comparison is complete and exposes a startup
 regression: median 13.720 → 20.682 s (50.7% slower). This remains a known
