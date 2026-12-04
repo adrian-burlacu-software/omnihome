@@ -426,12 +426,27 @@ import importlib.util, re, sys
 path = sys.argv[1]
 src = open(path, "r", encoding="utf-8").read()
 assert "@import" not in src, "external @import found in server source"
-assert "https://" not in src, "remote https URL found in server source"
 
 spec = importlib.util.spec_from_file_location("qds", path)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 page = module.PAGE
+
+# The served page must load nothing remote. The system prompt may name an endpoint it tells the
+# agent to curl - that is the agent using the network, not the page pulling a resource - so the URL
+# rule applies to everything except the prompt's own source span. Slice by markers rather than
+# replacing the evaluated string: in the source the prompt holds "\n" escapes, so a literal
+# replacement never matches.
+assert "https://" not in page, "remote https URL found in the served page"
+start = src.find("AGENT_SYSTEM_PROMPT = (")
+if start >= 0:
+    end = src.find("\n)\n", start)
+    end = len(src) if end < 0 else end
+    outside = src[:start] + src[end:]
+else:
+    outside = src
+bad = [line for line in outside.splitlines() if "https://" in line]
+assert not bad, f"remote https URL found outside the prompt: {bad[:2]}"
 
 forbidden = [
     ("password", r"password"),

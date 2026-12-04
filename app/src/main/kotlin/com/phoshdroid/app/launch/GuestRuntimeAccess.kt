@@ -6,6 +6,10 @@ import android.provider.Settings
 import com.phoshdroid.app.BuildConfig
 import com.phoshdroid.app.extraction.GuestImage
 import com.phoshdroid.app.extraction.GuestImageInstaller
+import com.phoshdroid.app.extraction.GuestImageChainOutcome
+import com.phoshdroid.app.extraction.GuestImageOverlay
+import com.phoshdroid.app.extraction.GuestImageStamp
+import com.phoshdroid.app.extraction.ensureChain
 import com.phoshdroid.app.proot.ProotService
 import java.io.File
 import java.security.MessageDigest
@@ -25,6 +29,12 @@ object GuestRuntimeAccess {
     private val accessGate = GuestRootAccessGate()
     @Volatile private var retryRequested = false
     @Volatile private var migrationThread: Thread? = null
+    private val imageOverlays = GuestImageOverlay.parseList(BuildConfig.GUEST_IMAGE_OVERLAYS)
+
+    private fun imageOverlaysReady(root: File): Boolean = imageOverlays.isEmpty() || runCatching {
+        val applied = GuestImageStamp.read(File(root, GuestImageStamp.FILE_NAME))?.overlays.orEmpty()
+        imageOverlays.all { it.versionCode in applied }
+    }.getOrDefault(false)
 
     /** Providers may initialize before Application.onCreate; do not rely on activity setup. */
     @Synchronized
@@ -69,7 +79,7 @@ object GuestRuntimeAccess {
         val state = state(context)
         if (state.roots.resetPending) return null
         if (state.roots.pending) return null
-        if (matchesTarget(context)) return state.roots.activeRoot()
+        if (matchesTarget(context) && imageOverlaysReady(root = state.roots.activeRoot())) return state.roots.activeRoot()
         if (File(state.roots.activeRoot(), ".extraction_complete").isFile) bootReady(context)
         return null
     }
@@ -102,10 +112,49 @@ object GuestRuntimeAccess {
                 { context.assets.open(BuildConfig.GUEST_IMAGE_ASSET) },
             )
         }
+        prepareImageOverlays(context, expectedRoot)
         return true
     }
 
-    fun canStartSession(context: Context): Boolean = !accessGate.mutating && matchesTarget(context)
+    /** Same-base delta updates exclude live sessions and document/model/settings writers. */
+    fun prepareImageOverlays(context: Context, expectedRoot: File) {
+        if (imageOverlays.isEmpty() || imageOverlaysReady(expectedRoot)) return
+        accessGate.beginMutation()
+        try {
+            val state = state(context)
+            check(!state.roots.resetPending && state.roots.activeRoot() == expectedRoot && !ProotService.hasLiveProcesses()) {
+                "Stop the desktop before applying image updates"
+            }
+            GuestRuntimeCompatibility.checkTarget(expectedRoot, state.requirement)
+            applyImageOverlays(context, expectedRoot)
+            GuestRuntimeCompatibility.checkTarget(expectedRoot, state.requirement)
+        } finally {
+            accessGate.endMutation()
+        }
+    }
+
+    /** Also used on the private migration clone while the mutation gate is already held. */
+    private fun applyImageOverlays(context: Context, root: File) {
+        if (imageOverlays.isEmpty()) return // No asset hash or stamp rewrite on ordinary RC3 starts.
+        when (val result = GuestImageInstaller.ensureChain(
+            targetDir = root,
+            image = GuestImage(BuildConfig.GUEST_IMAGE_ASSET, BuildConfig.VERSION_CODE.toLong()),
+            openAsset = { context.assets.open(BuildConfig.GUEST_IMAGE_ASSET) },
+            overlays = imageOverlays,
+            openOverlay = { context.assets.open(it.asset) },
+            availableBytes = { StatFs(context.filesDir.absolutePath).availableBytes },
+            keepExisting = GuestImageInstaller::keepGuestHome,
+            allowFreshExtraction = false,
+        )) {
+            is GuestImageChainOutcome.Ready -> Unit
+            is GuestImageChainOutcome.NoSpace -> error("Not enough free space for the guest image update")
+            is GuestImageChainOutcome.Failed -> throw result.cause
+            GuestImageChainOutcome.RequiresMigration -> error("Image update requires its original base; use a full staged runtime update")
+        }
+    }
+
+    fun canStartSession(context: Context): Boolean = !accessGate.mutating && matchesTarget(context) &&
+        imageOverlaysReady(state(context).roots.activeRoot())
 
     fun bootReady(context: Context): Boolean {
         val state = state(context)
@@ -148,6 +197,8 @@ object GuestRuntimeAccess {
                 transaction.run(source, clone, inputs, state.bundle, progress::stage)
                 progress.stage(GuestUpdateProgress.Stage.VERIFYING)
                 GuestRuntimeCompatibility.checkTarget(clone, state.requirement)
+                applyImageOverlays(app, clone)
+                GuestRuntimeCompatibility.checkTarget(clone, state.requirement)
                 progress.stage(GuestUpdateProgress.Stage.DESKTOP_FILES)
                 finishClone(clone)
                 progress.stage(GuestUpdateProgress.Stage.SETTINGS)
@@ -188,6 +239,7 @@ object GuestRuntimeAccess {
     fun confirmBoot(context: Context) {
         val state = state(context)
         GuestRuntimeCompatibility.checkTarget(state.roots.activeRoot(), state.requirement)
+        check(imageOverlaysReady(state.roots.activeRoot())) { "Guest image updates have not finished" }
         state.roots.confirmBoot()
     }
 }

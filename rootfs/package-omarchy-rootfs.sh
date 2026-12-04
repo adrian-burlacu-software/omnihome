@@ -177,6 +177,18 @@ install_root_broker() {
     echo "Installed fake root: /etc/phoshdroid/omdroid-rootd.py omdroid_root.py sudo, /usr/local/bin/sudo -> /etc/phoshdroid/sudo"
 }
 
+install_bwrap_shim() {
+    # glycin, which gdk-pixbuf uses to decode SVG icons, runs its loader under
+    # bwrap. bwrap cannot create user namespaces under proot: it exits 1 with
+    # "Can't read /proc/sys/kernel/overflowuid", the icon never loads, and GTK
+    # aborts the whole process on its first fatal icon assertion - Brave died
+    # opening the save-image dialog this way. Nothing in this sandbox can use
+    # bwrap's isolation, so install the shim that discards the flags and execs
+    # the payload, and keep the real binary beside it.
+    install -Dm755 "$OVERLAY_DIR/etc/phoshdroid/bwrap-shim.sh" "$WORK/stage/etc/phoshdroid/bwrap-shim.sh"
+    bash "$OVERLAY_DIR/etc/phoshdroid/complete/omdroid-bwrap.sh" "$WORK/stage"
+}
+
 # The signed graphics transaction has already created bin/ and lib/. Merge
 # directory contents, otherwise cp nests bin/bin and leaves helpers missing.
 # APK-synced copies of package-owned binaries must match the signed payload.
@@ -258,6 +270,10 @@ else
     # sudo client and their transport, plus the /usr/local/bin/sudo link; the same
     # function installs them in the agent variant (install_root_broker).
     install_root_broker
+    # bwrap cannot sandbox anything under proot, and glycin aborts GTK apps when it
+    # fails; replace it with the flag-discarding shim (install_bwrap_shim).
+    install_bwrap_shim
+    # uv is supplied by the signed, locked official package transaction.
     # Build tools: the fakeroot shim makepkg calls for packaging (the other client
     # of the broker protocol in omdroid_root.py) and the yay shim that installs
     # yay-bin on first use (docs/omarchy/r6b-yay-report.md).
@@ -323,7 +339,7 @@ else
 
 fi
 
-# The pmOS-era overlay pieces (bwrap shim, pmroot, gschema override, Firefox
+# The remaining pmOS-era overlay pieces (pmroot, gschema override, Firefox
 # prefs) are Phosh-specific and are deliberately not installed here.
 
 # Prune what no process in the session reads (docs/omarchy/r10-image-size.md).

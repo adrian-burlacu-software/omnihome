@@ -25,6 +25,7 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.phoshdroid.app.extraction.AssetExtractor
 import com.phoshdroid.app.extraction.GuestImage
 import com.phoshdroid.app.extraction.GuestImageInstaller
+import com.phoshdroid.app.extraction.OverlayBackup
 import com.phoshdroid.app.launch.DisplayGeometry
 import com.phoshdroid.app.launch.DisplayLaunch
 import com.phoshdroid.app.launch.DockState
@@ -49,6 +50,7 @@ import com.phoshdroid.app.launch.ReadyDecision
 import com.phoshdroid.app.launch.SessionPrep
 import com.phoshdroid.app.launch.SoftwareResolution
 import com.phoshdroid.app.launch.UiModeFile
+import com.phoshdroid.app.launch.UiModePolicy
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.launch.UiScaleFile
 import com.phoshdroid.app.launch.X11SocketWaiter
@@ -670,7 +672,10 @@ class LauncherActivity : AppCompatActivity() {
             }
         }
         try {
-            if (desktopUpdate == null) desktopUpdate = withContext(Dispatchers.IO) { installGuestPayload(rootfsDir) }
+            if (desktopUpdate == null) desktopUpdate = withContext(Dispatchers.IO) {
+                GuestRuntimeAccess.prepareImageOverlays(applicationContext, rootfsDir)
+                installGuestPayload(rootfsDir)
+            }
         } catch (error: Exception) {
             android.util.Log.e("Phoshdroid", "Desktop update failed", error)
             showError(getString(R.string.error_desktop_update))
@@ -858,15 +863,24 @@ class LauncherActivity : AppCompatActivity() {
         // Start the guest while the user still sees this loading screen
         // (logo + "Starting desktop…").
         android.util.Log.e("Phoshdroid", "Starting ProotService...")
-        // a2: the guest UI mode for this session, written before start.sh reads it
-        // (omdroid-ui.sh runs once per session). Uses desk (external display, or a
-        // physical keyboard + pointer) rather than plain docked, while display
-        // selection and scaling stay display-only. The pin rule lives in UiMode: a
-        // pinned mode is never overwritten.
-        val ui = UiModeFile(rootfsDir).apply(dock.desk)
+        // a2/r13: the guest UI mode for this session, written before start.sh reads it
+        // (omdroid-ui.sh runs once per session). The rule is keyboard + panel size
+        // (UiModePolicy): a docked monitor alone no longer writes desktop, so a
+        // foldable's cover screen cannot land in desktop layout. Display selection
+        // and scaling stay display-only. The pin rule lives in UiMode: a pinned
+        // mode is never overwritten.
+        val ui =
+            UiModeFile(rootfsDir).apply(
+                keyboard = dock.keyboard,
+                diagonalInches = dock.builtinDiagonalInches,
+                thresholdInches = sessionPrefs.uiModeThreshold,
+            )
         logLaunch(
-            "ui ${ui.effective} ${ui.reason} " +
-                "desk=${if (dock.desk) 1 else 0} kbd=${if (dock.keyboard) 1 else 0} mouse=${if (dock.mouse) 1 else 0}",
+            "ui ${ui.effective} ${if (ui.written != null) "written" else "kept"} (${ui.reason}) " +
+                "kb=${if (dock.keyboard) 1 else 0} " +
+                "in=${UiModePolicy.formatInches(dock.builtinDiagonalInches)} " +
+                "thr=${UiModePolicy.formatInches(sessionPrefs.uiModeThreshold)} " +
+                "mouse=${if (dock.mouse) 1 else 0}",
         )
         // The scale of the display the desktop will be on (a3) unless the user chose one
         // (contract section 4). Software half resolution keeps the same desktop and runs the
@@ -927,6 +941,20 @@ class LauncherActivity : AppCompatActivity() {
         withContext(Dispatchers.IO) {
             installedDesktop.confirmBoot()
             GuestRuntimeAccess.confirmBoot(applicationContext)
+        }
+
+        // The session drew its ready marker on this tree, so the overlays it runs on
+        // are good: drop their rollback copies, all but the newest applied one
+        // (OverlayBackup). Never fatal: a failed prune is retried at the next ready.
+        if (decision.reason == ReadyReason.MARKER) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val pruned = OverlayBackup.prune(rootfsDir, OverlayBackup.newestApplied(rootfsDir))
+                    if (pruned.isNotEmpty()) logLaunch("overlay-backup pruned=${pruned.joinToString(",")}")
+                } catch (e: Exception) {
+                    android.util.Log.w("Phoshdroid", "launch: overlay-backup prune failed: ${e.message}", e)
+                }
+            }
         }
 
         android.util.Log.e("Phoshdroid", "Launching X11 activity...")

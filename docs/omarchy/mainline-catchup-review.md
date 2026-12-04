@@ -1,6 +1,6 @@
 # Mainline catch-up: review evidence
 
-Updated 2026-12-02. The desktop source now targets Omarchy 4.6.0-rc3.
+Updated 2026-12-03. The desktop source now targets Omarchy 4.6.0-rc3.
 RC2 device results below are historical. RC3 images, migration, reset,
 application and automated input checks pass. The branch is ready for review;
 the remaining physical checks are listed as merge conditions below. PR #72 is
@@ -77,8 +77,8 @@ existing customized desktop configuration continues through the preservation
 rules. Device validation must exercise both migrated and freshly reset RC3
 roots, including the dock.
 
-The current main merge retains desktop version 32 / `0.0.32-alpha` and Agent
-version 39 / `0.1.10-alpha`. It also incorporates the landed icon-scan and
+The current main merge retains desktop version 36 / `0.0.36-alpha` and Agent
+version 40 / `0.1.11-alpha`. It also incorporates the landed icon-scan and
 Quickshell-loader follow-ups. The loader work remains build preparation;
 this branch does not activate an unvalidated native loader.
 
@@ -387,8 +387,8 @@ clipboard were restored; all 634 checked original config files were unchanged.
 The input bridge now passes the real Android InputConnection suite in XWayland
 and native Wayland, including Chinese/predictive preedit, emoji deletion,
 password flags, native caret movement, stale-focus rejection, receiver recovery,
-long Unicode batches and Ctrl+A. The RC3 candidate is installed for the user's
-Samsung Keyboard retry. See [exact artifact identities and validation limits](ime-bridge-validation.md).
+long Unicode batches and Ctrl+A. The user confirmed Chinese candidate selection
+and English predictions in Samsung Keyboard, plus Bluetooth keyboard/mouse use. See [exact artifact identities and validation limits](ime-bridge-validation.md).
 
 ## Review order and merge conditions
 
@@ -397,17 +397,19 @@ Samsung Keyboard retry. See [exact artifact identities and validation limits](im
 [Termux X11 #2](https://github.com/zweck/termux-x11/pull/2) before this PR, then
 the startup-cover follow-up #83. The changes from #84 and #85 have already
 landed on main and those PRs are closed. Both dependency PRs are open for review. All
-checks must pass on each final head. Reconciliation through the earlier integration base and the RC3 migration/reset/
-application/cursor regressions are complete; newer main changes introduce
-conflicts that still require reconciliation and validation. The PR is open for
-review. Automated composed-input checks now pass, while the actual Samsung
-predictive/Chinese retry and physical keyboard visibility, dock/pointing-device behavior,
-audible audio and radio join/pair checks remain unverified before merge.
-These results are not inferred from injected keys or source-level tests.
-The earlier hardware test window ended with no physical pass recorded and the
-reference desktop was restored. The latest input candidate is now installed in
-the disposable RC3 guest for the Samsung Keyboard retry. Physical hardware
-checks remain pending.
+checks must pass on each final head. The December 3 reconciliation includes
+main's keyboard/panel layout policy, layout pin and image delta overlays.
+Unknown or changed image bases require staged migration and cannot overwrite an
+installed guest. Same-base deltas use the exclusive runtime gate and block new
+writers until complete. No delta assets are shipped by this RC3 candidate.
+The bwrap shim reaches both fresh images and APK-updated guests through a shared
+installer; uv remains supplied by the signed package cohort.
+
+Both app flavors pass lint and unit tests after reconciliation, and all 13 guest
+harnesses pass. Final APK/device validation is in progress. The PR is open for
+review. Actual Samsung predictive/Chinese input and Bluetooth keyboard/mouse use
+are confirmed on APK74. Dock/external-display behavior and audible audio remain
+unverified. These results are not inferred from injected keys or source tests.
 
 The controlled full-stack comparison is complete and exposes a startup
 regression: median 13.720 → 20.682 s (50.7% slower). This remains a known

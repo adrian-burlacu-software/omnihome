@@ -4,6 +4,19 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+// Delta overlays on the desktop guest image (docs/omarchy/image-updates-formats.md,
+// section 2): rootfs/overlays/rootfs-<versionCode>.tar.zst, written by the packager.
+// Each one is built against rootfs.bin, so only the omdroid flavour carries them (the
+// tensorfold APK ships rootfs-agent.bin, another base). The directory may be missing
+// or empty: then the list is empty and the APK applies no overlay.
+val guestImageOverlaysDir = rootProject.file("rootfs/overlays")
+val guestImageOverlayName = Regex("""rootfs-(\d+)\.tar\.zst""")
+val guestImageOverlayNames: List<String> =
+    (guestImageOverlaysDir.listFiles() ?: emptyArray())
+        .filter { it.isFile && guestImageOverlayName.matches(it.name) }
+        .sortedBy { guestImageOverlayName.matchEntire(it.name)!!.groupValues[1].toLong() }
+        .map { it.name }
+
 android {
     namespace = "com.phoshdroid.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -18,8 +31,8 @@ android {
         applicationId = "com.phoshdroid.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 32
-        versionName = "0.0.32-alpha"
+        versionCode = 36
+        versionName = "0.0.36-alpha"
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -30,6 +43,9 @@ android {
         // docs/omarchy/ARCHITECTURE.md).
         buildConfigField("String", "GUEST_IMAGE_ASSET", "\"rootfs.bin\"")
         buildConfigField("long", "GUEST_IMAGE_REQUIRED_BYTES", "6_500_000_000L")
+        // The overlays on that image the launcher applies, ascending by versionCode,
+        // comma-separated; empty when there are none (GuestImageOverlay.parseList).
+        buildConfigField("String", "GUEST_IMAGE_OVERLAYS", "\"${guestImageOverlayNames.joinToString(",")}\"")
     }
 
     buildFeatures {
@@ -54,13 +70,15 @@ android {
             // The standalone app has its own release line: the APK must report the version
             // of the release it was published under, not Omdroid's. versionCode stays in
             // step so an update still replaces an older install in place.
-            versionCode = 39
-            versionName = "0.1.10-alpha"
+            versionCode = 40
+            versionName = "0.1.11-alpha"
             // Omdroid Agent ships the headless guest image, not the desktop one
             // (rootfs/package-omarchy-rootfs.sh --variant agent): ~980 MB extracted,
             // so the free-space precheck is a third of the desktop's.
             buildConfigField("String", "GUEST_IMAGE_ASSET", "\"rootfs-agent.bin\"")
             buildConfigField("long", "GUEST_IMAGE_REQUIRED_BYTES", "3_000_000_000L")
+            // The overlays are built against rootfs.bin; the agent image has no chain.
+            buildConfigField("String", "GUEST_IMAGE_OVERLAYS", "\"\"")
         }
     }
 
@@ -138,6 +156,7 @@ val syncGuestOverlay =
                 "ai/web/vite.config.ts",
             )
             include("start.sh", "session-child.sh", "omarchy-plugin-index.sh", "fit-x11.py", "omarchy-watch.py")
+            include("bwrap-shim.sh")
             include("omdroid-ui.sh")
             include("omdroid-backgrounds.sh")
             include("omdroid-text-focus-run.sh")
@@ -229,6 +248,20 @@ val stageTensorfoldAssets =
 android.sourceSets.getByName("omdroid").assets.directories.add(stagedGuestAssetsRoot.get().dir("omdroid").asFile.absolutePath)
 android.sourceSets.getByName("tensorfold").assets.directories.add(stagedGuestAssetsRoot.get().dir("tensorfold").asFile.absolutePath)
 
+// The overlays travel like the guest scripts: copied into a generated asset root, so
+// the APK carries assets/rootfs-<versionCode>.tar.zst next to rootfs.bin. Same name
+// rule as GUEST_IMAGE_OVERLAYS above, so the list and the assets cannot disagree; a
+// missing rootfs/overlays is no source, not a failure.
+val guestImageOverlayAssetsRoot = layout.buildDirectory.dir("generated/guestImageOverlays")
+val syncGuestImageOverlays =
+    tasks.register<Sync>("syncGuestImageOverlays") {
+        from(guestImageOverlaysDir) {
+            include { !it.isDirectory && guestImageOverlayName.matches(it.name) }
+        }
+        into(guestImageOverlayAssetsRoot)
+    }
+android.sourceSets.getByName("omdroid").assets.srcDir(guestImageOverlayAssetsRoot.get().asFile.absolutePath)
+
 val guestOverlayAssetsRoot = layout.buildDirectory.dir("generated/guestOverlay")
 android.sourceSets.getByName("main").assets.directories.apply {
     clear()
@@ -240,7 +273,7 @@ tasks.matching {
         (it.name.startsWith("package") && it.name.endsWith("Assets")) ||
         it.name.contains("lint", ignoreCase = true)
 }.configureEach {
-    dependsOn(syncGuestOverlay, stageOmdroidAssets, stageTensorfoldAssets)
+    dependsOn(syncGuestOverlay, stageOmdroidAssets, stageTensorfoldAssets, syncGuestImageOverlays)
 }
 
 // A wrong agent image must fail here, not on the phone. The script asserts the

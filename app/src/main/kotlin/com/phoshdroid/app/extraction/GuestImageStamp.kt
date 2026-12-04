@@ -16,17 +16,31 @@ import java.security.MessageDigest
  * "unknown image". Production treats that tree as installed and routes updates
  * through staged migration; an older build reading a newer marker simply
  * ignores the keys it does not know.
+ *
+ * [base] and [overlays] are the overlay chain (docs/omarchy/image-updates-formats.md,
+ * section 3): the digest of the base asset the tree was extracted from, and the
+ * versionCodes of the delta overlays applied on top of it, ascending. A marker
+ * written before the chain existed has neither and parses as `base=null`,
+ * `overlays=[]`. A stamp outside the chain (the Termux prefix) writes neither key,
+ * so its marker stays byte-for-byte what it was.
  */
 data class GuestImageStamp(
     val versionCode: Long,
     val asset: String,
     val sha256: String?,
+    val base: String? = null,
+    val overlays: List<Long> = emptyList(),
 ) {
 
     fun encode(): String = buildString {
         append(VERSION_CODE).append('=').append(versionCode).append('\n')
         append(ASSET).append('=').append(asset).append('\n')
         if (sha256 != null) append(SHA256).append('=').append(sha256).append('\n')
+        if (base != null) append(BASE).append('=').append(base).append('\n')
+        // A chain stamp always names its overlays, even none (`overlays=`).
+        if (base != null || overlays.isNotEmpty()) {
+            append(OVERLAYS).append('=').append(overlays.distinct().sorted().joinToString(",")).append('\n')
+        }
     }
 
     /** Replaces [file] in one step, so a kill mid-write cannot leave half a stamp. */
@@ -54,12 +68,19 @@ data class GuestImageStamp(
         private const val VERSION_CODE = "versionCode"
         private const val ASSET = "asset"
         private const val SHA256 = "sha256"
+        private const val BASE = "base"
+        private const val OVERLAYS = "overlays"
 
         /** The stamp a tree holds, or null when the marker is absent or names no image. */
         fun read(file: File): GuestImageStamp? =
             if (file.isFile) parse(file.readText()) else null
 
-        /** Tolerant parser: unknown keys, blank lines and trailing whitespace are ignored. */
+        /**
+         * Tolerant parser: unknown keys, blank lines and trailing whitespace are
+         * ignored. A missing `base`/`overlays` key reads as `null`/empty, and an
+         * `overlays` entry that is not a number is dropped (that overlay is then
+         * simply applied again, which is safe: applying one is idempotent).
+         */
         fun parse(text: String): GuestImageStamp? {
             val values = HashMap<String, String>()
             for (raw in text.lineSequence()) {
@@ -71,7 +92,15 @@ data class GuestImageStamp(
             val versionCode = values[VERSION_CODE]?.toLongOrNull() ?: return null
             val asset = values[ASSET]?.takeIf { it.isNotEmpty() } ?: return null
             val sha256 = values[SHA256]?.lowercase()?.takeIf { it.isNotEmpty() }
-            return GuestImageStamp(versionCode, asset, sha256)
+            val base = values[BASE]?.lowercase()?.takeIf { it.isNotEmpty() }
+            val overlays =
+                values[OVERLAYS]
+                    ?.split(',')
+                    ?.mapNotNull { it.trim().toLongOrNull() }
+                    ?.distinct()
+                    ?.sorted()
+                    .orEmpty()
+            return GuestImageStamp(versionCode, asset, sha256, base, overlays)
         }
     }
 }
@@ -165,7 +194,8 @@ object GuestImageInstaller {
         if (stamp != null && stamp.asset == image.asset) {
             val assetSha = sha256(openAsset)
             if (stamp.sha256 != null && stamp.sha256 == assetSha) {
-                GuestImageStamp(image.versionCode, image.asset, assetSha).write(marker)
+                // Same bytes: keep whatever chain the tree records, only the version moves.
+                stamp.copy(versionCode = image.versionCode, sha256 = assetSha).write(marker)
                 return GuestImageOutcome.Skipped
             }
         }
@@ -201,7 +231,7 @@ object GuestImageInstaller {
     private val GUEST_HOME: String = GuestTree.DEFAULT_HOME.trim('/')
 
     /** The digest of the whole asset, read once; the extraction path gets the same value for free. */
-    private fun sha256(openAsset: () -> InputStream): String {
+    internal fun sha256(openAsset: () -> InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
         openAsset().use { input ->
             val buffer = ByteArray(HASH_BUFFER_BYTES)

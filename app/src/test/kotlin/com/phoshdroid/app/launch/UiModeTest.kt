@@ -19,10 +19,39 @@ class UiModeTest {
     private val pinFile: File
         get() = File(rootfs, UiMode.PIN_PATH)
 
+    private fun apply(
+        keyboard: Boolean = true,
+        diagonalInches: Double? = INNER_PANEL,
+        thresholdInches: Double = UiModePolicy.DEFAULT_THRESHOLD_INCHES,
+    ): UiModeOutcome =
+        UiModeFile(rootfs).apply(
+            keyboard = keyboard,
+            diagonalInches = diagonalInches,
+            thresholdInches = thresholdInches,
+        )
+
     @Test
-    fun `no pin follows the dock state`() {
-        assertEquals(UiMode.DESKTOP, UiMode.write(pin = null, current = null, docked = true))
-        assertEquals(UiMode.MOBILE, UiMode.write(pin = null, current = null, docked = false))
+    fun `no pin follows the keyboard and screen rule`() {
+        assertEquals(
+            UiMode.DESKTOP,
+            UiModePolicy.target(
+                pin = null,
+                current = null,
+                keyboard = true,
+                diagonalInches = INNER_PANEL,
+                thresholdInches = UiModePolicy.DEFAULT_THRESHOLD_INCHES,
+            ),
+        )
+        assertEquals(
+            UiMode.MOBILE,
+            UiModePolicy.target(
+                pin = null,
+                current = null,
+                keyboard = false,
+                diagonalInches = INNER_PANEL,
+                thresholdInches = UiModePolicy.DEFAULT_THRESHOLD_INCHES,
+            ),
+        )
     }
 
     @Test
@@ -35,48 +64,110 @@ class UiModeTest {
 
     @Test
     fun `a pin stops the host writing anything`() {
-        assertNull(UiMode.write(pin = "mobile", current = "desktop", docked = true))
-        assertNull(UiMode.write(pin = "desktop", current = "mobile", docked = false))
+        assertEquals(
+            null,
+            UiModePolicy.target(
+                pin = "mobile",
+                current = "desktop",
+                keyboard = true,
+                diagonalInches = INNER_PANEL,
+                thresholdInches = UiModePolicy.DEFAULT_THRESHOLD_INCHES,
+            ),
+        )
+        assertEquals(
+            null,
+            UiModePolicy.target(
+                pin = "desktop",
+                current = "mobile",
+                keyboard = false,
+                diagonalInches = COVER_PANEL,
+                thresholdInches = UiModePolicy.DEFAULT_THRESHOLD_INCHES,
+            ),
+        )
     }
 
     @Test
     fun `an unchanged mode is not rewritten`() {
-        assertNull(UiMode.write(pin = "auto", current = "desktop", docked = true))
-        assertNull(UiMode.write(pin = null, current = "mobile", docked = false))
+        assertEquals(
+            null,
+            UiModePolicy.target(
+                pin = "auto",
+                current = "desktop",
+                keyboard = true,
+                diagonalInches = INNER_PANEL,
+                thresholdInches = UiModePolicy.DEFAULT_THRESHOLD_INCHES,
+            ),
+        )
+        assertEquals(
+            null,
+            UiModePolicy.target(
+                pin = null,
+                current = "mobile",
+                keyboard = false,
+                diagonalInches = INNER_PANEL,
+                thresholdInches = UiModePolicy.DEFAULT_THRESHOLD_INCHES,
+            ),
+        )
     }
 
     @Test
-    fun `an unknown mode file is replaced by the dock state`() {
-        assertEquals(UiMode.DESKTOP, UiMode.write(pin = null, current = "fancy", docked = true))
+    fun `an unknown mode file is replaced by the rule`() {
+        assertEquals(
+            UiMode.DESKTOP,
+            UiModePolicy.target(
+                pin = null,
+                current = "fancy",
+                keyboard = true,
+                diagonalInches = INNER_PANEL,
+                thresholdInches = UiModePolicy.DEFAULT_THRESHOLD_INCHES,
+            ),
+        )
     }
 
     @Test
-    fun `apply creates the config dir and writes the docked mode`() {
-        val outcome = UiModeFile(rootfs).apply(docked = true)
+    fun `apply creates the config dir and writes desktop for a keyboard on the inner panel`() {
+        val outcome = apply()
 
         assertEquals(UiMode.DESKTOP, outcome.written)
         assertEquals(UiMode.DESKTOP, outcome.effective)
-        assertEquals("docked", outcome.reason)
+        assertEquals("desktop", outcome.reason)
         assertEquals("desktop", modeFile.readText().trim())
     }
 
     @Test
-    fun `apply undocks back to mobile`() {
-        UiModeFile(rootfs).apply(docked = true)
+    fun `apply keeps mobile when the keyboard is gone`() {
+        apply(keyboard = true)
 
-        val outcome = UiModeFile(rootfs).apply(docked = false)
+        val outcome = apply(keyboard = false)
 
         assertEquals(UiMode.MOBILE, outcome.written)
-        assertEquals("undocked", outcome.reason)
+        assertEquals("mobile", outcome.reason)
         assertEquals("mobile", modeFile.readText().trim())
     }
 
     @Test
-    fun `a second apply with the same dock state writes nothing`() {
-        UiModeFile(rootfs).apply(docked = true)
+    fun `a cover panel with a keyboard is mobile even on the first start`() {
+        val outcome = apply(keyboard = true, diagonalInches = COVER_PANEL)
+
+        assertEquals(UiMode.MOBILE, outcome.written)
+        assertEquals("mobile", outcome.reason)
+        assertEquals("mobile", modeFile.readText().trim())
+    }
+
+    @Test
+    fun `an unknown diagonal keeps mobile`() {
+        val outcome = apply(keyboard = true, diagonalInches = null)
+
+        assertEquals(UiMode.MOBILE, outcome.written)
+        assertEquals(UiMode.MOBILE, outcome.effective)
+    }
+
+    @Test
+    fun `a second apply with the same state writes nothing`() {
+        apply()
         val stamp = modeFile.lastModified()
 
-        val outcome = UiModeFile(rootfs).apply(docked = true)
+        val outcome = apply()
 
         assertNull(outcome.written)
         assertEquals("unchanged", outcome.reason)
@@ -85,28 +176,28 @@ class UiModeTest {
     }
 
     @Test
-    fun `a pinned mode is never overwritten by a dock or an undock`() {
+    fun `a pinned mode is never overwritten by a rule change`() {
         pinFile.parentFile!!.mkdirs()
         pinFile.writeText("mobile\n")
 
-        val docked = UiModeFile(rootfs).apply(docked = true)
-        val undocked = UiModeFile(rootfs).apply(docked = false)
+        val desktopRule = apply(keyboard = true)
+        val mobileRule = apply(keyboard = false)
 
-        assertNull(docked.written)
-        assertNull(undocked.written)
-        assertEquals("pinned", docked.reason)
-        assertEquals(UiMode.MOBILE, docked.effective)
+        assertNull(desktopRule.written)
+        assertNull(mobileRule.written)
+        assertEquals("pinned", desktopRule.reason)
+        assertEquals(UiMode.MOBILE, desktopRule.effective)
         assertFalse(modeFile.exists())
     }
 
     @Test
-    fun `a pinned desktop survives an undock`() {
+    fun `a pinned desktop survives a mobile rule`() {
         pinFile.parentFile!!.mkdirs()
         pinFile.writeText("desktop")
         modeFile.parentFile!!.mkdirs()
         modeFile.writeText("desktop")
 
-        val outcome = UiModeFile(rootfs).apply(docked = false)
+        val outcome = apply(keyboard = false)
 
         assertNull(outcome.written)
         assertEquals(UiMode.DESKTOP, outcome.effective)
@@ -118,7 +209,7 @@ class UiModeTest {
         pinFile.parentFile!!.mkdirs()
         pinFile.writeText("auto\n")
 
-        val outcome = UiModeFile(rootfs).apply(docked = true)
+        val outcome = apply()
 
         assertEquals(UiMode.DESKTOP, outcome.written)
         assertEquals("desktop", modeFile.readText().trim())
@@ -126,22 +217,22 @@ class UiModeTest {
 
     @Test
     fun `a missing mode file is written explicitly on the first start`() {
-        val desktop = UiModeFile(rootfs).apply(docked = true)
+        val desktop = apply(keyboard = true)
         assertEquals(UiMode.DESKTOP, desktop.written)
 
         rootfs.deleteRecursively()
         rootfs.mkdirs()
-        val mobile = UiModeFile(rootfs).apply(docked = false)
+        val mobile = apply(keyboard = false)
 
         assertEquals(UiMode.MOBILE, mobile.written)
         assertEquals(UiMode.MOBILE, mobile.effective)
-        assertEquals("undocked", mobile.reason)
+        assertEquals("mobile", mobile.reason)
         assertEquals("mobile", modeFile.readText().trim())
     }
 
     @Test
     fun `the written file is one clean line with no temp left behind`() {
-        UiModeFile(rootfs).apply(docked = true)
+        apply()
 
         assertTrue(modeFile.isFile)
         assertEquals(1, modeFile.readLines().size)
@@ -156,12 +247,12 @@ class UiModeTest {
     fun `the outcome names the mode just written, not the one it replaced`() {
         modeFile.parentFile!!.mkdirs()
         modeFile.writeText("mobile\n")
-        val docked = UiModeFile(rootfs).apply(docked = true)
-        assertEquals(UiMode.DESKTOP, docked.written)
-        assertEquals(UiMode.DESKTOP, docked.effective)
-        val undocked = UiModeFile(rootfs).apply(docked = false)
-        assertEquals(UiMode.MOBILE, undocked.written)
-        assertEquals(UiMode.MOBILE, undocked.effective)
+        val desktop = apply(keyboard = true)
+        assertEquals(UiMode.DESKTOP, desktop.written)
+        assertEquals(UiMode.DESKTOP, desktop.effective)
+        val mobile = apply(keyboard = false)
+        assertEquals(UiMode.MOBILE, mobile.written)
+        assertEquals(UiMode.MOBILE, mobile.effective)
     }
 
     @Test
@@ -169,10 +260,31 @@ class UiModeTest {
         pinFile.parentFile!!.mkdirs()
         pinFile.writeText("desktop\n")
         modeFile.writeText("mobile\n")
-        val outcome = UiModeFile(rootfs).apply(docked = false)
+        val outcome = apply(keyboard = false)
         assertEquals(null, outcome.written)
         assertEquals(UiMode.DESKTOP, outcome.effective)
         assertEquals("pinned", outcome.reason)
         assertEquals("mobile", modeFile.readText().trim())
+    }
+
+    @Test
+    fun `writePin stores the normalised pin the settings screen chooses`() {
+        UiModeFile(rootfs).writePin("desktop")
+
+        assertEquals("desktop", pinFile.readText().trim())
+        assertEquals(UiMode.DESKTOP, UiModeFile(rootfs).pin())
+
+        UiModeFile(rootfs).writePin("nonsense")
+
+        assertEquals("auto", pinFile.readText().trim())
+        assertEquals(UiMode.AUTO, UiModeFile(rootfs).pin())
+    }
+
+    private companion object {
+        /** The Fold's cover panel, as the owner reports it. */
+        const val COVER_PANEL = 6.3
+
+        /** The Fold's inner panel, as the owner reports it. */
+        const val INNER_PANEL = 7.8
     }
 }

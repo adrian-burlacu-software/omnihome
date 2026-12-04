@@ -71,6 +71,7 @@ import com.phoshdroid.app.ai.TensorFoldWaitPhase
 import com.phoshdroid.app.extraction.AssetExtractor
 import com.phoshdroid.app.extraction.GuestImage
 import com.phoshdroid.app.extraction.GuestImageInstaller
+import com.phoshdroid.app.extraction.OverlayBackup
 import com.phoshdroid.app.launch.GuestOverlay
 import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.launch.HostRuntimeUpdate
@@ -1419,6 +1420,25 @@ class TensorFoldActivity : AppCompatActivity() {
             }
     }
 
+    /**
+     * The engine answered on this tree, so the overlays it runs on are good: drop
+     * their rollback copies, all but the newest applied one (OverlayBackup). Off the
+     * main thread and never fatal; a failed prune is retried at the next ready.
+     */
+    private fun pruneOverlayBackups() {
+        val rootfsDir = guestRootfsDir()
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val pruned = OverlayBackup.prune(rootfsDir, OverlayBackup.newestApplied(rootfsDir))
+                if (pruned.isNotEmpty()) {
+                    android.util.Log.i(TAG, "tensorfold: overlay-backup pruned=${pruned.joinToString(",")}")
+                }
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "tensorfold: overlay-backup prune failed: ${e.message}", e)
+            }
+        }
+    }
+
     private suspend fun pollUntilReady() {
         val startedAt = SystemClock.elapsedRealtime()
         while (lifecycleScope.isActive) {
@@ -1435,6 +1455,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 TensorFoldReadinessDecision.Ready -> {
                     engineReady = true
                     showChatReady()
+                    pruneOverlayBackups()
                     return
                 }
                 is TensorFoldReadinessDecision.Waiting -> {
@@ -1580,7 +1601,7 @@ class TensorFoldActivity : AppCompatActivity() {
         // Never write a new overlay or model selection into an old/unconfirmed
         // runtime. Migration remains owned by the explicit desktop update flow.
         if (File(rootfsDir, ".extraction_complete").exists() &&
-            GuestRuntimeAccess.availableRoot(this) == null) {
+            (!GuestRuntimeAccess.matchesTarget(this) || GuestRuntimeAccess.pending(this))) {
             showFailure(getString(R.string.tf_status_stopped), getString(R.string.tf_error_runtime_update))
             return false
         }
@@ -1617,6 +1638,14 @@ class TensorFoldActivity : AppCompatActivity() {
                 )
                 return false
             }
+        }
+
+        try {
+            withContext(Dispatchers.IO) { GuestRuntimeAccess.prepareImageOverlays(this@TensorFoldActivity, rootfsDir) }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            showFailure(getString(R.string.tf_status_stopped), getString(R.string.tf_error_runtime_update))
+            return false
         }
 
         if (GuestRuntimeAccess.availableRoot(this) == null) {

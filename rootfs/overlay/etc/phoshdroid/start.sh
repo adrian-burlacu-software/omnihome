@@ -24,6 +24,10 @@ export OMARCHY_PATH=/usr/share/omarchy
 export OMARCHY_PROOT=1
 export PULSE_SERVER=tcp:127.0.0.1:4715
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
+# uv hardlinks its cache into a tool environment and proot refuses link(), so it must copy. Same for any
+# pip-style installer that tries to save space with hard links.
+export UV_LINK_MODE=copy
+bash /etc/phoshdroid/complete/omdroid-bwrap.sh
 
 # Geometry arrives from the host as OMARCHY_OUTPUT_*; the Xlorie variables are
 # the fallback for a manual launch from a shell.

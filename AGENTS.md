@@ -33,7 +33,7 @@ Single Android APK (`com.phoshdroid.app`) that boots Omarchy -- Hyprland plus th
   - `omamobile/` — five Omamobile plugin trees vendored (MIT, upstream commit and every local change in `SOURCE.md`); only the pointer-clean ones, the rest need hardware or systemd.
   - `lib/` — patched `libaquamarine.so.15`, first in `start.sh`'s `LD_LIBRARY_PATH`, with its README and BSD-3-Clause licence.
   - `fake-proc/` — the `/proc` files bind-mounted over the guest's.
-  - `bwrap-shim.sh` and `config.defaults` are Phosh relics; the packager does not install them.
+  - `bwrap-shim.sh` bypasses unsupported namespace flags for glycin under PRoot. The packager and desktop startup share `complete/omdroid-bwrap.sh`, preserving the real binary; `config.defaults` remains a Phosh relic.
 - `docs/omarchy/` — `launch-contract.md` (the host/guest interface), `ARCHITECTURE.md`, the round reports (`r2-host`, `r2-guest`, `r3-host`, `r3-device`, `r4-touch`, `r4-input`, `r5-mobile-ui`, `r5-mobile-ui-device`, `r5-touch-patch`, `r5-touch-device`), `device-bringup-report.md`, `payload-findings.md`, and `tools/` (adb helpers, `build-chain.sh`, `install.sh`).
 - `docs/brand/` — the logo generator, the SVGs, the contact sheets and the staged Android icon resources.
 

@@ -64,11 +64,14 @@ seven IME protocol tests. The native helper build is documented in
 [the source README](../../rootfs/text-input/README.md); lifecycle and framing are in
 [the launch contract](launch-contract.md#composed-input-host---guest).
 
-## Remaining confirmation
+## Hands-on confirmation and remaining checks
 
-These automated calls establish the Android-to-guest route. Actual Samsung
-predictive/Chinese key taps and candidate selection still need the user's retry.
-Physical keyboard/dock, audible audio, and radio connection checks remain separate
-merge conditions. The newer main-branch conflicts and unmerged dependency PRs
-also remain; this input validation does not establish that the whole integration
-is ready to merge.
+On the tested APK above, the user confirmed that Samsung Keyboard Chinese
+candidate selection and English predictions reach the normal text field.
+The user also verified a physical keyboard and mouse connected over Bluetooth.
+These are hands-on results, separate from the automated InputConnection suite.
+
+Dock/external-display behavior and audible audio remain to be checked on the
+reconciled build. Main-branch integration validation and dependency landing are
+separate merge requirements; the input result alone does not establish that the
+whole integration is ready to merge.
