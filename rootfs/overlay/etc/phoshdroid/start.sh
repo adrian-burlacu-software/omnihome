@@ -209,6 +209,9 @@ fi
 # Android). Each is a plain bash script that returns within a few seconds and
 # starts any long-running helper in the background itself. A failing hook is
 # logged and never stops the session.
+# The host owns this session endpoint. Start the IME transport without delaying rendering.
+python3 /etc/phoshdroid/complete/omdroid-ime.py --launch &
+
 for hook in /etc/phoshdroid/mem/session-start.sh /etc/phoshdroid/share/session-start.sh /etc/phoshdroid/complete/session-start.sh /etc/phoshdroid/audio/session-start.sh; do
     if [ -f "$hook" ]; then
         bash "$hook" || echo "hook $hook rc=$?"

@@ -759,6 +759,40 @@ text fields are. The accessibility file covers the XWayland side of that gap; a 
 accessibility tree at all (foot is one) stays invisible to both.
 
 
+### Composed input (host -> guest)
+
+`ImeBridge` is active only for a desktop session. The `LorieView` input connection
+accepts Android preedit/commit calls and sends ordered replacement edits to the
+inner desktop. Physical keyboard input retains the native scancode path. Preedit
+is displayed by minimal replacement, with Unicode code-point deletion rather than
+UTF-16-unit deletion; committing unchanged preedit does not type it twice.
+
+- The host publishes a random abstract Unix socket name in
+  `omdroid-ime-endpoint` under the session runtime directory. It accepts only its
+  own Android UID through kernel peer credentials. `start.sh` starts the guest
+  receiver as a Hyprland child, so its display variables name the inner servers.
+- The receiver sends the `OIM1` handshake. Each request is a big-endian four-byte
+  length followed by bounded UTF-8 JSON (version 1, edit/control-key operation,
+  opaque focus generation). A one-byte reply acknowledges acceptance. The host
+  serializes requests, limits the queue, discards stale focus generations, and
+  never replays edits after a transport failure. Ending the session closes the
+  connection and removes its endpoint and focus marker.
+- Only the opaque focus generation is written to `omdroid-ime-focus`. Input and
+  preedit text stay in process memory and socket/pipe buffers; neither is logged,
+  stored on disk, passed in command arguments, or put on the clipboard. The guest
+  never reads field contents. X11 delivery additionally checks the focused
+  window's owning process against the compositor's active client.
+- Native Wayland input uses the owned `omdroid-ime-type` helper. It submits a
+  bounded virtual-keyboard map with literal text on printable physical keycodes.
+  XWayland input uses its own XTEST keyboard and temporary Unicode mappings,
+  restoring the borrowed mappings after each edit. Both routes preserve ordered
+  replacement/deletion. The passive focus sensor remains passive.
+- A password/PIN focus report selects a password Android editor; normal fields
+  allow composition and predictions. All bridged fields disable personalized
+  learning. Changing password purpose restarts the Android input connection.
+- Native helper build instructions are in `rootfs/text-input/README.md`. Host
+  protocol and composition tests do not replace Android IME/device validation.
+
 ## 16. Versioned desktop payload
 
 Before syncing guest-overlay or starting any guest process, the launcher reads

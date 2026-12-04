@@ -22,6 +22,7 @@ import com.phoshdroid.app.ime.HardwareKeyboardUse
 import com.phoshdroid.app.ime.ImeAction
 import com.phoshdroid.app.ime.ImeFocusRule
 import com.phoshdroid.app.ime.TextFocusState
+import com.phoshdroid.app.ime.ImeBridge
 import com.phoshdroid.app.ime.TextFocusWatcher
 import com.phoshdroid.app.launch.DockStatusReader
 import com.phoshdroid.app.launch.GpuMode
@@ -80,6 +81,7 @@ class ProotService : Service() {
     private var userRequest: SessionAction? = null
     private var requestObserver: FileObserver? = null
     private var textFocusWatcher: TextFocusWatcher? = null
+    private var imeBridge: ImeBridge? = null
     private val requestFinished = java.util.concurrent.atomic.AtomicBoolean(false)
     private var width = 0
     private var height = 0
@@ -310,6 +312,7 @@ class ProotService : Service() {
 
         startRequestWatcher()
         startTextFocusWatcher()
+        imeBridge = ImeBridge(File(commandBuilder!!.runtimeDir)).also { it.start() }
         androidControls =
             AndroidControls(applicationContext, File(prefixDir), sessionDisplayId).also { it.start() }
 
@@ -390,6 +393,7 @@ class ProotService : Service() {
      */
     private fun applyTextFocus(state: TextFocusState) {
         val focus = state.focus
+        MainActivity.getInstance()?.lorieView?.setImePassword(focus.purpose == "8" || focus.purpose == "9")
         val dock = DockStatusReader.read(this)
         val lastKeyDown = MainActivity.lastHardwareKeyDownUptime()
         val now = SystemClock.uptimeMillis()
@@ -977,6 +981,8 @@ class ProotService : Service() {
         releaseWakeLock()
         stopRequestWatcher()
         stopTextFocusWatcher()
+        imeBridge?.stop()
+        imeBridge = null
         androidControls?.stop()
         androidControls = null
         nativeAudio?.stop()

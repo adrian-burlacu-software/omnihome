@@ -786,8 +786,8 @@ class LauncherActivity : AppCompatActivity() {
             // input method can swallow SUPER. This is the single most likely typing regression
             // (upstream issue 635) — if K4's typing test fails, set this back to `true` first.
             .putBoolean("hardwareKbdScancodesWorkaround", false)
-            // enforceCharBasedInput=true: TYPE_NULL input connection, so no predictive,
-            // suggestion or CJK composition layer sits between the keys and the guest.
+            // Raw fallback for standalone X input. During a desktop session ImeBridge
+            // supplies a composing connection and delivers Unicode directly to the inner desktop.
             .putBoolean("enforceCharBasedInput", true)
             // Immersive sticky fullscreen — keeps Android nav bar hidden so bottom-edge
             // swipes go to phosh instead of being consumed by the Android home gesture.
