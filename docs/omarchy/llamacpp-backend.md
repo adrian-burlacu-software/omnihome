@@ -47,11 +47,12 @@ TensorFoldActivity ── writes ai-model (dir name) ─────────
    │                  writes ai-engine (llama.cpp) or deletes it (TensorFold)
    │                                                           ▼
 ProotService.startHeadless ──► /etc/phoshdroid/ai/omdroid-ai.sh
-                                 ├─ python3 qwen-demo-server.py --port 8081 --engine http://127.0.0.1:<port>
+                                 ├─ python3 qwen-demo-server.py --port 8081 --engine unix:/run/user/1000/omdroid-llama.sock
+                                 │        (also serving on unix:/run/user/1000/omdroid-proxy.sock)
                                  └─ engine: vulkan_tf serve … --port 8080        (no ai-engine)
-                                            llama-server <ai-engine args>          (ai-engine, port from the file)
-WebView ──► 127.0.0.1:8081 (proxy, UI, chats) ──► engine /v1/chat/completions (SSE)
-Readiness: proxy reachable AND engine answering: TensorFold /v1/models == 200 (120 s); llama.cpp /health == 200 (300 s)
+                                            llama-server --host /run/user/1000/omdroid-llama.sock   (ai-engine)
+WebView ──► 127.0.0.1:8081 (proxy, UI, chats) ──► engine /v1/chat/completions (SSE, unix socket)
+Readiness: proxy reachable AND engine answering: TensorFold /v1/models == 200 (120 s); llama.cpp proxy /api/status == 200 (300 s)
 ```
 
 - **`~/.config/omdroid/ai-engine`** (host → guest, new; also recorded in `launch-contract.md` §17). The app writes
@@ -120,7 +121,7 @@ Built by `LlamaServerLaunch.build`. The real binary accepted every flag under qe
 | `-fit off` | the memory-fitting pass (default on) would re-plan the context and batch the catalogue fixed |
 | `-rea off` | Qwen4's template thinks by default; the chat renders content only, and at 2-5 tok/s a long think is minutes of nothing |
 | `--alias <path>` | `/v1/models` reports the model directory, as `vulkan_tf` does, so `/api/models` matches the catalogue |
-| `--host 127.0.0.1 --port <free>` | the app picks a free loopback port (Android and the guest share one network namespace); the proxy stays on 8081 |
+| `--host <runtime socket>` | llama-server listens on `/run/user/1000/omdroid-llama.sock`, the guest session runtime dir (wiped before every session). Loopback TCP to a guest listener hangs on the phone; the launch file's `port=` is only the explicit `OMDROID_AI_ENGINE_TRANSPORT=tcp` fallback (see [llamacpp-unix-socket.md](llamacpp-unix-socket.md)) |
 | `--no-webui` | the proxy serves the UI |
 | `-t N` | handheld max 4, docked (external display, `DockStatusReader`) max 6. Fast cores have `cpu_capacity` ≥ half the fastest. All fast or unreadable: `min(cap, cores − 2)`, no pinning. Mixed: `min(cap, fast)` pinned with `-C <mask> --cpu-strict 1` |
 | env `GGML_MOE_PAGER=1`, `POOL`, `BIAS`, `READERS`, `OVERLAP` | the pager knobs from the catalogue. `BIAS` is lossy: it reroutes toward resident experts |

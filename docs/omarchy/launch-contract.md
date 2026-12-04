@@ -767,14 +767,21 @@ Omarchy tree no longer qualify as trusted first-party plugins. See
   file existed.
 - `ai/omdroid-ai.sh` reads it line by line and never sources it:
   - `backend=llamacpp`;
-  - `port=<n>`, where the proxy points `--engine` and `llama-server` listens;
+  - `port=<n>`, the explicit TCP fallback port (`OMDROID_AI_ENGINE_TRANSPORT=tcp`);
   - `env=GGML_MOE_<KEY>=<value>` (only `GGML_MOE_*` keys are exported);
   - `arg=<one llama-server argument>`, in order.
 - The guest refuses to start when:
   - the page size is not 4096;
   - the arguments lack `-lm mmap -nr`;
-  - the `-m` file is missing.
-- Readiness for this backend is `GET 127.0.0.1:<port>/health == 200` (bounded at 300 s), plus the proxy on 8081 as
-  before.
+  - the `-m` file is missing;
+  - (`unix` transport, the default) `--host` is not an absolute socket path, or a `--port` argument is present.
+- Transport: `--host <path>` is the engine socket and the proxy is started with `--engine unix:<path>`;
+  `port=<n>` is only the explicit desktop fallback (`OMDROID_AI_ENGINE_TRANSPORT=tcp`, which rewrites the launch to
+  `--host 127.0.0.1 --port <n>`). The proxy also listens on `$XDG_RUNTIME_DIR/omdroid-proxy.sock` (default
+  `/run/user/1000/omdroid-proxy.sock`) because loopback TCP to a guest listener hangs on the phone
+  ([llamacpp-unix-socket.md](llamacpp-unix-socket.md)).
+- Readiness for this backend is the proxy's `GET http://127.0.0.1:8081/api/status == 200` (bounded at 300 s): the
+  proxy reports 200 only when the engine's `/v1/models` answers over the socket, and the app cannot poll a unix socket
+  with `HttpURLConnection`. The proxy on 8081 is probed as before.
 - The format is pinned by `docs/omarchy/tools/fixtures/ai-engine.golden`, rendered by `LlamaServerLaunchTest` and
   consumed by `test_llamacpp_backend.py`.

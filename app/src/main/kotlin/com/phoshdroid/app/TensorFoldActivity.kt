@@ -1474,10 +1474,11 @@ class TensorFoldActivity : AppCompatActivity() {
     private suspend fun pollUntilReady() {
         val startedAt = SystemClock.elapsedRealtime()
         // ai-engine names the running backend, so a re-attach after the activity was recreated polls the
-        // same engine: llama-server is ready when /health answers 200 (503 while it loads), and its cold
-        // load gets a longer bound than TensorFold's.
+        // same engine. llama-server listens on a unix socket, which the app cannot poll over TCP, so the
+        // proxy's own status is the engine signal: it answers 200 only when /v1/models on the engine does.
         val llamaPort = withContext(Dispatchers.IO) { AiEngineFile(guestRootfsDir()).readPort() }
-        val engineUrl = llamaPort?.let { LlamaServerLaunch.readinessUrl(it) } ?: TensorFoldEndpoints.ENGINE_MODELS_URL
+        val engineUrl =
+            if (llamaPort != null) TensorFoldEndpoints.CHAT_PROXY_STATUS_URL else TensorFoldEndpoints.ENGINE_MODELS_URL
         val readyTimeoutMs =
             if (llamaPort != null) LlamaServerLaunch.READY_TIMEOUT_MS else TensorFoldLaunchDecision.DEFAULT_READY_TIMEOUT_MS
         while (lifecycleScope.isActive) {
@@ -1760,7 +1761,7 @@ class TensorFoldActivity : AppCompatActivity() {
             -1L
         }
 
-    /** A free loopback port for llama-server. Android and the proot guest share one network namespace. */
+    /** A free loopback port recorded for the explicit TCP fallback; the default launch is a unix socket. */
     private fun pickLoopbackPort(): Int =
         ServerSocket(0, 1, InetAddress.getByName(LlamaServerLaunch.LOOPBACK_HOST)).use { it.localPort }
 

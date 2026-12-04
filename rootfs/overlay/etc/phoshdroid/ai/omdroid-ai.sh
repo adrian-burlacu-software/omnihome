@@ -2,8 +2,8 @@
 # Headless TensorFold session entry point.
 # Runs as uid 1000 inside proot without a desktop stack.
 # Starts the local chat proxy on 8081 and runs vulkan_tf serve on 8080, or, when the
-# host wrote ~/.config/omdroid/ai-engine for a GGUF model, llama-server on the port
-# that file names (docs/omarchy/llamacpp-backend.md).
+# host wrote ~/.config/omdroid/ai-engine for a GGUF model, llama-server on the unix socket
+# that file names (docs/omarchy/llamacpp-unix-socket.md).
 
 set -u
 
@@ -56,7 +56,7 @@ PROXY_SCRIPT="/etc/phoshdroid/ai/qwen-demo-server.py"
 
 # Backend. The host writes ENGINE_CONF only for a llama.cpp model and deletes it for a
 # TensorFold one, so without the file everything below is the TensorFold path as it was.
-# The file is read line by line, never sourced: backend=, port=, env=GGML_MOE_*=value
+# The file is read line by line, never sourced: backend=, port= (the TCP fallback port), env=GGML_MOE_*=value
 # (nothing else is exported) and arg= (one llama-server argument per line, in order).
 ENGINE_CONF="$HOME/.config/omdroid/ai-engine"
 BACKEND="tensorfold"
@@ -90,6 +90,22 @@ if [ -f "$ENGINE_CONF" ]; then
             ;;
     esac
 fi
+
+# Engine transport. llama-server listens on an AF_UNIX socket by default because loopback TCP to a
+# server inside the guest hangs on the phone (docs/omarchy/llamacpp-unix-socket.md).
+# OMDROID_AI_ENGINE_TRANSPORT=tcp is the explicit fallback for a desktop guest, where loopback is
+# fine: the launch is rewritten to 127.0.0.1 on the port named in the launch file.
+ENGINE_TRANSPORT="${OMDROID_AI_ENGINE_TRANSPORT:-unix}"
+case "$ENGINE_TRANSPORT" in
+    unix|tcp) ;;
+    *)
+        echo "omdroid-ai: unsupported OMDROID_AI_ENGINE_TRANSPORT: $ENGINE_TRANSPORT (expected unix or tcp)" >&2
+        exit 1
+        ;;
+esac
+ENGINE_SOCKET=""
+ENGINE_CLIENT="http://127.0.0.1:$ENGINE_PORT"
+ENGINE_DESC="127.0.0.1:$ENGINE_PORT"
 
 if [ -f "$AI_BIN_DIR/vulkan_tf" ] && [ ! -x "$AI_BIN_DIR/vulkan_tf" ]; then
     chmod 755 "$AI_BIN_DIR/vulkan_tf" 2>/dev/null || true
@@ -177,6 +193,45 @@ if [ "$BACKEND" = "llamacpp" ]; then
         echo "omdroid-ai: GGUF not found: ${model_arg:-no -m argument in $ENGINE_CONF}" >&2
         exit 1
     fi
+    # The socket path travels as the --host argument, which is where llama.cpp itself decides
+    # between a TCP address and a unix socket. The proxy is pointed at the same place.
+    engine_host=""
+    has_port_arg=0
+    prev=""
+    for a in "${LLAMA_ARGS[@]}"; do
+        [ "$prev" = "--host" ] && engine_host="$a"
+        [ "$a" = "--port" ] && has_port_arg=1
+        prev="$a"
+    done
+    if [ "$ENGINE_TRANSPORT" = "tcp" ]; then
+        tcp_args=()
+        skip_next=0
+        for a in "${LLAMA_ARGS[@]}"; do
+            if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
+            case "$a" in
+                --host|--port) skip_next=1 ;;
+                *) tcp_args+=("$a") ;;
+            esac
+        done
+        LLAMA_ARGS=("${tcp_args[@]}" --host 127.0.0.1 --port "$ENGINE_PORT")
+    else
+        case "$engine_host" in
+            /*) ;;
+            *)
+                echo "omdroid-ai: --host in $ENGINE_CONF is not a unix socket path: ${engine_host:-missing} (set OMDROID_AI_ENGINE_TRANSPORT=tcp for loopback TCP)" >&2
+                exit 1
+                ;;
+        esac
+        if [ "$has_port_arg" -eq 1 ]; then
+            echo "omdroid-ai: refusing --port in a unix socket launch ($ENGINE_CONF); set OMDROID_AI_ENGINE_TRANSPORT=tcp for loopback TCP" >&2
+            exit 1
+        fi
+        ENGINE_SOCKET="$engine_host"
+        ENGINE_CLIENT="unix:$ENGINE_SOCKET"
+        ENGINE_DESC="unix:$ENGINE_SOCKET"
+        # A socket file left by a killed session must not survive into this one.
+        rm -f "$ENGINE_SOCKET"
+    fi
 fi
 
 STATE_DIR="$HOME/.local/state/omdroid"
@@ -192,7 +247,10 @@ if ! python3 -m pip --version >/dev/null 2>&1; then
         echo "omdroid-ai: could not bootstrap pip; python package installs are unavailable" >&2
 fi
 
-python3 "$PROXY_SCRIPT" --port 8081 --engine "http://127.0.0.1:$ENGINE_PORT" \
+# The proxy also listens on a unix socket in the session runtime dir, the only transport a guest
+# client can use on the phone; the TCP listener on 8081 stays for the desktop guest and the app.
+PROXY_SOCKET="${XDG_RUNTIME_DIR:-/run/user/1000}/omdroid-proxy.sock"
+python3 "$PROXY_SCRIPT" --port 8081 --engine "$ENGINE_CLIENT" --unix-socket "$PROXY_SOCKET" \
     > "$UI_LOG" 2>&1 &
 PROXY_PID=$!
 
@@ -224,7 +282,7 @@ TEE_PID=$!
 exec 3>&-
 
 if [ "$BACKEND" = "llamacpp" ]; then
-    echo "omdroid-ai: llama-server for $MODEL_CHOICE on 127.0.0.1:$ENGINE_PORT, pager pool ${GGML_MOE_POOL:-unset}" >&4
+    echo "omdroid-ai: llama-server for $MODEL_CHOICE on $ENGINE_DESC, pager pool ${GGML_MOE_POOL:-unset}" >&4
     (
         exec 4>&-
         exec "$LLAMA_BIN" "${LLAMA_ARGS[@]}"
