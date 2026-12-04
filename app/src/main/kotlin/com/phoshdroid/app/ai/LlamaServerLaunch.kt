@@ -54,7 +54,7 @@ data class LlamaServerLaunchSpec(
     val args: List<String>,
     val env: Map<String, String>,
 ) {
-    /** `/health` answers 503 while the model loads and 200 once it serves; `/v1/models` answers 200 throughout. */
+    /** llama-server's readiness endpoint: 503 while the model loads, 200 once it serves (seen under qemu-user). */
     val readinessUrl: String get() = LlamaServerLaunch.readinessUrl(port)
 }
 

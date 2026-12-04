@@ -17,7 +17,7 @@ run on a phone.** The guest half ran on the host: the shimmed script, the real p
 | 5 | Gated catalogue entry | PASS | `ModelAvailabilityTest` 4/4 |
 | 6 | Page-size guard (app + guest) | PASS | `PageSizeGuardTest` 4/4, `GuestScript.test_refuses_a_16_kib_page_kernel…` |
 | 7 | Gates | PASS | `:app:test` 547 tests × 4 variants, 0 failures (522 before + 25 new); `:app:lintDebug` 0 errors in changed files (the 4 `ForegroundServiceType` errors in `ModelDownloadService.kt`/`ProotService.kt` predate this branch); `:app:assembleTensorfoldDebug` BUILD SUCCESSFUL |
-| 8 | Real `llama-server` started by the real script, through the real proxy | PENDING | `RealLlamaServerThroughTheRealScript` (qemu-user, fixture GGUF) |
+| 8 | Real `llama-server` started by the real script, through the real proxy | PARTIAL | qemu-user, 175 MB `qwen4exp-e256-x8.gguf` fixture: the real `omdroid-ai.sh` read the golden launch file and started the committed binary; every flag was accepted (`n_slots = 1`, `n_threads = 4`, UI disabled, `--cache-idle-slots requires --cache-ram, disabling`); model loaded in ~1 s; `/health` and `/v1/models` both answered 503 during load and 200 once loaded. No `expert pager` line was logged before the first request. The chat-through-proxy step and the pager check after it are PENDING (second run). Caveat: the fixture's training context is 256, so the server caps `n_ctx_slot` to 256 |
 | 9 | On the phone | NOT RUN | Steps in "First on-device run" |
 
 ## Premise corrections (sent to the parent before building)

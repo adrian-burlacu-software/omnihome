@@ -1474,8 +1474,8 @@ class TensorFoldActivity : AppCompatActivity() {
     private suspend fun pollUntilReady() {
         val startedAt = SystemClock.elapsedRealtime()
         // ai-engine names the running backend, so a re-attach after the activity was recreated polls the
-        // same engine: llama-server answers /v1/models while it is still loading, so it is ready only when
-        // /health says so, and its cold load gets a longer bound than TensorFold's.
+        // same engine: llama-server is ready when /health answers 200 (503 while it loads), and its cold
+        // load gets a longer bound than TensorFold's.
         val llamaPort = withContext(Dispatchers.IO) { AiEngineFile(guestRootfsDir()).readPort() }
         val engineUrl = llamaPort?.let { LlamaServerLaunch.readinessUrl(it) } ?: TensorFoldEndpoints.ENGINE_MODELS_URL
         val readyTimeoutMs =
