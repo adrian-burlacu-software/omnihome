@@ -301,10 +301,13 @@ def main():
                     if not 0 < size <= MAX_FRAME: raise ValueError('frame')
                     data = read_exact(host, size)
                     accepted = False
+                    stage = 'validation'
                     try:
                         request = decode_request(data)
+                        stage = 'focus'
                         target = focus.refresh()
                         if request['focus'] != focus.token: raise ValueError('focus changed')
+                        stage = 'delivery'
                         if target['x11']:
                             if xkeyboard is None: xkeyboard = XKeyboard()
                             xkeyboard.edit(request, target['pid'])
@@ -313,7 +316,7 @@ def main():
                         accepted = True
                     except (ValueError, OSError, subprocess.SubprocessError):
                         # Never log input, keysyms, candidate text, or window titles.
-                        pass
+                        print('ime: edit rejected during ' + stage, file=sys.stderr, flush=True)
                     host.sendall(bytes([int(accepted)]))
         except (OSError, EOFError, ValueError):
             if xkeyboard is not None: xkeyboard.close(); xkeyboard = None

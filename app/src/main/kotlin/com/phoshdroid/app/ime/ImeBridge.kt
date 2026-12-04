@@ -117,6 +117,7 @@ class ImeBridge(private val runtime: File) : ImeEditSink {
                             val pending = queue.poll(250, TimeUnit.MILLISECONDS) ?: continue
                             if (pending.epoch != epoch.get()) continue
                             if (SystemClock.uptimeMillis() - pending.created > 2000) {
+                                android.util.Log.w("Phoshdroid", "ime: expired queued edit discarded")
                                 rejectPending()
                                 continue
                             }
@@ -124,7 +125,10 @@ class ImeBridge(private val runtime: File) : ImeEditSink {
                             output.write(pending.frame)
                             output.flush()
                             val reply = replies.poll(15, TimeUnit.SECONDS) ?: throw IOException("IME reply timed out")
-                            if (reply != 1) rejectPending()
+                            if (reply != 1) {
+                                android.util.Log.w("Phoshdroid", "ime: guest rejected edit; composition reset")
+                                rejectPending()
+                            }
                         }
                     } finally {
                         runCatching { socket.close() }
