@@ -8,17 +8,23 @@ run on a phone.** The guest half ran on the host: the shimmed script, the real p
 
 ## STATUS TABLE
 
+Code-final commit `849156c`; the commit after it edits only this file.
+
 | # | Item | Status | Proof |
 |---|------|--------|-------|
-| 1 | Binary shipped (`ai/bin/llama-server` + MIT licence texts) | PASS | Release asset `fd1d073d…` verified; `llama-server` 15,752,408 B, sha256 `3b15521b…`; the same bytes sit in `app-tensorfold-debug.apk` at `assets/guest-overlay/etc/phoshdroid/ai/bin/llama-server` |
+| 1 | Binary shipped (`ai/bin/llama-server` + MIT licence texts) | PASS | Release asset verified on download (23,268,471 B, sha256 `fd1d073d…`). `llama-server` 15,752,408 B, sha256 `3b15521b…`, byte-identical in the APK rebuilt on `849156c` |
 | 2 | Backend abstraction (`InferenceBackend`, catalogue `backend`) | PASS | `InferenceBackendTest` 7/7 |
-| 3 | Supervisor (`omdroid-ai.sh` + `ai-engine` launch file) | PASS (host) | `GuestScript` 9/9 (shims); the real binary under qemu, row 8 |
-| 4 | Streaming, cancellation, error surfacing | PASS (host) | `ClassifyEngineSseLine` 3/3, `ProxyAgainstLlamaServerStream` 5/5; `ai-mode-test.sh` 38/38 PASS on the changed proxy (check 10 needed the tech-demo original synced) |
+| 3 | Supervisor (`omdroid-ai.sh` + `ai-engine` launch file) | PASS (host) | `GuestScript` 9/9 with stand-in binaries; the real binary is row 12 |
+| 4 | Streaming, cancellation, error surfacing in the proxy | PASS (host) | `ClassifyEngineSseLine` 3/3, `ProxyAgainstLlamaServerStream` 5/5 |
 | 5 | Gated catalogue entry | PASS | `ModelAvailabilityTest` 4/4 |
-| 6 | Page-size guard (app + guest) | PASS | `PageSizeGuardTest` 4/4, `GuestScript.test_refuses_a_16_kib_page_kernel…` |
-| 7 | Gates | PASS | `:app:test` 547 tests × 4 variants, 0 failures, 2 skipped (522 before + 25 new); `:app:lintDebug` 0 errors in changed files (the 4 `ForegroundServiceType` errors in `ModelDownloadService.kt`/`ProotService.kt` predate this branch); `:app:assembleTensorfoldDebug` BUILD SUCCESSFUL. Re-run on `09809d0`, the last commit that touched app code: `:app:test :app:assembleTensorfoldDebug` rc 0. No agent image (`rootfs-agent.bin`) exists in any worktree, so the APK carries no guest image |
-| 8 | Real `llama-server` started by the real script, through the real proxy | PASS (qemu-user) | `RealLlamaServerThroughTheRealScript`: (/v1/models, /health) per poll `(None, None) → (503, 503) → (200, 200)`; tokens `'2343314a'` (random fixture) streamed through the real proxy; after the client hung up, the server logged `srv stop: cancel task, id_task = 0`; on SIGTERM to the script, `moe-pager: 136 hits, 16 misses (10.5 %) … read 5.1 MB` at exit, so the pager serves experts inside `llama-server`; no process left behind. The first run (before the test waited for the request) also showed every flag accepted (`n_slots = 1`, `n_threads = 4`, UI disabled) and a ~1 s load. Fixture: 175 MB `qwen4exp-e256-x8.gguf`. Caveat: the fixture's training context is 256, so the server caps `n_ctx_slot` to 256 |
-| 9 | On the phone | NOT RUN | Steps in "First on-device run" |
+| 6 | Page-size guard (app + guest) | PASS | `PageSizeGuardTest` 4/4; `GuestScript` refuses a 16 KiB page size before starting anything |
+| 7 | `:app:test` on `849156c` | PASS | Forced re-run (`--rerun`, no task up to date), 11:55 UTC: 547 tests in each of `testOmdroid{Debug,Release}UnitTest` and `testTensorfold{Debug,Release}UnitTest`, 0 failures, 0 errors, 2 skipped (none of the skips is a new test). 522 existing + 25 new |
+| 8 | `:app:lintDebug` | PASS, no new errors | Run on the Kotlin committed as `743151b`; the only later Kotlin change (`09809d0`) edits two comments. `omdroidDebug` 0 errors; `tensorfoldDebug` 4 errors, all `ForegroundServiceType` in `ModelDownloadService.kt:178,349` and `ProotService.kt:162,239`, files this branch does not touch |
+| 9 | `:app:assembleTensorfoldDebug` on `849156c` | PASS | Old APK deleted first, `packageTensorfoldDebug` executed. 62,746,529 B; carries `llama-server` (sha256 `3b15521b…`) and the four licence texts. No `rootfs-agent.bin` exists in any worktree, so the APK carries no guest image (`verifyTensorfoldGuestImage` skips) |
+| 10 | `ai-mode-test.sh` (existing harness) | PASS | On `2f5e35e`: 37/38, check 10 failed. The tech-demo original of `qwen-demo-server.py` no longer matched the image copy. Fixed in `33d650f` by regenerating the original from the copy; re-run: 38/38, `VERDICT: PASS` |
+| 11 | `test_llamacpp_backend.py` | PASS | 18/18 on `33d650f`: 17 host tests + the qemu class |
+| 12 | Real `llama-server`, started by the real script, through the real proxy | PASS (qemu-user) | Committed binary, started by `omdroid-ai.sh` from the golden launch file; fixture `qwen4exp-e256-x8.gguf` (175 MB, random weights). Every flag accepted. `/v1/models` and `/health` both 503 while loading, then 200. Tokens (`'2343314a'`) streamed through the proxy. **The fixture's 256-token training context did not block the chat step:** the server capped `n_ctx_slot` at 256, and the slot held 18 tokens when released; the 4096 context itself was never exercised. After the client hung up, the server logged `srv stop: cancel task, id_task = 0`. At exit, `moe-pager: 136 hits, 16 misses (10.5 %) … read 5.1 MB`. No process left behind. **No `expert pager: N tensors` line appeared in any run at the default verbosity (`-lv 3`, what the app runs).** It appeared once, in a direct run at `-lv 4`: `load_all_data: expert pager: 4 tensors, 160.4 MB demand-loaded` |
+| 13 | On the phone | NOT RUN | Steps in "First on-device run" |
 
 ## Premise corrections (sent to the parent before building)
 
@@ -69,7 +75,7 @@ It is the engine lifecycle the app already had, with nothing added:
 - **Backgrounded or dismissed**: as for TensorFold, the session keeps running (`ProotService` is a foreground service
   with a wake lock; `TensorFoldActivity.onDestroy` never stops it).
 - **Model change**: as for TensorFold, the picker is locked while a session runs; Stop, then Start another model.
-- **Stop**: `ProotService.stop` → the trap kills the engine and the proxy (qemu run, row 8: no process left behind).
+- **Stop**: `ProotService.stop` → the trap kills the engine and the proxy (qemu run, row 12: no process left behind).
 - **Failure**: a refusal or an engine exit ends the session, and the app shows `Exited (<code>)` with the log tail, never
   a blank screen. The script's refusals name the cause: page size, a missing binary, a missing GGUF, a launch without
   `-lm mmap -nr`, a bad port or backend. Exit 137 adds "killed (SIGKILL), most likely by the low-memory killer: lower
@@ -102,7 +108,7 @@ not 4 KiB the entry is **not listed at all**. A missing entry is offered for dow
 
 ## Launch flags and why
 
-Built by `LlamaServerLaunch.build`. The real binary accepted every flag under qemu (row 8).
+Built by `LlamaServerLaunch.build`. The real binary accepted every flag under qemu (row 12).
 
 | Flags | Why |
 |---|---|
@@ -165,7 +171,7 @@ Wiring:
   - the real script with shims: argv and environment exactly as written, the TensorFold path unchanged, every
     refusal, the SIGKILL hint;
   - the committed `llama-server` under qemu-user, launched by the real script from the golden file, through the real
-    proxy: readiness, streaming, cancellation in the server, and pager reads (row 8). The fixture's training context
+    proxy: readiness, streaming, cancellation in the server, and pager reads (row 12). The fixture's training context
     is 256 tokens, so the server caps `n_ctx_slot` at 256; nothing here measured the 4096 context.
 - **Existing harness**: `ai-mode-test.sh` 38/38 PASS on the final proxy (stream, store, agent loop, packager). Its check
   10 requires the tech-demo original of the proxy to match the image copy, so the original carries the same change.
@@ -199,8 +205,8 @@ Wiring:
 
 ## Most likely to break on hardware
 
-The pager's flash path under proot on Android storage. The pager itself now runs inside `llama-server` (row 8, under
-qemu on btrfs). At load it reopens the GGUF through `/proc/self/fd/<fd>` with
+The pager's flash path under proot on Android storage. The pager itself runs inside `llama-server` (row 12, under qemu
+on btrfs). At load it reopens the GGUF through `/proc/self/fd/<fd>` with
 `O_DIRECT` and asserts the open (`moe-pager-tv.inc:206-213`); its readers then `pread` 4 KiB-aligned expert pages from
 the app's encrypted f2fs `/data`. smolmaxxing proved this as the adb shell user, without proot, and the qemu run here
 is plain btrfs. If proot's `/proc/self/fd` translation or the storage refuses `O_DIRECT`, `llama-server` aborts at load
