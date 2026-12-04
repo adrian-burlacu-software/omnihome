@@ -48,15 +48,12 @@ object LlamaThreadPlan {
     }
 }
 
-/** One `llama-server` launch: its loopback port, its argv (after the binary) and its pager environment. */
+/** One `llama-server` launch: its loopback port (the explicit TCP fallback), its argv and its pager environment. */
 data class LlamaServerLaunchSpec(
     val port: Int,
     val args: List<String>,
     val env: Map<String, String>,
-) {
-    /** llama-server's readiness endpoint: 503 while the model loads, 200 once it serves (seen under qemu-user). */
-    val readinessUrl: String get() = LlamaServerLaunch.readinessUrl(port)
-}
+)
 
 /**
  * Builds the `llama-server` command line for a [InferenceBackend.LLAMACPP] catalogue entry.
@@ -73,16 +70,23 @@ data class LlamaServerLaunchSpec(
  * - `-rea off`: the template thinks by default, and the chat shows only content, at 2-5 tok/s.
  * - `--alias <path>`: `/v1/models` reports the model directory, as `vulkan_tf` does, so the proxy's
  *   active-model lookup works unchanged.
+ * - `--host <runtime socket>`: llama-server listens on an AF_UNIX socket in the guest runtime dir.
+ *   Loopback TCP to a guest listener hangs on the phone (docs/omarchy/llamacpp-unix-socket.md); the
+ *   launch file's `port=` is only the explicit desktop TCP fallback (`OMDROID_AI_ENGINE_TRANSPORT=tcp`).
  */
 object LlamaServerLaunch {
+    /** The TCP fallback address, and where the app picks the free port recorded for that fallback. */
     const val LOOPBACK_HOST = "127.0.0.1"
-    const val READY_PATH = "/health"
     const val GUEST_MODELS_DIR = "/home/omarchy/models"
 
-    /** Bound on the wait for `/health`: a cold load maps an 11 GB shard and registers the expert pages. */
-    const val READY_TIMEOUT_MS: Long = 300_000L
+    /**
+     * The engine socket. `/run/user/1000` is the guest session runtime dir, bound to the app's
+     * `<prefix>/tmp/omarchy-runtime` and wiped before every session, so a socket never outlives one.
+     */
+    const val UNIX_SOCKET_PATH = "/run/user/1000/omdroid-llama.sock"
 
-    fun readinessUrl(port: Int): String = "http://$LOOPBACK_HOST:$port$READY_PATH"
+    /** Bound on the wait for readiness: a cold load maps an 11 GB shard and registers the expert pages. */
+    const val READY_TIMEOUT_MS: Long = 300_000L
 
     fun build(
         entry: ModelEntry,
@@ -102,9 +106,7 @@ object LlamaServerLaunch {
                 add("--alias")
                 add(entry.path)
                 add("--host")
-                add(LOOPBACK_HOST)
-                add("--port")
-                add(port.toString())
+                add(UNIX_SOCKET_PATH)
                 add("-lm")
                 add("mmap")
                 add("-nr")

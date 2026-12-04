@@ -42,6 +42,7 @@ REPO = Path(__file__).resolve().parents[3]
 AI = REPO / "rootfs/overlay/etc/phoshdroid/ai"
 GOLDEN = REPO / "docs/omarchy/tools/fixtures/ai-engine.golden"
 GOLDEN_MODEL = "/home/omarchy/models/Qwen4-Test-GGUF/Qwen4-Test-00001-of-00002.gguf"
+GOLDEN_SOCKET = "/run/user/1000/omdroid-llama.sock"
 GOLDEN_PORT = "41234"
 MODEL_DIR_NAME = "Qwen4-Test-GGUF"
 MODEL_FILE_NAME = "Qwen4-Test-00001-of-00002.gguf"
@@ -265,6 +266,77 @@ class ProxyAgainstLlamaServerStream(unittest.TestCase):
         self.assertLess(StubLlamaServer.disconnected["long"], 60, "the engine kept streaming long after the hang-up")
 
 
+class ProxyOverUnixSockets(unittest.TestCase):
+    """The engine leg and the UI leg over AF_UNIX, the loopback transport that works in the guest."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(dir=TMP))
+
+    def start_engine(self):
+        sock = str(self.dir / "engine.sock")
+        stub = qds.ThreadingUnixHTTPServer(sock, StubLlamaServer)
+        threading.Thread(target=stub.serve_forever, daemon=True).start()
+        self.addCleanup(stub.server_close)
+        self.addCleanup(stub.shutdown)
+        return sock
+
+    def start_proxy(self, engine, unix):
+        class Proxy(qds.Handler):
+            store = qds.ChatStore()
+            models_json_path = str(AI / "models.json")
+
+            def log_message(self, fmt, *args):
+                pass
+
+        Proxy.engine = engine
+        if not unix:
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.shutdown)
+            return srv.server_address[1]
+        sock = str(self.dir / "proxy.sock")
+        srv = qds.ThreadingUnixHTTPServer(sock, Proxy)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return sock
+
+    def stream_through(self, conn):
+        conn.request("GET", "/api/status")
+        resp = conn.getresponse()
+        body = resp.read()
+        self.assertEqual(resp.status, 200, body)
+        self.assertEqual(json.loads(body)["model"], MODEL_DIR_NAME)
+        conn.request("POST", "/api/chat/stream", body=json.dumps({"prompt": "split"}),
+                     headers={"content-type": "application/json"})
+        resp = conn.getresponse()
+        self.assertEqual(resp.status, 200)
+        text, events, done = read_sse(resp)
+        self.assertEqual(text, "Hello, w\u00f6rld \U0001f30d")
+        self.assertTrue(done)
+        self.assertFalse([e for e in events if e.get("type") == "error"], events)
+
+    def test_the_proxy_answers_llama_server_over_a_unix_socket(self):
+        engine_sock = self.start_engine()
+        port = self.start_proxy("unix:" + engine_sock, unix=False)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        try:
+            self.stream_through(conn)
+        finally:
+            conn.close()
+
+    def test_the_whole_chain_runs_on_unix_sockets_like_the_guest(self):
+        # The shape the guest actually runs: client -> proxy (unix) -> llama-server (unix).
+        engine_sock = self.start_engine()
+        proxy_sock = self.start_proxy("unix:" + engine_sock, unix=True)
+        conn = qds._UnixHTTPConnection(proxy_sock, timeout=30)
+        try:
+            self.stream_through(conn)
+        finally:
+            conn.close()
+
+
 def write_shim(path, body):
     path.write_text("#!/bin/bash\n" + body)
     path.chmod(0o755)
@@ -277,6 +349,8 @@ class GuestScript(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(dir=TMP))
         self.home = self.root / "home"
         self.stage = self.root / "ai"
+        self.socket = self.root / "runtime/llama.sock"
+        self.socket.parent.mkdir()
         (self.stage / "bin").mkdir(parents=True)
         (self.home / ".local/bin").mkdir(parents=True)
         (self.home / ".config/omdroid").mkdir(parents=True)
@@ -311,7 +385,7 @@ exec /usr/bin/getconf "$@"
 """)
 
     def write_launch_file(self, transform=None):
-        text = GOLDEN.read_text().replace(GOLDEN_MODEL, str(self.gguf))
+        text = GOLDEN.read_text().replace(GOLDEN_MODEL, str(self.gguf)).replace(GOLDEN_SOCKET, str(self.socket))
         if transform:
             text = transform(text)
         (self.home / ".config/omdroid/ai-engine").write_text(text)
@@ -332,12 +406,42 @@ exec /usr/bin/getconf "$@"
         self.assertEqual(result.returncode, 0, result.stderr)
         expected_args = [l[len("arg="):] for l in text.splitlines() if l.startswith("arg=")]
         self.assertEqual(self.read_lines("llama-argv"), expected_args)
+        self.assertIn(str(self.socket), expected_args, "the engine starts on the runtime unix socket")
+        self.assertNotIn("--port", expected_args, "--port is the explicit TCP fallback only")
         self.assertEqual(self.read_lines("llama-env"), [
             "GGML_MOE_BIAS=0.005", "GGML_MOE_OVERLAP=1", "GGML_MOE_PAGER=1", "GGML_MOE_POOL=64", "GGML_MOE_READERS=4",
             "LD_PRELOAD=unset"])
         proxy = self.read_lines("proxy-argv")
-        self.assertEqual(proxy[proxy.index("--engine") + 1], "http://127.0.0.1:" + GOLDEN_PORT)
+        self.assertEqual(proxy[proxy.index("--engine") + 1], "unix:" + str(self.socket))
+        self.assertEqual(proxy[proxy.index("--unix-socket") + 1], "/run/user/1000/omdroid-proxy.sock")
         self.assertIsNone(self.read_lines("tf-argv"))
+
+    def test_removes_a_stale_socket_before_starting_the_engine(self):
+        self.write_launch_file()
+        self.socket.write_text("a killed session left this behind")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.socket.exists(), "a stale socket file must not survive into the session")
+
+    def test_the_tcp_fallback_flag_rewrites_the_launch_to_loopback(self):
+        self.write_launch_file()
+        result = self.run_script(OMDROID_AI_ENGINE_TRANSPORT="tcp")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = self.read_lines("llama-argv")
+        self.assertEqual(args[args.index("--host") + 1], "127.0.0.1")
+        self.assertEqual(args[args.index("--port") + 1], GOLDEN_PORT)
+        self.assertEqual(args.count("--host"), 1)
+        self.assertEqual(args.count("--port"), 1)
+        self.assertNotIn(str(self.socket), args)
+        proxy = self.read_lines("proxy-argv")
+        self.assertEqual(proxy[proxy.index("--engine") + 1], "http://127.0.0.1:" + GOLDEN_PORT)
+
+    def test_refuses_a_tcp_host_unless_the_fallback_is_explicit(self):
+        self.write_launch_file(lambda t: t.replace("arg=" + str(self.socket), "arg=127.0.0.1"))
+        self.assert_refused(self.run_script(), "not a unix socket path")
+        self.write_launch_file(lambda t: t + "arg=--port\narg=" + GOLDEN_PORT + "\n")
+        self.assert_refused(self.run_script(), "refusing --port in a unix socket launch")
+        self.assert_refused(self.run_script(OMDROID_AI_ENGINE_TRANSPORT="udp"), "unsupported OMDROID_AI_ENGINE_TRANSPORT")
 
     def test_without_the_launch_file_the_tensorfold_path_is_unchanged(self):
         result = self.run_script()
@@ -420,8 +524,10 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
         # vulkan_tf is never run on this path, but the script checks the engine directory as before.
         write_shim(stage / "bin/vulkan_tf", "exit 99\n")
         port, proxy_port = free_port(), free_port()
-        text = GOLDEN.read_text().replace(GOLDEN_MODEL, str(gguf)).replace("port=" + GOLDEN_PORT, "port=%d" % port)
-        text = text.replace("arg=" + GOLDEN_PORT + "\n", "arg=%d\n" % port)
+        socket_path = str(root / "llama.sock")
+        text = (GOLDEN.read_text().replace(GOLDEN_MODEL, str(gguf))
+                .replace("port=" + GOLDEN_PORT, "port=%d" % port)
+                .replace(GOLDEN_SOCKET, socket_path))
         (home / ".config/omdroid/ai-engine").write_text(text)
         script = stage / "omdroid-ai.sh"
         script.write_text((AI / "omdroid-ai.sh").read_text()
@@ -439,8 +545,9 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
             while time.monotonic() < deadline and proc.poll() is None:
                 for path, seen in (("/v1/models", models_codes), ("/health", health_codes)):
                     try:
-                        with urllib.request.urlopen("http://127.0.0.1:%d%s" % (port, path), timeout=5) as r:
-                            seen.append(r.status)
+                        with qds.open_engine("unix:" + socket_path, path, timeout=5) as r:
+                            r.read()
+                            seen.append(200)
                     except urllib.error.HTTPError as e:
                         seen.append(e.code)
                     except OSError:
@@ -450,6 +557,7 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
                     break
                 time.sleep(0.5)
             self.assertTrue(ready, "llama-server never became healthy; log:\n" + (log.read_text()[-3000:] if log.exists() else ""))
+            self.assertTrue(Path(socket_path).is_socket(), "llama-server must listen on the unix socket")
             pairs = list(zip(models_codes, health_codes))
             print("\n[real] (/v1/models, /health) per poll until healthy: %s" % pairs, file=sys.stderr)
 

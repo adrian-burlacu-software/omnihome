@@ -42,8 +42,8 @@ class LlamaServerLaunchTest {
         val args = spec.args
         assertEquals("/home/omarchy/models/Qwen4-Test-GGUF/Qwen4-Test-00001-of-00002.gguf", value(args, "-m"))
         assertEquals("Qwen4-Test-GGUF", value(args, "--alias"))
-        assertEquals("127.0.0.1", value(args, "--host"))
-        assertEquals("41234", value(args, "--port"))
+        assertEquals("/run/user/1000/omdroid-llama.sock", value(args, "--host"))
+        assertFalse("--port" in args, "$args")
         assertEquals("8192", value(args, "-c"))
         assertEquals("4", value(args, "-ub"))
         assertEquals("1", value(args, "-np"))
@@ -54,7 +54,19 @@ class LlamaServerLaunchTest {
         assertTrue("--no-warmup" in args)
         assertTrue("--no-webui" in args)
         assertNull(value(args, "-C"))
-        assertEquals("http://127.0.0.1:41234/health", spec.readinessUrl)
+    }
+
+    @Test
+    fun `launches llama-server on the runtime unix socket and never on a port`() {
+        val spec = LlamaServerLaunch.build(LlamaCppFixtures.entry(), 41_234, ThreadPlan(4))
+        val host = value(spec.args, "--host")
+        // The socket lives in the guest session runtime dir, which is wiped before every session.
+        assertEquals(LlamaServerLaunch.UNIX_SOCKET_PATH, host)
+        assertTrue(host!!.startsWith("/run/user/1000/"), host)
+        assertTrue(host.endsWith(".sock"), host)
+        assertFalse(spec.args.any { it == "--port" || it == "41234" }, "${spec.args}")
+        // The launch file still records the fallback port so a desktop guest can start TCP explicitly.
+        assertEquals(41_234, spec.port)
     }
 
     @Test
