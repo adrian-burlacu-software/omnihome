@@ -406,7 +406,7 @@ The bwrap shim reaches both fresh images and APK-updated guests through a shared
 installer; uv remains supplied by the signed package cohort.
 
 Both app flavors pass lint and 597 unit tests each (one conditional payload
-skip); embedded X11 passes 63 tests and all 13 guest harnesses pass. The
+skip); embedded X11 passes 63 tests and all 14 guest harnesses pass. The
 reconciled APK75 repeats all 64 Android composition cases. The actual Settings
 layout control writes all three modes to the selected test root and restores
 its original pin; the extraction stamp and original configurations are preserved.
@@ -419,6 +419,34 @@ original configurations, and passes two idempotent packaged-installer calls
 while retaining the real bwrap binary. Samsung Keyboard is selected and the
 temporary input method has been removed. The candidate remains installed in
 the separate test guest.
+
+The Install > AI follow-up reproduced a second RC3 launcher path:
+`omarchy-launch-floating-terminal-with-presentation` passes
+`-p OOMPolicy=continue` to `uwsm-app`. The base image shim treated `-p` as the
+executable and failed before opening a terminal. The APK-managed shim now
+consumes unit properties under PRoot and preserves child arguments/status;
+native UWSM receives its original arguments. Fresh-image packaging and session
+startup share an installer that adopts only the exact known image shim or its
+owned link, preserving custom launchers. Four regression tests cover arguments,
+errors, child status, and conservative/idempotent adoption.
+
+Both APK77 flavors pass lint, 597 unit tests each (one conditional skip), and
+verification of all 148 overlay entries. They were built from
+`5a585c2e5724a53eb99ed54a10a1672ed824bd3e`:
+
+| Artifact | SHA-256 |
+|---|---|
+| Desktop APK77 | `e038a03ced1e48552d42788b46a7d5ae4e3a643b3a315ba64c202571fea45cd0` |
+| Agent APK77 | `a8a26fbb514ed85b61a655d48377e07738291e2b032df62bf7b46bcad9d136f3` |
+
+The installed desktop APK77 preserves the active RC3 guest, image stamp and
+all 634 original configuration hashes without an Android reboot. Its actual
+floating presentation terminal runs as the desktop user with a TTY; both AI
+installers reach `sudo pacman` with their expected package names. The probe
+intercepts package installation, so this validates menu-to-installer routing,
+not completed Codex/ChatGPT installation or account sign-in. Repeated shim
+adoption preserves the link. The guest images and native libraries match APK76;
+the active RC3 guest remains installed at the user's request.
 
 The user confirmed Samsung predictive/Chinese input and Bluetooth keyboard/mouse
 use on APK74, then external-display output, docked input, return after undocking,
