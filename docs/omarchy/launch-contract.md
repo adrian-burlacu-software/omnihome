@@ -757,3 +757,24 @@ The 4.6 registry reads a length-framed plugin index. Android adapters are built
 into their first-party source directories, since runtime copies outside the
 Omarchy tree no longer qualify as trusted first-party plugins. See
 [pinned-desktop-updates.md](pinned-desktop-updates.md) for build and recovery details.
+
+## 17. Agent engine backend (host -> guest)
+
+`~/.config/omdroid/ai-engine` selects the agent session's engine (`docs/omarchy/llamacpp-backend.md`).
+
+- `TensorFoldActivity` writes it atomically before `ProotService.startHeadless` for a `backend: "llamacpp"` catalogue
+  entry, and deletes it for a TensorFold entry. A missing file means `vulkan_tf serve` on 8080, exactly as before the
+  file existed.
+- `ai/omdroid-ai.sh` reads it line by line and never sources it:
+  - `backend=llamacpp`;
+  - `port=<n>`, where the proxy points `--engine` and `llama-server` listens;
+  - `env=GGML_MOE_<KEY>=<value>` (only `GGML_MOE_*` keys are exported);
+  - `arg=<one llama-server argument>`, in order.
+- The guest refuses to start when:
+  - the page size is not 4096;
+  - the arguments lack `-lm mmap -nr`;
+  - the `-m` file is missing.
+- Readiness for this backend is `GET 127.0.0.1:<port>/health == 200` (bounded at 300 s), plus the proxy on 8081 as
+  before.
+- The format is pinned by `docs/omarchy/tools/fixtures/ai-engine.golden`, rendered by `LlamaServerLaunchTest` and
+  consumed by `test_llamacpp_backend.py`.
