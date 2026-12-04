@@ -254,7 +254,7 @@ def launch():
     for _ in range(240):
         for lock in sorted((RUNTIME / 'hypr').glob('*/hyprland.lock'), key=lambda p: p.stat().st_mtime, reverse=True):
             try:
-                result = ipc(lock.parent / '.socket.sock', '/eval hl.exec_cmd([[python3 /etc/phoshdroid/complete/omdroid-ime.py]])')
+                result = ipc(lock.parent / '.socket.sock', '/eval hl.exec_cmd([[python3 /etc/phoshdroid/complete/omdroid-ime.py --supervise]])')
                 if result.strip() == b'ok': return
             except (OSError, ValueError):
                 pass
@@ -264,11 +264,18 @@ def launch():
 
 def main():
     os.umask(0o077)
-    guard = (RUNTIME / ('omdroid-ime-launch.lock' if '--launch' in sys.argv else 'omdroid-ime.lock')).open('w')
+    role = 'launch' if '--launch' in sys.argv else 'supervisor' if '--supervise' in sys.argv else 'client'
+    guard = (RUNTIME / ('omdroid-ime-' + role + '.lock')).open('w')
     try: fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError: return
+    if not (RUNTIME / 'omdroid-ime-endpoint').is_file(): return
     if '--launch' in sys.argv:
         launch(); return
+    if '--supervise' in sys.argv:
+        while (RUNTIME / 'omdroid-ime-endpoint').is_file():
+            subprocess.run([sys.executable, str(Path(__file__).resolve())], check=False)
+            time.sleep(1)
+        return
     signature = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE', '')
     if not re.fullmatch(r'[0-9a-zA-Z_-]+', signature): raise ValueError('instance')
     instance = RUNTIME / 'hypr' / signature

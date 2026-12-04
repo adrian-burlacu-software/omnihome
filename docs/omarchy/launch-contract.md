@@ -776,7 +776,9 @@ UTF-16-unit deletion; committing unchanged preedit does not type it twice.
   opaque focus generation). A one-byte reply acknowledges acceptance. The host
   serializes requests, limits the queue, discards stale focus generations, and
   never replays edits after a transport failure. Ending the session closes the
-  connection and removes its endpoint and focus marker.
+  connection and removes its endpoint and focus marker. An idle peer disconnect
+  is detected without waiting for a keystroke; a guest supervisor restarts a
+  failed receiver while the session endpoint exists.
 - Only the opaque focus generation is written to `omdroid-ime-focus`. Input and
   preedit text stay in process memory and socket/pipe buffers; neither is logged,
   stored on disk, passed in command arguments, or put on the clipboard. The guest
@@ -790,6 +792,8 @@ UTF-16-unit deletion; committing unchanged preedit does not type it twice.
 - A password/PIN focus report selects a password Android editor; normal fields
   allow composition and predictions. All bridged fields disable personalized
   learning. Changing password purpose restarts the Android input connection.
+  Physical key presses clear the preceding software composition so a candidate
+  cannot replace text at a caret or field changed through the native key path.
 - Native helper build instructions are in `rootfs/text-input/README.md`. Host
   protocol and composition tests do not replace Android IME/device validation.
 

@@ -13,8 +13,10 @@ import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /** Ordered, memory-only IME edits to the current desktop; physical keys keep their native path. */
@@ -98,19 +100,35 @@ class ImeBridge(private val runtime: File) : ImeEditSink {
                     if (input.readInt() != MAGIC) return@use
                     reset()
                     connected = true
-                    while (running) {
-                        val pending = queue.take()
-                        if (pending.epoch != epoch.get()) continue
-                        if (SystemClock.uptimeMillis() - pending.created > 2000) {
-                            rejectPending()
-                            continue
+                    socket.soTimeout = 0
+                    val replies = ArrayBlockingQueue<Int>(1)
+                    // A blocking reader notices an idle peer's death immediately. The writer
+                    // remains interruptible and does not wait for the next keystroke to reconnect.
+                    val reader = Thread({
+                        try {
+                            while (running && client === socket) replies.put(input.readUnsignedByte())
+                        } catch (_: Exception) {
+                            if (client === socket) connected = false
+                            runCatching { socket.close() }
                         }
-                        output.writeInt(pending.frame.size)
-                        output.write(pending.frame)
-                        output.flush()
-                        if (input.readUnsignedByte() != 1) {
-                            rejectPending()
+                    }, "DesktopImeReplies").apply { isDaemon = true; start() }
+                    try {
+                        while (running && connected) {
+                            val pending = queue.poll(250, TimeUnit.MILLISECONDS) ?: continue
+                            if (pending.epoch != epoch.get()) continue
+                            if (SystemClock.uptimeMillis() - pending.created > 2000) {
+                                rejectPending()
+                                continue
+                            }
+                            output.writeInt(pending.frame.size)
+                            output.write(pending.frame)
+                            output.flush()
+                            val reply = replies.poll(15, TimeUnit.SECONDS) ?: throw IOException("IME reply timed out")
+                            if (reply != 1) rejectPending()
                         }
+                    } finally {
+                        runCatching { socket.close() }
+                        reader.interrupt()
                     }
                 }
             } catch (_: InterruptedException) {
