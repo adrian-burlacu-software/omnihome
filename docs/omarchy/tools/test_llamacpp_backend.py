@@ -462,22 +462,31 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
             print("[real] first tokens through the proxy: %r (done=%s)" % (text_out, done), file=sys.stderr)
             self.assertFalse([e for e in events if e.get("type") == "error"], events)
             self.assertTrue(text_out or done, events)
-            self.last = resp
             resp.close()
             conn.close()
-            time.sleep(2)
-            loaded = log.read_text()
-            pager_lines = [l for l in loaded.splitlines() if "pager" in l.lower() and "pool 64" not in l]
-            print("[real] pager lines: %s" % pager_lines[:4], file=sys.stderr)
-            self.assertTrue(pager_lines, "the pager registered nothing:\n" + loaded[-3000:])
+            # The hang-up must stop generation in the server itself, not only in the proxy.
+            deadline = time.monotonic() + 30
+            while "cancel task" not in log.read_text() and time.monotonic() < deadline:
+                time.sleep(0.5)
+            cancel = [l for l in log.read_text().splitlines() if "cancel task" in l]
+            print("[real] after the hang-up: %s" % cancel[:1], file=sys.stderr)
+            self.assertTrue(cancel, log.read_text()[-2000:])
         finally:
-            os.killpg(proc.pid, signal.SIGTERM)
+            # SIGTERM to the script only: its trap stops the engine and the proxy, the way a session stop
+            # does, and the tee stays up long enough to log the pager's exit statistics.
+            proc.send_signal(signal.SIGTERM)
             try:
-                proc.wait(timeout=60)
+                proc.wait(timeout=90)
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
         time.sleep(1)
+        final_log = log.read_text()
+        # llama-server hides the library's INFO lines (the `expert pager: N tensors` registration line needs
+        # -lv 4), so the proof that the pager served experts is GGML_MOE_STATS's line at exit.
+        stats = [l for l in final_log.splitlines() if l.startswith("moe-pager:")]
+        print("[real] pager statistics at exit: %s" % stats[:1], file=sys.stderr)
+        self.assertTrue(stats and "misses" in stats[0], "no pager statistics:\n" + final_log[-2000:])
         leftovers = []
         for pid in os.listdir("/proc"):
             if pid.isdigit():
