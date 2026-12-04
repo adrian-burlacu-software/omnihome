@@ -33,15 +33,16 @@ the desktop guest, and adds `$XDG_RUNTIME_DIR/omdroid-proxy.sock` (default `/run
 | 5 | `test_llamacpp_backend.py`, whole file | PASS | `Ran 23 tests in 6.120s` / `OK` (includes the qemu-user class) |
 | 6 | Real aarch64 `llama-server`, real script, real proxy, under qemu-user | PASS | polls `(None, None), (None, None), (503, 503), (200, 200)` over the socket; tokens `'2343314a'`; `srv stop: cancel task`; `moe-pager: 120 hits, 16 misses (11.8 %) … read 5.1 MB`; no leftovers |
 | 7 | `ai-mode-test.sh` | PASS | `VERDICT: PASS`, 38/38 |
-| 8 | `./gradlew :app:test` | PENDING | run in progress |
-| 9 | `./gradlew :app:lintDebug` | PENDING | run in progress |
+| 8 | `./gradlew :app:test` | PASS | `BUILD SUCCESSFUL in 52s`; `testOmdroidDebugUnitTest`, `testOmdroidReleaseUnitTest`, `testTensorfoldDebugUnitTest`, `testTensorfoldReleaseUnitTest` all executed: 548 tests per variant, 0 failures, 0 errors, 2 skipped (547 before this change; the one new test is `launches llama-server on the runtime unix socket and never on a port`) |
+| 9 | `./gradlew :app:lintDebug` | PASS, no new errors | `BUILD SUCCESSFUL in 2m 10s`; `omdroidDebug` 0 errors; `tensorfoldDebug` 4 errors, all `ForegroundServiceType` in `ModelDownloadService.kt:178,349` and `ProotService.kt:162,239` — the pre-existing four, in files this change does not touch |
 | 10 | Real device run: real script + real `llama-server` + one chat completion through the real proxy over the socket | PASS | see below; `engine health=200 after ~20s`, `answer: 1. Red / 2. Blue / 3. Green`, `done frame: True` |
 
 ### Device run (Qwen4-35B-A3B-UD-IQ2_XXS, 23.4 GB, Galaxy Z Fold)
 
 Staged copy of the committed `omdroid-ai.sh` + `qwen-demo-server.py` + `ai/bin/llama-server` in the guest home
-(`git rev-parse --short HEAD` at capture time is in the commit), `ai-engine` with `--host /run/user/1000/omdroid-llama.sock`,
-pager pool 32, context 2048, 4 threads; weights at `/mnt/qwen4` (bound from `/data/local/tmp/qwen4`, not re-downloaded).
+(measured from the working tree at `bfcf984`, committed as `0910ffe`), `ai-engine` with
+`--host /run/user/1000/omdroid-llama.sock`, pager pool 32, context 2048, 4 threads; weights at `/mnt/qwen4`
+(bound from `/data/local/tmp/qwen4`, not re-downloaded).
 
 ```
 engine health=200 after ~20s
