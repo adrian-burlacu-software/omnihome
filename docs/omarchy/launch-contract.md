@@ -732,7 +732,10 @@ The signed official cohort supplies uv; no second unregistered download shadows 
 
 The managed `uwsm-app` shim consumes UWSM unit properties such as
 `-p OOMPolicy=continue` and `-pOOMPolicy=continue` before launching the child
-directly under PRoot. It
+directly under PRoot. All property forms require `Name=value`, with an uppercase
+ASCII initial and alphanumeric name; values may be empty, contain spaces or
+additional equals signs. Malformed forms such as `-pOOM` and `-property=X`
+fail before any child starts. It
 preserves child arguments and exit status, rejects malformed/unsupported launcher
 options, and delegates unchanged outside PRoot. The packager and session startup
 install the same APK-synced helper. Adoption replaces only the exact known base
@@ -962,7 +965,10 @@ directories and durable PRoot link storage, and requires a matching successful
 receipt. It never publishes an active root. The transaction retains user package
 pins/custom repositories and Nautilus-dependent apps, and validates the complete
 package and graphics cohort. A payload-free metapackage is a valid package DB
-entry. Storage sizing and cloning omit runtime mount contents. Mode-000
+entry. Storage sizing and cloning omit runtime mount contents. Cloned directories,
+including empty runtime directories, retain their full Unix mode (sticky, setgid
+and setuid bits as well as rwx permissions). Timestamps are restored before the
+mode, after copying persistent children. Mode-000
 `/sdcard` and `~/Phone` directories created by PRoot are copied as empty
 placeholders with their original permissions, without opening them or changing
 the source guest. Readable directories and symlinks at those paths retain their

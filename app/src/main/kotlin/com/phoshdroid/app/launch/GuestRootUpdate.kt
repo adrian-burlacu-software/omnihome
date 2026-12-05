@@ -201,7 +201,11 @@ class GuestRootUpdate(
         // config, package metadata, user applications and durable .l2s data copy.
         fun copyDirectoryAttributes(path: Path, out: Path) {
             Files.setLastModifiedTime(out, Files.getLastModifiedTime(path, NOFOLLOW_LINKS))
-            Files.setPosixFilePermissions(out, Files.getPosixFilePermissions(path, NOFOLLOW_LINKS))
+            // The POSIX permission view omits sticky, setgid and setuid bits.
+            // Apply the full mode last so mode-000 placeholders stay writable
+            // until their timestamp has been restored, without touching source.
+            val mode = (Files.getAttribute(path, "unix:mode", NOFOLLOW_LINKS) as Int) and 0xfff
+            Files.setAttribute(out, "unix:mode", mode, NOFOLLOW_LINKS)
         }
         Files.walkFileTree(from, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(path: Path, attrs: BasicFileAttributes): FileVisitResult {

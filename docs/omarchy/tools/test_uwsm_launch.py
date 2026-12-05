@@ -31,7 +31,8 @@ class UwsmLaunchTests(unittest.TestCase):
         for options in [[], ['--'], ['-p', 'OOMPolicy=continue', '--'],
                         ['--property', 'Description=two words', '-p', 'OOMPolicy=continue', '--'],
                         ['--property=OOMPolicy=continue', '--'],
-                        ['-pOOMPolicy=continue', '-pDescription=two words', '--']]:
+                        ['-pOOMPolicy=continue', '-pDescription=two words', '--'],
+                        ['-pEnvironment=NAME=value', '--property=OnFailure=', '--']]:
             with self.subTest(options=options):
                 command = ['python3', '-c', 'import json,sys; print(json.dumps(sys.argv[1:]))',
                            '--app-id=org.omarchy.terminal', 'two words', '-p', '--', '']
@@ -46,6 +47,19 @@ class UwsmLaunchTests(unittest.TestCase):
                 result = subprocess.run([str(LAUNCHER), *options], env=os.environ | {'OMARCHY_PROOT': '1'},
                                         capture_output=True)
                 self.assertEqual(result.returncode, 2)
+
+    def test_malformed_properties_refuse_to_execute_the_child(self):
+        for options in [['-pOOM'], ['-property=X'], ['-p=continue'],
+                        ['-p', 'OOMPolicy'], ['--property', '=continue'],
+                        ['--property=OOMPolicy'], ['-pDescription text=value']]:
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as temporary:
+                marker = Path(temporary) / 'child-started'
+                result = subprocess.run([str(LAUNCHER), *options, '--',
+                                         'touch', str(marker)],
+                                        env=os.environ | {'OMARCHY_PROOT': '1'},
+                                        capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse(marker.exists())
 
     def test_exit_status_is_preserved(self):
         result = subprocess.run([str(LAUNCHER), '-p', 'OOMPolicy=continue', '--', 'sh', '-c', 'exit 37'],

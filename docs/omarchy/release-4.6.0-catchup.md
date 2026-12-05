@@ -1,6 +1,6 @@
 # Omarchy 4.6.0 final catch-up
 
-Updated 2026-12-04. This updates PR #71 from RC3 to the final Omarchy release
+Updated 2026-12-05. This updates PR #71 from RC3 to the final Omarchy release
 and reconciles Omdroid main through `2abf5b2`. Desktop `0.0.37-alpha` (37)
 and Agent `0.1.12-alpha` (41) retain main's versions; this is not an Omdroid
 release or a release-signing operation.
@@ -79,7 +79,7 @@ X11 tree has `app/`, not the required `lorie/` layout, and lacks both
 Omarchy 4.6.0 does not supply these Android interfaces. Land both dependency
 PRs before #71, and recheck gitlinks if they are squashed or rebased.
 
-## Validation scope
+## Full-image validation at `c7ebf7c`
 
 - Both flavors pass lint and 626 unit tests each (one conditional skip per
   flavor). X11 passes 63 tests; the terminal emulator passes 145.
@@ -137,6 +137,39 @@ does not introduce a read of unbound launcher views. Historical shared commit
 subjects, including the feature-titled merge, are retained without rewriting
 published ancestry; subsequent fixes use the documented commit scopes. Both
 dependency PRs still need to land first, as recorded above.
+
+### Non-blocking follow-up to the `ff2d4c9` review
+
+The December 5 review confirmed the earlier fixes and identified two further
+edge cases. Both are now fixed:
+
+- All UWSM property forms validate `Name=value` before executing a child.
+  `-pOOM`, `-property=X`, missing property names and malformed separated/long
+  forms return status 2 without launching anything. Empty reset values, spaces,
+  extra equals signs, repeated properties and child arguments/status remain
+  supported. Seven malformed-input cases reproduce the old behavior and pass
+  with the fix; all eight UWSM tests pass on the host and inside the tablet guest.
+- The migration cloner copies the full Unix directory mode, including sticky,
+  setgid and setuid bits. It still restores timestamps before modes and applies
+  persistent directory attributes after copying their children. Two new tests
+  fail against the old implementation and pass with the fix, covering all five
+  empty runtime directories, persistent directories and the guest root. The
+  existing mode-000 placeholder and source-preservation cases remain passing.
+
+Both flavors pass lint and 628 unit tests each, with one conditional skip per
+flavor; the 22 root-update tests and all 15 guest harnesses pass. On the USB
+tablet, an ART probe runs the exact compiled production `GuestRootUpdate`
+classes in disposable app-owned `files/` directories. It verifies 1777 `/tmp`,
+setgid/sticky persistent directories, a setuid directory, a setgid guest root,
+timestamps, empty runtime directories, mode-000 Phone/sdcard placeholders,
+source contents, successful confirmation and cleanup through production reset.
+The installed desktop and its selected guest are unchanged by these probes.
+
+The complete APK, image, migration and 64-case IME results below retain their
+recorded artifact identities. This follow-up uses targeted Android component
+tests; it does not claim a new APK installation or another full migration run.
+Both dependency PRs were rechecked and remain open and required, with the same
+pins shown above. Their merge order remains a maintainer action.
 
 ## Artifact identities
 

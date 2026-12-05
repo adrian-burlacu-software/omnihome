@@ -183,6 +183,47 @@ class GuestRootUpdateTest {
         }
     }
 
+    @Test fun `empty runtime directories retain full Unix modes and timestamps`() {
+        val old = original()
+        val modes = mapOf("dev" to "0755", "proc" to "0555", "sys" to "0555",
+            "run" to "2750", "tmp" to "1777")
+        val timestamp = java.nio.file.attribute.FileTime.fromMillis(1_700_000_000_000)
+        for ((name, mode) in modes) {
+            file(old, "$name/stale", "runtime contents")
+            val path = File(old, name).toPath()
+            Files.setLastModifiedTime(path, timestamp)
+            Files.setAttribute(path, "unix:mode", mode.toInt(8))
+        }
+        val copy = GuestRootUpdate(parent, "omarchy").prepare(cohort) { }
+        for ((name, mode) in modes) {
+            for (root in listOf(old, copy)) {
+                val path = File(root, name).toPath()
+                assertEquals(mode.toInt(8), (Files.getAttribute(path, "unix:mode") as Int) and 0xfff)
+                assertEquals(timestamp, Files.getLastModifiedTime(path))
+            }
+            assertEquals(emptyList<String>(), File(copy, name).list()!!.toList())
+            assertEquals("runtime contents", File(old, "$name/stale").readText())
+        }
+    }
+
+    @Test fun `persistent directories retain special modes after their children are copied`() {
+        val old = original()
+        val modes = mapOf("" to "2775", "home/omarchy/shared" to "3770", "opt/read-only" to "2555")
+        for ((name, mode) in modes) {
+            val directory = File(old, name)
+            file(directory, "document", "preserved document")
+            Files.setAttribute(directory.toPath(), "unix:mode", mode.toInt(8))
+        }
+        val copy = GuestRootUpdate(parent, "omarchy").prepare(cohort) { }
+        for ((name, mode) in modes) {
+            for (root in listOf(old, copy)) {
+                val directory = File(root, name)
+                assertEquals(mode.toInt(8), (Files.getAttribute(directory.toPath(), "unix:mode") as Int) and 0xfff)
+                assertEquals("preserved document", File(directory, "document").readText())
+            }
+        }
+    }
+
     @Test fun `readable storage names and storage symlinks retain user data`() {
         val old = original()
         file(old, "home/omarchy/Phone/user.txt", "local phone directory")
