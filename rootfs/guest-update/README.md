@@ -80,7 +80,12 @@ ownership are checked before the successful receipt is written. Installation
 success alone does not validate all user applications.
 
 Graphics validation compares every regular file and symlink with the verified
-signed package. Pacman preserves existing directory modes; the old Android
+signed package. When its version is already current, the updater explicitly
+reinstalls that package through the same signature-required transaction config:
+`--needed` alone would retain file metadata changed by Android extraction or
+overlay sync and fail the strict check. Changed versions stay in the full
+dependency solve; the refresh never downgrades a newer installed version.
+Pacman preserves existing directory modes; the old Android
 extractor did not reproduce archive modes. The updater records directory modes
 before replacement and accepts a Qkk permissions warning only for an unchanged
 directory that the guest owner can still read and traverse. File-mode, content,

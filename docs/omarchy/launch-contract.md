@@ -958,6 +958,11 @@ placeholders with their original permissions, without opening them or changing
 the source guest. Readable directories and symlinks at those paths retain their
 ordinary copy behavior; unreadable persistent directories still reject the
 upgrade rather than silently losing files.
+An already-current graphics package is reinstalled on the clone through the
+same signature-required configuration before strict integrity validation,
+restoring file metadata changed by extraction/overlay sync. Changed graphics
+versions remain part of the full dependency solve; integrity checks are not
+relaxed for file permissions, timestamps, links or contents.
 
 The full old-image transaction and normal-launch migration pass on the
 tablet, including the actual Android restart boundary and confirmed migrated

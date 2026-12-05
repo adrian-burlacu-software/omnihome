@@ -85,6 +85,18 @@ class PlanTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'inherited directory mode'):
                     upgrade.validate_graphics(package, before, root)
 
+    def test_same_graphics_version_is_reinstalled_with_the_signed_transaction_config(self):
+        command = ['pacman', '--config', '/frozen/pacman.conf', '--cachedir', '/verified/packages']
+        with patch.object(upgrade, 'run') as run:
+            upgrade.refresh_unchanged_graphics(command, '20261202-2', '20261202-2')
+            run.assert_called_once_with(command + ['-S', '--noconfirm', '--', 'omdroid-graphics-runtime'])
+
+    def test_graphics_refresh_does_not_install_missing_changed_or_newer_versions(self):
+        for installed in [None, '20261202-1', '20261203-1']:
+            with self.subTest(installed=installed), patch.object(upgrade, 'run') as run:
+                upgrade.refresh_unchanged_graphics(['pacman'], installed, '20261202-2')
+                run.assert_not_called()
+
     def test_graphics_never_waives_file_mode_or_unknown_integrity_failures(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

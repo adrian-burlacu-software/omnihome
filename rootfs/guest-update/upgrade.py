@@ -150,6 +150,15 @@ def graphics_directory_modes(package, root=Path('/')):
     return modes
 
 
+def refresh_unchanged_graphics(pacman, installed_version, locked_version):
+    # --needed skips an unchanged graphics version, including file metadata
+    # altered by Android extraction/overlay sync. Restore the signed package
+    # on this unpublished clone before the strict integrity check. A changed
+    # version already participates in the full dependency transaction above.
+    if installed_version == locked_version:
+        run(pacman + ['-S', '--noconfirm', '--', 'omdroid-graphics-runtime'])
+
+
 def validate_graphics(package, before_modes, root=Path('/')):
     """Verify signed payload bytes; permit only proven inherited dir modes."""
     checked = run(['pacman', '-Qkk', 'omdroid-graphics-runtime'], capture=True, check=False)
@@ -349,6 +358,7 @@ def apply(inputs, cohort):
     # The new graphics package participates in this same dependency solve;
     # old exact ABI requirements never block updating the official libraries.
     run(cached_pacman + conflict_answers + ['-Su', '--needed', '--noconfirm', '--'] + targets)
+    refresh_unchanged_graphics(cached_pacman, before.get('omdroid-graphics-runtime'), manifest['graphics_version'])
     report_progress(state, 'verifying')
     run(['pacman', '-Dk'])
     integrity = validate_graphics(graphics, directory_modes)
