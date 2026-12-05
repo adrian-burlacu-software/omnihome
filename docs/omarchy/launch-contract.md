@@ -952,7 +952,14 @@ directories and durable PRoot link storage, and requires a matching successful
 receipt. It never publishes an active root. The transaction retains user package
 pins/custom repositories and Nautilus-dependent apps, and validates the complete
 package and graphics cohort. A payload-free metapackage is a valid package DB
-entry. The full old-image transaction and normal-launch migration pass on the
+entry. Storage sizing and cloning omit runtime mount contents. Mode-000
+`/sdcard` and `~/Phone` directories created by PRoot are copied as empty
+placeholders with their original permissions, without opening them or changing
+the source guest. Readable directories and symlinks at those paths retain their
+ordinary copy behavior; unreadable persistent directories still reject the
+upgrade rather than silently losing files.
+
+The full old-image transaction and normal-launch migration pass on the
 tablet, including the actual Android restart boundary and confirmed migrated
 boot. The RC3 Android lifecycle test also passes cancellation during copying
 and package installation, explicit retry, existing-document-URI writes into the

@@ -199,13 +199,31 @@ class GuestRootUpdate(
         val to = File(destination.parentFile!!.canonicalFile, destination.name).toPath()
         // Runtime mounts and sockets are recreated by session setup. All home,
         // config, package metadata, user applications and durable .l2s data copy.
-        val runtime = setOf("dev", "proc", "sys", "run", "tmp")
+        fun copyDirectoryAttributes(path: Path, out: Path) {
+            Files.setLastModifiedTime(out, Files.getLastModifiedTime(path, NOFOLLOW_LINKS))
+            Files.setPosixFilePermissions(out, Files.getPosixFilePermissions(path, NOFOLLOW_LINKS))
+        }
         Files.walkFileTree(from, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(path: Path, attrs: BasicFileAttributes): FileVisitResult {
                 checkInterrupted()
                 val relative = from.relativize(path)
-                Files.createDirectory(to.resolve(relative))
-                return if (relative.toString() in runtime) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+                val out = Files.createDirectory(to.resolve(relative))
+                if (isRuntimeDirectory(from, path)) {
+                    copyDirectoryAttributes(path, out)
+                    return FileVisitResult.SKIP_SUBTREE
+                }
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(path: Path, error: IOException): FileVisitResult {
+                checkInterrupted()
+                // walkFileTree opens a directory before preVisitDirectory. PRoot
+                // bind placeholders can be mode 000, so handle that refusal here
+                // without changing permissions in the installed source guest.
+                if (error !is AccessDeniedException || !isRuntimeDirectory(from, path)) throw error
+                val out = Files.createDirectory(to.resolve(from.relativize(path)))
+                copyDirectoryAttributes(path, out)
+                return FileVisitResult.CONTINUE
             }
 
             override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult {
@@ -229,8 +247,7 @@ class GuestRootUpdate(
                 if (error != null) throw error
                 checkInterrupted()
                 val out = to.resolve(from.relativize(path))
-                Files.setPosixFilePermissions(out, Files.getPosixFilePermissions(path, NOFOLLOW_LINKS))
-                Files.setLastModifiedTime(out, Files.getLastModifiedTime(path, NOFOLLOW_LINKS))
+                copyDirectoryAttributes(path, out)
                 return FileVisitResult.CONTINUE
             }
         })
@@ -258,9 +275,15 @@ class GuestRootUpdate(
         Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(path: Path, attrs: BasicFileAttributes): FileVisitResult {
                 checkInterrupted()
-                return if (root.relativize(path).toString() in setOf("dev", "proc", "sys", "run", "tmp")) {
+                return if (isRuntimeDirectory(root, path)) {
                     FileVisitResult.SKIP_SUBTREE
                 } else FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(path: Path, error: IOException): FileVisitResult {
+                checkInterrupted()
+                if (error !is AccessDeniedException || !isRuntimeDirectory(root, path)) throw error
+                return FileVisitResult.CONTINUE
             }
 
             override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult {
@@ -270,6 +293,17 @@ class GuestRootUpdate(
             }
         })
         return bytes
+    }
+
+    private fun isRuntimeDirectory(root: Path, path: Path): Boolean {
+        if (!Files.isDirectory(path, NOFOLLOW_LINKS)) return false
+        val relative = root.relativize(path).toString()
+        if (relative in setOf("dev", "proc", "sys", "run", "tmp")) return true
+        // PRoot creates mode-000 placeholders for these Android storage binds.
+        // A readable directory with either name may contain real guest files;
+        // preserve it normally, and never follow a symlink as a mount point.
+        return relative in setOf("sdcard", "home/omarchy/Phone") &&
+            Files.getPosixFilePermissions(path, NOFOLLOW_LINKS).isEmpty()
     }
 
     private fun checkInterrupted() {

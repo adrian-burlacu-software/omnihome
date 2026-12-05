@@ -151,6 +151,67 @@ class GuestRootUpdateTest {
             Files.getPosixFilePermissions(File(copy, "usr/bin/application").toPath()))
     }
 
+    @Test fun `Android storage placeholders do not block sizing or cloning and retain their modes`() {
+        val old = original()
+        val mounts = listOf("sdcard", "home/omarchy/Phone", "run")
+        val ownerAccess = java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")
+        var copy: File? = null
+        for (name in mounts) {
+            file(old, "$name/not-guest-data", "runtime mount contents")
+            Files.setPosixFilePermissions(File(old, name).toPath(), emptySet())
+        }
+        try {
+            copy = GuestRootUpdate(parent, "omarchy").prepare(cohort) { stage ->
+                assertEquals("user document", File(stage, "home/omarchy/Documents/user.txt").readText())
+            }
+            for (name in mounts) {
+                val source = File(old, name).toPath()
+                val target = File(copy, name).toPath()
+                assertTrue(Files.isDirectory(target))
+                assertEquals(emptySet<java.nio.file.attribute.PosixFilePermission>(), Files.getPosixFilePermissions(source))
+                assertEquals(Files.getPosixFilePermissions(source), Files.getPosixFilePermissions(target))
+                Files.setPosixFilePermissions(target, ownerAccess)
+                assertEquals(emptyList<String>(), target.toFile().list()!!.toList())
+                Files.setPosixFilePermissions(source, ownerAccess)
+                assertEquals("runtime mount contents", source.resolve("not-guest-data").toFile().readText())
+            }
+        } finally {
+            for (root in listOfNotNull(old, copy)) for (name in mounts) {
+                val path = File(root, name).toPath()
+                if (Files.isDirectory(path)) Files.setPosixFilePermissions(path, ownerAccess)
+            }
+        }
+    }
+
+    @Test fun `readable storage names and storage symlinks retain user data`() {
+        val old = original()
+        file(old, "home/omarchy/Phone/user.txt", "local phone directory")
+        Files.createSymbolicLink(File(old, "sdcard").toPath(), File("/home/omarchy/Documents").toPath())
+        val copy = GuestRootUpdate(parent, "omarchy").prepare(cohort) { }
+        assertEquals("local phone directory", File(copy, "home/omarchy/Phone/user.txt").readText())
+        assertEquals(File("/home/omarchy/Documents").toPath(), Files.readSymbolicLink(File(copy, "sdcard").toPath()))
+    }
+
+    @Test fun `an unreadable ordinary directory still refuses migration instead of dropping files`() {
+        val old = original()
+        val privateDirectory = File(old, "home/omarchy/Documents")
+        Files.setPosixFilePermissions(privateDirectory.toPath(), emptySet())
+        try {
+            org.junit.jupiter.api.Assumptions.assumeFalse(Files.isReadable(privateDirectory.toPath()),
+                "This regression requires a non-root process")
+            assertThrows(java.nio.file.AccessDeniedException::class.java) {
+                GuestRootUpdate(parent, "omarchy").prepare(cohort) { error("must not publish") }
+            }
+            assertEquals(listOf("omarchy"), parent.list()!!.toList())
+            assertEquals(emptySet<java.nio.file.attribute.PosixFilePermission>(),
+                Files.getPosixFilePermissions(privateDirectory.toPath()))
+        } finally {
+            Files.setPosixFilePermissions(privateDirectory.toPath(),
+                java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+        }
+        assertEquals("user document", File(privateDirectory, "user.txt").readText())
+    }
+
     @Test fun `host path aliases rebase without collapsing backing link chains`() {
         val old = original()
         val backing = file(old, ".l2s/.l2s.example.0001", "old data")
