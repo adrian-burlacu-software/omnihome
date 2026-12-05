@@ -8,9 +8,9 @@ index a01fa79..613a214 100755
 
 -OMARCHY_BIN_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 +OMARCHY_BIN_DIR=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
- METADATA_SCAN_LIMIT=80
-
- COMMAND_KEYS=()
+ OMARCHY_SYSTEM_BIN_DIR="${OMARCHY_SYSTEM_BIN_DIR-/usr/bin}"
+ OMARCHY_PACKAGED_BIN_DIR="${OMARCHY_PACKAGED_BIN_DIR:-/usr/share/omarchy/bin}"
+ OMARCHY_BIN_DIRS=("$OMARCHY_BIN_DIR")
 diff --git a/bin/omarchy-agent b/bin/omarchy-agent
 index 89df722..d80602b 100755
 --- a/bin/omarchy-agent

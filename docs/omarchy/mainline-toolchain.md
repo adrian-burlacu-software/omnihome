@@ -10,8 +10,8 @@ This is a coordinated toolchain update, not an incidental consequence of the
 rootfs changes. AGENTS.md records these requirements, the current module
 layout and the distinction between host tests and a bootable APK.
 
-The merge of current main preserves versionCode 32 / versionName
-0.0.32-alpha (standalone Omdroid Agent keeps versionCode 39 / 0.1.10-alpha) and both `omdroid` and `tensorfold` product flavors. This feature
+The merge of current main preserves versionCode 37 / versionName
+0.0.37-alpha (standalone Omdroid Agent keeps versionCode 41 / 0.1.12-alpha) and both `omdroid` and `tensorfold` product flavors. This feature
 branch does not allocate a release version. `:app:lintDebug` checks both flavors;
 `:app:test` currently exposes debug unit tests only, so stale release XML is
 not evidence of release validation.
@@ -21,7 +21,7 @@ The submodule changes have their own upstream reviews:
 - [Embedded terminal update](https://github.com/zweck/termux-app/pull/1),
   pinned at `c8e3f7a8fa531399e34d6579d58120b6a361f4e1`.
 - [Embedded X11 update and IME coalescing](https://github.com/zweck/termux-x11/pull/2),
-  pinned at `a05b4ed810634b68e8c619fe3f1be9714b38e68c`.
+  pinned at `10bbe3b32720c378a54524b1b7af751066c92ca3`.
 
 Both exact commits were fetched successfully from empty repositories using
 only the upstream `zweck` URLs. `.gitmodules` retains those upstream URLs and
@@ -29,6 +29,17 @@ only the upstream `zweck` URLs. `.gitmodules` retains those upstream URLs and
 upstream reviews, but **maintainer review and landing on the upstream branches
 remain required before merging the parent PR**. Recheck the pins if those
 reviews are rebased or squashed. No personal fork is the permanent dependency.
+
+Rechecked against Omarchy 4.6.0 and Omdroid main `2abf5b2` on 2026-12-04:
+**both dependencies remain necessary and both PRs are still open/unmerged**.
+The upstream terminal branch remains at `3e3b93a5b004dc366a5496926474221e1147f634`;
+its old Gradle configuration lacks the AGP 9 adaptations in the pinned update.
+The upstream X11 branch remains at `8f0f02e68f60fa881a4e9d20789596906e79c137`;
+it has the old `app/` layout, no `CmdEntryPoint.startEmbedded`, and no
+`ImeEditSink` consumed by Omdroid's composition bridge. Omarchy's desktop
+release does not replace these Android libraries. The parent gitlinks remain
+at the reviewed heads above; neither dependency was dropped or silently rebased.
+
 
 For the RC3 implementation and subsequent Settings repair, host validation passes for both application
 flavors (560 tests each, one skip each), X11 (54 tests, including the 20 IME

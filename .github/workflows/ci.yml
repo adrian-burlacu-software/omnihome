@@ -60,6 +60,7 @@ jobs:
         run: |
           python3 rootfs/package-desktop.py
           python3 docs/omarchy/tools/test_desktop_index.py
+          python3 docs/omarchy/tools/test_desktop_cli.py
           python3 docs/omarchy/tools/test_file_manager_migration.py
           python3 docs/omarchy/tools/test_desktop_defaults.py
           python3 docs/omarchy/tools/test_browser_defaults.py
@@ -127,3 +128,5 @@ jobs:
           python3 docs/omarchy/tools/test_vulkan_manifest.py
           python3 docs/omarchy/tools/test_guest_update_plan.py
           python3 docs/omarchy/tools/test_user_elf_migration.py
+      - name: llama.cpp backend guest tests
+        run: python3 docs/omarchy/tools/test_llamacpp_backend.py

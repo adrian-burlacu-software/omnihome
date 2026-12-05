@@ -8,10 +8,17 @@ same-origin, so Brave and Android WebView need nothing special.
 Single-user local app on loopback only. Conversations are stored as atomic JSON files under
 $HOME/.local/share/tensorfold/chats/.
 
-stdlib only. Run: python3 qwen-demo-server.py [--host 127.0.0.1] [--port 8081] [--engine http://127.0.0.1:8080]
+stdlib only. Run: python3 qwen-demo-server.py [--host 127.0.0.1] [--port 8081] [--unix-socket <path>]
+      [--engine http://127.0.0.1:8080 | --engine unix:/run/user/1000/omdroid-llama.sock]
+
+Loopback TCP to a server inside the Omdroid guest hangs on the phone (measured), so the engine can
+be reached over an AF_UNIX socket (`--engine unix:<path>`) and the UI can also be served on one
+(`--unix-socket <path>`); both default to the loopback forms of the desktop guest.
 """
 import argparse
 import datetime
+import http.client
+import io
 import json
 import mimetypes
 import os
@@ -20,6 +27,7 @@ import select
 import shutil
 import signal
 import socket
+import socketserver
 import subprocess
 import tempfile
 import threading
@@ -920,6 +928,172 @@ def load_catalogue(override=None):
             "installed": installed,
         })
     return out
+
+
+def engine_error_message(raw):
+    """A one-line message from an engine error payload (dict, JSON text or plain text)."""
+    if isinstance(raw, str):
+        text = raw.strip()
+        try:
+            raw = json.loads(text)
+        except ValueError:
+            return text or "engine error"
+    if isinstance(raw, dict):
+        nested = raw.get("error")
+        inner = nested if isinstance(nested, dict) else raw
+        message = str(inner.get("message") or inner.get("type") or "").strip() or "engine error"
+        code = inner.get("code")
+        return "%s (%s)" % (message, code) if code is not None else message
+    if raw is None:
+        return "engine error"
+    return str(raw)
+
+
+def classify_engine_sse_line(line):
+    """Classify one line of the engine's /v1/chat/completions SSE stream.
+
+    Returns (kind, value):
+      ("token", text)    a content delta;
+      ("done", None)     data: [DONE];
+      ("error", message) an engine error frame. llama-server ends a failed stream with
+                         `data: {"error": {...}}` and no [DONE]; older builds send an
+                         `error: {...}` field line instead. Both are surfaced, never dropped;
+      ("other", None)    everything else: SSE comments (llama-server's keep-alive pings),
+                         role-only or empty deltas, reasoning deltas, unparseable data.
+    The caller feeds whole lines; urllib's line iterator has already joined frames split
+    across network chunks.
+    """
+    if not line:
+        return ("other", None)
+    if line.startswith("error:"):
+        return ("error", engine_error_message(line[6:]))
+    if not line.startswith("data:"):
+        return ("other", None)
+    body = line[5:].strip()
+    if not body:
+        return ("other", None)
+    if body == "[DONE]":
+        return ("done", None)
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return ("other", None)
+    if not isinstance(parsed, dict):
+        return ("other", None)
+    if parsed.get("error"):
+        return ("error", engine_error_message(parsed["error"]))
+    choices = parsed.get("choices")
+    first = choices[0] if isinstance(choices, list) and choices else None
+    delta = first.get("delta") if isinstance(first, dict) else None
+    piece = delta.get("content") if isinstance(delta, dict) else None
+    if isinstance(piece, str) and piece:
+        return ("token", piece)
+    return ("other", None)
+
+
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    """HTTP/1.1 on an AF_UNIX stream socket: the engine transport inside the Omdroid guest."""
+
+    def __init__(self, socket_path, timeout):
+        super().__init__("localhost", timeout=timeout)
+        self._socket_path = socket_path
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        try:
+            sock.connect(self._socket_path)
+        except OSError:
+            sock.close()
+            raise
+        self.sock = sock
+
+
+def engine_unix_path(engine):
+    """The AF_UNIX path named by an engine spec (`unix:/path` or a bare absolute path), else None."""
+    if engine.startswith("unix:"):
+        return engine[len("unix:"):]
+    if engine.startswith("/"):
+        return engine
+    return None
+
+
+def engine_base_url(engine):
+    """The URL prefix of an engine spec; a unix socket keeps `localhost` as the Host header."""
+    if engine_unix_path(engine) is not None:
+        return "http://localhost"
+    return engine.rstrip("/")
+
+
+class EngineResponse:
+    """One engine HTTP response as a context manager; closing it also closes a unix connection."""
+
+    def __init__(self, response, connection=None):
+        self._response = response
+        self._connection = connection
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def __iter__(self):
+        return iter(self._response)
+
+    def read(self, *args):
+        return self._response.read(*args)
+
+    def close(self):
+        try:
+            self._response.close()
+        finally:
+            if self._connection is not None:
+                self._connection.close()
+
+
+def open_engine(engine, path, data=None, headers=None, timeout=600):
+    """One request to the engine, returning an EngineResponse.
+
+    A TCP engine (`http://host:port`) goes through urllib as it always did. `unix:/path` is a plain
+    HTTP exchange on an AF_UNIX connection, because loopback TCP to a listener inside the Omdroid
+    guest hangs on the phone while unix sockets complete (measured on the Galaxy Z Fold). Status
+    codes >= 400 raise urllib.error.HTTPError in both modes, so callers keep one error path.
+    """
+    headers = dict(headers or {})
+    socket_path = engine_unix_path(engine)
+    if socket_path is None:
+        req = urllib.request.Request(engine_base_url(engine) + path, data=data, headers=headers)
+        return EngineResponse(urllib.request.urlopen(req, timeout=timeout))
+    conn = _UnixHTTPConnection(socket_path, timeout=timeout)
+    method = "POST" if data is not None else "GET"
+    try:
+        conn.request(method, path, body=data, headers=headers)
+        response = conn.getresponse()
+    except Exception:
+        conn.close()
+        raise
+    if response.status >= 400:
+        body = response.read()
+        status, reason, response_headers = response.status, response.reason, response.headers
+        response.close()
+        conn.close()
+        raise urllib.error.HTTPError(
+            engine_base_url(engine) + path, status, reason, response_headers, io.BytesIO(body)
+        )
+    return EngineResponse(response, conn)
+
+
+class ThreadingUnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    """The same HTTP handler over an AF_UNIX socket, so a guest client can reach the UI."""
+
+    daemon_threads = True
+
+    def get_request(self):
+        request, _ = super().get_request()
+        # BaseHTTPRequestHandler reads client_address for its log lines; a socket has no peer tuple.
+        return request, ("unix", 0)
 
 
 class ChatStore:
@@ -4317,12 +4491,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _engine(self, path, payload=None, timeout=600):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(
-            self.engine + path,
-            data=data,
-            headers={"content-type": "application/json"},
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_engine(
+            self.engine, path, data=data, headers={"content-type": "application/json"}, timeout=timeout
+        ) as resp:
             return json.loads(resp.read())
 
     def _build_upstream_messages(self, chat, agent_mode=False):
@@ -4350,15 +4521,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _open_upstream_stream(self, payload):
         data = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(
-            self.engine + "/v1/chat/completions",
+        return open_engine(
+            self.engine,
+            "/v1/chat/completions",
             data=data,
             headers={
                 "content-type": "application/json",
                 "accept": "text/event-stream",
             },
+            timeout=600,
         )
-        return urllib.request.urlopen(req, timeout=600)
 
     def _client_disconnected(self, run):
         if run.cancel_event.is_set():
@@ -4448,20 +4620,12 @@ class Handler(BaseHTTPRequestHandler):
                         aborted = True
                         break
                     line = raw.decode("utf-8", "replace").rstrip("\r\n")
-                    if not line or not line.startswith("data: "):
-                        continue
-                    body_str = line[6:].strip()
-                    if not body_str or body_str == "[DONE]":
-                        continue
-                    piece = ""
-                    try:
-                        parsed = json.loads(body_str)
-                        choices = parsed.get("choices") or []
-                        delta = (choices[0] or {}).get("delta") if choices else None
-                        piece = (delta or {}).get("content") or ""
-                    except Exception:
-                        piece = ""
-                    if not piece:
+                    kind, piece = classify_engine_sse_line(line)
+                    if kind == "error":
+                        stream_error = piece
+                        print("demo: agent engine error mid-stream: %s" % piece, flush=True)
+                        break
+                    if kind != "token":
                         continue
                     if first_tok is None:
                         first_tok = time.monotonic()
@@ -5042,6 +5206,7 @@ class Handler(BaseHTTPRequestHandler):
         tokens = 0
         answer_parts = []
         aborted = False
+        engine_error = None
 
         try:
             with upstream as response:
@@ -5049,17 +5214,21 @@ class Handler(BaseHTTPRequestHandler):
                     line = raw.decode("utf-8", "replace").rstrip("\r\n")
                     if not line:
                         continue
-                    piece = ""
-                    if line.startswith("data: "):
-                        body_str = line[6:].strip()
-                        if body_str and body_str != "[DONE]":
-                            try:
-                                parsed = json.loads(body_str)
-                                choices = parsed.get("choices") or []
-                                delta = (choices[0] or {}).get("delta") if choices else None
-                                piece = (delta or {}).get("content") or ""
-                            except Exception:
-                                piece = ""
+                    kind, value = classify_engine_sse_line(line)
+                    if kind == "error":
+                        # The web UI renders {"type": "error"} events and drops an OpenAI error
+                        # frame, so translate it rather than forward it; llama-server sends no
+                        # [DONE] after one, and neither does this.
+                        engine_error = value
+                        print("demo: engine error mid-stream: %s" % value, flush=True)
+                        event = {"type": "error", "error": "Engine error", "detail": value}
+                        try:
+                            self.wfile.write(("data: " + json.dumps(event, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                            self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            aborted = True
+                        break
+                    piece = value if kind == "token" else ""
                     try:
                         self.wfile.write((line + "\n\n").encode("utf-8"))
                         self.wfile.flush()
@@ -5104,7 +5273,7 @@ class Handler(BaseHTTPRequestHandler):
                     chat_id,
                     "assistant",
                     answer,
-                    truncated=aborted,
+                    truncated=aborted or engine_error is not None,
                     stats=stats,
                 )
             except Exception as error:
@@ -5448,12 +5617,29 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8081)
+    ap.add_argument("--unix-socket", default="", help="also serve the UI on this AF_UNIX path")
     ap.add_argument("--engine", default="http://127.0.0.1:8080")
     args = ap.parse_args()
-    Handler.engine = args.engine.rstrip("/")
+    Handler.engine = args.engine if engine_unix_path(args.engine) is not None else args.engine.rstrip("/")
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     print("demo: serving on http://%s:%d (engine %s)" % (args.host, args.port, Handler.engine), flush=True)
-    srv.serve_forever()
+    unix_srv = None
+    if args.unix_socket:
+        if os.path.exists(args.unix_socket):
+            os.unlink(args.unix_socket)
+        unix_srv = ThreadingUnixHTTPServer(args.unix_socket, Handler)
+        threading.Thread(target=unix_srv.serve_forever, daemon=True).start()
+        print("demo: also serving on unix:%s" % args.unix_socket, flush=True)
+    try:
+        srv.serve_forever()
+    finally:
+        if unix_srv is not None:
+            unix_srv.shutdown()
+            unix_srv.server_close()
+            try:
+                os.unlink(args.unix_socket)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

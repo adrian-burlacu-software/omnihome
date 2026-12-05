@@ -8,188 +8,186 @@
 
 # Omdroid
 
-**Omarchy on unrooted Android, in a single APK.**
+**Arch Linux on unrooted Android. Two packages: a full Omarchy desktop, and a
+headless local-AI machine.**
+
+Omdroid runs Arch Linux ARM inside an ordinary Android app. The guest is a full
+Arch userland running under [proot](https://proot-me.github.io/) as an
+unprivileged user in the app's own data directory: no root, no unlocked
+bootloader, no Magisk, no virtual machine, no account. The app carries the guest
+as a compressed image, extracts it on first start, and runs it as a child process
+of its own Android process.
+
+The repository builds two APKs from one host:
+
+- **Omdroid** (`com.phoshdroid.app`) is the desktop: an X server embedded in the
+  app hosts [cage](https://github.com/cage-kiosk/cage), cage hosts
+  [Hyprland](https://hyprland.org) as a nested Wayland compositor, and Hyprland
+  runs the [Omarchy](https://omarchy.org) shell -- bar, wallpaper, menus, themes
+  -- plus your windows. No systemd anywhere in the chain.
+- **Omdroid Agent** (`com.phoshdroid.tensorfold`) is the same host running a
+  headless guest: no compositor and no shell, just enough Arch to run
+  [llama.cpp](https://github.com/ggml-org/llama.cpp) and serve a chat UI to a
+  local WebView. It runs a 35B-parameter mixture-of-experts model on a phone by
+  streaming the experts from flash instead of holding them in RAM.
+
+Both are experimental. Read [Known limits](#known-limits) before installing
+anything, and expect the desktop to break in ways a phone-shaped Linux does.
 
 > [!WARNING]
-> **Highly experimental.** Omdroid has been measured on one tablet and used by hand on one phone.
-> The latest build is the
-> [`v0.0.23-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.23-alpha) pre-release: the
-> running desktop uses about 12 % of a core at idle instead of about 155 %, the first start
-> extracts the guest in about 15 s instead of 284 s, the APK is 1.1 GB instead of 1.7 GB, and the
-> Graphics setting chooses Auto, Adreno GPU (KGSL) or Software, the last rendering at half
-> resolution and upscaled by the X server. 0.0.23-alpha was uninstalled and installed clean on the
-> tablet and cold-started from an empty guest, not only as an update. Most measurements come
-> from injected input; docking was also tried by hand with a real USB-C dock, monitor, keyboard
-> and trackpad. Expect breakage. The guest lives in the app's private storage, so
-> uninstalling the app or clearing its data deletes everything inside it.
+> The guest lives in the app's private storage. Uninstalling the app or clearing
+> its data deletes the guest, the weights you downloaded and everything you did
+> inside it.
 
-Omdroid runs Arch Linux ARM with [Omarchy](https://omarchy.org) -- Hyprland plus the
-Quickshell-based Omarchy shell -- inside an ordinary Android app. It is not a native
-compositor and not a virtual machine. An X server embedded in the app hosts
-[cage](https://github.com/cage-kiosk/cage), cage hosts Hyprland as a nested Wayland
-compositor, and Hyprland runs the shell and your windows. The whole guest runs through
-[proot](https://proot-me.github.io/) as an unprivileged user inside the app's data
-directory, so nothing needs root, an unlocked bootloader or Magisk.
+## Download
+
+Pre-release APKs are attached to GitHub releases. There is no store listing: the
+desktop APK is about 1.1 GB, which is outside Play's reach.
+
+| Package | Release | File | Size | sha256 |
+| --- | --- | --- | --- | --- |
+| **Omdroid** (desktop) | [`v0.0.37-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.37-alpha) | `omdroid-0.0.37-alpha.apk` | 1,144,934,995 bytes (1,092 MiB) | `61d5f541c884e7579ed8a1c3ecd5a269d20583d76ed0cee48b959976a6983d68` |
+| **Omdroid Agent** (local AI) | [`v0.1.12-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.1.12-alpha) | `omdroid-agent-0.1.12-alpha.apk` | 349,571,140 bytes (333 MiB) | `c391366277635597c53aa68bbc955835ea248ad242bd880bf9d844057e01cd89` |
+
+Install with `adb install <file>.apk`, or open the file from a file manager on
+the device. HyperOS and MIUI refuse `adb install`; the installer in
+`docs/omarchy/tools/install.sh` works around that and grants the permissions the
+desktop needs. App data survives an update, so installing over an existing
+Omdroid is an upgrade, not a wipe.
+
+Omdroid began as Phoshdroid, which ran postmarketOS with Phosh under the same
+package id. Uninstall Phoshdroid before installing Omdroid; installing over it
+has not been tested.
+
+## Omdroid Agent: local AI with no account
+
+The agent APK is a phone that answers its own questions. It ships a headless
+Arch guest with Python 3, bash, the Vulkan loader and the freedreno driver, a
+`llama-server` build from llama.cpp `b12977` (aarch64) with
+[smolmaxxing](https://github.com/ashhart/smolmaxxing)'s MoE expert pager, a small
+chat proxy, and a WebView UI. Nothing leaves the device: the engine listens on a
+unix socket inside the guest, the proxy serves the UI on loopback, and there is
+no account, no key and no telemetry.
+
+**What it runs today.** Qwen4-35B-A3B at `UD-IQ2_XXS` from
+[`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF),
+23.4 GB across two GGUF shards, through llama.cpp's `qwen4exp` architecture. The
+model is far larger than the phone's RAM, which is the point: the pager keeps a
+small pool of experts resident and demand-loads the rest from flash, so the
+server holds about 4.5 GiB while the 23.4 GB file stays on its mmap. On a Galaxy
+Z Fold that measured **8.8 tokens/s generation and 10.2 tokens/s prompt
+evaluation**, with a cold load of about seven minutes. Download the entry from the
+model picker (it is a 23.4 GB download; use Wi-Fi), or push both shards into the
+guest's `home/omarchy/models/Qwen4-35B-A3B-UD-IQ2_XXS-GGUF/` yourself. The app
+checks the exact byte size of each shard before it offers the model.
+
+The same app also carries the smaller TensorFold backend, which serves the
+Qwen3.5 models in the catalogue (1.4 and 5.6 GiB) through a Vulkan compute engine
+rather than llama.cpp, for when a big MoE is the wrong tool.
+
+Two things about the plumbing are worth knowing because they look like bugs:
+
+- **The engine talks over a unix socket, not a port.** Loopback TCP to a listener
+  started inside the guest hangs on Android: `llama-server` listens, the socket is
+  in `/proc/net/tcp`, and every connection is dropped after a timeout. A unix
+  socket in the session runtime directory works, so `llama-server` is launched
+  with `--host /run/user/1000/omdroid-llama.sock` and the proxy reaches it at
+  `unix:` that path. A TCP fallback exists behind
+  `OMDROID_AI_ENGINE_TRANSPORT=tcp` for desktops that do not have the problem.
+- **The llama.cpp backend needs 4 KiB memory pages.** The pager overlays experts
+  at 4 KiB boundaries and asserts; on a 16 KiB-page kernel it aborts at load. The
+  app hides llama.cpp entries on such a kernel and refuses to start them, and the
+  guest script checks `getconf PAGESIZE` before it starts anything. TensorFold
+  models are unaffected.
+
+Requirements: Android 12 or newer, arm64, and about 3 GB free for the agent guest
+image (about 980 MB extracted) plus 24 GB for the Qwen4 weights. 12 GB of RAM is
+what the reference device has; 4.5 GiB of it is the model working set.
+
+## Omdroid: the desktop
+
+Arch Linux ARM with [Omarchy](https://omarchy.org) -- Hyprland plus the
+Quickshell-based Omarchy shell -- drawn into an Android window. It is not a
+native compositor and not a virtual machine. The chain is: Android surface ->
+the X server embedded in the app (`DISPLAY=:0`) -> cage on the pixman renderer ->
+Hyprland -> the shell and your windows.
 
 <img src="docs/media/omdroid-demo.gif" width="800" alt="Seventeen seconds of the running session: the empty Omarchy desktop with its bar and wallpaper, three terminals opening and tiling (fastfetch, the session's processes and theme list, the kernel and Hyprland versions), then the Omarchy menu opening and closing">
 
-The recording was taken on the test tablet from inside the session, through Hyprland's
-own screencopy at about 3.6 frames per second (`docs/omarchy/tools/demo-capture.sh`), so
-it shows what the compositor draws. Android's side -- the splash and the extra-key bar
-under the desktop -- is not in it; the screenshots further down are Android's own.
+The recording was taken on the test tablet from inside the session, through
+Hyprland's own screencopy at about 3.6 frames per second
+(`docs/omarchy/tools/demo-capture.sh`), so it shows what the compositor draws.
+Android's side -- the splash and the extra-key bar under the desktop -- is not in
+it; the screenshots below are Android's own.
 
-## Status
+Three constraints shape the stack, and they explain most of the odd decisions in
+this repository:
 
-Highly experimental. Most measurements below were taken on one device: a Xiaomi Pad 8 Pro
-(model 25091RP04G), Android 16 with HyperOS 3.0, a Snapdragon SM8750P with an Adreno GPU,
-a 3200x2136 panel and 12 GB of RAM. The `r16` soft-keyboard rows were measured on the owner's
-Samsung foldable phone (Android 17, Adreno 840), on its inner screen; everything else on the
-phone remains unmeasured. The
-current Omdroid build is the
-[`v0.0.23-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.23-alpha) pre-release; the
-APKs of releases 0.0.13 to 0.0.17 were withdrawn because they embedded a build-machine path
-(their notes stay up, `docs/omarchy/r10-release-0.0.18.md`), and the APKs of the Phoshdroid
-releases 0.0.1 to 0.0.12 were withdrawn with a note pointing here (their notes stay up too). Releases before `v0.0.14-alpha` are
-Phoshdroid builds -- postmarketOS with Phosh, a different guest under the same package id -- so
-do not install Omdroid over Phoshdroid: uninstall it first. Installing over it has not been tested.
+- **No DRM node.** An Android app gets no `/dev/dri`, so a VRAM-backed compositor
+  cannot start, and Hyprland has no X11 backend. Something has to be Hyprland's
+  parent and speak X11 to the app: that is cage.
+- **No SysV shared memory.** weston's X11 backend dies on `shmget`, so cage
+  presents through the X Present extension instead, on the pixman renderer.
+- **No systemd.** proot cannot be PID 1, so Hyprland is exec'd directly under
+  `dbus-run-session` with a restricted session bus, and the Omarchy user units
+  never start. NetworkManager, polkit and every `systemctl` call fail; the
+  desktop, the bar and the wallpaper do not depend on them.
 
-| Claim | How it was measured | Result | Row |
-| --- | --- | --- | --- |
-| A cold start hands over to the desktop by itself, five times in a row | `coldstart.sh 5`, which launches the app the way the launcher icon does and times every run from the launch | hand-over unaided 5/5 at 2.9-3.0 s, the desktop already drawn at 2.4-2.5 s (bar and wallpaper up, all sizes agreeing), no restart, no foreign activity | D2 |
-| A cold start opens no Android settings page | every activity on top during those five runs | only `LauncherActivity`, then `com.termux.x11.MainActivity` | D2 |
-| A clean install extracts the guest in 14.5 s and hands over by itself | `pm list packages` empty, `install.sh`, one cold start, the app's own launch lines in logcat | bootstrap 4.3 s, rootfs 10.2 s, ready marker 25.1 s, renderer path `AHardwareBuffer+EGLImageKHR` | r14 |
-| The geometry on the tablet's own panel | `probe.sh` plus a row scan of the screenshot | X root 3200x1971, cage window 3200x1970, monitor 3200x1970 at 120 Hz with scale 2 (logical 1600x985), bar 26 px, background 1600x985, first black row below the desktop | D3 |
-| Tapping the icon again while the desktop runs | two rounds, display activity timed and the process checked | display on top in 0.0 s and 0.1 s, same app process, one Hyprland | D4 |
-| Rotating while the app is in the background | `screen.sh rot` both ways, probe after each change | `VERDICT: PASS` +5.3 s each way, same process, the open `foot` window still listed | D5 |
-| Rotating, resizing and resetting in the foreground | four changes in a row, probe after each and again 4 s later | `VERDICT: PASS` in +2.6 to +2.7 s each, same process, `foot` still open | D6 |
-| Seven screen sizes, from a small phone to the native panel, including an odd height | one cold start per row with the display overridden | 7/7 PASS, hand-over unaided 2.6-3.2 s, X root equal to the prediction, monitor equal to the root rounded down to even | D7 |
-| A live size change is followed by restarting only the shell | guest watcher log and the layer sizes after the change | background layer back at the new logical size 2.4 s later, the open window stayed open | G4 |
-| A finger tap lands where it is put | `touchlog.c`, a full-screen layer surface that prints every `wl_touch` event, and one `input touchscreen tap` per point | 8/8 taps arrive as `wl_touch`, each within 1 screen px of the tap (a constant -1 px from the X11 hop), no scale and no mirror | touch D3.2 |
-| The stock bar reacts to a touch tap | `bartest.py touch 26`, all nine bar targets, one touch tap each | 9/9 react: five workspace switches, the Omarchy menu, three panels. Round 4 measured 0/9 in this mode | touch D3.3 |
-| The mobile gestures work as quick swipes, no hold | `input touchscreen swipe`, 100-200 ms per gesture, one DOWN/move stream/UP each | 7/7: back from x=20 and x=3, pill to home, dock to switcher, card flick closes a window, card tap switches, quick-settings pull-down. The dock swipe-up was 0/10 under simulated touch | touch D3.5, mobile R6 |
-| Two fingers reach a client as two touch points | a synthetic `uinput` multi-touch device moved two fingers 600 px in 20 steps, `touchlog` reading | ids 0 and 1 down at once, 42 motions, both tracked to the end; pointer emulation could only ever send one | touch D3.7 |
-| A hardware keyboard drives Omarchy | a `uhid` HID keyboard through Android InputReader and Termux:X11's key interceptor | SUPER+2/1/3 switch workspaces, SUPER+Return opens `foot`, SUPER+W closes it, Alt+Tab flips focus, Esc reaches the guest; Android's drawer, recents and back never fire | keys K5 |
-| Five Omamobile plugins load in the shell | the session's plugin scan file, `omarchy-shell shell listPlugins`, the shell's own log | 5 third-party entries, all five named and `omamobile.bar` active, 0 failed loads and 0 TypeError in 505 log lines | mobile M1, M2 |
-| The mobile UI switches to the stock session and back | one cold start per mode, `shell.json` compared with the image's stock file | desktop: stock bar 1600x26, 0 `omamobile` ids, `gaps 5 5 5 5`, 0 plugin links; mobile: 5 links and `gaps 0 0 0 0` | mobile M7 |
-| A cold start with the mobile UI hands over by itself | `coldstart.sh`, no nudge | unaided hand-over at +9.7 s, +10.3 s and +11.0 s, desktop PASS each time | touch D1, D3, mobile R7 |
-| Plugging in a monitor moves the running desktop there, unplugging brings it back | Android's simulated 1920x1080 display, five dock/undock cycles; then the owner's USB-C dock with a 3440x1440 HDMI monitor | the same X activity moved (no relaunch, same process), X root, cage and Hyprland 1920x1080, desktop UI ready in 2.8-5.9 s, back in the mobile UI on the tablet in 12-30 s, the open `foot` window kept throughout | dock T2-T5 |
-| A docked keyboard and mouse drive Omarchy whatever the tablet has focused | `uhid` keyboard and mouse with Android Settings focused on the tablet; then the owner's Corne keyboard and Magic Trackpad on the dock | typed text reached a terminal on the monitor and not Settings, SUPER+Return opened a terminal there, the pointer moved, left and right click and the wheel reached a client; unplugging gave both back to Android within 0.5 s. The owner's real dock: confirmed working | input I2-I4 |
-| `sudo` runs as fake root | `sudo id` in the live session; the device's own proot running the previous broker as a control | `uid=0(root)`, `sudo pacman -Q pacman` exit 0; the control refused every request with `peer is not this app` | sudo device finding 2 |
-| `yay` builds and installs an AUR package | first `yay --version`, then `yay -S cbonsai`, run it, `yay -R` | `yay` installed itself in 1 min 28 s, the next call took 0.19 s; after the hard-link repair restored 1,830 files, gcc linked and `cbonsai` was built, run and removed | input I0 |
-| The desktop shrinks for the soft keyboard and is ready in 202 ms | a synthetic focus record on the foldable phone (Android 17), with host and guest watcher timestamps on the same kernel clock | resize applied in 133 ms at animation start (`src=anim-start`, was 176 ms after the animation), monitor `1080x1362` (logical `540x681`), desk ready in 202 ms (was 232 ms) | r16 |
-| Toggling the soft keyboard does not restart the shell | soft-keyboard toggle cycles on the foldable phone (Android 17), guest watcher log and Quickshell PID | no shell restart on any toggle (was once per dismissal); the same Quickshell process stayed up | r16 |
-| The shell's layers match the keyboard-shrunk monitor instead of being cropped | guest watcher log and `probe.sh` with the soft keyboard raised on the foldable phone (Android 17) | `layers background=540x681 bar=540x44` on a `540x681` logical screen, laid out for the monitor in ~70 ms instead of cropped off the bottom (`VERDICT: PASS`) | r16 |
-| Android storage mounts at `~/Phone` and is bookmarked in the file manager | host logcat, guest listing and write read back over `adb shell cat`, `~/.config/gtk-3.0/bookmarks` and `/tmp/omarchy-session.log` on the tablet | `share: mode=auto all-files=true -> bind=true`, `/home/omarchy/Phone` (and `/sdcard`) holds 35 top-level entries, guest write read back from `/sdcard`, cold start 10.6-11.2 s on vs 10.3 s off; `file:///home/omarchy/Phone Omdroid Phone` added beside the owner's four bookmarks (`omdroid-share: bookmark added`) and removed when off (`omdroid-share: bookmark removed`, owner's lines untouched) | r11 share |
-| The guest home appears in Android's document picker and supports listing, creating and reading files | DocumentsUI picker on the tablet, `OmdroidDocumentsProvider` logcat, host `run-as` read-back and the bundled document viewer | `Omdroid` root listed in the picker, guest home listed (11 children with sizes and dates), `createDocument` created `Downloads/omdroid-provider-create.txt` (verified on host), and `openDocument` (`mode=r`) served `Downloads/omdroid-read-test.txt` (`hello from the guest side`) to the system viewer | r11 share |
-| Shared storage is on after an update, with the installer granting all-files access | `install.sh` over adb on the phone and on the tablet, then a cold start on each | installer printed `manage_external_storage granted=1` and `MANAGE_EXTERNAL_STORAGE: allow`; host logged `share: mode=auto all-files=true -> bind=true`; the running session's proot command line carried `/sdcard:/home/omarchy/Phone`; guest wrote `omdroid-share: bookmark added: file:///home/omarchy/Phone Omdroid Phone` | r13 |
+The launch is a handshake, not a timer. The app wipes the guest's
+`XDG_RUNTIME_DIR`, starts the X server and the proot guest with
+`/etc/phoshdroid/start.sh`, which builds the shell's plugin index and execs
+`cage -- session-child.sh`; that waits, bounded and with no fixed sleep, until
+cage's window equals the X root, then execs Hyprland. A watcher writes a ready
+marker once Hyprland answers and the bar and background layers fit the monitor,
+and only then does the app bring the display to the front -- with a 25 s fallback
+for an older guest image, a hard cap of 120 s, and an immediate give-up if the
+session process died.
 
-Rows D2-D7 are in `docs/omarchy/r3-device-report.md`; row G4 is in
-`docs/omarchy/r2-guest-report.md`. The `touch` rows are in `docs/omarchy/r5-touch-device-report.md`,
-the `keys` rows in `docs/omarchy/r4-input-report.md`, and the `mobile` rows in
-`docs/omarchy/r5-mobile-ui-device-report.md`; the `dock` rows are in
-`docs/omarchy/r7-dock-device-report.md`, the `input` rows in `docs/omarchy/r8-dock-input-report.md`,
-the `sudo` row in `docs/omarchy/r6-sudo-report.md`, the `r11 share` rows in
-`docs/omarchy/r11-shared-drive.md`, and the `r16` rows in
-`docs/omarchy/r16-ime.md` (with the shell relayout detail in `docs/omarchy/r16-shell-monitor.md`). The D rows were measured on the first build that
-combined the rewritten app and the rewritten guest session, made just before the round 3
-host changes listed under "Not verified yet" went in; the later rows come from the round 5
-builds, which start in about 10 s rather than 3.
+The X root is the only authority on the screen size; the app's prediction is a
+hint the guest never trusts. An odd root is normal (3200x1971 on the tablet,
+because the extra-key bar takes the rest), and the guest rounds each side down to
+even for cage's window. Rotation and folding change the root while the session
+runs: no session restart and no user action, only the shell restarts, which
+blinks the bar and the wallpaper for two or three seconds.
 
 ![Cold starts at six screen sizes, drawn to the same scale](docs/screenshots/screen-sizes.jpg)
 
-These are Android screenshots of six of the seven cold starts in row D7, to scale. Only
-the first is the tablet's own panel; the others are emulated on it with Android's display
-overrides (`screen.sh`). The two banners at the top right are Hyprland's own start-up
-warnings; see Known limits.
+**Touch.** A finger reaches the guest as an X11 touch event, and cage forwards it
+to Hyprland as a Wayland touch device. Upstream aquamarine 0.14.0 had no
+`wl_touch` at all, so Omdroid ships a patched aquamarine (patch `0002` in
+`rootfs/patches/aquamarine/`) that creates the device and normalises each contact
+to the output. With it a tap lands within one screen pixel of the finger, swipes
+and long presses arrive as `wl_touch`, and two fingers arrive as two points.
 
-Not verified yet:
+**Keyboard.** A hardware keyboard is intercepted before Android sees it by
+Termux:X11's accessibility service, which the app enables itself at launch. The
+one thing it needs from outside is `WRITE_SECURE_SETTINGS`, which `install.sh`
+grants. Every key is sent to the guest as a scancode, so the guest's keymap owns
+layout and repeat, and SUPER, Alt+Tab and Esc reach Hyprland instead of Android's
+drawer, recents and back gesture.
 
-- **The X11 cursor sensor.** The plugin loads against the image's own Hyprland and writes its
-  record, but no X11 client has flipped it to `1 0 0` yet: both attempts to drive it launched
-  Chromium into the wrong X server (`:0` is Xlorie, outside the session; `:1` refused a
-  connection). Accessibility coverage of Chromium and Brave is likewise unconfirmed — the a11y
-  source fired once on the fold (`src=both`), which proves the chain is live but not which apps
-  it reaches. See `docs/omarchy/r16-ime.md`.
-- **Rotation, fold/unfold geometry, the desktop UI mode and an external docked display** were not
-  exercised against round 16's monitor relayout. The keyboard path that shares its mechanism is
-  verified; the others are not.
-- **A fresh install where the storage app-op has never been touched.** The 0.0.25 changes were
-  measured on the phone and on the tablet as updates, and both already held the grant: the installer
-  printed `manage_external_storage granted=1` with `MANAGE_EXTERNAL_STORAGE: allow`, the host logged
-  `share: mode=auto all-files=true -> bind=true`, the running session's proot command line carried
-  `/sdcard:/home/omarchy/Phone`, and the guest wrote `omdroid-share: bookmark added:
-  file:///home/omarchy/Phone Omdroid Phone`. What remains untested is a device whose app-op has never
-  been set (the `--uid` retry path), a cold start from a default of `on` rather than a stored `auto`
-  (both devices kept `auto`, because a stored value is treated as a choice), and the Settings summary
-  refreshing after a grant made outside the app. `docs/omarchy/r13-share-default.md`.
-- `sudo` beyond `sudo id`, `sudo pacman -Q` and the AUR install `yay` ran: the interactive
-  prompt, Ctrl+C and `omarchy-pkg-add` have not been run on a device; the steps are in
-  `docs/omarchy/r6-sudo-report.md`.
-- Docking on the phone: Samsung DeX, whether a real unplug survives Samsung's teardown, and the
-  phone's monitor density. The checklist is in `docs/omarchy/r7-dock-device-report.md`.
-- The rotation lock's refusal path: on this tablet HyperOS does not enforce the `WRITE_SETTINGS`
-  app-op, so a refused write could not be produced on hardware and is covered by tests instead; a
-  timezone id the guest rejects leaves it on UTC with no log line yet. See
-  `docs/omarchy/r13-report.md`.
-- Docking with the round 12 additions: the Android bridge's tiles and the key bar's summon button
-  have only been used undocked, on the tablet's own panel; picture-in-picture for that button is
-  untested. The keyboard-settings gear was tapped on the 0.0.21 candidate: the preferences screen
-  opens with the app's process unchanged. See `docs/omarchy/r12-report.md`.
-- A clean install of a release. `v0.0.14-alpha` to `v0.0.22-alpha` have each been installed on the
-  tablet only as an update over an existing guest and cold-started with `probe.sh` passing (row T0
-  in `docs/omarchy/r4-touch-report.md` for 0.0.14). `v0.0.23-alpha` is the first clean install: the
-  package was uninstalled (`pm list packages` empty) and reinstalled, and the guest extracted from
-  nothing (row r14 in the claims table). Android refuses
-  apps hard links, so a guest extracted before 0.0.14 lacks the image's 1,832 hard-link members
-  (terminfo and zoneinfo aliases, `/usr/bin/ld`, `gawk`). The extractor now copies them (checked
-  on the build machine: all 76,382 files), and since 0.0.16 an older guest is repaired once at
-  session start (`omdroid-repair-links.sh`: 1,830 restored on the tablet, row input I0).
-- Software GPU mode's speed on hardware. Round 14 verified the half-resolution path on the tablet
-  for resolution, guest scale, stability and the picture; the numbers it rests on (455 % to 147 %
-  typing CPU, session PSS 944 to 545 MB) were measured at full resolution during round 11. A device
-  without an Adreno GPU -- the hardware the mode exists for -- has not been tested, and a docked
-  session deliberately stays native. See `docs/omarchy/r14-report.md`.
-- Real fingers, measured. The owner uses the phone and the tablet by hand, but every measured
-  touch was `adb shell input` or a synthetic `uinput` device:
-  Android InputReader and Termux:X11 see both like a finger, but with perfect straight-line
-  timing. Whether a human tap, flick and long press feel right has not been tried.
-- The keyboard cover. Only synthetic `uhid` HID keyboards have been used. The real cover's
-  firmware -- which device names it reports, whether its touchpad arrives as a touchpad, and
-  whether its Meta key is delivered at all -- is untested; `docs/omarchy/r4-input-report.md`
-  ends with the ten-minute checklist.
-- Pinch, rotate and three-finger gestures. Two points are proven to reach a client, not what
-  an app makes of them, and Hyprland's own touch workspace swipe
-  (`gestures:workspace_swipe_touch`) is off in this config and was not enabled.
-- The fresh-image path for the patched aquamarine. The packager copies `lib/` and that block
-  passes `bash -n`, but no guest image was repacked with it this round; on the device the
-  library came from the APK's overlay sync instead (row D3.1 in the touch report).
-- The idle lock. At 300 s idle the idle service runs `omarchy-system-lock` and it exits 0,
-  yet `omarchy-shell lock isLocked` stays false: under proot the lock timer fires and
-  nothing locks.
-- Installing Omdroid over an existing Phoshdroid. The package id is unchanged, so the APK
-  would replace the installed app; that update has still not been tried. Uninstall
-  Phoshdroid first.
-- Screen off and on: rows D8 and D9 are blocked. The tablet fell to its PIN keyguard on
-  wake and the display stayed behind it; the session itself survived (same process, probe
-  passing, window still open).
-- Session-end reporting and the error screen (H10-H15) are unit-tested only; the launch
-  decision and the guest-overlay sync run on the device in every cold start.
-- A foldable phone, measured. The owner runs 0.0.15 on a Samsung foldable and reports it works
-  well; folding and unfolding with a session open, and docking it, have not been measured.
+**Soft keyboard.** Android's keyboard is raised when a guest text field takes
+focus and hidden when it loses it, and the desktop shrinks rather than being
+overlaid: the app applies the inset at the start of Android's animation, and the
+guest's helpers follow the new X root, re-laying out the bar and panels without
+restarting the shell. Focus is detected by a Wayland input-method client, an
+AT-SPI accessibility watcher and a Hyprland cursor-shape plugin, so Wayland,
+GTK/Qt and X11 apps each have a path. The X11 path is the newest and least proven
+part.
 
 ## Mobile UI
 
 The guest ships a phone-shaped UI, built from five plugin trees vendored from
-[Omamobile](https://github.com/derekross/omamobile) (MIT; the commit, the upstream files and the
-local changes are listed in `rootfs/overlay/etc/phoshdroid/omamobile/SOURCE.md`): a 44 px status
-bar, a pull-down quick-settings sheet, a dock with an app drawer and a home pill, an edge-swipe
-back gesture that sends Escape to the focused window (or goes home from a terminal), and a
-recent-apps switcher. Type is 16 px (stock 12), controls are 44 px (stock 28), windows tile with
-no gaps, the idle screensaver is off, and the pointer hides after a touch. Only these five are
-vendored: each of the others stands on hardware, systemd or a service that proot does not have.
+[Omamobile](https://github.com/derekross/omamobile) (MIT; the commit, the upstream
+files and the local changes are listed in
+`rootfs/overlay/etc/phoshdroid/omamobile/SOURCE.md`): a 44 px status bar, a
+pull-down quick-settings sheet, a dock with an app drawer and a home pill, an
+edge-swipe back gesture that sends Escape to the focused window, and a recent-apps
+switcher. Type is 16 px (stock 12), controls are 44 px (stock 28), windows tile
+with no gaps, and the pointer hides after a touch.
 
-It is the default. The switch is one file, read at each session start, so it applies on the next
-start and never mid-session:
+It is the default, and the switch is one file read at each session start, so it
+applies on the next start and never mid-session:
 
 ```bash
 echo desktop > ~/.config/omdroid/ui   # the stock Omarchy session, next start
@@ -197,338 +195,220 @@ echo mobile  > ~/.config/omdroid/ui   # the phone UI, next start
 rm ~/.config/omdroid/ui               # same as mobile
 ```
 
-`desktop` puts the stock bar, sizes and gaps back, undoing only the keys and links the switch
-wrote. Under proot the switcher's cards are the app's icon and window title rather than live
-window copies, because a live copy needs a dmabuf version Hyprland does not offer here. Quick
-settings is honest about hardware the guest lacks, and round 12 made two of its tiles real:
-Wi-Fi and Bluetooth read Android's own state (three states: on, off, or unknown when the host has
-not confirmed the reading), and the Wi-Fi tile opens Android's Wi-Fi settings on the display the
-shell is on. Mobile data, torch, fingerprint and the brightness slider stay dimmed with their
-reason, while volume, Do Not Disturb, dark theme, clipboard (text), screenshot, rotation,
-autorotate and stay-awake work.
+`desktop` puts the stock bar, sizes and gaps back, undoing only the keys and links
+the switch wrote. Under proot the switcher's cards are the app's icon and window
+title rather than live window copies, because a live copy needs a dmabuf version
+Hyprland does not offer here. Quick settings is honest about hardware the guest
+lacks: Wi-Fi and Bluetooth read Android's own state, and the Wi-Fi tile opens
+Android's Wi-Fi settings; mobile data, torch, fingerprint and the brightness
+slider stay dimmed with their reason, while volume, Do Not Disturb, dark theme,
+clipboard (text), screenshot, rotation, autorotate and stay-awake work.
 
 <img src="docs/screenshots/mobile-desktop.jpg" width="800" alt="The mobile UI's home screen on the tablet: the 44 px bar with a clock and a Wi-Fi-off icon, the wallpaper, and the Search apps dock above Android's extra-key bar">
 <img src="docs/screenshots/mobile-quicksettings.jpg" width="800" alt="The expanded quick-settings sheet: three columns of tiles on page one, every missing backend dimmed with its reason, and the notification shade">
 
-Both are Android screenshots of the round 5 build (row R8 in
-`docs/omarchy/r5-mobile-ui-device-report.md`).
-
 ## Docking
 
-**Working on the tablet with a real USB-C dock, monitor, keyboard and trackpad; untested on a
-phone.** The design: plug the phone into a
-monitor and the desktop moves there, in the `desktop` UI; unplug it and the session keeps running
-while Android is normal again, with the same desktop waiting when you open Omdroid in the `mobile`
-UI. Nothing restarts: the monitor is just where the X surface is drawn, and the guest's UI mode is
-a file the shell re-reads in place.
+**Working on the tablet with a real USB-C dock, monitor, keyboard and trackpad;
+untested on a phone.** Plug the phone into a monitor and the desktop moves there
+in the `desktop` UI; unplug it and the session keeps running while Android is
+normal again, with the same desktop waiting when you open Omdroid in the `mobile`
+UI. Nothing restarts: the monitor is just where the X surface is drawn, and the
+guest's UI mode is a file the shell re-reads in place.
 
-- **Plug.** Android reports the display, the app writes `desktop` into the guest's
-  `~/.config/omdroid/ui`, the watcher re-applies `omdroid-ui.sh` + the plugin index and restarts
-  only the shell (about 2.4 s, windows and session untouched), and the X activity is started on —
-  or re-launched onto — the monitor with `setLaunchDisplayId`. The phone screen stays Android. The
-  extra-key bar stays hidden until the small button in the desktop's bottom-right corner summons
-  it, and, on Android 16.1+, the window asks
-  for keyboard capture so <kbd>Super</kbd> reaches Hyprland instead of opening the system's own
-  shortcut.
-- **Unplug.** Android migrates the window back to the built-in display, the app writes `mobile`,
-  the shell switches back in place. The X server and the proot session are in the app's process,
-  and the manifest asks Samsung to keep that process alive across the teardown.
-- **The pin.** The dock decides by default; `~/.config/omdroid/ui-pin` overrides it, so
-  `echo desktop > ~/.config/omdroid/ui-pin` keeps the stock desktop UI on the phone and
-  `echo mobile > ~/.config/omdroid/ui-pin` keeps the phone UI on the monitor. `echo auto >` (or
-  deleting the file) follows the dock again. `~/.config/omdroid/ui` itself is host-owned while the
-  pin is `auto`.
-- **Proven on the tablet's simulated display** (`docs/omarchy/r7-dock-device-report.md`): the
-  running window moves to the display and back with the session, its windows and its PIDs
-  untouched, the desktop takes the display's full size, and SUPER reaches the guest through the
-  accessibility service on an Android without the keyboard-capture API.
-- **Keyboard and mouse belong to the desktop while docked.** Android keeps its focus and its
-  pointer on the built-in screen (HyperOS has no desktop mode: the cursor cannot reach the monitor
-  and the monitor never gets focus), so Omdroid's accessibility service takes them instead: every
-  physical keyboard (the tablet's keyboard cover too) types on the monitor whatever Android app has
-  focus, and every mouse or touchpad drives Hyprland's cursor with relative motion, buttons, the
-  wheel and two-finger scroll. The touchscreen and the on-screen keyboard stay Android's, as do
-  power, volume, media and brightness keys. Android's own arrow still moves on the tablet screen
-  but clicks nothing there. Undocking, a stopped app, the lock screen or Samsung DeX (whose
-  pointer reaches the monitor by itself) hand everything back to Android at once. Proven with a
-  synthetic USB keyboard and mouse on the simulated display (`docs/omarchy/r8-dock-input-report.md`);
-  logcat: `adb logcat -s KeyInterceptor:* | grep input:`.
-- **DeX fullscreen.** A Samsung tablet can reopen Omdroid as a floating task. Use its
-  fullscreen caption button or the explicit [ADB fullscreen helper](docs/omarchy/fullscreen.md)
-  before starting a receiver that detects its output size at startup.
-- **Desktop bar and mobile fullscreen.** Keep Omarchy's workspace bar on the tablet
-  with the [desktop UI pin](docs/omarchy/fullscreen.md#keeping-omarchys-workspace-bar).
-  In mobile mode, when an app explicitly enters fullscreen, a short swipe up from
-  the bottom center returns Home without closing it. Fullscreen has no visible
-  home pill or reserved bottom strip, and the status bar stays covered after rotation.
-- **Not proven yet.** External-monitor Samsung DeX and whether unplug survives Samsung's
-  teardown; only a Samsung phone can show those. The owner's dock test confirmed typing, the pointer and clicks; trackpad
-  gestures beyond those were tried by hand, not measured.
-- **Known limit.** A running session keeps the UI scale it started with: docked from the phone it
-  stays at scale 2 (a 1080p monitor gets a 960x540 desktop), and a session started on the monitor
-  keeps scale 1 after unplug (a tiny phone UI until Omdroid is restarted). Those are the dock round's device items; `docs/omarchy/r7-dock-report.md` has the log
-  lines to check and what each one means.
+- **Plug.** Android reports the display, the app writes `desktop` into the
+  guest's `~/.config/omdroid/ui`, the watcher re-applies the UI script and the
+  plugin index and restarts only the shell (about 2.4 s, windows and session
+  untouched), and the X activity is started on -- or re-launched onto -- the
+  monitor. The extra-key bar stays hidden until the small button in the desktop's
+  bottom-right corner summons it, and on Android 16.1+ the window asks for
+  keyboard capture so SUPER reaches Hyprland.
+- **Unplug.** Android migrates the window back to the built-in display, the app
+  writes `mobile`, and the shell switches back in place.
+- **The pin.** The dock decides by default; `~/.config/omdroid/ui-pin` overrides
+  it, so `echo desktop > ~/.config/omdroid/ui-pin` keeps the stock desktop UI on
+  the phone and `echo mobile >` keeps the phone UI on the monitor. `auto` (or
+  deleting the file) follows the dock again.
+- **Keyboard and mouse belong to the desktop while docked.** On a tablet whose
+  Android has no desktop mode the cursor cannot reach the monitor and the monitor
+  never gets focus, so Omdroid's accessibility service takes them: every physical
+  keyboard types on the monitor whatever Android app has focus, and every mouse
+  or touchpad drives Hyprland's cursor. Undocking, a stopped app, the lock screen
+  or Samsung DeX hand everything back to Android at once.
+- **Known limit.** A running session keeps the UI scale it started with: docked
+  from the phone it stays at scale 2 (a 1080p monitor gets a 960x540 desktop), and
+  a session started on the monitor keeps scale 1 after unplug.
 
-The interface between the app and the guest (the mode file, the pin, the log lines) is in
-`docs/omarchy/launch-contract.md` §8.
+The interface between the app and the guest (the mode file, the pin, the log
+lines) is in `docs/omarchy/launch-contract.md` §8.
 
 ## Shared storage
 
-Files cross between Android and the guest in both directions, through two separate mechanisms.
+Files cross between Android and the guest in both directions, through two
+separate mechanisms.
 
-- **Android to desktop (`~/Phone`).** When storage sharing is on, the host bind-mounts `/sdcard`
-  at `/home/omarchy/Phone` (and at `/sdcard`) in the guest and exports `OMARCHY_SHARE=storage`.
-  At session start, `/etc/phoshdroid/share/session-start.sh` pins `file:///home/omarchy/Phone` in
-  the guest's file manager (`~/.config/gtk-3.0/bookmarks`, read by GTK3 and GTK4) as **Omdroid
-  Phone**, and removes that line when sharing is turned off unless you have edited it. Sharing is
-  **on by default** (`bind_sdcard_mode` = `on`, shown as *Always* in Settings -> Storage ->
-  *Share Android storage*).
-- **Desktop to Android (Files app).** The guest home `/home/omarchy` appears in Android's Files
-  app and any system document picker as a storage root called **Omdroid** (*The Omarchy home
-  inside Omdroid*), served by `OmdroidDocumentsProvider` (authority
-  `com.phoshdroid.app.documents`). It supports reading, writing, creating, deleting (recursive,
-  never following symlinks, with no trash) and renaming files, and resolves symlinks in guest
-  space so nothing outside `/home/omarchy` can be reached. This direction needs no switch and no
-  storage grant, stays available even when `~/Phone` sharing is off, and serves nothing until the
-  guest has finished extracting.
-- **The storage grant and modes.** Full access to `/sdcard` requires Android's
-  `MANAGE_EXTERNAL_STORAGE` app-op. `docs/omarchy/tools/install.sh` grants it over adb
-  (`appops set com.phoshdroid.app MANAGE_EXTERNAL_STORAGE allow`, retrying with `--uid` when a
-  prior deny left a blocking uid mode) and reads the app-op back, so a sideloaded install gets the
-  full tree where the device accepts the app-op. Without that grant — for example when the APK is
-  installed directly on the device or an OEM refuses the app-op — Android 13+ at `targetSdk` 35
-  ignores `READ_EXTERNAL_STORAGE` and no `READ_MEDIA_*` permission is declared: mode `on` still
-  binds `/sdcard`, but the guest sees only the app's own directories plus the `Android/data` and
-  `Android/obb` names, which do not open. To allow the full tree by hand, enable it in Android
-  Settings -> Special app access -> All files access, or open Omdroid's Settings -> Storage ->
-  *Share Android storage* (choosing *Always* or *Automatic* opens that system page when the grant
-  is missing, and never during launch). Two other modes remain explicit choices there: `auto`
-  (*Automatic (only with all-files access)*, which mounts `~/Phone` only while the grant is held)
-  and `off` (*Off*, which omits the bind and removes the bookmark).
-- **Media store caveat.** A file the guest writes into `~/Phone` is not in Android's media store
-  until something scans it, so gallery apps will not show it by themselves.
+- **Android to desktop (`~/Phone`).** When storage sharing is on, the host
+  bind-mounts `/sdcard` at `/home/omarchy/Phone` in the guest. At session start
+  the guest pins `file:///home/omarchy/Phone` in the file manager's bookmarks as
+  **Omdroid Phone**, and removes that line when sharing is turned off unless you
+  edited it. Sharing is **on by default** (Settings -> Storage -> *Share Android
+  storage*).
+- **Desktop to Android (Files app).** The guest home `/home/omarchy` appears in
+  Android's Files app and any system document picker as a storage root called
+  **Omdroid**, served by `OmdroidDocumentsProvider`. It supports reading, writing,
+  creating, deleting and renaming, resolves symlinks in guest space so nothing
+  outside `/home/omarchy` can be reached, and needs no switch and no grant.
+- **The grant.** Full access to `/sdcard` requires `MANAGE_EXTERNAL_STORAGE`,
+  which `install.sh` grants over adb. Without it, mode `on` still binds `/sdcard`
+  but the guest sees only the app's own directories plus `Android/data` and
+  `Android/obb`. To allow the full tree by hand, use Android Settings -> Special
+  app access -> All files access.
 
-The binds, the mode rule, the provider's path rules and the log lines are in
-`docs/omarchy/launch-contract.md` §10; the tablet measurements are in
-`docs/omarchy/r11-shared-drive.md`, and the host verification for the `on` default and installer
-grant is in `docs/omarchy/r13-share-default.md`.
+The binds, the mode rule and the provider's path rules are in
+`docs/omarchy/launch-contract.md` §10.
 
-## How it works
+## What is measured
 
-```mermaid
-graph TD
-    A["Android app process<br/>com.phoshdroid.app"] --> B["Termux:X11 / Xlorie<br/>in-process X server, DISPLAY=:0"]
-    B --> C["cage<br/>nested Wayland parent, x11 backend, pixman"]
-    C --> D["Hyprland<br/>patched KGSL build, aquamarine wayland backend"]
-    D --> E["omarchy-shell (Quickshell)<br/>bar, wallpaper, plugins"]
-    D --> F["windows: foot, browsers, editors"]
-    C -. "touch, keyboard" .-> B
-```
+Most rows below were measured on one tablet: a Xiaomi Pad 8 Pro, Android 16 with
+HyperOS 3.0, Snapdragon SM8750P with an Adreno GPU, a 3200x2136 panel and 12 GB
+of RAM. The keyboard rows and the agent's model run were measured on the owner's
+Samsung foldable.
 
-Three constraints shape the stack:
+| Claim | How it was measured | Result |
+| --- | --- | --- |
+| A cold start hands over to the desktop by itself, five times in a row | `coldstart.sh 5` | unaided 5/5 at 2.9-3.0 s, desktop drawn at 2.4-2.5 s, no restart |
+| A clean install extracts the guest in 14.5 s and hands over by itself | uninstall, `install.sh`, one cold start | bootstrap 4.3 s, rootfs 10.2 s, ready marker 25.1 s |
+| A cold start opens no Android settings page | every activity on top during five runs | only `LauncherActivity`, then the X activity |
+| Seven screen sizes, from a small phone to the native panel, odd height included | one cold start per row with the display overridden | 7/7 PASS, X root equal to the prediction |
+| A live size change is followed by restarting only the shell | guest watcher log and layer sizes | background layer back at the new size 2.4 s later, window stayed open |
+| A finger tap lands where it is put | a `wl_touch` logging layer surface, one tap per point | 8/8, each within 1 screen px (a constant -1 px from the X11 hop) |
+| Two fingers reach a client as two touch points | synthetic `uinput` multi-touch, `touchlog` reading | ids 0 and 1 down at once, 42 motions, both tracked |
+| The mobile gestures work as quick swipes | `input touchscreen swipe`, 100-200 ms each | 7/7 gestures |
+| A hardware keyboard drives Omarchy | `uhid` HID keyboard through the key interceptor | SUPER+2/1/3 switch workspaces, SUPER+Return opens `foot`, Alt+Tab flips focus, Android never fires |
+| The soft keyboard shrinks the desktop and does not restart the shell | synthetic focus record, host and guest timestamps on one clock | resize in 133 ms at animation start, desk ready in 202 ms, same Quickshell process |
+| Plugging in a monitor moves the running desktop there, unplugging brings it back | Android's simulated 1920x1080 display, five cycles; then a real dock with a 3440x1440 monitor | same X activity moved, no relaunch, the open `foot` window kept throughout |
+| A docked keyboard and mouse drive Omarchy | `uhid` devices with Android Settings focused; then a real keyboard and trackpad | typing and the pointer reached the monitor, not Settings |
+| `sudo` runs as fake root | `sudo id` in the live session | `uid=0(root)`, `pacman -Q` exit 0 |
+| `yay` builds and installs an AUR package | `yay -S cbonsai`, run it, remove it | `yay` installed itself in 1 min 28 s, then `cbonsai` built and ran |
+| Qwen4-35B-A3B runs on a phone | real `llama-server` + real proxy in the guest, one streamed completion | health 200, answer streamed to the end, 8.8 tok/s generation, 10.2 tok/s prompt eval, no process left behind |
 
-- **No DRM node.** An Android app gets no `/dev/dri`, so a VRAM-backed compositor cannot
-  start. Hyprland has no X11 backend either (aquamarine offers DRM, nested Wayland,
-  headless and null), so something must be Hyprland's parent and speak X11 to the app.
-- **No SysV shared memory.** weston's X11 backend dies here with `x11shm: failed to
-  allocate SHM segment`, because Android blocks `shmget`; cage (wlroots) presents through
-  the X Present extension instead, on the pixman renderer.
-- **No systemd.** proot cannot be PID 1, so Hyprland is exec'd directly under
-  `dbus-run-session` with a restricted session bus, and the Omarchy user units never start.
-
-The launch is a handshake, not a timer. In order:
-
-1. The app wipes `<prefix>/tmp/omarchy-runtime/`, the guest's `XDG_RUNTIME_DIR`, and
-   the stale proot sockets of the previous run. Nothing in it is meant to survive a
-   session: a leftover plugin scan file makes the shell read the previous session's
-   plugins.
-2. The app starts the X server, then the proot guest with `/etc/phoshdroid/start.sh`.
-   No host-side Wayland compositor is started.
-3. `start.sh` builds the shell's plugin index, removes a stale ready marker, starts the
-   resize helper and the watcher, and execs `dbus-run-session ... cage --
-   session-child.sh`.
-4. `session-child.sh` waits, bounded and with no fixed sleep, until cage's window equals
-   the X root, then execs Hyprland. Hyprland's own configuration starts the shell.
-5. The watcher writes `$XDG_RUNTIME_DIR/omarchy-ready` once Hyprland answers, has one
-   monitor equal to the X root, and the `omarchy-bar` and `omarchy-background` layers
-   fit it.
-6. The app waits for that marker -- with a 25 s fallback for an older guest image, a
-   hard cap of 120 s, and an immediate give-up if the session process died -- and only
-   then brings the display activity to the front.
+The full evidence, per row, with the log lines and the reports they come from, is
+in `docs/omarchy/` -- the `r*`-report files for the desktop rounds and
+`llamacpp-backend.md`, `llamacpp-unix-socket.md` and `qwen4-llamacpp.md` for the
+agent.
 
 ![The tablet's screen right after a cold start: the bar, the wallpaper, Hyprland's two start-up banners, and Android's extra-key bar under the desktop](docs/screenshots/desktop.jpg)
-
-The X root is the only authority on the screen size. The app predicts it before the
-surface exists and passes it as a hint; the guest never trusts the hint over the root.
-An odd root is normal -- 3200x1971 on the tablet, because the extra-key bar takes the
-rest -- and the guest rounds each side down to even for cage's window, so the logical
-size stays integral at scale 2 and the spare pixel row stays black. Rotation and folding
-change the root while the session runs: no session restart and no
-user action, only the shell restarts, which blinks the bar and the wallpaper for about
-2-3 s. Scale is 1 or 2; the guest quantises a fractional request (1.5 comes out as 1.6),
-so the app offers integers only.
-
-![Three terminals tiled in the session: fastfetch, the session's processes and themes, kernel and Hyprland versions](docs/screenshots/terminal.jpg)
-
-**Touch.** A finger reaches the guest as an X11 touch event: Termux:X11 runs in direct touch
-(`touchMode` "3") and Xlorie hands the touch to cage, whose wlroots X11 backend builds a
-`wlr_touch` and forwards it to its only client, the nested Hyprland. Hyprland's input, though,
-comes from aquamarine's Wayland backend, and aquamarine 0.14.0 had no `wl_touch` at all, so no
-touch device existed and a tap reached nothing (`hyprctl devices` printed `touch: []`). Omdroid
-ships a patched aquamarine (patch `0002` in `rootfs/patches/aquamarine/`, built by
-`rootfs/build-aquamarine.sh`) that binds `wl_seat.get_touch`, creates the device and normalises
-each contact to the output; the library travels in the APK and `start.sh` puts it first in
-`LD_LIBRARY_PATH` (`rootfs/overlay/etc/phoshdroid/lib/`). With it a tap lands within one screen
-pixel of the finger, swipes and long presses arrive as `wl_touch`, and two fingers arrive as two
-touch points.
-
-**Keyboard.** A hardware keyboard is intercepted before Android sees it by Termux:X11's
-`KeyInterceptor` accessibility service, which the app enables itself at launch by merging its
-component into `enabled_accessibility_services`; the one thing it needs from outside is
-`WRITE_SECURE_SETTINGS`, which `install.sh` grants. Every key is sent to Xlorie as a scancode
-(`preferScancodes`), so the guest's keymap owns layout and repeat: SUPER, Alt+Tab and Esc reach
-Hyprland, and Android's app drawer, recents and back gesture never fire. Without the grant the
-service is not enabled and the log says so (`launch: key-capture no WRITE_SECURE_SETTINGS`).
-
-**Soft keyboard.** Android's on-screen keyboard is raised when a guest text field takes focus and
-hidden when it loses it (Settings -> Input -> *Keyboard follows text focus*, on by default). Three
-guest-side sources write the same one-line record (`1 <hint> <purpose>` or `0`) into
-`$XDG_RUNTIME_DIR` (`<prefix>/tmp/omarchy-runtime/` on the host): a passive Wayland input-method
-client (`omdroid-text-focus`) observing `zwp_text_input_v3` for Wayland clients, an AT-SPI
-accessibility bus watcher (`omdroid-text-focus-a11y`) for toolkits that publish editable focus
-events, and a Hyprland cursor-shape plugin (`omdroid-text-focus-cursor.so`) watching for an I-beam
-cursor for X11 clients. The host watches all three files (`TextFocusWatcher`; any active source
-counts), leaves the keyboard alone while docked, and suppresses it whenever a real alphabetic
-hardware keyboard has typed recently (within five minutes) rather than guessing from whether one is
-attached. X11 coverage is the newest and least proven part: the cursor plugin loads and writes its
-record, but no X11 client has flipped it on hardware yet, and accessibility coverage of Chromium
-and Brave is unconfirmed.
-
-When the keyboard opens, the desktop shrinks rather than being overlaid. The host applies the IME
-bottom inset at the start of Android's keyboard animation (`FullscreenWorkaround` and
-`ImeResizePolicy`), shrinking Xlorie's X root; `fit-x11.py` and `omarchy-watch.py` wake via
-`select()` on the X socket so cage's window and Hyprland's monitor follow. Because Hyprland skips
-layer re-arrangement on a nested Wayland output resize, `omarchy-watch.py` triggers Hyprland's
-soft monitor relayout over `.socket.sock`, so Quickshell re-lays out the bar and panels for the
-new size without restarting the shell and bottom-anchored panels sit above the keyboard instead of
-behind it. The host/guest focus interface is in `docs/omarchy/launch-contract.md` §15, and the
-round 16 measurements and stream reports are in `docs/omarchy/r16-ime.md`.
 
 ## Requirements
 
 - Android 12 (API 31) or newer, arm64.
-- A Qualcomm Adreno GPU for the accelerated path (Mesa KGSL). Without it the guest
-  falls back to software rendering (`swrast`/`pixman`); there is no virgl route,
-  because the payload contains no `virpipe` driver.
-- About 6.5 GB free in the app's private storage. The APK carries a 1.0 GB zstd guest
-  image that expands to about 3.5 GB (61,908 files extracted on the build machine,
-  3,528,869,198 bytes), and the app refuses to extract when less than 6.5 GB is available.
-- Sideloading: the APK is about 1.1 GB, which puts it out of Play's reach. The Android
-  package id is still `com.phoshdroid.app`; renaming it is a separate, upgrade-breaking
-  change.
+- **Desktop:** a Qualcomm Adreno GPU for the accelerated path (Mesa KGSL). Without
+  it the guest falls back to software rendering (`swrast`/`pixman`); there is no
+  virgl route, because the payload contains no `virpipe` driver. About **6.5 GB**
+  free in the app's private storage: the APK carries a zstd guest image that
+  expands to about 3.5 GB, and the app refuses to extract with less room.
+- **Agent:** about **3 GB** free for the guest image (about 980 MB extracted), and
+  24 GB more for the Qwen4 weights if you download the big model. A 4 KiB-page
+  kernel for the llama.cpp backend. 12 GB of RAM is the reference device.
+- **No account, no telemetry, no network for inference.** The agent's proxy and
+  engine live inside the guest; the only outbound traffic is a model download you
+  asked for.
+- Sideloading: the desktop APK is about 1.1 GB, the agent APK about 350 MB.
 
-## Build and install
-
-To install the pre-release, download `omdroid-0.0.23-alpha.apk` (about 1.1 GB) from the
-[`v0.0.23-alpha` release](https://github.com/zweck/omdroid/releases/tag/v0.0.23-alpha) and sideload it: `adb install omdroid-0.0.23-alpha.apk`,
-or open the file from a file manager on the device. HyperOS and MIUI refuse `adb install`;
-see the end of this section. The first start extracts the guest; that took 14.5 s on the test
-tablet from an empty data directory (it took 104 s before 0.0.23 and 284 s with the 0.0.17-era
-image).
-
-To build it yourself:
+## Build from source
 
 ```bash
 git clone --recursive https://github.com/zweck/omdroid.git
 cd omdroid
 git config core.hooksPath .githooks     # optional: pre-push runs the unit tests
-
-# Guest image. Downloads the pinned upstream bundle (~1.2 GB), verifies its
-# sha256, applies the guest overlay, unpacks cage/wlroots/libliftoff from
-# Arch Linux ARM, and writes a zstd tar (a gzipped one with
-# OMDROID_IMAGE_CODEC=gzip). Needs ~6 GB free; no root.
-./rootfs/package-omarchy-rootfs.sh
-
-# Termux prefix and the host binaries that must live in jniLibs.
-./rootfs/build-bootstrap.sh
-
-# Repack the guest, build the APK, run the unit tests. --no-repack skips the first step.
-./docs/omarchy/tools/build-chain.sh
 ```
 
-The toolchain is JDK 17, Gradle 8.11.1, AGP 8.7.3 and Kotlin 2.1.0, with
-`compileSdk`/`targetSdk` 35, `minSdk` 31 and NDK 27.2.12479018.
+The two guest images are separate artifacts, and each flavour stages only the one
+it ships. Set `OMDROID_GRAPHICS_PACKAGE`, `OMDROID_GRAPHICS_KEY` and
+`OMDROID_GRAPHICS_FINGERPRINT` to the reviewed signed graphics artifact and its
+public key before packaging; see [the runtime build instructions](rootfs/graphics-runtime/README.md).
 
-The CI gate is `./gradlew :app:lintDebug` and `./gradlew :app:test`. CI does not
-assemble the APK, because the guest asset is too large for it.
+```bash
+./rootfs/package-omarchy-rootfs.sh                    # desktop guest -> rootfs.bin (long)
+./rootfs/package-omarchy-rootfs.sh --variant agent    # agent guest -> rootfs-agent.bin
+./rootfs/build-bootstrap.sh                           # Termux prefix + jniLibs + bootstrap.bin
+./gradlew :app:assembleOmdroidDebug                   # -> app/build/outputs/apk/omdroid/debug/
+./gradlew :app:assembleTensorfoldDebug                # -> app/build/outputs/apk/tensorfold/debug/
+```
+
+`docs/omarchy/tools/build-chain.sh` is the desktop build end to end: it repacks
+the guest, verifies the overlay inside the image, deletes the old APK, assembles
+and runs the unit tests. The toolchain is JDK 17, Gradle 9.5.0, AGP 9.3.3 and
+AGP's built-in Kotlin 2.4.21, with `compileSdk` 37.2, `targetSdk` 35, `minSdk` 31
+and host NDK 27.2.12479018. The embedded X11 module uses NDK 29.
 
 Four packaging notes. The guest packager caches the upstream bundle in
 `~/omarchy-payload` (override with `OMARCHY_PAYLOAD_DIR`), so it is not tied to one
-machine; the pmOS-era `rootfs/package-rootfs.sh` and `rootfs/build-rootfs.sh` are still
-in the tree but not part of this build. Only the debug variant is usable:
-`compressReleaseAssets` runs out of memory on the multi-gigabyte asset, and a release
-build signs with the debug keystore. Delete the old APK before assembling after an asset
-change, or the package step appends to it and the next APK is twice the size;
-`build-chain.sh` does that for you.
+machine. Only the debug variant is usable: `compressReleaseAssets` runs out of
+memory on the multi-gigabyte asset, and a release build signs with the debug
+keystore anyway. Delete the old APK before assembling after an asset change, or
+the package step appends to it and the next APK is twice the size;
+`build-chain.sh` does that for you. The build fails, by design, when a flavour's
+guest image is present but wrong -- `verifyOmdroidAssets` and
+`verifyTensorfoldGuestImage` read the staged tree, so a regression in the asset
+staging is caught on the host, not on the phone.
 
-HyperOS and MIUI refuse `adb install` with `INSTALL_FAILED_USER_RESTRICTED`.
-`docs/omarchy/tools/install.sh` tries the package manager first (`pm install -r -t` from
-`/data/local/tmp`, about 90 s, no taps; it needs Install-via-USB allowed for the shell), and falls
-back to pushing the APK to `/sdcard/Download` and driving Android's own package installer by
-tapping the buttons it finds by their text. Either way it grants the permissions the app needs
-and compares the installed APK's sha256 with the local file. App data survives, so it is an
-update; the 1.1 GB push takes a few minutes.
+The CI gate is `./gradlew :app:lintDebug` and `./gradlew :app:test`. CI does not
+assemble an APK, because the guest assets are too large for it.
+
+How the pieces fit together is in `docs/omarchy/ARCHITECTURE.md`; the host/guest
+interface -- which neither side changes alone -- is
+`docs/omarchy/launch-contract.md`; the agent's engine, launch flags and catalogue
+schema are in `docs/omarchy/llamacpp-backend.md`, with the socket decision in
+`docs/omarchy/llamacpp-unix-socket.md` and the sizing research in
+`docs/omarchy/qwen4-llamacpp.md`.
 
 ## Developing and debugging on a device
 
-Every script takes the device from the `TABLET_SERIAL` environment variable (its adb
-serial) and stops if it is not set, so a second attached device is never picked by
-accident. The scripts are in `docs/omarchy/tools/`. A cold start re-syncs the guest's
-`/etc/phoshdroid` files from the APK, so a fix pushed in by hand lasts only until the next
-start unless the APK carries it.
+Every script takes the device from the `TABLET_SERIAL` environment variable (its
+adb serial) and stops if it is not set, so a second attached device is never
+picked by accident. The scripts are in `docs/omarchy/tools/`. A cold start
+re-syncs the guest's `/etc/phoshdroid` files from the APK, so a fix pushed in by
+hand lasts only until the next start unless the APK carries it.
 
 | Tool | What it does |
 | --- | --- |
-| `probe.sh` | One adb round trip: prints the X root, cage's window, the Hyprland monitor, every layer surface, the client count and the ready marker, then `VERDICT: PASS` or the link in the chain that is wrong. |
-| `coldstart.sh` | Cold-starts the app the way the launcher icon does, times the hand-over and the desktop per run, and screenshots each run. |
+| `probe.sh` | One adb round trip: the X root, cage's window, the Hyprland monitor, every layer surface, the client count and the ready marker, then `VERDICT: PASS` or the link in the chain that is wrong. |
+| `coldstart.sh` | Cold-starts the app the way the launcher icon does, times the hand-over and the desktop, screenshots each run. |
 | `screen.sh` | Emulates other screens with Android's own overrides: `set <W>x<H> <dpi>`, `rot <0\|1\|2\|3\|auto>`, `reset`, `show`. |
-| `hc.sh` | hyprctl against the live session from a second proot, including `dispatch`. |
-| `sx.sh` | Runs a shell command inside the live session: same proot, session bus, Wayland socket. |
-| `gx.sh` | Runs a shell command in the guest as uid 1000, with no live session needed. |
-| `gpush.sh` | Copies one file into the extracted guest. |
-| `shot.sh` | Screenshots the tablet and prints numbers that judge the result without eyes. |
+| `hc.sh` / `sx.sh` / `gx.sh` | `hyprctl` against the live session; a shell command inside the live session; a shell command in the guest with no session needed. |
 | `install.sh` | Tries `pm install` from `/data/local/tmp` first, falls back to the on-device installer, grants the permissions, and proves the installed APK is the local one. |
-| `bartest.py` | Taps the nine targets on the desktop bar, one row of workspace / layer / client / cursor deltas as CSV per target. |
-| `focustest.py` | The focus-by-tap control: opens two windows, taps the unfocused one, prints whether focus moved. |
-| `xtap.py` | A real X pointer click injected from inside the guest (XTest), the ground truth when host injection is in doubt. |
-| `pixdiff.py` | How much two screenshots differ, and where: the numeric look at a before/after pair. |
-| `touchlog.c` | A full-screen layer surface that prints every `wl_touch` and `wl_pointer` event with logical coordinates; built in the aquamarine container (recipe in the file). |
-| `demo-capture.sh` | Records a short demo from inside the session with grim; works with the device locked. `demo-gif.sh` turns the frames into a GIF. |
+| `ai-mode-test.sh` | Runs the agent's guest scripts and the proxy against stand-ins, including the engine launch and the pager environment. |
+| `test_llamacpp_backend.py` | The proxy's SSE handling, the guest script's argv and refusals, and the committed `llama-server` under qemu-user. |
 | `build-chain.sh` | Repacks the guest image, checks the overlay scripts inside it, assembles the APK, runs the unit tests. |
+
+`touchlog.c`, `shot.sh`, `bartest.py`, `focustest.py`, `xtap.py`, `pixdiff.py`,
+`demo-capture.sh` and the rest are described in their own files.
 
 ## Project layout
 
-- `app/` -- the Kotlin app: launcher, keyboard capture, asset extraction, proot service, settings.
-- `rootfs/` -- the guest packager `package-omarchy-rootfs.sh` and the overlay copied into
-  the guest: `start.sh`, `session-child.sh`, `fit-x11.py`, `omarchy-watch.py`,
-  `omarchy-plugin-index.sh`, `omdroid-ui.sh` (the mobile/desktop switch), `omamobile/` (the
-  vendored phone plugins), `lib/` (the patched aquamarine) and the fake `/proc` files.
-  `patches/aquamarine/` and `build-aquamarine.sh` produce that library.
-- `termux-x11/` -- the Xlorie X server; `termux-app/` -- emulator and shared libraries.
+- `app/` -- the Kotlin app: launcher, keyboard capture, asset extraction, proot
+  service, settings, the model catalogue and downloader, the front-end activity for
+  the agent.
+- `rootfs/` -- the guest packager `package-omarchy-rootfs.sh` and the overlay
+  copied into the guest: `start.sh`, `session-child.sh`, `fit-x11.py`,
+  `omarchy-watch.py`, `omarchy-plugin-index.sh`, `omdroid-ui.sh` (the mobile/desktop
+  switch), `ai/` (the agent's engine supervisor, proxy and `llama-server`),
+  `omamobile/` (the vendored phone plugins), `lib/` (the patched aquamarine) and
+  the fake `/proc` files. `patches/aquamarine/` and `build-aquamarine.sh` produce
+  that library.
+- `termux-x11/` -- the X server; `termux-app/` -- emulator and shared libraries.
   Both are submodules on the `phoshdroid-integration` branch.
-- `docs/omarchy/` -- architecture, the launch contract, the payload audit, the reports and the tools;
-  `docs/brand/` -- the logo generator and its outputs.
+- `docs/omarchy/` -- architecture, the launch contract, the round reports and the
+  tools; `docs/brand/` -- the logo generator and its outputs.
 
 ## Branding
 
-The mark is concept A: an Android-style head with two antenna stubs inside a square
-frame that has a single break in its bottom edge, next to a heavy block wordmark.
-Everything is generated from ASCII bitmaps by `docs/brand/build_brand.py`, which writes
-the SVGs, the PNGs, the contact sheets, the staged Android icon resources and the
-terminal version. The app's launcher icon in `app/src/main/res/drawable/` and
-`app/src/main/res/mipmap-anydpi-v26/` comes from the same shapes. The files are in
-`docs/brand/`: `omdroid-logo-dark.svg`, `omdroid-logo-light.svg`, `omdroid-icon.svg`
-and `omdroid-logo.txt`, which is the version for a terminal:
+The mark is an Android-style head with two antenna stubs inside a square frame
+that has a single break in its bottom edge, next to a heavy block wordmark.
+Everything is generated from ASCII bitmaps by `docs/brand/build_brand.py`, which
+writes the SVGs, the PNGs, the contact sheets, the staged Android icon resources
+and the terminal version:
 
 ```
 ▄███████▄  ██████   ██████  ███████▄   ███████▄   ▄███████▄  ███  ███████▄
@@ -540,175 +420,175 @@ and `omdroid-logo.txt`, which is the version for a terminal:
 
 ## Known limits
 
-- The Android package id is still `com.phoshdroid.app`, the name it had as Phoshdroid.
-  Changing it is an upgrade-breaking change, so it waits.
-- There is no systemd inside the guest. proot cannot be PID 1, so the Omarchy user
-  units never start, and NetworkManager, polkit and every command that calls
-  `systemctl` fail. The desktop, the bar and the wallpaper do not depend on them.
-- `sudo` exists and never asks for a password, but it is fake root. A second proot of the
-  same guest runs as root (`-0`) behind a Unix socket, and the `sudo` client sends it the
-  command; everything still runs as the Android app's own uid inside its private storage,
-  so `sudo` grants no privilege Android did not already give the app. The desktop keeps
-  uid 1000 on purpose, so files written through `sudo` still read as `omarchy`. Anything
-  that needs real root still fails, `systemctl` above all.
-- Browsers and Electron apps cannot use a setuid sandbox under proot, because nothing in
-  the guest can be root-owned. Brave needs its own flags file (`~/.config/brave-flags.conf`,
-  with `--no-sandbox` and `--password-store=basic`), written by the session hook
-  (`complete/session-start.sh`), and every Chromium-family browser or Electron app shipping
-  a `chrome-sandbox` helper needs the same treatment.
-- `yay` is not in the image and no Arch Linux ARM repository carries it, so `yay` on `PATH`
-  is a shim: the first call installs `yay-bin` (a prebuilt aarch64 binary, nothing is
-  compiled) and every call after it hands over to the real binary. That first call also
-  installs `base-devel` and `git` from `core`, so it needs the network and takes a few
-  minutes; the progress lines name each step and the log is
-  `~/.cache/omdroid/yay-bootstrap.log`. `makepkg` works because `fakeroot` is a shim too:
-  real fakeroot needs SysV IPC, which Android's kernel does not have, so the package step
-  runs in the same fake-root broker as `sudo`. Many AUR packages declare `arch=('x86_64')`
-  only and are refused; `yay --mflags --ignorearch` skips that check, and then works only
-  when the sources really build on aarch64.
-- Do not upgrade the guest: a bare `yay` means `yay -Syu`, and a full upgrade breaks the
-  desktop, because its Hyprland, aquamarine and Mesa in `/opt` are custom builds pinned
-  against the image's libraries. This has happened: `hyprgraphics` 0.7.0 changed its soname
-  to `.so.6` while the patched Hyprland needs `.so.4`, and the session died with
-  `libhyprgraphics.so.4: cannot open shared object file`. The `yay` shim now refuses
-  `-Syu`, `-u` and a bare `yay` and points at `yay -S <package>` instead, and the root
-  broker refuses `sudo pacman -Syu` the same way (`OMDROID_ALLOW_UPGRADE=1` overrides
-  either). Both only block the commands they can see: `/usr/bin/yay` and any other route
-  to a full upgrade still break the desktop, and the repair is a fresh guest.
-- The bar's audio widget has no data: no `omarchy-proot-audio` binary exists in the
-  payload. The PulseAudio-to-Android bridge is designed, never demonstrated.
-- Scale 1.5 is not accepted by this Hyprland build; the guest quantises it to 1.6, so
-  the app offers 1 and 2.
-- Soft-keyboard resizes now use Hyprland's soft monitor relayout so the shell does not
-  restart, but rotation, fold/unfold geometry, the desktop UI mode and an external docked
-  display have not been exercised against that relayout yet. Any live size change that still
-  falls back to restarting the shell blinks the bar and the wallpaper for about 2-3 s; the
-  session and its windows survive.
-- Soft-keyboard focus detection for X11 apps is unproven. The cursor-shape plugin
-  (`omdroid-text-focus-cursor.so`) loads against the image's own Hyprland and writes its
-  record, but no X11 client has flipped it to `1 0 0` yet (both attempts launched Chromium
-  into the wrong X server). Accessibility coverage of Chromium and Brave is unconfirmed too:
-  the AT-SPI watcher fired once on the fold (`src=both`), proving the chain is live but not
-  which apps it reaches.
-- The cursor-shape plugin is ABI-pinned to `/opt/omarchy-android/hyprland/bin/Hyprland` from
-  the pinned guest bundle (`Hyprland 0.56.1`, `g++ 16.1.1`) and must be rebuilt with
-  `./rootfs/build-text-focus-cursor.sh` whenever the bundle, Hyprland or its libraries move.
-  On an ABI mismatch Hyprland rejects the plugin before init and the supervisor resets its
-  record to `0` and exits cleanly; `OMDROID_TEXT_FOCUS_CURSOR=0` in
-  `~/.config/omdroid/session.env` disables it altogether.
-- Every touch lands one screen pixel up and left of the finger: Xlorie scales the touch
-  against `width`, and the X server then spreads it over `0..width-1`. A finger cannot
-  resolve one pixel of this panel; the fix belongs in Termux:X11 and is not done.
-- In the mobile UI the stock Omarchy menu (SUPER+Space) ends above the dock and cuts its
-  last row until the list is scrolled. The menu scrolls, and this is stock menu behaviour
-  made tighter by the 16 px type.
-- Every start shows two Hyprland warning banners at the top right for a few seconds: one
-  says `hyprland-guiutils` is not installed, the other that Hyprland was started without
-  `start-hyprland`. They are in every cold-start screenshot above and are not yet
-  silenced.
-- Tools that walk `/sys/devices` do not run: Android denies the app that directory, and
-  `btop` aborts on it with `Permission denied [/sys/devices]`. `/proc/stat`, `meminfo`,
-  `loadavg`, `uptime` and `cpuinfo` are static stand-ins, so load and memory figures
-  read from them are not live.
-- A change of display density while the app runs (Android's display-size setting) keeps
-  the bottom gap computed at launch: a 52 px black strip stays between the desktop and
-  the extra-key bar until the next launch (finding F2 in the round 3 device report).
-- The Termux prefix still installs an unused weston and its library closure
-  (`rootfs/build-bootstrap.sh`); nothing starts it any more. It is dead weight in the
-  APK until the prefix is rebuilt without it.
-- Shared-storage changes from 0.0.25 are host-verified only in `docs/omarchy/r13-share-default.md`:
-  `install.sh`'s `MANAGE_EXTERNAL_STORAGE` grant (and its `--uid` retry) was exercised in a
-  mock-`adb` harness rather than on a live device — including a fresh install on a device whose
-  storage app-op has never been touched — and a fresh-install cold start with the `on` default is
-  unverified on hardware. Whether the Settings summary refreshes on return after a grant made
-  outside the app (`SettingsFragment.onResume`) is likewise unverified on a device, and no
-  shared-storage path has been measured on the phone (only the tablet was measured in
-  `docs/omarchy/r11-shared-drive.md`).
-- An existing install that explicitly stored `auto` from an older build keeps `auto` (*Automatic
-  (only with all-files access)*) rather than switching to `on`. While all-files access is held,
-  the behaviour is identical and only the stored mode and Settings label differ; if the grant is
-  absent or revoked, `auto` stops mounting `/sdcard` instead of binding the restricted view. An
-  older install that never stored a mode flips to `on` on update.
+**Both packages**
+
+- The Android package id of the desktop is still `com.phoshdroid.app`, the name it
+  had as Phoshdroid. Changing it is an upgrade-breaking change, so it waits.
+- Not verified yet on hardware, in either package: a fold/unfold with a session
+  open, real fingers as opposed to injected input, and a clean install of the
+  newest release (most releases are verified as updates over an existing guest).
+
+**Agent**
+
+- **The Qwen4 numbers come from one device.** 8.8 tok/s generation, 10.2 tok/s
+  prompt evaluation and a seven-minute cold load were measured on a Galaxy Z Fold
+  with 12 GB of RAM. A slower phone, a hotter phone or less free RAM changes all
+  three, and the low-memory killer ends a run with exit 137 rather than a slow one.
+- **The model is 23.4 GB on disk and the download is unglamorous.** There is no
+  resume across a cancelled download, and the app verifies the shard sizes, not
+  their contents, when it decides whether the model is installed.
+- **A 16 KiB page size hides the llama.cpp backend entirely** (see above). This is
+  a deliberate refusal, not a bug.
+- The pager's `O_DIRECT` reopen of the GGUF under proot on encrypted storage is the
+  part most likely to break on hardware other than the reference device; it fails
+  loudly (`Exited (134)` with the log tail) rather than hanging.
+- The TensorFold backend's models are older and smaller; the catalogue entry for
+  the 2B model is expected-but-untested, and a model is only listed once it
+  generates coherent text on a device.
+
+**Desktop**
+
+- No systemd inside the guest: `systemctl` fails, NetworkManager and polkit are
+  absent, and the Omarchy user units never start.
+- `sudo` exists and never asks for a password, but it is fake root: a second proot
+  of the same guest runs as root behind a unix socket and everything still runs as
+  the Android app's uid inside its private storage. Anything needing real root
+  still fails, `systemctl` above all.
+- Do not upgrade the guest. A bare `yay` means `yay -Syu`, and a full upgrade
+  breaks the desktop, because its Hyprland, aquamarine and Mesa in `/opt` are
+  custom builds pinned against the image's libraries. The `yay` shim and the root
+  broker refuse it (`OMDROID_ALLOW_UPGRADE=1` overrides); the repair for a broken
+  upgrade is a fresh guest.
+- Browsers and Electron apps cannot use a setuid sandbox under proot, because
+  nothing in the guest can be root-owned. Brave gets a flags file with
+  `--no-sandbox` from the session hook, and every Chromium-family browser or
+  Electron app needs the same treatment.
+- The bar's audio widget has no data: the PulseAudio-to-Android bridge is designed,
+  never demonstrated.
+- Tools that walk `/sys/devices` do not run, and `/proc/stat`, `meminfo`,
+  `loadavg`, `uptime` and `cpuinfo` are static stand-ins, so load and memory
+  figures read from them are not live.
+- A change of display density while the app runs keeps the bottom gap computed at
+  launch: a black strip stays between the desktop and the extra-key bar until the
+  next launch.
+- Every start shows two Hyprland warning banners for a few seconds. They are in
+  every cold-start screenshot above and are not yet silenced.
+- Soft-keyboard focus detection for X11 apps is the least proven part of the input
+  path: the cursor-shape plugin loads and writes its record, but no X11 client has
+  flipped it on hardware yet, and accessibility coverage of Chromium is
+  unconfirmed. `OMDROID_TEXT_FOCUS_CURSOR=0` in `~/.config/omdroid/session.env`
+  disables the plugin.
+- An existing install that explicitly stored `auto` for storage sharing keeps
+  `auto` rather than switching to `on`; with all-files access held the behaviour is
+  identical. No shared-storage path has been measured on a phone.
+- The idle lock fires and nothing locks: under proot the lock timer runs
+  `omarchy-system-lock`, it exits 0, and the shell never reports a locked session.
 
 ## Troubleshooting
 
-**The bar is empty and there is no wallpaper.** In proot mode Quickshell reads a plugin
-index file instead of scanning the filesystem, and upstream only writes that file when
-`uname -r` mentions PRoot, which proot-distro does not. Our session script builds it
-before the shell starts. A plugin installed during a session does not appear until the
-next session, because the index is built once per start.
+**The bar is empty and there is no wallpaper.** In proot mode Quickshell reads a
+plugin index file instead of scanning the filesystem, and upstream only writes
+that file when `uname -r` mentions PRoot, which proot-distro does not. The session
+script builds it before the shell starts. A plugin installed during a session does
+not appear until the next session, because the index is built once per start.
 
-A cold start used to stop on Android's all-files access page instead of the desktop;
-that is fixed (row D2), and the page is now requested only from the settings screen, by
-the `Mount /sdcard` switch.
+**`adb install` says `INSTALL_FAILED_USER_RESTRICTED`.** HyperOS and MIUI refuse
+adb installs. Use `docs/omarchy/tools/install.sh`, which tries `pm install -r -t`
+from `/data/local/tmp` first and falls back to Android's own package installer.
+
+**The agent's engine never becomes ready.** The app's readiness poll waits for the
+proxy to answer `/api/status` with a 200, which only happens when the engine answers
+over the socket. Check `~/.local/state/omdroid/ai.log` in the guest for the launch
+line, the load progress and the pager statistics, and check `getconf PAGESIZE` in
+the guest: anything but 4096 cannot run the llama.cpp backend.
 
 ## Coding agents
 
-In `desktop` UI mode, the native Omarchy agents bar widget can show Codex usage
-and launch its standalone CLI in the guest. The default `mobile` UI uses
-`omamobile.bar`, which hosts no widget panels. Set `~/.config/omdroid/ui` and
-`~/.config/omdroid/ui-pin` to `desktop`, then start a new guest session to use the
-panel. Codex installation and sign-in are separate, and local command
-execution requires explicit consent because its Linux sandbox cannot run under
-Android PRoot. See the [coding agents guide](docs/omarchy/agents.md) for setup,
-the access boundary, and how to revoke consent or disable the integration.
+In `desktop` UI mode, the native Omarchy agents bar widget can show Codex usage and
+launch its standalone CLI in the guest. The default `mobile` UI uses `omamobile.bar`,
+which hosts no widget panels; set `~/.config/omdroid/ui` and
+`~/.config/omdroid/ui-pin` to `desktop` to use the panel. Local command execution
+requires explicit consent, because Codex's Linux sandbox cannot run under Android
+PRoot. See the [coding agents guide](docs/omarchy/agents.md) for setup, the access
+boundary, and how to revoke consent or disable the integration.
 
 ## Credits
 
-Omdroid is glue around other people's open source work. The projects it is built on, and the
-licence each is distributed under:
+Omdroid is glue around other people's open source work. The projects it is built
+on, and the licence each is distributed under:
 
 **The desktop**
 
-- [**Omarchy**](https://github.com/basecamp/omarchy) ([omarchy.org](https://omarchy.org)) --
-  the desktop itself: the shell, themes, menus, commands and Hyprland configuration the guest
-  runs. MIT.
-- [**BlackFireAlex/omarchy-android**](https://github.com/BlackFireAlex/omarchy-android) -- the
-  work that made Omarchy run under proot on Android at all: the Arch Linux ARM guest image, the
-  proot compatibility fixes, and the patched Hyprland, aquamarine and Mesa builds Omdroid ships
-  in its guest. MIT.
-- [**Hyprland**](https://github.com/hyprwm/Hyprland) -- the Wayland compositor, run nested.
-  BSD-3-Clause.
-- [**aquamarine**](https://github.com/hyprwm/aquamarine) -- Hyprland's backend library.
-  BSD-3-Clause. Omdroid ships it with two patches, the second adding the Wayland touch device
-  (`rootfs/patches/aquamarine/`, `rootfs/overlay/etc/phoshdroid/lib/`).
-- [**Quickshell**](https://quickshell.org) -- the QML shell toolkit the Omarchy shell is built
-  on. LGPL-3.0. It runs on [**Qt 6**](https://www.qt.io/) (LGPL-3.0 / GPL-3.0).
+- [**Omarchy**](https://github.com/basecamp/omarchy) -- the desktop itself: the
+  shell, themes, menus, commands and Hyprland configuration the guest runs. MIT.
+- [**BlackFireAlex/omarchy-android**](https://github.com/BlackFireAlex/omarchy-android)
+  -- the work that made Omarchy run under proot on Android at all: the Arch Linux
+  ARM guest image, the proot compatibility fixes, and the patched Hyprland,
+  aquamarine and Mesa builds Omdroid ships in its guest. MIT.
+- [**Hyprland**](https://github.com/hyprwm/Hyprland) -- the Wayland compositor, run
+  nested. BSD-3-Clause.
+- [**aquamarine**](https://github.com/hyprwm/aquamarine) -- Hyprland's backend
+  library. BSD-3-Clause; Omdroid ships it with two patches, the second adding the
+  Wayland touch device.
+- [**Quickshell**](https://quickshell.org) -- the QML shell toolkit the Omarchy
+  shell is built on. LGPL-3.0, on [**Qt 6**](https://www.qt.io/) (LGPL-3.0 /
+  GPL-3.0).
 - [**Mesa**](https://mesa3d.org), through
   [**lfdevs/mesa-for-android-container**](https://github.com/lfdevs/mesa-for-android-container)
-  -- the Turnip/freedreno GPU drivers that talk to the Adreno GPU through KGSL. MIT and
-  BSD-3-Clause.
-- [**Omamobile**](https://github.com/derekross/omamobile) -- the phone bar, quick settings,
-  launcher, back gesture and recent-apps switcher of the mobile UI. MIT; five plugin trees are
-  vendored, with the local changes listed in `rootfs/overlay/etc/phoshdroid/omamobile/SOURCE.md`.
+  -- the Turnip/freedreno GPU drivers that talk to the Adreno GPU through KGSL. MIT
+  and BSD-3-Clause.
+- [**Omamobile**](https://github.com/derekross/omamobile) -- the phone bar, quick
+  settings, launcher, back gesture and recent-apps switcher of the mobile UI. MIT;
+  five plugin trees are vendored, with the local changes listed in
+  `rootfs/overlay/etc/phoshdroid/omamobile/SOURCE.md`.
+
+**The local AI**
+
+- [**llama.cpp**](https://github.com/ggml-org/llama.cpp) -- the inference server
+  the agent runs, `b12977` for aarch64. MIT, with the licence texts beside the
+  binary in `rootfs/overlay/etc/phoshdroid/ai/bin/licenses/`.
+- [**smolmaxxing**](https://github.com/hyperionaidev/smolmaxxing) -- the MoE expert
+  pager that makes a 23.4 GB model runnable in 4.5 GiB of RAM. MIT.
+- [**TensorFold**](https://github.com/ashhart/TensorFold) -- the Vulkan compute
+  engine (`vulkan_tf`) behind the smaller models in the catalogue. Apache-2.0,
+  with a local Adreno patch in `docs/omarchy/patches/`.
+- **Qwen4-35B-A3B** (`unsloth` GGUF builds) -- the model itself. Apache-2.0.
+- [**nlohmann/json**](https://github.com/nlohmann/json) and
+  [**cpp-httplib**](https://github.com/yhirose/cpp-httplib) -- linked into
+  `llama-server`. MIT.
 
 **Between Android and the desktop**
 
-- [**Termux:X11**](https://github.com/termux/termux-x11) -- the X server embedded in the app,
-  with its touch, keyboard and key-interceptor code. GPL-3.0. Omdroid builds a fork,
-  [`zweck/termux-x11`](https://github.com/zweck/termux-x11) (`phoshdroid-integration` branch).
-- [**Termux**](https://github.com/termux/termux-app) -- the terminal emulator and shared
-  libraries the app uses. GPL-3.0 only, with Apache-2.0 parts. The app's own Termux prefix
-  (bash, proot and their libraries) comes from
-  [**termux-packages**](https://github.com/termux/termux-packages), each package under its own
-  licence.
-- [**PRoot**](https://proot-me.github.io/) (Termux's build) -- runs the whole guest as an
-  unprivileged user inside the app, with no root needed. GPL-2.0.
+- [**Termux:X11**](https://github.com/termux/termux-x11) -- the X server embedded
+  in the app, with its touch, keyboard and key-interceptor code. GPL-3.0. Omdroid
+  builds a fork, [`zweck/termux-x11`](https://github.com/zweck/termux-x11)
+  (`phoshdroid-integration` branch).
+- [**Termux**](https://github.com/termux/termux-app) -- the terminal emulator and
+  shared libraries the app uses. GPL-3.0 only, with Apache-2.0 parts. The app's own
+  Termux prefix comes from
+  [**termux-packages**](https://github.com/termux/termux-packages), each package
+  under its own licence.
+- [**PRoot**](https://proot-me.github.io/) (Termux's build) -- runs the whole guest
+  as an unprivileged user inside the app, with no root needed. GPL-2.0.
 - [**cage**](https://github.com/cage-kiosk/cage) on
-  [**wlroots**](https://gitlab.freedesktop.org/wlroots/wlroots) -- the small kiosk compositor
-  that turns the X server's window into a Wayland output for Hyprland. Both MIT.
-- [**Arch Linux ARM**](https://archlinuxarm.org) -- the guest distribution; every package in
-  the guest keeps its own licence (texts under `/usr/share/licenses` in the guest).
+  [**wlroots**](https://gitlab.freedesktop.org/wlroots/wlroots) -- the kiosk
+  compositor that turns the X server's window into a Wayland output for Hyprland.
+  Both MIT.
+- [**Arch Linux ARM**](https://archlinuxarm.org) -- the guest distribution; every
+  package in the guest keeps its own licence (texts under `/usr/share/licenses` in
+  the guest).
 
 **History**
 
-- Omdroid began as Phoshdroid, which ran [**postmarketOS**](https://postmarketos.org) with
-  [**Phosh**](https://gitlab.gnome.org/World/Phosh/phosh) the same way; the launcher and the
-  proot setup grew out of that work.
+- Omdroid began as Phoshdroid, which ran [**postmarketOS**](https://postmarketos.org)
+  with [**Phosh**](https://gitlab.gnome.org/World/Phosh/phosh) the same way; the
+  launcher and the proot setup grew out of that work.
 
-Omdroid is not affiliated with Omarchy, Hyprland, Termux or any of the projects above.
+Omdroid is not affiliated with Omarchy, Hyprland, Termux, llama.cpp or any of the
+projects above.
 
 ## Licence
 
 The code in this repository is MIT licensed; see [`LICENSE`](LICENSE). The bundled
-guest image and the Termux submodules keep their own licences.
+guest images, the model and the Termux submodules keep their own licences (the
+agent's engine binaries ship with theirs beside them).

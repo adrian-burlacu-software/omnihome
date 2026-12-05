@@ -1,17 +1,18 @@
 # Mainline catch-up: review evidence
 
-Updated 2026-12-03. The desktop source now targets Omarchy 4.6.0-rc3.
-RC2 device results below are historical. RC3 images, migration, reset,
-application and automated input checks pass. The branch is ready for review;
-the dependency landing order is listed below. PR #72 is
-merged; the changes from #84 and #85 have landed on main and those PRs are closed.
+Updated 2026-12-04. The desktop source now targets final Omarchy **4.6.0**.
+The final-release changes and current host/build evidence are recorded in
+[the 4.6.0 update report](release-4.6.0-catchup.md). RC2/RC3 device results below
+remain evidence for those exact older artifacts; they are not final-release
+device results. Both Termux dependency PRs remain open and required.
+PR #72 is merged; the changes from #84 and #85 have landed on main.
 
 ## What changes
 
 The frozen Android guest moves to a locked, signed full package transaction
 with 656 packages (655 official packages plus the owned Android graphics
-runtime). The selected Omarchy release is **4.6.0-rc3**, source
-`68a637db93ab5bdfcb839bff3005814445533ab4`.
+runtime). The selected Omarchy release is **4.6.0**, source
+`1b37ae97a9c2f52ed8ad156182f6b6505175d10e`.
 The cohort includes Qt 6.12.1, current Quickshell, FFmpeg 9.1, mpv 0.42,
 VapourSynth R81, Hyprland 0.57.2, aquamarine 0.16, and Android Mesa 27/LLVM 23.
 

@@ -1,7 +1,7 @@
 # Pinned Omarchy Android adaptations
 
-`../../desktop.lock.json` pins Omarchy **4.6.0-rc2**, resolved commit
-`c3bc97e5a35245fc57e81048227e214a1ca64ee5`, and its source archive checksum.
+`../../desktop.lock.json` pins Omarchy **4.6.0**, resolved commit
+`1b37ae97a9c2f52ed8ad156182f6b6505175d10e`, and its source archive checksum.
 `package-desktop.py` applies these patches with `git apply --check`, copies the
 maintained Android bridge from the overlay, and builds a deterministic payload.
 Neither a moving branch nor `latest` selects the desktop source.
@@ -44,6 +44,10 @@ avoiding repeated jobs/wc subprocesses, and defers the initial automatic refresh
 until desktop readiness. Provider filters, error status, manual refresh and
 periodic refresh are covered by the packaged scheduler/QML tests.
 
-Patch numbers 0006 and 0007 are reserved for the startup cover and icon-scan
-follow-ups. Package-provider and custom-launcher preservation use 0008 and
+Patch number 0006 is reserved for the startup-cover follow-up. Patch 0007
+carries the landed icon-scan change. Package-provider and custom-launcher preservation use 0008 and
 0009 so this series has no duplicate sequence numbers.
+
+The final 4.6.0 port preserves upstream command discovery in `/usr/bin` and
+uses the current effective bar configuration when deciding which widgets to
+load. Custom bars retain access to the full widget catalogue.

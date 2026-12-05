@@ -50,6 +50,18 @@ import com.phoshdroid.app.ai.AiModelFile
 import com.phoshdroid.app.ai.DownloadNetworkDecision
 import com.phoshdroid.app.ai.DownloadSpacePlan
 import com.phoshdroid.app.ai.ModelCatalogue
+import android.system.Os
+import android.system.OsConstants
+import com.phoshdroid.app.ai.AiEngineFile
+import com.phoshdroid.app.ai.InferenceBackend
+import com.phoshdroid.app.ai.LlamaServerLaunch
+import com.phoshdroid.app.ai.LlamaThreadPlan
+import com.phoshdroid.app.ai.PageSizeDecision
+import com.phoshdroid.app.ai.PageSizeGuard
+import com.phoshdroid.app.ai.ThreadPlan
+import com.phoshdroid.app.launch.DockStatusReader
+import java.net.InetAddress
+import java.net.ServerSocket
 import com.phoshdroid.app.ai.ModelDeleteDecision
 import com.phoshdroid.app.ai.ModelDownloadPlan
 import com.phoshdroid.app.ai.ModelDownloadService
@@ -371,7 +383,15 @@ class TensorFoldActivity : AppCompatActivity() {
     private fun loadCatalogue() {
         try {
             val loaded = assets.open(ModelCatalogue.ASSET_NAME).use(ModelCatalogue::parse)
-            catalogue = loaded
+            // An entry whose backend cannot run on this kernel (the llama.cpp pager on 16 KiB pages) is
+            // not offered at all: a picker row that can never start is worse than no row.
+            val pageSize = pageSizeBytes()
+            val runnable = PageSizeGuard.runnableModels(loaded.models, pageSize)
+            if (runnable.size != loaded.models.size) {
+                val hidden = loaded.models.filter { it !in runnable }.joinToString(",") { it.id }
+                android.util.Log.i(TAG, "tensorfold: page size $pageSize hides catalogue entries: $hidden")
+            }
+            catalogue = loaded.copy(models = runnable)
             refreshInstalledModels()
             renderModelRows()
         } catch (e: Exception) {
@@ -1339,6 +1359,12 @@ class TensorFoldActivity : AppCompatActivity() {
         model: ModelEntry,
         stopDesktopFirst: Boolean,
     ) {
+        val pageCheck = PageSizeGuard.decide(model.backend, pageSizeBytes(), model.name)
+        if (pageCheck is PageSizeDecision.Refused) {
+            android.util.Log.i(TAG, "tensorfold: start refused by the page-size guard: ${pageCheck.message}")
+            showFailure(status = getString(R.string.tf_status_stopped), detail = pageCheck.message)
+            return
+        }
         clearError()
         ProotService.clearHeadlessExitEvent()
         requestNotificationPermission()
@@ -1375,6 +1401,19 @@ class TensorFoldActivity : AppCompatActivity() {
                         SessionPrep(tmpDir).prepare(keepXServer = true)
                         GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
                             AiModelFile(root).write(model.path)
+                            // The backend travels as ai-engine: written for llama.cpp, deleted for TensorFold,
+                            // whose guest path is then exactly the one it had before the file existed.
+                            val engineFile = AiEngineFile(root)
+                            when (model.backend) {
+                                InferenceBackend.TENSORFOLD -> {
+                                    if (!engineFile.clear()) android.util.Log.w(TAG, "tensorfold: could not delete ai-engine")
+                                }
+                                InferenceBackend.LLAMACPP -> {
+                                    val launch = LlamaServerLaunch.build(model, pickLoopbackPort(), llamaThreadPlan())
+                                    engineFile.write(launch)
+                                    android.util.Log.i(TAG, "tensorfold: wrote ai-engine port=${launch.port} args=${launch.args}")
+                                }
+                            }
                         }
                     }
                     android.util.Log.i(TAG, "tensorfold: wrote ai-model=${model.path}, starting headless service")
@@ -1441,8 +1480,16 @@ class TensorFoldActivity : AppCompatActivity() {
 
     private suspend fun pollUntilReady() {
         val startedAt = SystemClock.elapsedRealtime()
+        // ai-engine names the running backend, so a re-attach after the activity was recreated polls the
+        // same engine. llama-server listens on a unix socket, which the app cannot poll over TCP, so the
+        // proxy's own status is the engine signal: it answers 200 only when /v1/models on the engine does.
+        val llamaPort = withContext(Dispatchers.IO) { AiEngineFile(guestRootfsDir()).readPort() }
+        val engineUrl =
+            if (llamaPort != null) TensorFoldEndpoints.CHAT_PROXY_STATUS_URL else TensorFoldEndpoints.ENGINE_MODELS_URL
+        val readyTimeoutMs =
+            if (llamaPort != null) LlamaServerLaunch.READY_TIMEOUT_MS else TensorFoldLaunchDecision.DEFAULT_READY_TIMEOUT_MS
         while (lifecycleScope.isActive) {
-            val probe = withContext(Dispatchers.IO) { TensorFoldHttpProbe.probe() }
+            val probe = withContext(Dispatchers.IO) { TensorFoldHttpProbe.probe(engineModelsUrl = engineUrl) }
             val elapsed = SystemClock.elapsedRealtime() - startedAt
             val decision =
                 TensorFoldLaunchDecision.decideReadiness(
@@ -1450,6 +1497,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     engineAnswering = probe.engineAnswering,
                     sessionAlive = ProotService.isHeadlessRunning(),
                     elapsedMs = elapsed,
+                    timeoutMs = readyTimeoutMs,
                 )
             when (decision) {
                 TensorFoldReadinessDecision.Ready -> {
@@ -1687,6 +1735,39 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     private fun prefixDir(): File = File(applicationContext.filesDir, "usr")
+
+    /** The kernel's memory page size: the guest shares the kernel, so this is what the pager will see. */
+    private fun pageSizeBytes(): Long =
+        try {
+            Os.sysconf(OsConstants._SC_PAGESIZE)
+        } catch (_: Exception) {
+            -1L
+        }
+
+    /** A free loopback port recorded for the explicit TCP fallback; the default launch is a unix socket. */
+    private fun pickLoopbackPort(): Int =
+        ServerSocket(0, 1, InetAddress.getByName(LlamaServerLaunch.LOOPBACK_HOST)).use { it.localPort }
+
+    private fun llamaThreadPlan(): ThreadPlan {
+        val cpus = Runtime.getRuntime().availableProcessors()
+        val capacities =
+            (0 until cpus).map { cpu ->
+                try {
+                    File("/sys/devices/system/cpu/cpu$cpu/cpu_capacity").readText().trim().toIntOrNull()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        val docked =
+            try {
+                DockStatusReader.read(applicationContext).docked
+            } catch (_: Exception) {
+                false
+            }
+        return LlamaThreadPlan.decide(capacities, cpus, docked).also { plan ->
+            android.util.Log.i(TAG, "tensorfold: llama threads=${plan.threads} mask=${plan.cpuMask ?: "none"} docked=$docked capacities=$capacities")
+        }
+    }
 
     private fun guestRootfsDir(): File = GuestRuntimeAccess.selectedRoot(this)
 
