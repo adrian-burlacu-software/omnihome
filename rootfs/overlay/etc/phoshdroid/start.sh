@@ -28,7 +28,6 @@ export LANG=C.UTF-8 LC_ALL=C.UTF-8
 # pip-style installer that tries to save space with hard links.
 export UV_LINK_MODE=copy
 bash /etc/phoshdroid/complete/omdroid-bwrap.sh
-bash /etc/phoshdroid/complete/omdroid-uwsm.sh
 
 # Geometry arrives from the host as OMARCHY_OUTPUT_*; the Xlorie variables are
 # the fallback for a manual launch from a shell.
@@ -208,6 +207,9 @@ if [ -f "$session_env" ]; then
     set +a
     echo "session.env: read $session_env"
 fi
+
+# Read the persistent UWSM opt-out before adopting or restoring the image launcher.
+bash /etc/phoshdroid/complete/omdroid-uwsm.sh
 
 # Per-feature hooks, run after session.env so its switches apply: mem (memory and
 # software GPU), share (Android storage), complete (Omarchy features under

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fresh and existing guests use the same bwrap adapter without losing the real binary."""
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -10,6 +11,29 @@ SOURCE = Path(__file__).resolve().parents[3] / 'rootfs/overlay/etc/phoshdroid'
 
 
 class BwrapOverlayTests(unittest.TestCase):
+    def test_missing_or_failing_checksum_tool_still_installs_and_preserves_original(self):
+        for checksum in ['missing', 'failing']:
+            with self.subTest(checksum=checksum), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                shim = root / 'etc/phoshdroid/bwrap-shim.sh'
+                shim.parent.mkdir(parents=True)
+                shutil.copyfile(SOURCE / 'bwrap-shim.sh', shim)
+                binary = root / 'usr/bin/bwrap'
+                binary.parent.mkdir(parents=True)
+                binary.write_text('original binary')
+                commands = root / 'commands'
+                commands.mkdir()
+                for name in ['mkdir', 'dirname', 'grep', 'mv', 'install']:
+                    (commands / name).symlink_to(shutil.which(name))
+                if checksum == 'failing':
+                    failing = commands / 'sha256sum'
+                    failing.write_text('#!/bin/sh\nexit 1\n')
+                    failing.chmod(0o755)
+                subprocess.run([shutil.which('bash'), str(SOURCE / 'complete/omdroid-bwrap.sh'), str(root)],
+                               env=os.environ | {'PATH': str(commands)}, check=True)
+                self.assertEqual(binary.read_bytes(), shim.read_bytes())
+                self.assertEqual(binary.with_name('bwrap.real').read_text(), 'original binary')
+
     def test_updates_and_retries_preserve_the_original_program(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

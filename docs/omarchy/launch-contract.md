@@ -731,13 +731,23 @@ so glycin sees the same shim after a fresh extraction or an APK overlay update.
 The signed official cohort supplies uv; no second unregistered download shadows it.
 
 The managed `uwsm-app` shim consumes UWSM unit properties such as
-`-p OOMPolicy=continue` before launching the child directly under PRoot. It
+`-p OOMPolicy=continue` and `-pOOMPolicy=continue` before launching the child
+directly under PRoot. It
 preserves child arguments and exit status, rejects malformed/unsupported launcher
 options, and delegates unchanged outside PRoot. The packager and session startup
 install the same APK-synced helper. Adoption replaces only the exact known base
-image shim or our existing link; custom launchers are preserved. This includes
-the floating presentation terminals used by Install > AI, which otherwise fail
-before showing a window. This change does not grant Codex execution consent.
+image shim or our existing link; custom launchers are preserved. Before adoption,
+the original shim is saved as `/usr/local/bin/uwsm-app.real` without overwriting
+an unrelated backup. Set `OMDROID_COMPLETE_UWSM=0` (or `OMDROID_COMPLETE=0`) in
+`~/.config/omdroid/session.env` to restore it; the installer runs after that file
+is read and keeps the opt-out across sessions. For earlier installs without a
+backup, opt-out removes only our link, exposing `/usr/bin/uwsm-app` instead.
+Curated-package opt-out restores the Omarchy-bin launcher, falling back to the
+image launcher in `/usr/bin` when present. The bwrap installer falls back to
+installing if its checksum utility is absent or fails, retaining the real binary.
+The UWSM shim also supports the floating presentation terminals used by
+Install > AI, which otherwise fail before showing a window. This change does
+not grant Codex execution consent.
 
 Curated package installation under PRoot delegates to Omarchy's normal package
 installer and the existing guest `sudo` broker, including when the agent panel

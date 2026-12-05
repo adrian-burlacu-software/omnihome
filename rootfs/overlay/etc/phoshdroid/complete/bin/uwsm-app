@@ -5,7 +5,7 @@ if [ "${OMARCHY_PROOT:-0}" != 1 ]; then
 fi
 
 fail() { printf 'uwsm-app: %s\n' "$1" >&2; exit 2; }
-# Unit properties belong to UWSM, not the child process. RC3 presentation
+# Unit properties belong to UWSM, not the child process. Omarchy presentation
 # terminals pass -p OOMPolicy=continue before the command separator.
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -17,6 +17,7 @@ while [ "$#" -gt 0 ]; do
         --property=*)
             [ -n "${1#*=}" ] || fail "missing unit property"
             shift ;;
+        -p?*) shift ;;
         -*) fail "unsupported launcher option: $1" ;;
         *) break ;;
     esac

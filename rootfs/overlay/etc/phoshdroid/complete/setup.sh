@@ -240,6 +240,8 @@ if [ "$all" != 0 ]; then
 elif [ "$pkg_current" = "$pkg_ours" ]; then
     if [ -e "$pkg_real" ]; then
         ln -sfn "$pkg_real" "$pkg_link" || setup_failed=1
+    elif [ -e "$USRBIN/omarchy-pkg-add-curated" ]; then
+        ln -sfn "$USRBIN/omarchy-pkg-add-curated" "$pkg_link" || setup_failed=1
     else
         rm -f "$pkg_link" || setup_failed=1
     fi

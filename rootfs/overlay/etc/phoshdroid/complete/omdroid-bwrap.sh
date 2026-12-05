@@ -6,7 +6,9 @@ shim="$root/etc/phoshdroid/bwrap-shim.sh"
 binary="$root/usr/bin/bwrap"
 test -f "$shim"
 # diffutils/cmp is not installed in the locked guest; coreutils supplies sha256sum.
-if [ -f "$binary" ] && [ "$(sha256sum < "$shim")" = "$(sha256sum < "$binary")" ]; then
+if command -v sha256sum >/dev/null && [ -f "$binary" ] &&
+    shim_hash=$(sha256sum < "$shim") && binary_hash=$(sha256sum < "$binary") &&
+    [ "$shim_hash" = "$binary_hash" ]; then
     exit 0
 fi
 mkdir -p "$(dirname "$binary")"
