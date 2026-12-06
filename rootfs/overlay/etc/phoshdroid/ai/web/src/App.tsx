@@ -204,6 +204,7 @@ export const App: React.FC = () => {
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [chatQuery, setChatQuery] = useState<string>('');
+  const [freshMessageId, setFreshMessageId] = useState<string | null>(null);
 
   // Voice: the bridge is injected by the host before the page loads, so one check at mount is the
   // honest answer for the whole session (a plain browser gets no controls at all).
@@ -246,6 +247,22 @@ export const App: React.FC = () => {
   useEffect(() => {
     isStreamingRef.current = isStreaming;
   }, [isStreaming]);
+
+  // A row that just arrived gets one 300ms sweep. The timer clears the flag so it never replays,
+  // and a chat switch (a shorter timeline) never lights anything up.
+  const lastTimelineLengthRef = useRef<number>(0);
+  useEffect(() => {
+    const previous = lastTimelineLengthRef.current;
+    lastTimelineLengthRef.current = timeline.length;
+    if (timeline.length <= previous) return;
+    const arrived = timeline[timeline.length - 1];
+    if (!arrived) return;
+    setFreshMessageId(arrived.id);
+    const timer = window.setTimeout(() => {
+      setFreshMessageId((current) => (current === arrived.id ? null : current));
+    }, 340);
+    return () => window.clearTimeout(timer);
+  }, [timeline]);
 
   // One listener for the whole channel; voice.ts keeps the single window.__omdroidVoiceEmit.
   useEffect(
@@ -1071,13 +1088,22 @@ export const App: React.FC = () => {
         }
       }
     }
+    const statsSeries = timeline
+      .filter((msg) => msg.role === 'assistant' && msg.stats)
+      .map((msg) => ({
+        id: msg.id,
+        tokPerSec: msg.stats?.tokens_per_sec ?? msg.stats?.tok_per_sec ?? 0,
+      }))
+      .filter((entry) => entry.tokPerSec > 0);
     return {
       toolsById,
       uiMessagesById,
+      statsSeries,
+      freshMessageId,
       onToolDecision: handleToolDecision,
       onRetryLast: () => void handleOnReload(),
     };
-  }, [handleOnReload, handleToolDecision, timeline]);
+  }, [freshMessageId, handleOnReload, handleToolDecision, timeline]);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>

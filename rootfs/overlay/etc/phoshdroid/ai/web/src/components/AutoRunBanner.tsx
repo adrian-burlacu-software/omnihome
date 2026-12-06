@@ -1,5 +1,4 @@
 import React from 'react';
-import { Zap } from 'lucide-react';
 
 interface AutoRunBannerProps {
   visible: boolean;
@@ -17,10 +16,8 @@ export const AutoRunBanner: React.FC<AutoRunBannerProps> = ({
   return (
     <div className="autorun-banner" role="status">
       <div className="autorun-banner__text">
-        <Zap size={15} aria-hidden="true" />
-        <span>
-          <strong>Auto-run enabled</strong> for this chat — shell commands execute without asking.
-        </span>
+        <span aria-hidden="true">[AUTO-RUN ON]</span>
+        <span>shell commands execute without asking.</span>
       </div>
       <button
         type="button"
@@ -28,7 +25,7 @@ export const AutoRunBanner: React.FC<AutoRunBannerProps> = ({
         disabled={busy}
         onClick={onDisable}
       >
-        {busy ? 'Turning off…' : 'Turn off auto-run'}
+        {busy ? 'turning off…' : '[ turn off ]'}
       </button>
     </div>
   );

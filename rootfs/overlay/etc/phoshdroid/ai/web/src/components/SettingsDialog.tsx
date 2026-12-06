@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { RotateCcw, X } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import { DEFAULT_CHAT_SETTINGS, type ChatSettings } from '../lib/types.ts';
+import { DialogFrame, Rule } from './Ascii.tsx';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -10,6 +11,15 @@ interface SettingsDialogProps {
   onClose: () => void;
   onSave: (next: ChatSettings) => Promise<void>;
 }
+
+/** One `╟──╢` divider between sections of the sheet. */
+const DialogRule: React.FC = () => (
+  <div className="dlg-sep" aria-hidden="true">
+    <span>╟</span>
+    <Rule />
+    <span>╢</span>
+  </div>
+);
 
 export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   open,
@@ -87,128 +97,114 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   };
 
   return (
-    <div
-      className="dialog-backdrop"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <DialogFrame
+      title="SETTINGS"
+      titleId="settings-dialog-title"
+      closeLabel="Close settings"
+      onClose={onClose}
     >
-      <div
-        className="dialog-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-dialog-title"
-      >
-        <div className="dialog-head">
-          <h2 id="settings-dialog-title">Chat settings</h2>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onClose}
-            aria-label="Close settings"
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
+      <form className="dialog-body" onSubmit={(e) => void handleSubmit(e)}>
+        <div className="field">
+          <label htmlFor="chat-system-prompt">system prompt</label>
+          <textarea
+            id="chat-system-prompt"
+            rows={4}
+            placeholder="Optional instructions prepended to this conversation…"
+            value={system}
+            onChange={(e) => setSystem(e.target.value)}
+          />
         </div>
 
-        <form className="dialog-body" onSubmit={(e) => void handleSubmit(e)}>
-          <div className="field">
-            <label htmlFor="chat-system-prompt">System prompt</label>
-            <textarea
-              id="chat-system-prompt"
-              rows={4}
-              placeholder="Optional instructions prepended to this conversation…"
-              value={system}
-              onChange={(e) => setSystem(e.target.value)}
+        <DialogRule />
+
+        <div className="field">
+          <div className="field__label-row">
+            <label htmlFor="chat-temperature">temperature</label>
+            <span className="field__hint">{tempNum.toFixed(2)}</span>
+          </div>
+          <div className="range-pair">
+            <input
+              type="range"
+              min={0}
+              max={2}
+              step={0.05}
+              value={tempNum}
+              aria-label="Temperature slider"
+              onChange={(e) => setTemperature(e.target.value)}
+            />
+            <input
+              id="chat-temperature"
+              type="number"
+              min={0}
+              max={2}
+              step={0.05}
+              value={temperature}
+              onChange={(e) => setTemperature(e.target.value)}
             />
           </div>
+        </div>
+
+        <DialogRule />
+
+        <div className="field-grid">
+          <div className="field">
+            <label htmlFor="chat-max-tokens">max tokens</label>
+            <input
+              id="chat-max-tokens"
+              type="number"
+              min={1}
+              max={4096}
+              step={1}
+              value={maxTokens}
+              onChange={(e) => setMaxTokens(e.target.value)}
+            />
+            {contextLength && (
+              <span className="field__sub">engine context: {contextLength} tokens</span>
+            )}
+          </div>
 
           <div className="field">
-            <div className="field__label-row">
-              <label htmlFor="chat-temperature">Temperature</label>
-              <span className="field__hint">{tempNum.toFixed(2)}</span>
-            </div>
-            <div className="range-pair">
-              <input
-                type="range"
-                min={0}
-                max={2}
-                step={0.05}
-                value={tempNum}
-                aria-label="Temperature slider"
-                onChange={(e) => setTemperature(e.target.value)}
-              />
-              <input
-                id="chat-temperature"
-                type="number"
-                min={0}
-                max={2}
-                step={0.05}
-                value={temperature}
-                onChange={(e) => setTemperature(e.target.value)}
-              />
-            </div>
+            <label htmlFor="chat-seed">seed</label>
+            <input
+              id="chat-seed"
+              type="number"
+              step={1}
+              placeholder="random"
+              value={seedText}
+              onChange={(e) => setSeedText(e.target.value)}
+            />
+            <span className="field__sub">blank for random sampling</span>
           </div>
+        </div>
 
-          <div className="field-grid">
-            <div className="field">
-              <label htmlFor="chat-max-tokens">Max tokens</label>
-              <input
-                id="chat-max-tokens"
-                type="number"
-                min={1}
-                max={4096}
-                step={1}
-                value={maxTokens}
-                onChange={(e) => setMaxTokens(e.target.value)}
-              />
-              {contextLength && (
-                <span className="field__sub">Engine context: {contextLength} tokens</span>
-              )}
-            </div>
-
-            <div className="field">
-              <label htmlFor="chat-seed">Seed</label>
-              <input
-                id="chat-seed"
-                type="number"
-                step={1}
-                placeholder="Random"
-                value={seedText}
-                onChange={(e) => setSeedText(e.target.value)}
-              />
-              <span className="field__sub">Blank for random sampling</span>
-            </div>
+        {error && (
+          <div className="inline-alert" role="alert">
+            {error}
           </div>
+        )}
 
-          {error && (
-            <div className="inline-alert" role="alert">
-              {error}
-            </div>
-          )}
+        <DialogRule />
 
-          <div className="dialog-foot">
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={handleReset}
-              disabled={saving}
-            >
-              <RotateCcw size={14} aria-hidden="true" />
-              <span>Reset to defaults</span>
+        <div className="dialog-foot">
+          <button
+            type="button"
+            className="btn btn--ghost"
+            onClick={handleReset}
+            disabled={saving}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            <span>reset to defaults</span>
+          </button>
+          <div className="dialog-foot__right">
+            <button type="button" className="btn btn--outline" onClick={onClose} disabled={saving}>
+              Cancel
             </button>
-            <div className="dialog-foot__right">
-              <button type="button" className="btn btn--outline" onClick={onClose} disabled={saving}>
-                Cancel
-              </button>
-              <button type="submit" className="btn btn--primary" disabled={saving}>
-                {saving ? 'Saving…' : 'Save'}
-              </button>
-            </div>
+            <button type="submit" className="btn btn--primary" disabled={saving}>
+              {saving ? 'saving…' : 'Save'}
+            </button>
           </div>
-        </form>
-      </div>
-    </div>
+        </div>
+      </form>
+    </DialogFrame>
   );
 };
