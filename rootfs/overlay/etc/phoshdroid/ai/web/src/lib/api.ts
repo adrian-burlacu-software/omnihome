@@ -139,6 +139,26 @@ export async function stopAgentRun(opts: { run_id?: string; chat_id?: string }):
   }
 }
 
+/**
+ * Ask the guest to prefill the agent-mode system prefix.
+ *
+ * Agent mode starts with a long, byte-stable system prompt. Flipping the toggle on throws the
+ * engine's cached prefix away, so the next agent turn would pay that whole prefill before its
+ * first token (tens of seconds on this device). Firing this when the toggle flips moves the cost
+ * into the time between enabling the mode and pressing send. Best effort: never blocks the composer.
+ */
+export function warmAgentPrefix(): void {
+  try {
+    void fetch('/api/agent/warm', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    }).catch(() => undefined);
+  } catch {
+    // no proxy, no warm-up
+  }
+}
+
 export interface StreamTurnCallbacks {
   onHeaders?: (info: { chatId?: string; runId?: string }) => void;
   onEvent: (event: NormalizedStreamEvent) => void;

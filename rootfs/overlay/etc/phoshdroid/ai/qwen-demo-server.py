@@ -1106,6 +1106,40 @@ class EngineState:
         self._lock = threading.RLock()
         self._ready_lock = threading.Lock()
         self._stop = threading.Event()
+        self._warm_lock = threading.Lock()
+        self._warm_thread = None
+        self._last_warm_at = None
+
+    # -- prefix warming -----------------------------------------------------------------------
+    WARM_REUSE_S = 45.0
+
+    def warm_prefix_async(self):
+        """Re-prefill the agent-mode system prompt in the background.
+
+        Every mode switch changes the prompt prefix, so the engine's cached KV state no longer
+        matches and the next agent turn pays the whole prefill before its first token (the agent
+        system prompt is a few thousand characters, and cold prefill measured ~95-110 ms/token).
+        The UI calls this when the agent toggle flips, so that cost lands in the seconds between
+        enabling the mode and pressing send instead of inside the turn the user is waiting for.
+
+        Returns True when a warm-up was started. False when one is already running, one finished
+        within WARM_REUSE_S, or the engine is not answering yet.
+        """
+        now = time.monotonic()
+        with self._warm_lock:
+            if self._warm_thread is not None and self._warm_thread.is_alive():
+                return False
+            if self._last_warm_at is not None and now - self._last_warm_at < self.WARM_REUSE_S:
+                return False
+            self._last_warm_at = now
+            self._warm_thread = threading.Thread(
+                target=self.warm_up,
+                kwargs={"announce": False},
+                name="agent-prefix-warm",
+                daemon=True,
+            )
+            self._warm_thread.start()
+            return True
 
     # -- control files -------------------------------------------------------------------------
     def _path(self, name):
@@ -1262,10 +1296,15 @@ class EngineState:
             return False
 
     # -- warm-up -------------------------------------------------------------------------------
-    def warm_up(self):
-        """Prefill the stable system prefix once, so the first real message hits the KV cache."""
+    def warm_up(self, announce=True):
+        """Prefill the stable system prefix once, so the first real message hits the KV cache.
+
+        `announce=False` re-warms the same prefix without touching engine state: the agent
+        toggle uses it to hide a cold prefill behind the user's own typing.
+        """
         if not self._wait_for_engine(time.monotonic() + self.start_timeout_s):
-            self._set_state(ENGINE_STATE_LOADING, "engine did not answer")
+            if announce:
+                self._set_state(ENGINE_STATE_LOADING, "engine did not answer")
             return False
         prefix = warmup_system_prompt()
         payload = {
@@ -1310,7 +1349,8 @@ class EngineState:
         if first_token is not None:
             self.warmup_ttft_s = round(first_token - started, 2)
         self.note_request()
-        self._set_state(ENGINE_STATE_WARM, "warm-up finished")
+        if announce:
+            self._set_state(ENGINE_STATE_WARM, "warm-up finished")
         if error:
             self.log("demo: warm-up failed (%s); the first message pays the cold prefill" % error)
         else:
@@ -5935,6 +5975,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(error)})
                 return
             self._json(201, chat)
+            return
+
+        if path == "/api/agent/warm":
+            state = self.engine_state
+            started = bool(state and state.warm_prefix_async())
+            self._json(202, {"warming": started})
             return
 
         if path == "/api/chat/stream":

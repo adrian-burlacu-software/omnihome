@@ -31,6 +31,7 @@ import {
   streamChatTurn,
   submitAgentDecision,
   updatePrefs,
+  warmAgentPrefix,
 } from './lib/api.ts';
 import {
   buildTimelineFromServerMessages,
@@ -569,12 +570,14 @@ export const App: React.FC = () => {
       setAgentIntroOpen(true);
       return;
     }
+    warmAgentPrefix();
     setAgentMode(true);
   }, [agentIntroSeen, agentMode]);
 
   const handleConfirmAgentIntro = useCallback(async () => {
     setAgentIntroOpen(false);
     setAgentIntroSeen(true);
+    warmAgentPrefix();
     setAgentMode(true);
     await updatePrefs({ agent_intro_seen: true });
   }, []);
