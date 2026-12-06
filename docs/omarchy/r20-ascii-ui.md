@@ -349,3 +349,96 @@ before it, whose only deltas were those three.
 
 Additional deviation, documented above: the light-mode `--accent-ink` cut exists because the chosen
 vermilion cannot carry 10px text on paper at AA.
+
+## Motion
+
+Phil: "Let's have some 3d looking animations too." This WebView shares the phone's GPU with
+llama.cpp while a reply streams, so the budget is explicit: **transform and opacity only**, no
+WebGL, no filter, no blur, no animated shadow, nothing that touches layout, and no `requestAnimationFrame`
+loop. Every effect is behind `@media (prefers-reduced-motion: no-preference)`; under `reduce` the
+page renders the still state and no transition runs.
+
+### What moves
+
+| element | trigger | effect | duration / rate |
+| --- | --- | --- | --- |
+| `FIG. A` sphere | empty state only, page visible | character grid re-rendered at a new phase: light dot product + object-space graticule | **8 fps**, one turn / 18 s (2.5° per drawn frame) |
+| message bubble, tool card | `pointerdown`, released on up/cancel | `perspective(600px) rotateX(2.5deg) translateY(-1px)` — a tip back under the finger, no shadow | 110 ms, reversible mid-transition |
+| newest turn | mount | `translateZ` 0 → 6 px → 0 with a short opacity settle, on a `perspective: 900px` column | 240 ms |
+| sidebar drawer (drawer mode only) | open / close | page turn: `translateX(0→-101%)` + `rotateY(0→-5deg)`, origin at the left edge | 180 ms |
+| dialogs / sheets | mount | `perspective(900px) rotateX(2deg) scale(0.98)` → rest, backdrop fades | 180 ms |
+
+The sphere is the same figure: a fixed 30×50 character grid, the same ` .:-=+*#%@` ramp, the same
+lamp at `(-0.42, -0.5, 0.76)`. What changes is the phase: the meridian is read in object space
+(un-rotating the surface point about the sphere's axis), so the graticule sweeps as the ball turns
+while the shading stays put — a sphere rotating under a fixed light, not a light orbiting a sphere.
+Limb darkening (`× (0.72 + 0.28·z)`) keeps the silhouette round. The phase is `frame × 2.5°`, an
+integer counter, so **the same frame number always prints the same figure** — no `Math.random` in
+the draw, and the reduced-motion rest frame is always phase 0.
+
+It is empty-state art, not decoration: the figure lives inside `ThreadPrimitive.Empty`, so opening a
+chat unmounts it and the interval with it (asserted in the harness). `document.hidden` stops the
+interval and resumes on return without jumping.
+
+### What it costs
+
+- **0.067 ms per frame** of pure JavaScript (mean of 120 draws, `F5`), for **1132 drawn characters**
+  (the grid is 1500 cells; 368 are outside the disc).
+- One `textContent` write of ~1.1 kB per frame: at 8 fps that is ~0.5 ms of JS per second, and no
+  layout or paint outside the `<pre>`.
+- The rest is compositor work only: one 240 ms translate on one row, two 180 ms page/sheet transitions,
+  a 110 ms transform while a finger is down. Nothing runs while a chat is open or the page is hidden.
+- No `requestAnimationFrame`, no `setTimeout` chains, no canvas, no WebGL. Bundle: CSS 32.46 kB
+  (gzip 6.31), JS 867.57 kB (gzip 260.95) — the motion pass added ~1 kB of CSS and ~1 kB of JS.
+
+### Guardrails
+
+- The composer and everything in the keyboard-inset path carry `transform: none !important;
+  animation: none !important` (`.composer-dock`, `.composer-box`, `.composer-line`, `.composer-input`,
+  `.composer__foot`). Nothing animates the dock, the inset, or the input's height.
+- No transform is applied to an input: the edit composer has no `.msg-bubble` (the press target), and
+  the dialogs' entrance is opacity/transform on the sheet, not on a focused field.
+- Targets keep their 44 px boxes; the press transform does not move hit areas (it is applied to the
+  element the finger is already on), and no animation gates pointer events.
+
+### Proof
+
+Screenshots cannot show motion, so three separate proofs ship with the harness:
+
+1. **Two phases as frames.** `19-sphere-t0-dark.png` and `20-sphere-t600-dark.png` are the same
+   empty state 600 ms apart. Reading the rendered `<pre>` at both instants: **322 of 1132
+   characters changed (28.4 %)** — the screenshot pair and the number agree.
+2. **Reduced motion, emulated.** `verify:screens` re-emulates `prefers-reduced-motion: reduce`,
+   asserts the `<pre>` text is byte-identical after 700 ms, asserts `transitionDuration` is `0s` on
+   the sidebar, the figure and the welcome card, and only then takes `02b-empty-dark` (so that
+   frame is always the rest phase). It also proves the **hidden page** holds: with `document.hidden`
+   forced true, the text is unchanged over 500 ms (`SPHERE hidden=static`).
+3. **Cost, measured.** `F5` in `npm run verify` asserts the fps cap (8), the phase determinism, the
+   gate (reduced or hidden ⇒ no frames), a >10 % character change over 600 ms, and times 120 draws
+   — printed as `1132 glyphs, 306 changed per 600ms, 0.067 ms/frame`.
+
+Gates after the pass: `typecheck` clean · `build` ok · `verify` **35 PASS / 0 FAIL / 0 SKIP**
+(F4 still passes, F5 added) · `verify:screens` **24 frames**, all green, with the three motion
+assertions above hard-failing the script if they regress.
+
+### Frames re-viewed
+
+All 24. The two new frames are the sphere at t=0 and t=600 ms; `02b-empty-dark` is now shot under
+reduced motion, so the empty state is the same figure every run. The rest of the set is unchanged at
+rest — no transform residue, no clipped edge, no target moved. One A-frame defect was fixed in this
+pass: the scroll-to-bottom chip moved from the centre of the transcript to the right margin
+(`12-message-actions-hover`, `15-voice-menu`), where it no longer covers a turn label or the user's
+question.
+
+### Still not right / not proven
+
+1. **The transients are not in the frames.** Press, arrival, drawer and sheet animations are all
+   finished by the time a still is taken; they are proven by their CSS and by the reduced-motion
+   off-switch, not by a photograph. A screen recording on the tablet is the only real proof of feel.
+2. **No on-device GPU measurement.** The 0.067 ms is the draw cost in node; the compositor cost of
+   one translateZ row and a 110 ms transform is assumed small but was not measured against a live
+   llama.cpp stream on the phone.
+3. **The 8 fps cadence is a timer, not a frame budget.** Under thermal load a `setInterval` at 125 ms
+   can drift; it cannot stall the compositor, but the actual cadence on the device is unmeasured.
+4. The voice switches are still only captured in the off state, and the native model `<select>` still
+   truncates a long id at 360 px — both inherited from the art-direction pass.

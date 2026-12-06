@@ -33,22 +33,38 @@ export function sparklineGlyphs(values: number[], ramp: readonly string[] = BLOC
     .join('');
 }
 
+/** The lamp of the halftone sphere: upper-left, a little toward the viewer. */
+export const HALFTONE_LIGHT: readonly [number, number, number] = [-0.42, -0.5, 0.76];
+
+/** The motion budget: 8 drawn frames a second, one turn of the sphere every 18 seconds. */
+export const HALFTONE_FPS = 8;
+export const HALFTONE_TURN_SECONDS = 18;
+export const HALFTONE_STEP = (Math.PI * 2) / (HALFTONE_FPS * HALFTONE_TURN_SECONDS);
+
+/** The globe's graticule: one line every 30° of longitude and latitude. */
+const GRATICULE = Math.PI / 6;
+
 /**
- * A printed halftone sphere: a fixed lit shape sampled onto a character-density ramp. Pure and
- * deterministic — the same call always prints the same figure, so a screenshot is comparable
- * between runs. Cells are 0.6:1, so `cols = rows * 1.67` gives a circle rather than an ellipse.
+ * The empty state's figure: a fixed 30x50 character grid carrying a lit sphere with a graticule.
+ * The light term is a dot product against a fixed lamp; the graticule is read in object space, so
+ * passing a `phase` turns the sphere and moves the meridians. Pure and deterministic — the same
+ * `(phase)` always prints the same frame, and no draw depends on the clock or on Math.random.
+ * Cells are 0.6:1, so `cols = rows * 1.67` gives a circle rather than an ellipse.
  */
 export function halftoneFigure(
   rows = 30,
   cols = 50,
   ambient = 0.14,
-  light: readonly [number, number, number] = [-0.42, -0.5, 0.76],
+  light: readonly [number, number, number] = HALFTONE_LIGHT,
+  phase = 0,
 ): string {
   const [rawX, rawY, rawZ] = light;
   const len = Math.hypot(rawX, rawY, rawZ) || 1;
   const lx = rawX / len;
   const ly = rawY / len;
   const lz = rawZ / len;
+  const cos = Math.cos(phase);
+  const sin = Math.sin(phase);
   const out: string[] = [];
   for (let j = 0; j < rows; j += 1) {
     let line = '';
@@ -63,8 +79,19 @@ export function halftoneFigure(
       }
       const z = Math.sqrt(Math.max(0, 1 - d2));
       const lambert = Math.max(0, x * lx + y * ly + z * lz);
-      const shade = Math.max(ambient + (1 - ambient) * lambert, 0.05);
-      const index = Math.min(HALFTONE_RAMP.length - 1, Math.floor(shade * HALFTONE_RAMP.length));
+      // Limb darkening: grazing light at the rim reads as a sphere rather than a disc.
+      let shade = (ambient + (1 - ambient) * lambert) * (0.72 + 0.28 * z);
+      // Un-rotate the surface point about the sphere's axis to read its own longitude. Latitude is
+      // the view-space y, which a rotation about Y leaves alone.
+      const lon = Math.atan2(x * cos - z * sin, x * sin + z * cos);
+      const lat = Math.asin(Math.max(-1, Math.min(1, y)));
+      const onMeridian = Math.abs(lon / GRATICULE - Math.round(lon / GRATICULE)) < 0.085;
+      const onParallel = Math.abs(lat / GRATICULE - Math.round(lat / GRATICULE)) < 0.075;
+      // Meridians carry the turn, so they sit a step above the (fixed) parallels.
+      if (onMeridian) shade = 0.56 + shade * 0.44;
+      else if (onParallel) shade = 0.44 + shade * 0.56;
+      const level = Math.max(0.05, Math.min(1, shade));
+      const index = Math.min(HALFTONE_RAMP.length - 1, Math.floor(level * HALFTONE_RAMP.length));
       line += HALFTONE_RAMP[index];
     }
     out.push(line.replace(/\s+$/, ''));

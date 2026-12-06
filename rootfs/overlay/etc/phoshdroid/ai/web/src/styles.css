@@ -1689,6 +1689,7 @@ textarea:focus-visible,
 .scroll-bottom-btn {
   pointer-events: auto;
   position: absolute;
+  right: 16px;
   bottom: 10px;
   width: 44px;
   height: 44px;
@@ -1724,9 +1725,8 @@ textarea:focus-visible,
 
 .scroll-bottom-hint {
   position: absolute;
-  bottom: 18px;
-  left: 50%;
-  margin-left: 28px;
+  bottom: 22px;
+  right: 66px;
   font-size: 9px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -2363,5 +2363,92 @@ textarea:focus-visible,
   .msg-bubble--streaming > p:last-child::after,
   .spin {
     animation: none;
+  }
+}
+
+
+/* ---- motion: compositor only ----
+   This WebView shares the phone's GPU with llama.cpp while a reply streams, so every effect below
+   is a transform or an opacity on the compositor: no filter, no shadow, no blur, no layout work,
+   and no rAF loop. The composer is excluded outright — it sits in the keyboard-inset path. */
+
+.composer-dock,
+.composer-box,
+.composer-line,
+.composer-input,
+.composer__foot {
+  transform: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* press: a message or a tool card tips back under the finger, 1px of lift, no shadow */
+  .msg-bubble,
+  .tool-card {
+    transition: transform 110ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .msg-bubble:active,
+  .tool-card:active {
+    transform: perspective(600px) rotateX(2.5deg) translateY(-1px);
+  }
+
+  /* arrival: the newest turn lifts 6px toward the viewer and settles */
+  .thread-column {
+    perspective: 900px;
+  }
+
+  .thread-column > .msg-row:last-child {
+    animation: turn-in 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  /* the drawer opens like a page turning */
+  .sidebar--drawer {
+    transform-origin: left center;
+    transform: perspective(1400px) translateX(0) rotateY(0deg);
+    transition: transform 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .sidebar--drawer.sidebar--closed {
+    transform: perspective(1400px) translateX(-101%) rotateY(-5deg);
+  }
+
+  /* sheets arrive from 2deg back at 0.98 */
+  .dialog-backdrop {
+    animation: fade-in 180ms linear;
+  }
+
+  .dialog-sheet {
+    animation: sheet-in 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+}
+
+@keyframes turn-in {
+  0% { transform: translate3d(0, 0, 0); opacity: 0.72; }
+  45% { transform: translate3d(0, 0, 6px); opacity: 1; }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sheet-in {
+  from { opacity: 0; transform: perspective(900px) rotateX(2deg) scale(0.98); }
+  to { opacity: 1; transform: perspective(900px) rotateX(0deg) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .sidebar--drawer,
+  .msg-row,
+  .msg-bubble,
+  .tool-card,
+  .msg-actions,
+  .dialog-sheet,
+  .dialog-backdrop {
+    transition: none !important;
+    animation: none !important;
   }
 }
