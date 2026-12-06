@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>C · Technical Drawing — Omdroid Agent</title>
+<style>
+@font-face{font-family:'JBM';src:url('../../../../../rootfs/overlay/etc/phoshdroid/ai/web/src/fonts/JetBrainsMono-Regular.woff2') format('woff2');font-weight:400;font-display:block}
+@font-face{font-family:'JBM';src:url('../../../../../rootfs/overlay/etc/phoshdroid/ai/web/src/fonts/JetBrainsMono-Bold.woff2') format('woff2');font-weight:700;font-display:block}
+:root{--sheet:#f5f3ee;--graphite:#2a2a28;--dim:#5c5a52;--hair:#cfc9bc;--rust:#a8471f;--m:14px}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#9a968c}
+body{font-family:'JBM',ui-monospace,SFMono-Regular,Menlo,monospace;padding:32px;display:flex;gap:40px;align-items:flex-start}
+figure{display:flex;flex-direction:column;gap:12px}
+figcaption{font:400 9.5px/1 'JBM',monospace;letter-spacing:.2em;text-transform:uppercase;color:#2e2c28}
+.screen{width:411px;height:892px;background:var(--sheet);color:var(--graphite);padding:10px;overflow:hidden;position:relative}
+.frame{border:1px solid var(--hair);height:100%;position:relative;display:flex;flex-direction:column;overflow:hidden}
+.corner{position:absolute;width:9px;height:9px;border:0 solid var(--dim);z-index:3}
+.c-tl{top:-1px;left:-1px;border-top-width:1px;border-left-width:1px}
+.c-tr{top:-1px;right:-1px;border-top-width:1px;border-right-width:1px}
+.c-bl{bottom:-1px;left:-1px;border-bottom-width:1px;border-left-width:1px}
+.c-br{bottom:-1px;right:-1px;border-bottom-width:1px;border-right-width:1px}
+.sheethead{flex:0 0 auto;display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--hair);padding:10px 12px}
+.tb__1{font-size:10px;font-weight:700;letter-spacing:.2em}
+.tb__2{margin-top:3px;font-size:7.5px;letter-spacing:.16em;color:var(--dim);text-transform:uppercase}
+.meta{font-size:7.5px;letter-spacing:.16em;color:var(--dim);text-transform:uppercase;white-space:nowrap;text-align:right;line-height:1.6}
+.body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:0 12px;position:relative}
+.dots{position:absolute;inset:0;font-size:10px;line-height:12px;color:var(--graphite);opacity:.06;white-space:pre;overflow:hidden;pointer-events:none}
+.inner{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+.dim{display:flex;align-items:center;gap:6px;font-size:7.5px;letter-spacing:.12em;color:var(--dim);margin-top:14px;white-space:nowrap}
+.dim .rule-s{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;line-height:1;color:var(--dim)}
+.h1{font-size:31px;line-height:1.14;letter-spacing:-.015em;font-weight:700;margin-top:16px;max-width:250px}
+.fig{margin-top:22px;display:flex;align-items:flex-end;gap:12px}
+.disc{font-size:9px;line-height:1.02;white-space:pre;color:var(--graphite)}
+.leader{font-size:8px;letter-spacing:.06em;color:var(--dim);line-height:1.5;padding-bottom:2px}
+.leader b{font-weight:700;color:var(--rust);letter-spacing:.1em}
+.lede{margin-top:20px;max-width:286px;font-size:12.5px;line-height:1.65;color:var(--graphite)}
+.idx{margin-top:auto;border-top:1px solid var(--hair)}
+.idx a{display:flex;align-items:center;gap:12px;min-height:44px;border-bottom:1px solid var(--hair);text-decoration:none;color:inherit;font-size:12px}
+.idx b{font-weight:700;font-size:8px;letter-spacing:.1em;color:var(--rust)}
+.scale{display:flex;align-items:center;gap:6px;font-size:7.5px;color:var(--dim);letter-spacing:.1em;padding:10px 0 12px;white-space:nowrap}
+.scale .rule-s{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;line-height:1;color:var(--hair)}
+.titleblock{flex:0 0 auto;display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--hair);padding:7px 12px;font-size:7px;letter-spacing:.14em;color:var(--dim);text-transform:uppercase}
+.composer{flex:0 0 auto;border-top:1px solid var(--graphite);padding:0 12px}
+.composer__row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:54px}
+.ph{font-size:14px;color:var(--dim)}
+.send{display:flex;align-items:center;gap:6px;min-height:44px;font-size:8px;letter-spacing:.18em;color:var(--graphite);text-transform:uppercase;text-decoration:none;border-bottom:1px solid var(--graphite)}
+.callout{display:flex;align-items:baseline;gap:8px;margin-top:18px}
+.callout b{font-size:8px;letter-spacing:.1em;color:var(--rust);font-weight:700}
+.callout span{font-size:7.5px;letter-spacing:.16em;color:var(--dim);text-transform:uppercase}
+.callout .gap{flex:1}
+.utext{font-size:15.5px;line-height:1.35;margin-top:8px;letter-spacing:-.01em}
+.prose{margin-top:8px;font-size:12.5px;line-height:1.7}
+.prose code{font-size:11.5px;border-bottom:1px solid var(--hair)}
+table{width:100%;border-collapse:collapse;margin:12px 0 0}
+th{font-weight:400;font-size:7.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);text-align:left;padding:4px 0;border-top:1px solid var(--graphite);border-bottom:1px solid var(--hair)}
+td{font-size:11.5px;padding:6px 0;border-bottom:1px solid var(--hair)}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.detail{position:relative;margin-top:16px;border:1px solid var(--hair);padding:10px;display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:48px}
+.detail__tag{position:absolute;top:-6px;left:8px;background:var(--sheet);padding:0 4px;font-size:7px;letter-spacing:.14em;color:var(--dim);text-transform:uppercase}
+.cmd{font-size:11.5px}
+.cmd::before{content:'$ ';color:var(--dim)}
+.detail__end{font-size:7.5px;letter-spacing:.14em;color:var(--graphite);text-transform:uppercase;white-space:nowrap;display:flex;align-items:center;gap:7px}
+.okmark{width:6px;height:6px;background:var(--rust);display:inline-block}
+.stats{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:8.5px;letter-spacing:.04em;color:var(--dim)}
+.acts{display:flex;gap:14px}
+.acts a{font-size:8px;letter-spacing:.14em;color:var(--graphite);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px;text-decoration-color:var(--hair);min-height:44px;display:flex;align-items:center;text-transform:uppercase}
+</style>
+</head>
+<body>
+
+<figure>
+  <figcaption>C · technical drawing — empty</figcaption>
+  <div class="screen">
+    <div class="frame">
+      <i class="corner c-tl"></i><i class="corner c-tr"></i><i class="corner c-bl"></i><i class="corner c-br"></i>
+      <div class="sheethead">
+        <div><div class="tb__1">OMDROID</div><div class="tb__2">agent / sheet 01 / rev c</div></div>
+        <div class="meta">qwen3.5-9b<br>warm</div>
+      </div>
+      <main class="body">
+        <pre class="dots" aria-hidden="true">· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · </pre>
+        <div class="inner">
+          <div class="dim"><span>├</span><span class="rule-s">────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────</span><span>┤</span><span>363</span></div>
+          <h1 class="h1">Ask the machine, on the record.</h1>
+          <div class="fig">
+            <pre class="disc" aria-hidden="true">
+   %@@@@%%#*=
+  @@@@@@%%#*+=
+ %@@@@@@%##*+=:
++#%%%%%%##*+=-..
+ *#####**++=-..
+  ++++++==-:..
+   :---::....
+</pre>
+            <div class="leader"><b>fig. 1</b><br>local model<br>nothing leaves<br>this phone</div>
+          </div>
+          <p class="lede">Chat runs on the phone itself. The transcript, the model and the settings all live in the guest; the network is not part of the drawing.</p>
+          <nav class="idx">
+            <a href="#"><b>(1)</b><span>Shell debugging checklist</span></a>
+            <a href="#"><b>(2)</b><span>Python timestamp helper</span></a>
+          </nav>
+          <div class="scale"><span>├</span><span class="rule-s">────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────</span><span>┤</span><span>9b · warm · 411 × 892</span></div>
+        </div>
+      </main>
+      <div class="titleblock"><span>drawn 21:04</span><span>scale 1:1</span><span>sheet 01 / 01</span></div>
+      <div class="composer">
+        <div class="composer__row"><span class="ph">message</span><a class="send" href="#">send →</a></div>
+      </div>
+    </div>
+  </div>
+</figure>
+
+<figure>
+  <figcaption>C · technical drawing — chat</figcaption>
+  <div class="screen">
+    <div class="frame">
+      <i class="corner c-tl"></i><i class="corner c-tr"></i><i class="corner c-bl"></i><i class="corner c-br"></i>
+      <div class="sheethead">
+        <div><div class="tb__1">OMDROID</div><div class="tb__2">agent / sheet 01 / rev c</div></div>
+        <div class="meta">qwen3.5-9b<br>warm</div>
+      </div>
+      <main class="body">
+        <pre class="dots" aria-hidden="true">· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · 
+· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · </pre>
+        <div class="inner">
+            <div class="callout"><b>(1)</b><span>prompt</span><span class="gap"></span><span>21:04:12</span></div>
+          <p class="utext">How do I check free disk space?</p>
+          <div class="callout"><b>(2)</b><span>response · qwen3.5-9b</span><span class="gap"></span><span>21:04:16</span></div>
+          <p class="prose">Two commands cover it: <code>df -h</code> for the mounts and <code>du -sh *</code> per directory. On this phone the <code>/data</code> partition is the one that matters — it holds the guest.</p>
+          <table>
+            <thead><tr><th>mount</th><th class="num">size</th><th class="num">used</th><th class="num">avail</th></tr></thead>
+            <tbody>
+              <tr><td>/data</td><td class="num">114G</td><td class="num">37G</td><td class="num">77G</td></tr>
+              <tr><td>/system</td><td class="num">3.2G</td><td class="num">2.8G</td><td class="num">0.4G</td></tr>
+            </tbody>
+          </table>
+          <div class="detail">
+            <div class="detail__tag">fig. 2 — shell</div>
+            <span class="cmd">df -h /data</span>
+            <span class="detail__end"><i class="okmark"></i>ok · 1 line · copy</span>
+          </div>
+          <div class="stats"><span>tok/s 9.2 · ttft 1.55s · 10 tok</span><span class="acts"><a href="#">copy</a><a href="#">regen</a></span></div>
+        </div>
+      </main>
+      <div class="titleblock"><span>drawn 21:04</span><span>scale 1:1</span><span>sheet 01 / 01</span></div>
+      <div class="composer">
+        <div class="composer__row"><span class="ph">message</span><a class="send" href="#">send →</a></div>
+      </div>
+    </div>
+  </div>
+</figure>
+
+</body>
+</html>

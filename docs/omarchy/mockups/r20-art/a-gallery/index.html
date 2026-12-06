@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A · Gallery — Omdroid Agent</title>
+<style>
+@font-face{font-family:'JBM';src:url('../../../../../rootfs/overlay/etc/phoshdroid/ai/web/src/fonts/JetBrainsMono-Regular.woff2') format('woff2');font-weight:400;font-display:block}
+@font-face{font-family:'JBM';src:url('../../../../../rootfs/overlay/etc/phoshdroid/ai/web/src/fonts/JetBrainsMono-Bold.woff2') format('woff2');font-weight:700;font-display:block}
+:root{--paper:#f2efe9;--ink:#12100e;--muted:#5f5a52;--hair:#d8d3c8;--accent:#e23d1b;--m:24px}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#8d8a84}
+body{font-family:'JBM',ui-monospace,SFMono-Regular,Menlo,monospace;padding:32px;display:flex;gap:40px;align-items:flex-start}
+figure{display:flex;flex-direction:column;gap:12px}
+figcaption{font:400 9.5px/1 'JBM',monospace;letter-spacing:.2em;text-transform:uppercase;color:#2b2926}
+.screen{width:411px;height:892px;background:var(--paper);color:var(--ink);display:flex;flex-direction:column;overflow:hidden;position:relative}
+.screen *{min-width:0}
+.mast{padding:var(--m) var(--m) 0;flex:0 0 auto}
+.mast__row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.mark{font-weight:700;font-size:11px;letter-spacing:.24em}
+.meta{font-size:9px;letter-spacing:.16em;color:var(--muted);text-transform:uppercase;white-space:nowrap}
+.mast__title{font-size:10.5px;letter-spacing:.01em;text-transform:none;color:var(--ink);max-width:196px;overflow:hidden;text-overflow:ellipsis}
+.hair{height:1px;background:var(--hair);margin-top:14px}
+.mast__sub{display:flex;justify-content:space-between;align-items:center;padding-top:12px;gap:12px}
+.kicker{font-size:9px;letter-spacing:.2em;color:var(--muted);text-transform:uppercase;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.dot{width:6px;height:6px;background:var(--accent);display:inline-block;border-radius:50%;flex:0 0 auto}
+.body{flex:1 1 auto;display:flex;flex-direction:column;padding:var(--m);min-height:0}
+.hero{position:relative;margin-top:30px;flex:0 0 auto}
+.fig{margin-top:40px;display:flex;align-items:flex-end;justify-content:flex-end;gap:14px}
+.sphere{font-size:10px;line-height:1.02;color:var(--ink);white-space:pre;letter-spacing:0}
+.figcap{font-size:8px;letter-spacing:.16em;line-height:1.7;color:var(--muted);text-transform:uppercase;text-align:right;padding-bottom:2px}
+.h1{font-size:42px;line-height:.98;letter-spacing:-.03em;font-weight:700;max-width:262px}
+.lede{margin-top:20px;max-width:258px;font-size:13.5px;line-height:1.66;color:var(--ink)}
+.idx{margin-top:auto;border-top:1px solid var(--hair)}
+.idx a{display:flex;align-items:center;gap:16px;min-height:44px;border-bottom:1px solid var(--hair);text-decoration:none;color:inherit;font-size:12.5px}
+.idx b{font-weight:400;font-size:9px;letter-spacing:.16em;color:var(--muted)}
+.stamp{margin-top:14px;display:flex;justify-content:space-between;font-size:8.5px;letter-spacing:.18em;color:var(--muted);text-transform:uppercase}
+.composer{flex:0 0 auto;border-top:1px solid var(--ink);padding:0 var(--m)}
+.composer__row{display:flex;align-items:center;justify-content:space-between;min-height:56px;gap:16px}
+.ph{font-size:15px;color:var(--muted)}
+.send{font-size:10px;letter-spacing:.2em;color:var(--ink);text-transform:uppercase;border-bottom:1px solid var(--ink);min-height:44px;display:flex;align-items:center;padding:0 2px;text-decoration:none}
+.composer__foot{display:flex;justify-content:space-between;padding-bottom:16px;font-size:8.5px;letter-spacing:.18em;color:var(--muted);text-transform:uppercase}
+.turn{padding-top:24px}
+.tlabel{display:flex;justify-content:space-between;font-size:8.5px;letter-spacing:.2em;color:var(--muted);text-transform:uppercase;border-bottom:1px solid var(--hair);padding-bottom:6px;gap:12px}
+.utext{font-size:19px;line-height:1.28;letter-spacing:-.015em;margin-top:12px}
+.prose{margin-top:12px;font-size:13.5px;line-height:1.66}
+.prose code{font-size:12.5px;border-bottom:1px solid var(--hair)}
+table{width:100%;border-collapse:collapse;margin:16px 0 0}
+th{font-weight:400;font-size:8.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);text-align:left;padding:0 0 6px;border-bottom:1px solid var(--ink)}
+td{font-size:12px;padding:7px 0;border-bottom:1px solid var(--hair)}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.tool{display:flex;justify-content:space-between;align-items:center;min-height:44px;border-top:1px solid var(--hair);border-bottom:1px solid var(--hair);margin-top:16px;gap:12px}
+.tool__cmd{font-size:12px}
+.tool__cmd::before{content:'$ ';color:var(--muted)}
+.tool__end{font-size:8.5px;letter-spacing:.16em;color:var(--muted);text-transform:uppercase;white-space:nowrap}
+.stats{display:flex;justify-content:space-between;align-items:center;margin-top:14px;font-size:9px;letter-spacing:.04em;color:var(--muted);gap:12px;flex-wrap:wrap}
+.acts{display:flex;gap:16px}
+.acts a{color:var(--ink);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px;font-size:9px;letter-spacing:.14em;min-height:44px;display:flex;align-items:center}
+</style>
+</head>
+<body>
+
+<figure>
+  <figcaption>A · gallery — empty</figcaption>
+  <div class="screen">
+    <header class="mast">
+      <div class="mast__row"><span class="mark">OMDROID</span><span class="meta">agent · 21:04</span></div>
+      <div class="hair"></div>
+      <div class="mast__sub"><span class="kicker"><i class="dot"></i>private / on-device</span><span class="meta">qwen3.5-9b</span></div>
+    </header>
+    <main class="body">
+      <div class="hero">
+        <h1 class="h1">Ask the machine.</h1>
+      </div>
+      <p class="lede">Nothing leaves this phone. The model runs here, the conversation is stored here, and the radio stays quiet.</p>
+      <figure class="fig">
+        <pre class="sphere" aria-hidden="true">
+       %%%%%%%##**+
+    %@@@@@@@@%%%##*+=-
+   %@@@@@@@@@@%%##**+=-
+  %@@@@@@@@@@@%%##**+=-:
+ #%@@@@@@@@@@%%%##**+=-:.
+ #%%@@@@@@@%%%%##**++=-:.
++#%%%%%%%%%%%###**++=--:..
+ *###%%%%%####***++=--:..
+ +**#######****++==--:...
+  =++******++++==--:....
+   -==++++====---::....
+    :--------:::......
+       ............
+</pre>
+        <figcaption class="figcap">fig. a<br>local model<br>9b · warm</figcaption>
+      </figure>
+      <nav class="idx">
+        <a href="#"><b>01</b><span>Shell debugging checklist</span></a>
+        <a href="#"><b>02</b><span>Python timestamp helper</span></a>
+      </nav>
+      <div class="stamp"><span>9b · warm</span><span>411 × 892</span></div>
+    </main>
+    <div class="composer">
+      <div class="composer__row"><span class="ph">Message</span><a class="send" href="#">send →</a></div>
+      <div class="composer__foot"><span>loopback only</span><span>enter sends</span></div>
+    </div>
+  </div>
+</figure>
+
+<figure>
+  <figcaption>A · gallery — chat</figcaption>
+  <div class="screen">
+    <header class="mast">
+      <div class="mast__row"><span class="mark">OMDROID</span><span class="meta">chat 01 · 21:04</span></div>
+      <div class="hair"></div>
+      <div class="mast__sub"><span class="kicker"><i class="dot"></i>warm · qwen3.5-9b</span><span class="meta mast__title">How do I check free disk space?</span></div>
+    </header>
+    <main class="body">
+      <section class="turn">
+        <div class="tlabel"><span>01 — you</span><span>21:04:12</span></div>
+        <p class="utext">How do I check free disk space?</p>
+      </section>
+      <section class="turn">
+        <div class="tlabel"><span>02 — agent</span><span>qwen3.5-9b</span></div>
+        <p class="prose">Two commands cover it: <code>df -h</code> for the mounts and <code>du -sh *</code> per directory. On this phone the data partition is the one that matters — it holds the guest.</p>
+        <table>
+          <thead><tr><th>mount</th><th class="num">size</th><th class="num">used</th><th class="num">avail</th></tr></thead>
+          <tbody>
+            <tr><td>/data</td><td class="num">114G</td><td class="num">37G</td><td class="num">77G</td></tr>
+            <tr><td>/system</td><td class="num">3.2G</td><td class="num">2.8G</td><td class="num">0.4G</td></tr>
+          </tbody>
+        </table>
+        <div class="tool">
+          <span class="tool__cmd">df -h /data</span>
+          <span class="tool__end">ok · 1 line · copy</span>
+        </div>
+        <div class="stats"><span>tok/s 9.2 · ttft 1.55s · 10 tok</span><span class="acts"><a href="#">copy</a><a href="#">regenerate</a></span></div>
+      </section>
+    </main>
+    <div class="composer">
+      <div class="composer__row"><span class="ph">Message</span><a class="send" href="#">send →</a></div>
+      <div class="composer__foot"><span>loopback only</span><span>enter sends</span></div>
+    </div>
+  </div>
+</figure>
+
+</body>
+</html>
