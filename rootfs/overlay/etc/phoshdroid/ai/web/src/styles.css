@@ -37,6 +37,8 @@
   --field: rgba(18, 16, 14, 0.045);
 
   --accent: #e23d1b;
+  /* the accent as text: 5.17:1 on paper, where the raw vermilion is 3.72:1 */
+  --accent-ink: #b83410;
   --on-accent: #f2efe9;
 
   --scrim: rgba(18, 16, 14, 0.3);
@@ -60,9 +62,23 @@
     --field: rgba(237, 231, 220, 0.05);
 
     --accent: #ff5a36;
+    --accent-ink: #ff5a36;
     --on-accent: #0c0c0d;
 
     --scrim: rgba(0, 0, 0, 0.55);
+  }
+}
+
+/* The live signal as TEXT (a row index, a stop label) needs AA on paper; the raw vermilion is
+   3.72:1 there, so light mode uses its darker cut. On charcoal the accent already clears 6.3:1. */
+@media (prefers-color-scheme: light) {
+  .chat-row--active .chat-row__index,
+  .send-btn:hover:not(:disabled),
+  .stop-btn,
+  .btn--danger:hover:not(:disabled),
+  .icon-btn--danger:hover:not(:disabled),
+  .voice-btn--live {
+    color: var(--accent-ink);
   }
 }
 
@@ -865,7 +881,7 @@ textarea:focus-visible,
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 20px var(--margin) 16px;
+  padding: 12px var(--margin) 0;
 }
 
 .thread-column {
@@ -873,7 +889,7 @@ textarea:focus-visible,
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 24px;
   min-height: 100%;
 }
 
@@ -1023,7 +1039,7 @@ textarea:focus-visible,
 .msg-row {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .msg-head {
@@ -1031,7 +1047,7 @@ textarea:focus-visible,
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding-bottom: 6px;
+  padding-bottom: 4px;
   border-bottom: 1px solid var(--hair);
 }
 
@@ -1076,7 +1092,7 @@ textarea:focus-visible,
   color: var(--ink);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .msg-footer {
@@ -1486,7 +1502,7 @@ textarea:focus-visible,
 }
 
 .md-body p {
-  margin: 0 0 12px;
+  margin: 0 0 8px;
 }
 
 .md-body h1,
@@ -1512,12 +1528,12 @@ textarea:focus-visible,
 
 .md-body ul,
 .md-body ol {
-  margin: 6px 0 12px;
+  margin: 6px 0 8px;
   padding-left: 20px;
 }
 
 .md-body li {
-  margin: 4px 0;
+  margin: 3px 0;
 }
 
 .md-body li::marker {
@@ -1568,7 +1584,7 @@ textarea:focus-visible,
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 36px;
+  min-height: 30px;
   border-bottom: 1px solid var(--hair);
   font-size: 9.5px;
   letter-spacing: 0.14em;
@@ -1588,6 +1604,9 @@ textarea:focus-visible,
 .md-code-copy {
   position: relative;
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-height: 36px;
   padding: 0;
   border: 0;
@@ -1613,7 +1632,7 @@ textarea:focus-visible,
 
 .md-code-pre {
   margin: 0;
-  padding: 10px 0;
+  padding: 8px 0;
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 12.5px;
@@ -1623,7 +1642,7 @@ textarea:focus-visible,
 
 /* hairline tables: no outer box, tracked heads, tabular numerals */
 .md-table-wrap {
-  margin: 14px 0;
+  margin: 10px 0;
   overflow-x: auto;
 }
 
@@ -1647,7 +1666,7 @@ textarea:focus-visible,
 }
 
 .md-body td {
-  padding: 7px 12px 7px 0;
+  padding: 6px 12px 6px 0;
   border-bottom: 1px solid var(--hair);
   text-align: left;
   color: var(--ink);
@@ -1676,12 +1695,17 @@ textarea:focus-visible,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--hair-strong);
+  border: 1px solid var(--hair);
   border-radius: 0;
   background: var(--paper);
-  color: var(--ink);
+  color: var(--ink-2);
   font-size: 14px;
   cursor: pointer;
+}
+
+.scroll-bottom-btn:hover {
+  border-color: var(--hair-strong);
+  color: var(--ink);
 }
 
 .scroll-bottom-btn:disabled {
@@ -2222,6 +2246,12 @@ textarea:focus-visible,
   font-size: 0.92em;
 }
 
+@media (max-height: 720px) {
+  .welcome-card .figure {
+    display: none;
+  }
+}
+
 /* ---- mobile ---- */
 @media (max-width: 640px) {
   .topbar {
@@ -2251,7 +2281,7 @@ textarea:focus-visible,
   }
 
   .model-select {
-    max-width: 96px;
+    max-width: 112px;
     font-size: 10.5px;
     padding: 6px 2px;
   }

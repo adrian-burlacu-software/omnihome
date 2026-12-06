@@ -121,7 +121,7 @@ const StatsLine: React.FC<{ parts: StatsLineParts; series: number[] }> = ({ part
   if (parts.tokPerSec !== null) {
     bits.push(
       <span key="tps">
-        tok/s <Sparkline values={series} /> {parts.tokPerSec.toFixed(1)}
+        tok/s {series.length > 2 && <Sparkline values={series} />} {parts.tokPerSec.toFixed(1)}
       </span>,
     );
   }
@@ -483,6 +483,22 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
   useEffect(() => {
     if (isStreaming) setVoiceMenuOpen(false);
   }, [isStreaming]);
+
+  // The welcome card is a page, not a conversation: it opens at the top even when it is taller
+  // than a short screen. Without this the viewport's bottom anchor shows it already scrolled.
+  useEffect(() => {
+    const el = document.querySelector('.thread-viewport');
+    if (!el) return;
+    const reset = () => {
+      if (document.querySelector('.welcome-card') && el.scrollTop !== 0) {
+        el.scrollTop = 0;
+      }
+    };
+    reset();
+    const observer = new MutationObserver(reset);
+    observer.observe(el, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
 
   // The transcript writes straight into the composer: base text (whatever was there when the mic
   // opened) plus the live partial, then the committed final on top of it.
