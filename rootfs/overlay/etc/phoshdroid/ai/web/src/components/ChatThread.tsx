@@ -1,10 +1,11 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   ActionBarPrimitive,
   AuiIf,
   ComposerPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
+  useAui,
   useAuiState,
   type DataMessagePartProps,
   type TextMessagePartProps,
@@ -15,15 +16,20 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronUp,
   Copy,
+  Mic,
   Pencil,
   RotateCw,
   Square,
   Terminal,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { ToolCardState, ToolDecision, UiMessage } from '../lib/types.ts';
 import { formatLiveMetricsBadge, formatStatsBadge } from '../lib/timeline.ts';
 import { normalizeToolApproval, normalizeToolStatus } from '../lib/toolState.ts';
+import { markVoicePrompt, type VoiceUiState } from '../lib/voice.ts';
 import { MarkdownRenderer } from './MarkdownRenderer.tsx';
 import { NoticeNote } from './NoticeNote.tsx';
 import { ToolCard } from './ToolCard.tsx';
@@ -32,13 +38,31 @@ export interface ThreadCallbacksContextValue {
   toolsById: ReadonlyMap<string, ToolCardState>;
   uiMessagesById: ReadonlyMap<string, UiMessage>;
   onToolDecision: (toolId: string, decision: ToolDecision) => void;
+  /** Regenerates the last answer — the Retry on a failed turn and the header's retry path. */
+  onRetryLast: () => void;
 }
 
 export const ThreadCallbacksContext = createContext<ThreadCallbacksContextValue>({
   toolsById: new Map(),
   uiMessagesById: new Map(),
   onToolDecision: () => {},
+  onRetryLast: () => {},
 });
+
+/** The composer client behind ComposerPrimitive, for the voice transcript writes. */
+type ComposerApi = {
+  setText(text: string): void;
+  send(): void;
+  getState(): unknown;
+};
+
+function composerApi(aui: ReturnType<typeof useAui>): ComposerApi | null {
+  try {
+    return aui.thread.composer() as unknown as ComposerApi;
+  } catch {
+    return null;
+  }
+}
 
 const MarkdownTextPart: React.FC<TextMessagePartProps> = ({ text }) => {
   return <MarkdownRenderer text={text} />;
@@ -116,7 +140,7 @@ const UserMessage: React.FC = () => {
             <Copy size={13} aria-hidden="true" />
           </AuiIf>
         </ActionBarPrimitive.Copy>
-        <ActionBarPrimitive.Edit className="action-btn" aria-label="Edit message" title="Edit">
+        <ActionBarPrimitive.Edit className="action-btn" aria-label="Edit message" title="Edit and resend">
           <Pencil size={13} aria-hidden="true" />
         </ActionBarPrimitive.Edit>
       </ActionBarPrimitive.Root>
@@ -149,7 +173,7 @@ const EditComposer: React.FC = () => {
 const AssistantMessage: React.FC = () => {
   const msgId = useAuiState((s) => s.message.id);
   const isLast = useAuiState((s) => s.message.isLast);
-  const { uiMessagesById } = useContext(ThreadCallbacksContext);
+  const { uiMessagesById, onRetryLast } = useContext(ThreadCallbacksContext);
   const uiMsg = uiMessagesById.get(msgId);
 
   const isStreaming = Boolean(uiMsg?.isStreaming);
@@ -188,7 +212,17 @@ const AssistantMessage: React.FC = () => {
         {uiMsg?.errorText && (
           <div className="msg-error" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
-            <span>{uiMsg.errorText}</span>
+            <span className="msg-error__text">{uiMsg.errorText}</span>
+            {isLast && (
+              <button
+                type="button"
+                className="btn btn--outline btn--xs msg-error__retry"
+                onClick={onRetryLast}
+              >
+                <RotateCw size={12} aria-hidden="true" />
+                <span>Retry</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -240,13 +274,101 @@ const AssistantMessage: React.FC = () => {
   );
 };
 
+/** True while the thread viewport is scrolled to (near) the bottom. */
+function useAtBottom(): boolean {
+  const [atBottom, setAtBottom] = useState(true);
+  useEffect(() => {
+    const el = document.querySelector('.thread-viewport');
+    if (!el) return;
+    const update = () => {
+      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+      setAtBottom(gap < 48);
+    };
+    update();
+    el.addEventListener('scroll', update, { passive: true });
+    const observer =
+      typeof MutationObserver === 'undefined'
+        ? null
+        : new MutationObserver(() => update());
+    observer?.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => {
+      el.removeEventListener('scroll', update);
+      observer?.disconnect();
+    };
+  }, []);
+  return atBottom;
+}
+
+interface VoiceToggleProps {
+  prefs: { sendOnFinal: boolean; handsFree: boolean };
+  disabled: boolean;
+  onToggle: (key: 'sendOnFinal' | 'handsFree') => void;
+}
+
+/** The two voice preferences that need a control rather than a sentence in a dialog. */
+const VoicePanel: React.FC<VoiceToggleProps & { panelRef: React.Ref<HTMLDivElement> }> = ({
+  prefs,
+  disabled,
+  onToggle,
+  panelRef,
+}) => (
+  <div className="voice-panel" role="group" aria-label="Voice options" ref={panelRef}>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={prefs.sendOnFinal}
+      className="voice-option"
+      disabled={disabled}
+      onClick={() => onToggle('sendOnFinal')}
+    >
+      <span className="voice-option__text">
+        <span className="voice-option__label">Send on final</span>
+        <span className="voice-option__sub">Send the moment you stop talking</span>
+      </span>
+      <span
+        className={`voice-switch${prefs.sendOnFinal ? ' voice-switch--on' : ''}`}
+        aria-hidden="true"
+      />
+    </button>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={prefs.handsFree}
+      className="voice-option"
+      disabled={disabled}
+      onClick={() => onToggle('handsFree')}
+    >
+      <span className="voice-option__text">
+        <span className="voice-option__label">Hands-free</span>
+        <span className="voice-option__sub">Listen again after each spoken reply</span>
+      </span>
+      <span
+        className={`voice-switch${prefs.handsFree ? ' voice-switch--on' : ''}`}
+        aria-hidden="true"
+      />
+    </button>
+  </div>
+);
+
 interface ChatThreadProps {
   agentMode: boolean;
   isStreaming: boolean;
   engineOnline: boolean;
   bannerError: string | null;
+  bootstrapping: boolean;
+  hasInstalledModel: boolean | null;
   onDismissError: () => void;
+  onRetryError: () => void;
   onToggleAgentMode: () => void;
+  onStop: () => void;
+  onNewChat: () => void;
+  voiceAvailable: boolean;
+  voice: VoiceUiState;
+  voicePrefs: { sendOnFinal: boolean; handsFree: boolean };
+  onToggleListening: () => void;
+  onStopSpeaking: () => void;
+  onToggleVoicePref: (key: 'sendOnFinal' | 'handsFree') => void;
+  onDismissVoiceError: () => void;
 }
 
 export const ChatThread: React.FC<ChatThreadProps> = ({
@@ -254,9 +376,119 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
   isStreaming,
   engineOnline,
   bannerError,
+  bootstrapping,
+  hasInstalledModel,
   onDismissError,
+  onRetryError,
   onToggleAgentMode,
+  onStop,
+  onNewChat,
+  voiceAvailable,
+  voice,
+  voicePrefs,
+  onToggleListening,
+  onStopSpeaking,
+  onToggleVoicePref,
+  onDismissVoiceError,
 }) => {
+  const aui = useAui();
+  const atBottom = useAtBottom();
+
+  // The voice preferences open as a panel inside the composer box: a popover there would cover the
+  // very transcript the user is checking.
+  const [voiceMenuOpen, setVoiceMenuOpen] = useState(false);
+  const voiceMenuRef = useRef<HTMLDivElement | null>(null);
+  const voiceBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!voiceMenuOpen) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (voiceMenuRef.current?.contains(target) || voiceBtnRef.current?.contains(target)) return;
+      setVoiceMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setVoiceMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [voiceMenuOpen]);
+
+  useEffect(() => {
+    if (isStreaming) setVoiceMenuOpen(false);
+  }, [isStreaming]);
+
+  // The transcript writes straight into the composer: base text (whatever was there when the mic
+  // opened) plus the live partial, then the committed final on top of it.
+  const voiceBaseRef = useRef('');
+  const lastWrittenRef = useRef<string | null>(null);
+  const listeningRef = useRef(false);
+  const committedSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (voice.listening && !listeningRef.current) {
+      const api = composerApi(aui);
+      const state = api?.getState() as { text?: string } | undefined;
+      const existing = typeof state?.text === 'string' ? state.text.trim() : '';
+      voiceBaseRef.current = existing ? `${existing} ` : '';
+      lastWrittenRef.current = null;
+    }
+    listeningRef.current = voice.listening;
+  }, [aui, voice.listening]);
+
+  useEffect(() => {
+    if (!voice.listening) return;
+    const api = composerApi(aui);
+    if (!api) return;
+    const next = voiceBaseRef.current + voice.partial;
+    if (next === lastWrittenRef.current) return;
+    lastWrittenRef.current = next;
+    api.setText(next);
+  }, [aui, voice.listening, voice.partial]);
+
+  const sendOnFinal = voicePrefs.sendOnFinal;
+  useEffect(() => {
+    const final = voice.final;
+    if (!final || final.seq === committedSeqRef.current) return;
+    committedSeqRef.current = final.seq;
+    const api = composerApi(aui);
+    const committed = `${voiceBaseRef.current}${final.text}`.trimStart();
+    if (sendOnFinal) {
+      voiceBaseRef.current = '';
+      lastWrittenRef.current = null;
+      markVoicePrompt();
+      window.setTimeout(() => {
+        composerApi(aui)?.send();
+      }, 0);
+      return;
+    }
+    voiceBaseRef.current = `${committed} `;
+    lastWrittenRef.current = voiceBaseRef.current;
+    api?.setText(voiceBaseRef.current);
+  }, [aui, sendOnFinal, voice.final]);
+
+  const voiceStrip = voice.error
+    ? {
+        kind: 'error' as const,
+        icon: <AlertTriangle size={13} aria-hidden="true" />,
+        text: voice.error,
+      }
+    : voice.listening
+      ? { kind: 'listening' as const, icon: <span className="voice-dot" aria-hidden="true" />, text: 'Listening…' }
+      : voice.speaking
+        ? {
+            kind: 'speaking' as const,
+            icon: <Volume2 size={13} aria-hidden="true" />,
+            text: voicePrefs.handsFree
+              ? 'Reading the answer aloud · the mic reopens after it'
+              : 'Reading the answer aloud',
+          }
+        : null;
+
   return (
     <ThreadPrimitive.Root className="thread-root">
       {bannerError && (
@@ -265,13 +497,14 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
             <AlertTriangle size={15} aria-hidden="true" />
             <span>{bannerError}</span>
           </div>
-          <button
-            type="button"
-            className="btn btn--ghost btn--xs"
-            onClick={onDismissError}
-          >
-            Dismiss
-          </button>
+          <div className="error-banner__actions">
+            <button type="button" className="btn btn--outline btn--xs" onClick={onRetryError}>
+              Retry
+            </button>
+            <button type="button" className="btn btn--ghost btn--xs" onClick={onDismissError}>
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -305,40 +538,67 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                 </svg>
               </div>
               <h2>Omdroid Agent</h2>
-              <p>
-                Private, on-device chat running over loopback. Conversations stay on this phone
-                with no external network required.
-              </p>
-              {!engineOnline && (
+              {hasInstalledModel === false ? (
+                <p className="welcome-card__blocked">
+                  No model is installed yet. Open the Omdroid Agent control panel, install a model
+                  there, and this screen reconnects on its own. Nothing here leaves the phone.
+                </p>
+              ) : (
+                <p>
+                  Private, on-device chat running over loopback. Conversations stay on this phone
+                  with no external network required.
+                </p>
+              )}
+              {hasInstalledModel !== false && bootstrapping && (
+                <p className="welcome-card__warming" role="status" aria-live="polite">
+                  <span className="pulse-dot" aria-hidden="true" />
+                  Starting the local engine — the first reply can take half a minute on a cold
+                  start.
+                </p>
+              )}
+              {hasInstalledModel !== false && !engineOnline && !bootstrapping && (
                 <p className="welcome-card__offline">
                   Local inference engine is not reachable yet — you can browse or edit saved chats
                   while it starts.
                 </p>
               )}
-              <div className="welcome-suggestions">
-                <ThreadPrimitive.Suggestion
-                  className="suggestion-chip"
-                  prompt="Give me a concise checklist for debugging Linux shell scripts."
-                  send
-                >
-                  Shell debugging checklist
-                </ThreadPrimitive.Suggestion>
-                <ThreadPrimitive.Suggestion
-                  className="suggestion-chip"
-                  prompt="Write a small Python function to parse ISO timestamps and format relative times."
-                  send
-                >
-                  Python timestamp helper
-                </ThreadPrimitive.Suggestion>
-                {agentMode && (
+              {hasInstalledModel !== false && (
+                <div className="welcome-suggestions">
                   <ThreadPrimitive.Suggestion
-                    className="suggestion-chip suggestion-chip--agent"
-                    prompt="Check free disk space and Linux kernel version on this machine."
+                    className="suggestion-chip"
+                    prompt="Give me a concise checklist for debugging Linux shell scripts."
                     send
                   >
-                    Check disk space &amp; kernel
+                    Shell debugging checklist
                   </ThreadPrimitive.Suggestion>
-                )}
+                  <ThreadPrimitive.Suggestion
+                    className="suggestion-chip"
+                    prompt="Write a small Python function to parse ISO timestamps and format relative times."
+                    send
+                  >
+                    Python timestamp helper
+                  </ThreadPrimitive.Suggestion>
+                  {agentMode && (
+                    <ThreadPrimitive.Suggestion
+                      className="suggestion-chip suggestion-chip--agent"
+                      prompt="Check free disk space and Linux kernel version on this machine."
+                      send
+                    >
+                      Check disk space &amp; kernel
+                    </ThreadPrimitive.Suggestion>
+                  )}
+                </div>
+              )}
+              <div className="welcome-card__shortcuts">
+                <span>
+                  <kbd>Enter</kbd> sends · <kbd>Esc</kbd> stops a reply
+                </span>
+                <span>
+                  <kbd>Ctrl K</kbd> searches chats · <kbd>Ctrl Shift O</kbd> starts a new one
+                </span>
+                <button type="button" className="welcome-card__new" onClick={onNewChat}>
+                  Start a new chat
+                </button>
               </div>
             </div>
           </ThreadPrimitive.Empty>
@@ -359,15 +619,46 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
           aria-label="Scroll to bottom"
         >
           <ArrowDown size={16} aria-hidden="true" />
+          {isStreaming && !atBottom && <span className="scroll-bottom-dot" aria-hidden="true" />}
         </ThreadPrimitive.ScrollToBottom>
+        {isStreaming && !atBottom && <span className="scroll-bottom-hint">New content</span>}
       </div>
 
       <div className="composer-dock">
         <ComposerPrimitive.Root className="composer-box">
+          {voiceStrip && (
+            <div
+              className={`voice-strip${voiceStrip.kind === 'error' ? ' voice-strip--error' : ''}${
+                voiceStrip.kind === 'speaking' ? ' voice-strip--speaking' : ''
+              }`}
+              role="status"
+              aria-live="polite"
+            >
+              {voiceStrip.icon}
+              <span className="voice-strip__text">{voiceStrip.text}</span>
+              {voiceStrip.kind === 'error' && (
+                <button type="button" className="link-btn" onClick={onDismissVoiceError}>
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
+          {voiceMenuOpen && voiceAvailable && (
+            <VoicePanel
+              prefs={voicePrefs}
+              disabled={isStreaming}
+              onToggle={onToggleVoicePref}
+              panelRef={voiceMenuRef}
+            />
+          )}
           <ComposerPrimitive.Input
             className="composer-input"
             placeholder={
-              agentMode ? 'Ask the agent…' : 'Message Omdroid Agent…'
+              voice.listening
+                ? 'Speak now…'
+                : agentMode
+                  ? 'Ask the agent…'
+                  : 'Message Omdroid Agent…'
             }
             rows={1}
             maxRows={6}
@@ -393,6 +684,54 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
             </button>
 
             <div className="composer-bar__right">
+              {voiceAvailable && (
+                <>
+                  {voice.speaking && (
+                    <button
+                      type="button"
+                      className="icon-btn voice-btn voice-btn--speaking"
+                      onClick={onStopSpeaking}
+                      aria-label="Stop speaking"
+                      title="Stop speaking"
+                    >
+                      <VolumeX size={16} aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`icon-btn voice-btn${voice.listening ? ' voice-btn--live' : ''}`}
+                    onClick={onToggleListening}
+                    disabled={isStreaming}
+                    aria-pressed={voice.listening}
+                    aria-label={voice.listening ? 'Stop voice input' : 'Start voice input'}
+                    title={
+                      voice.listening
+                        ? 'Stop listening'
+                        : voicePrefs.handsFree
+                          ? 'Speak to Omdroid Agent · hands-free on'
+                          : 'Speak to Omdroid Agent'
+                    }
+                  >
+                    {voice.listening ? (
+                      <Square size={14} aria-hidden="true" />
+                    ) : (
+                      <Mic size={17} aria-hidden="true" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    ref={voiceBtnRef}
+                    className="icon-btn voice-menu-btn"
+                    aria-expanded={voiceMenuOpen}
+                    aria-label="Voice options"
+                    title="Voice options"
+                    onClick={() => setVoiceMenuOpen((prev) => !prev)}
+                  >
+                    <ChevronUp size={14} aria-hidden="true" />
+                  </button>
+                </>
+              )}
+
               <AuiIf condition={(s) => !s.thread.isRunning}>
                 <ComposerPrimitive.Send
                   className="send-btn"
@@ -403,13 +742,15 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                 </ComposerPrimitive.Send>
               </AuiIf>
               <AuiIf condition={(s) => s.thread.isRunning}>
-                <ComposerPrimitive.Cancel
+                <button
+                  type="button"
                   className="stop-btn"
                   aria-label="Stop generation"
+                  onClick={onStop}
                 >
                   <Square size={14} aria-hidden="true" />
                   <span>Stop</span>
-                </ComposerPrimitive.Cancel>
+                </button>
               </AuiIf>
             </div>
           </div>
