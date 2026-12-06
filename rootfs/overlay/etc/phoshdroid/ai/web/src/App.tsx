@@ -813,15 +813,18 @@ export const App: React.FC = () => {
         abortControllerRef.current = null;
         setIsStreaming(false);
 
+        const sameChat = turnEpochRef.current === epoch;
         if (chunker) {
-          if (turnOk) {
+          // Speech obeys the same rule as the timeline: an answer from a chat the user left is
+          // never read out.
+          if (turnOk && sameChat) {
             for (const chunk of chunker.flush()) speakText(chunk);
           } else {
             stopSpeaking();
           }
         }
 
-        if (turnEpochRef.current !== epoch) {
+        if (!sameChat) {
           // Another chat (or a new one) took the screen while this turn settled: its state owns
           // the timeline now, so this turn must not write anything else.
           liveTurnRef.current = null;
