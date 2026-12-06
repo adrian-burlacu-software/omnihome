@@ -9,7 +9,7 @@ export const NoticeNote: React.FC<NoticeNoteProps> = ({ text }) => {
   return (
     <div className="notice-note" role="note">
       <span className="notice-note__glyph" aria-hidden="true">
-        ▸
+        ·
       </span>
       <span>{text}</span>
     </div>

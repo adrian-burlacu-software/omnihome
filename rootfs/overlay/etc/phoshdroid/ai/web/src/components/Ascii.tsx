@@ -1,33 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { ASCII_RAMP, BLOCK_RAMP, sparklineGlyphs } from '../lib/ascii.ts';
-
-/**
- * A horizontal rule drawn from repeated box-drawing glyphs: real text, clipped to the width its
- * flex row gives it, so it fills any layout without measuring anything.
- */
-export const Rule: React.FC<{ glyph?: string; className?: string }> = ({ glyph = '─', className }) => (
-  <span className={className ? `rule ${className}` : 'rule'} aria-hidden="true">
-    {glyph.repeat(220)}
-  </span>
-);
-
-const SPIN_FRAMES = ['|', '/', '-', '\\'];
-
-/** The terminal spinner, `[|] [/] [-] [\]`, for anything that is still arriving. */
-export const AsciiSpinner: React.FC<{ className?: string }> = ({ className }) => {
-  const [frame, setFrame] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setFrame((n) => (n + 1) % SPIN_FRAMES.length);
-    }, 130);
-    return () => window.clearInterval(timer);
-  }, []);
-  return (
-    <span className={className ? `ascii-spinner ${className}` : 'ascii-spinner'} aria-hidden="true">
-      [{SPIN_FRAMES[frame]}]
-    </span>
-  );
-};
+import React from 'react';
+import {
+  ASCII_RAMP,
+  BLOCK_RAMP,
+  HALFTONE_FPS,
+  HALFTONE_LIGHT,
+  HALFTONE_STEP,
+  halftoneFigure,
+  sparklineGlyphs,
+} from '../lib/ascii.ts';
+import { sphereMotionAllowed } from '../lib/motion.ts';
 
 // One probe for the session: a monospace font gives a block glyph the same advance as a letter.
 // If the platform resolves it elsewhere, the sparkline falls back to pure ASCII rather than tofu.
@@ -62,78 +43,53 @@ export const Sparkline: React.FC<{ values: number[]; className?: string }> = ({ 
   );
 };
 
-/** The empty state's wordmark: block letters, drawn as text at the size the frame shows. */
-const WORDMARK = [
-  '████ █   █ ███  ████ ████ █ ███ ',
-  '█  █ ██ ██ █  █ █  █ █  █ █ █  █',
-  '█  █ █ █ █ █  █ ████ █  █ █ █  █',
-  '█  █ █   █ █  █ █ █  █  █ █ █  █',
-  '████ █   █ ███  █  █ ████ █ ███ ',
-].join('\n');
-
-export const AsciiWordmark: React.FC = () => (
-  <pre className="ascii-wordmark" aria-hidden="true">
-    {WORDMARK}
-  </pre>
-);
-
-interface DialogFrameProps {
-  title: string;
-  titleId: string;
-  closeLabel: string;
-  onClose: () => void;
-  compact?: boolean;
-  children: React.ReactNode;
-}
-
 /**
- * A dialog drawn as a box: `┌─ TITLE ─...─ [x] ┐` over the sheet and `└─...─┘` under it, with the
- * sheet's own left and right rules completing the frame. The backdrop owns click-to-close.
+ * The empty state's figure: a slowly turning character sphere. One fixed character grid, one lit
+ * dot product per cell, one `textContent` write per drawn frame — 8 fps, no rAF loop, no canvas,
+ * no layout. The phase is an integer frame counter times a fixed step, so the same frame always
+ * prints the same figure. Reduced motion, or a hidden page, freezes it at rest.
  */
-export const DialogFrame: React.FC<DialogFrameProps> = ({
-  title,
-  titleId,
-  closeLabel,
-  onClose,
-  compact,
-  children,
-}) => (
-  <div
-    className="dialog-backdrop"
-    role="presentation"
-    onClick={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}
-  >
-    <div className={compact ? 'dialog-frame dialog-frame--compact' : 'dialog-frame'}>
-      <div className="dialog-bar">
-        <span className="frame-glyph" aria-hidden="true">
-          ┌─
-        </span>
-        <h2 id={titleId} className="dialog-bar__title">
-          {title}
-        </h2>
-        <Rule />
-        <button
-          type="button"
-          className="icon-btn icon-btn--bare"
-          onClick={onClose}
-          aria-label={closeLabel}
-        >
-          <span aria-hidden="true">×</span>
-        </button>
-        <span className="frame-glyph" aria-hidden="true">
-          ┐
-        </span>
-      </div>
-      <div className="dialog-sheet" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        {children}
-      </div>
-      <div className="dialog-bar dialog-bar--bottom" aria-hidden="true">
-        <span className="frame-glyph">└</span>
-        <Rule />
-        <span className="frame-glyph">┘</span>
-      </div>
-    </div>
-  </div>
-);
+export const HalftoneFigure: React.FC = () => {
+  const [frame, setFrame] = React.useState(0);
+  const [reduced, setReduced] = React.useState(false);
+  const [hidden, setHidden] = React.useState(false);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReduced(query.matches);
+    update();
+    query.addEventListener?.('change', update);
+    return () => query.removeEventListener?.('change', update);
+  }, []);
+
+  React.useEffect(() => {
+    const update = () => setHidden(document.hidden);
+    update();
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
+
+  // Reduced motion renders the rest frame, not whatever phase the page happened to be on, so a
+  // screenshot of the empty state is the same figure every run.
+  React.useEffect(() => {
+    if (reduced) setFrame(0);
+  }, [reduced]);
+
+  React.useEffect(() => {
+    if (!sphereMotionAllowed(reduced, hidden)) return;
+    const timer = window.setInterval(() => setFrame((n) => n + 1), 1000 / HALFTONE_FPS);
+    return () => window.clearInterval(timer);
+  }, [reduced, hidden]);
+
+  const text = React.useMemo(
+    () => halftoneFigure(30, 50, 0.14, HALFTONE_LIGHT, frame * HALFTONE_STEP),
+    [frame],
+  );
+
+  return (
+    <pre className="halftone" aria-hidden="true">
+      {text}
+    </pre>
+  );
+};

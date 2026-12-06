@@ -5,6 +5,11 @@ monospace everywhere, box-drawing glyphs as real structure, messages framed with
 stamped `[21:04:12]`. Behaviour, accessibility roles and the harness are unchanged; the harness
 gained one check and four frames (listed at the end).
 
+> **The CRT skin described in this first half was superseded within the same round.** Phil asked for
+> "more artistic and less 90s"; the shipped skin is now the gallery / Swiss editorial system in
+> **“Art direction: gallery / Swiss editorial”** at the end of this report. The earlier sections are
+> kept as the record of what was built, measured and then replaced.
+
 ## What changed
 
 | File | Change |
@@ -199,3 +204,260 @@ Not fixed: the scroll-to-bottom control still floats over the last card when the
 scrolled up (unchanged from before this round); the dialog's `×` is an 11 px glyph inside a 44 px
 button — legible, but the smallest mark in the skin; the row count in the `CHATS` head is part of the
 aria-hidden chrome rather than announced text.
+
+## Art direction: gallery / Swiss editorial
+
+Phil's call: "I want it more artistic and less 90s." Three directions were mocked up first
+(`docs/omarchy/mockups/r20-art/`, PR #134); the decision was **A, gallery / Swiss editorial**, with
+B's night palette as its dark mode, **one accent** (signal vermilion) for both. The phosphor CRT skin
+was deleted, not layered over.
+
+### Palette, measured
+
+| role | light | dark | pair measured | ratio |
+| --- | --- | --- | --- | --- |
+| page / body | `#f2efe9` paper | `#0c0c0d` charcoal | paper · ink | **16.54:1** light, **15.89:1** dark |
+| ink | `#12100e` | `#ede7dc` bone | — | — |
+| secondary | `#5f5a52` | `#9a958c` | paper · ink-2 | **5.96:1** / **6.57:1** |
+| tertiary | `#6d685f` | `#8a857c` | paper · ink-3 | **4.82:1** / **5.33:1** |
+| structure hairline | `rgba(18,16,14,.14)` | `rgba(237,231,220,.17)` | vs page | 1.34:1 / 1.51:1 (structure, not text) |
+| emphasis hairline | `rgba(18,16,14,.9)` | `rgba(237,231,220,.9)` | vs page | 13.14:1 / 12.85:1 |
+| live signal | `#e23d1b` | `#ff5a36` | page · accent | **3.72:1** / **6.30:1** |
+| live signal as text | `#b83410` | `#ff5a36` | page · accent-ink | **5.17:1** / 6.30:1 |
+
+The raw vermilion clears 3:1 (dot, focus ring, the active row's tick) but not AA for small text at
+3.72:1 on paper, so light mode carries a second variable, `--accent-ink: #b83410` (5.17:1), used only
+where the accent becomes a glyph: the active row index, `stop`, and the danger hovers. On charcoal
+the accent already clears 6.30:1, so dark mode uses one value. That is the only place the "one
+accent" rule needed a cut, and it is a shade of the same hue, not a second colour.
+
+### Type
+
+JetBrains Mono, two subsets (400/700, 78.64 kB total — unchanged from the polish pass), no second
+family.
+
+| use | size / line | treatment |
+| --- | --- | --- |
+| empty-state display | 40px / 1.02, −0.02em | `Ask the machine.` |
+| user turn | 26px / 1.15, −0.02em | display-size question, no bubble |
+| assistant body | 15px / 1.55 | markdown, tables at 13px |
+| labels (turn, meta, buttons) | 9.5–11px | uppercase, 0.12–0.14em tracking |
+| stats | 11px / tabular | `tok/s … · ttft … · … tok` |
+
+Grid: 16px page margin, 4/8px internal rhythm, 24px between turns, 44px targets.
+
+### What replaced what
+
+| before (CRT) | now |
+| --- | --- |
+| phosphor green on near-black, scanline wash, glow | paper/ink light mode; charcoal/bone dark; no texture |
+| `AsciiWordmark` block letters | masthead `OMDROID` + clock, 9.5px tracked caps |
+| `DialogFrame` lids/sills `╭─ … ╮` | sheets: one hairline top, caps title, no frame glyphs |
+| bracketed buttons `[ send ]` | text + hairline buttons; `send →`, `stop ■` as text |
+| turn header `▸ 21:52 USER` | `01 — YOU` left, clock right, on one hairline |
+| boxed tool card with `[ APPROVE ]` rows | `$ cmd` line, meta `PENDING APPROVAL · COPY` right, cwd/why as clipped lines, decisions as text buttons |
+| bordered message bubbles | no bubbles: whitespace and the turn rule do the separation |
+| boxed code block | hairline band: `BASH` + `COPY` head, rule, then the code |
+| `Rule` glyph rows everywhere | `Rule` is gone; a 1px hairline does the work (`border`), the glyph is only in the figure |
+| status line `[ WARM ]` | accent dot + `WARM · STUB-QWEN` |
+| chat rows `├─` gutters | numbered rows `01`…`04`, accent index on the active row, count flush right |
+
+### The empty state
+
+`Ask the machine.` at 40px, then the manifesto ("Nothing leaves this phone. The model runs here, the
+conversation is stored here, and the radio stays quiet."), then the plate: `halftoneFigure(30, 50)`
+in `src/lib/ascii.ts` — a fixed sphere rendered once at module load from the density ramp
+` .:-=+*#%@`, **no `Math.random` at render** — captioned `FIG. A / LOCAL MODEL / <model> · <state>`
+from the live engine values, then the numbered starter prompts, then a hairline footer with the same
+model state and `LOOPBACK ONLY`. Under 720px of viewport height the plate is dropped (the headline,
+manifesto and starters keep the page); the empty state also opens at the top of the scroll rather
+than inheriting the transcript's bottom anchor.
+
+### Gates
+
+`npm run typecheck` clean · `npm run build` ok — CSS 31.13 kB (gzip 5.98), JS 866.53 kB (gzip
+260.53), fonts 78.64 kB, **≈976 kB served** (was 987 kB with the CRT skin) · `npm run verify`
+**34 PASS / 0 FAIL / 0 SKIP** (33 carried over, plus **F4**: the halftone figure is 30 rows, inside
+50 columns, deterministic across calls, every glyph on the ramp, with both light and dark ends
+present; F3 was rewritten for the numbered row because the `├─` gutter no longer exists — the check
+still asserts one stable two-digit index per row, it was not weakened) · `npm run verify:screens`
+green, **22 frames** into `~/.hermes/cache/scratch/r20-ascii/frames-final/`.
+
+Frames viewed: all 22, twelve of them again in the final set after the last three changes (stats
+sparkline gate, scroll chip, light-mode accent text); the remaining frames in the set immediately
+before it, whose only deltas were those three.
+
+### Per-frame verdicts
+
+1. `01-chat-dark` — the first turn's `01 — YOU` was being scrolled away by the transcript's bottom
+   anchor; the rhythm was tightened (padding, gaps, table cells, code band) until a two-turn chat
+   fits 412×892. Table reads as a hairline ledger, code band as a documented block.
+2. `02-chat-light` — paper is warm, not white; the hairline table and the strong head rule carry the
+   structure; the only colour is the live dot.
+3. `02b-empty-dark` — the plate reads as a printed sphere; caption and footer both name the real
+   model and state; the head is the biggest mark on the page, as intended.
+4. `02c-empty-360x640` — used to open scrolled (headline off-screen); now opens at the top with the
+   plate dropped for a short viewport. Starters and footer survive.
+5. `03-sidebar-open-dark` — numbered rows, one accent index, count flush against the head rule.
+   Rename/delete stay visible per row (touch, no hover on a phone).
+6. `03b-settings-sheet-dark` — sheet by a single strong hairline; temperature's slider + numeric box
+   is the least editorial control in the skin (see below).
+7. `04-streaming-dark` — accent caret at the end of the text, live line under it, `stop ■` in the
+   composer bar.
+8. `05-stopped-truncated-dark` — `TRUNCATED` sits in the stats line, copy/regenerate stay at the
+   right; no separate banner.
+9. `06-agent-intro-dark` — bottom sheet, caps title, three safety facts; the list has no separators
+   between items (noted below).
+10. `07-agent-approval-pending-dark` — the tool card is one `$ uname -srm` line with
+    `PENDING APPROVAL · COPY` right-aligned, clipped cwd, `why:` line, `APPROVE / DENY / auto-run`
+    as text buttons, accent dot + `Awaiting tool approval…` under it.
+11. `08-agent-approval-pending-light` — same structure on paper; `APPROVE` is a solid ink block and
+    `STOP` uses the darker vermilion.
+12. `09-keyboard-open-dark` — 412×470: composer whole, header collapses to masthead + title row,
+    approval card still readable.
+13. `10-desktop-docked-light` — 630px column centred in the main area; the tool buttons grow labels
+    (`SETTINGS`, `EXPORT`); the tool card's `▸ OUTPUT · 1 LINE · 30 B` reads like a figure caption.
+14. `10b-export-menu-copied-light` — the popover is the one bounded box left besides sheets; the
+    copied state is a row, not a toast.
+15. `11-desktop-docked-dark` — holds; sidebar chrome and the page read as one document.
+16. `12-message-actions-hover-dark` — `copy`/`edit` align with the stats baseline; the scroll chip is
+    now a hairline chip rather than a heavy square.
+17. `13-sidebar-search-dark` — filtered to one row, count `1`, the search field shows the accent
+    focus ring (one of the three licensed accent uses).
+18. `14-voice-listening-dark` — `Listening…` as a hairline row above the input, mic filled, transcript
+    writing into the composer.
+19. `15-voice-menu-dark` — two switches inside the composer box, 44px rows, each with a one-line
+    consequence under the label. Both frames show the off state (see below).
+20. `16-voice-speaking-dark` — `Reading the answer aloud` strip with a stop glyph; the mic stays
+    reachable while speaking.
+21. `17-error-retry-dark` — error is a vermilion left rule + the engine's own message + `RETRY`;
+    nothing else changes shape.
+22. `18-chat-360x640-dark` — header fits one row at 360 (title, status, select, two icons), no
+    overflow, composer intact.
+
+### Still not right
+
+1. The scroll-to-bottom chip is still a floating overlay; it sits over the last turn's label when the
+   transcript is scrolled up (quieter now, not solved). Same defect as the CRT round, inherited.
+2. The voice switches have only been seen in the **off** state — no frame shows the knob on the other
+   side, so the "on" read is unverified visually (the aria state is exercised by the harness).
+3. The model `<select>` is native: at 360–412px a long model id loses its last character before the
+   arrow (`Qwen3.5-9B` survives at 412, not at 360). Styling the arrow away would need a custom listbox.
+4. The settings sheet's temperature pair (slider + numeric input) is two controls where the rest of
+   the skin uses one; it is the least resolved widget.
+5. `06`'s three safety items have no hairline between them, unlike every other list in the skin.
+
+Additional deviation, documented above: the light-mode `--accent-ink` cut exists because the chosen
+vermilion cannot carry 10px text on paper at AA.
+
+## Motion
+
+Phil: "Let's have some 3d looking animations too." This WebView shares the phone's GPU with
+llama.cpp while a reply streams, so the budget is explicit: **transform and opacity only**, no
+WebGL, no filter, no blur, no animated shadow, nothing that touches layout, and no `requestAnimationFrame`
+loop. Every effect is behind `@media (prefers-reduced-motion: no-preference)`; under `reduce` the
+page renders the still state and no transition runs.
+
+### What moves
+
+| element | trigger | effect | duration / rate |
+| --- | --- | --- | --- |
+| `FIG. A` sphere | empty state only, page visible | character grid re-rendered at a new phase: light dot product + object-space graticule | **8 fps**, one turn / 18 s (2.5° per drawn frame) |
+| message bubble, tool card | `pointerdown`, released on up/cancel | `perspective(600px) rotateX(2.5deg) translateY(-1px)` — a tip back under the finger, no shadow | 110 ms, reversible mid-transition |
+| newest turn | mount | `translateZ` 0 → 6 px → 0 with a short opacity settle, on a `perspective: 900px` column | 240 ms |
+| sidebar drawer (drawer mode only) | open / close | page turn: `translateX(0→-101%)` + `rotateY(0→-5deg)`, origin at the left edge | 180 ms |
+| dialogs / sheets | mount | `perspective(900px) rotateX(2deg) scale(0.98)` → rest, backdrop fades | 180 ms |
+
+The sphere is the same figure: a fixed 30×50 character grid, the same ` .:-=+*#%@` ramp, the same
+lamp at `(-0.42, -0.5, 0.76)`. What changes is the phase: the meridian is read in object space
+(un-rotating the surface point about the sphere's axis), so the graticule sweeps as the ball turns
+while the shading stays put — a sphere rotating under a fixed light, not a light orbiting a sphere.
+Limb darkening (`× (0.72 + 0.28·z)`) keeps the silhouette round. The phase is `frame × 2.5°`, an
+integer counter, so **the same frame number always prints the same figure** — no `Math.random` in
+the draw, and the reduced-motion rest frame is always phase 0.
+
+It is empty-state art, not decoration: the figure lives inside `ThreadPrimitive.Empty`, so opening a
+chat unmounts it and the interval with it (asserted in the harness). `document.hidden` stops the
+interval and resumes on return without jumping.
+
+### What it costs
+
+- **0.067 ms per frame** of pure JavaScript (mean of 120 draws, `F5`), for **1132 drawn characters**
+  (the grid is 1500 cells; 368 are outside the disc).
+- One `textContent` write of ~1.1 kB per frame: at 8 fps that is ~0.5 ms of JS per second, and no
+  layout or paint outside the `<pre>`.
+- The rest is compositor work only: one 240 ms translate on one row, two 180 ms page/sheet transitions,
+  a 110 ms transform while a finger is down. Nothing runs while a chat is open or the page is hidden.
+- No `requestAnimationFrame`, no `setTimeout` chains, no canvas, no WebGL. Bundle: CSS 32.46 kB
+  (gzip 6.31), JS 867.57 kB (gzip 260.95) — the motion pass added ~1 kB of CSS and ~1 kB of JS.
+
+### Guardrails
+
+- The composer and everything in the keyboard-inset path carry `transform: none !important;
+  animation: none !important` (`.composer-dock`, `.composer-box`, `.composer-line`, `.composer-input`,
+  `.composer__foot`). Nothing animates the dock, the inset, or the input's height.
+- No transform is applied to an input: the edit composer has no `.msg-bubble` (the press target), and
+  the dialogs' entrance is opacity/transform on the sheet, not on a focused field.
+- Targets keep their 44 px boxes; the press transform does not move hit areas (it is applied to the
+  element the finger is already on), and no animation gates pointer events.
+
+### Proof
+
+Screenshots cannot show motion, so three separate proofs ship with the harness:
+
+1. **Two phases as frames.** `19-sphere-t0-dark.png` and `20-sphere-t600-dark.png` are the same
+   empty state 600 ms apart. Reading the rendered `<pre>` at both instants: **322 of 1132
+   characters changed (28.4 %)** — the screenshot pair and the number agree.
+2. **Reduced motion, emulated.** `verify:screens` re-emulates `prefers-reduced-motion: reduce`,
+   asserts the `<pre>` text is byte-identical after 700 ms, asserts `transitionDuration` is `0s` on
+   the sidebar, the figure and the welcome card, and only then takes `02b-empty-dark` (so that
+   frame is always the rest phase). It also proves the **hidden page** holds: with `document.hidden`
+   forced true, the text is unchanged over 500 ms (`SPHERE hidden=static`).
+3. **Cost, measured.** `F5` in `npm run verify` asserts the fps cap (8), the phase determinism, the
+   gate (reduced or hidden ⇒ no frames), a >10 % character change over 600 ms, and times 120 draws
+   — printed as `1132 glyphs, 306 changed per 600ms, 0.067 ms/frame`.
+
+Gates after the pass: `typecheck` clean · `build` ok · `verify` **35 PASS / 0 FAIL / 0 SKIP**
+(F4 still passes, F5 added) · `verify:screens` **24 frames**, all green, with the three motion
+assertions above hard-failing the script if they regress.
+
+### Frames re-viewed
+
+All 24. The two new frames are the sphere at t=0 and t=600 ms; `02b-empty-dark` is now shot under
+reduced motion, so the empty state is the same figure every run. The rest of the set is unchanged at
+rest — no transform residue, no clipped edge, no target moved. One A-frame defect was fixed in this
+pass: the scroll-to-bottom chip moved from the centre of the transcript to the right margin
+(`12-message-actions-hover`, `15-voice-menu`), where it no longer covers a turn label or the user's
+question.
+
+### Still not right / not proven
+
+1. **The transients are not in the frames.** Press, arrival, drawer and sheet animations are all
+   finished by the time a still is taken; they are proven by their CSS and by the reduced-motion
+   off-switch, not by a photograph. A screen recording on the tablet is the only real proof of feel.
+2. **No on-device GPU measurement.** The 0.067 ms is the draw cost in node; the compositor cost of
+   one translateZ row and a 110 ms transform is assumed small but was not measured against a live
+   llama.cpp stream on the phone.
+3. **The 8 fps cadence is a timer, not a frame budget.** Under thermal load a `setInterval` at 125 ms
+   can drift; it cannot stall the compositor, but the actual cadence on the device is unmeasured.
+4. The voice switches are still only captured in the off state, and the native model `<select>` still
+   truncates a long id at 360 px — both inherited from the art-direction pass.
+
+## Micro-polish before the merge
+
+Three defects from Phil's own review of `01`, `02`, `02b` and `07`, all visible in both modes.
+**Dead air under the question:** not a spacer — the user part is assistant-ui's default text node, a
+bare `<p>` whose UA margins are `1em` a side, i.e. 23px top and bottom at the mobile type size, 46px
+of air; `.msg-bubble--user > * { margin: 0 }` closes it. A second band survived in `07` because the
+action bar carried `hideWhenRunning`, so while a reply streamed the footer still reserved its 44px
+with nothing in it: the user bar is now always printed (a question can be copied or edited
+mid-answer), and the actions are always visible — the hover-only reveal was inherited from the old
+app and was what made that band read as emptiness. The screens harness now fails if the user
+paragraph keeps a margin. **`[image: …]`:** a markdown image is never fetched; it renders as a figure
+slot — tracked caps caption left, `not shown` / `open` right, two hairlines, no brackets — and a safe
+`src` becomes the same slot as a link, so a real image stays reachable; the harness fails if a
+bracketed fallback renders. **Empty-state balance:** the plate and its caption are centred
+(`align-items: center`, `text-align: center`, 28px above), so the sphere sits on the page's axis
+under the left-aligned manifesto instead of leaving a void top-left. Gates after the polish:
+`typecheck` clean · `build` ok (CSS 32.79 kB / gzip 6.32) · `verify` **35 PASS / 0 FAIL / 0 SKIP** ·
+`verify:screens` **24 frames** green; frames re-viewed `01`, `02`, `02b`, `07`, `12`.

@@ -1,9 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Pencil, Search, Trash2, X } from 'lucide-react';
 import type { ChatSummary } from '../lib/types.ts';
-import { chatGutter } from '../lib/ascii.ts';
+import { rowLabel } from '../lib/ascii.ts';
 import { filterChats } from '../lib/search.ts';
-import { Rule } from './Ascii.tsx';
 
 interface SidebarProps {
   open: boolean;
@@ -112,12 +111,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         aria-hidden={isNarrow ? !open : undefined}
       >
         <div className="sidebar__brand">
-          <div className="brand-lockup">
-            <pre className="brand-glyph" aria-hidden="true">{'╭─╮\n│◉│\n╰─╯'}</pre>
-            <div className="brand-copy">
-              <span className="brand-name">OMDROID</span>
-              <span className="brand-sub">local offline chat</span>
-            </div>
+          <div className="brand-copy">
+            <span className="brand-name">OMDROID</span>
+            <span className="brand-sub">local offline chat</span>
           </div>
           {isNarrow && (
             <button type="button" className="icon-btn" onClick={onClose} aria-label="Close sidebar">
@@ -129,13 +125,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="sidebar__new-wrap">
           <button
             type="button"
-            className="btn btn--primary sidebar__new-btn"
+            className="btn btn--outline sidebar__new-btn"
             onClick={() => {
               onNewChat();
               if (isNarrow) onClose();
             }}
           >
-            <span aria-hidden="true">[+ NEW CHAT]</span>
+            <span>New chat</span>
           </button>
           {streaming && (
             <p className="sidebar__new-hint" role="note">
@@ -145,13 +141,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="sidebar__search">
-          <Search size={14} className="sidebar__search-icon" aria-hidden="true" />
+          <Search size={13} className="sidebar__search-icon" aria-hidden="true" />
           <input
             id="chat-search"
             type="search"
             className="sidebar__search-input"
             value={query}
-            placeholder="grep chats"
+            placeholder="Search chats"
             aria-label="Search conversations"
             onChange={(e) => onQueryChange(e.target.value)}
             onKeyDown={(e) => {
@@ -171,11 +167,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="sidebar__list-head" aria-hidden="true">
-          <span className="frame-glyph">┌</span>
-          <span className="sidebar__list-title">CHATS</span>
-          <Rule />
+          <span className="sidebar__list-title">chats</span>
           <span className="sidebar__list-count">{visibleChats.length}</span>
-          <span className="frame-glyph">┐</span>
         </div>
 
         <div className="sidebar__list" role="list">
@@ -198,124 +191,115 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   role="listitem"
                   className={`chat-row${isActive ? ' chat-row--active' : ''}`}
                 >
-                  <span className="chat-row__gutter" aria-hidden="true">
-                    {chatGutter(index, visibleChats.length)}
+                  <span className="chat-row__index" aria-hidden="true">
+                    {rowLabel(index)}
                   </span>
-                  {isEditing ? (
-                    <form
-                      className="chat-row__edit"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void commitEdit(chat.id);
-                      }}
-                    >
-                      <input
-                        ref={inputRef}
-                        type="text"
-                        className="chat-row__input"
-                        value={editTitle}
-                        maxLength={120}
-                        aria-label="Rename chat"
-                        onChange={(e) => setEditTitle(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            setEditingId(null);
-                          }
-                        }}
-                      />
-                      <button
-                        type="submit"
-                        className="icon-btn icon-btn--sm"
-                        disabled={isBusy}
-                        aria-label="Save title"
-                      >
-                        <Check size={14} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn icon-btn--sm"
-                        onClick={() => setEditingId(null)}
-                        aria-label="Cancel rename"
-                      >
-                        <X size={14} aria-hidden="true" />
-                      </button>
-                    </form>
-                  ) : isConfirming ? (
-                    <div className="chat-row__confirm">
-                      <span className="chat-row__confirm-label">delete this chat?</span>
-                      <button
-                        type="button"
-                        className="btn btn--danger btn--xs"
-                        disabled={isBusy}
-                        onClick={() => void commitDelete(chat.id)}
-                      >
-                        Delete
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--ghost btn--xs"
-                        onClick={() => setConfirmDeleteId(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="chat-row__main">
-                      <button
-                        type="button"
-                        className="chat-row__select"
-                        aria-current={isActive ? 'page' : undefined}
-                        onClick={() => {
-                          onSelectChat(chat.id);
-                          if (isNarrow) onClose();
+                  <div className="chat-row__main">
+                    {isEditing ? (
+                      <form
+                        className="chat-row__edit"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void commitEdit(chat.id);
                         }}
                       >
-                        <span className="chat-row__line">
-                          <span className="chat-row__mark" aria-hidden="true">
-                            {isActive ? '▸' : ' '}
-                          </span>
-                          <span className="chat-row__title">{chat.title || 'New chat'}</span>
-                        </span>
-                        <span className="chat-row__meta">
-                          {chat.auto_run && <span className="chat-row__auto">AUTO</span>}
-                          <span>{formatShortTime(chat.updated)}</span>
-                        </span>
-                      </button>
-                      <div className="chat-row__actions">
+                        <input
+                          ref={inputRef}
+                          type="text"
+                          className="chat-row__input"
+                          value={editTitle}
+                          maxLength={120}
+                          aria-label="Rename chat"
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              setEditingId(null);
+                            }
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          className="icon-btn icon-btn--sm"
+                          disabled={isBusy}
+                          aria-label="Save title"
+                        >
+                          <Check size={14} aria-hidden="true" />
+                        </button>
                         <button
                           type="button"
                           className="icon-btn icon-btn--sm"
-                          onClick={() => startEdit(chat)}
-                          aria-label={`Rename ${chat.title || 'chat'}`}
-                          title="Rename"
+                          onClick={() => setEditingId(null)}
+                          aria-label="Cancel rename"
                         >
-                          <Pencil size={13} aria-hidden="true" />
+                          <X size={14} aria-hidden="true" />
+                        </button>
+                      </form>
+                    ) : isConfirming ? (
+                      <div className="chat-row__confirm">
+                        <span className="chat-row__confirm-label">delete this chat?</span>
+                        <button
+                          type="button"
+                          className="btn btn--danger btn--xs"
+                          disabled={isBusy}
+                          onClick={() => void commitDelete(chat.id)}
+                        >
+                          Delete
                         </button>
                         <button
                           type="button"
-                          className="icon-btn icon-btn--sm icon-btn--danger"
-                          onClick={() => {
-                            setEditingId(null);
-                            setConfirmDeleteId(chat.id);
-                          }}
-                          aria-label={`Delete ${chat.title || 'chat'}`}
-                          title="Delete"
+                          className="btn btn--ghost btn--xs"
+                          onClick={() => setConfirmDeleteId(null)}
                         >
-                          <Trash2 size={13} aria-hidden="true" />
+                          Cancel
                         </button>
                       </div>
-                    </div>
-                  )}
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="chat-row__select"
+                          aria-current={isActive ? 'page' : undefined}
+                          onClick={() => {
+                            onSelectChat(chat.id);
+                            if (isNarrow) onClose();
+                          }}
+                        >
+                          <span className="chat-row__title">{chat.title || 'New chat'}</span>
+                          <span className="chat-row__meta">
+                            {chat.auto_run && <span className="chat-row__auto">auto-run</span>}
+                            <span>{formatShortTime(chat.updated)}</span>
+                          </span>
+                        </button>
+                        <div className="chat-row__actions">
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn--sm"
+                            onClick={() => startEdit(chat)}
+                            aria-label={`Rename ${chat.title || 'chat'}`}
+                            title="Rename"
+                          >
+                            <Pencil size={13} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn--sm icon-btn--danger"
+                            onClick={() => {
+                              setEditingId(null);
+                              setConfirmDeleteId(chat.id);
+                            }}
+                            aria-label={`Delete ${chat.title || 'chat'}`}
+                            title="Delete"
+                          >
+                            <Trash2 size={13} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
               );
             })
           )}
-        </div>
-
-        <div className="sidebar__list-foot" aria-hidden="true">
-          <span className="frame-glyph">└</span>
-          <Rule />
-          <span className="frame-glyph">┘</span>
         </div>
 
         <div className="sidebar__foot">loopback only · saved on this device</div>

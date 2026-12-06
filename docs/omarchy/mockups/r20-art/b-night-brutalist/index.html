@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>B · Night Brutalist — Omdroid Agent</title>
+<style>
+@font-face{font-family:'JBM';src:url('../../../../../rootfs/overlay/etc/phoshdroid/ai/web/src/fonts/JetBrainsMono-Regular.woff2') format('woff2');font-weight:400;font-display:block}
+@font-face{font-family:'JBM';src:url('../../../../../rootfs/overlay/etc/phoshdroid/ai/web/src/fonts/JetBrainsMono-Bold.woff2') format('woff2');font-weight:700;font-display:block}
+:root{--bg:#0c0c0d;--bone:#ede7dc;--dim:#9a958c;--hair:#26262a;--accent:#2f4bff;--m:16px}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#3a3a3d}
+body{font-family:'JBM',ui-monospace,SFMono-Regular,Menlo,monospace;padding:32px;display:flex;gap:40px;align-items:flex-start}
+figure{display:flex;flex-direction:column;gap:12px}
+figcaption{font:400 9.5px/1 'JBM',monospace;letter-spacing:.2em;text-transform:uppercase;color:#cfcabe}
+.screen{width:411px;height:892px;background:var(--bg);color:var(--bone);display:flex;flex-direction:column;overflow:hidden;position:relative}
+.screen *{min-width:0}
+.ticks{font-size:8px;line-height:1;letter-spacing:0;color:#4a4a52;white-space:pre;overflow:hidden;flex:0 0 auto}
+.mast{flex:0 0 auto;padding:0 var(--m)}
+.mast__row{display:flex;justify-content:space-between;align-items:baseline;padding:13px 0;gap:12px;border-bottom:1px solid var(--hair)}
+.mark{font-size:9px;letter-spacing:.24em;font-weight:700}
+.meta{font-size:8.5px;letter-spacing:.16em;color:var(--dim);text-transform:uppercase;white-space:nowrap}
+.body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:0 var(--m);position:relative}
+.grid{position:absolute;inset:0;font-size:10px;line-height:12px;color:var(--bone);opacity:.03;white-space:pre;overflow:hidden;pointer-events:none}
+.inner{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+.kicker{display:flex;align-items:center;gap:8px;margin-top:26px;font-size:8.5px;letter-spacing:.2em;color:var(--dim);text-transform:uppercase}
+.sq{width:7px;height:7px;background:var(--accent);display:inline-block;flex:0 0 auto}
+.h1{font-size:66px;line-height:.9;letter-spacing:-.05em;font-weight:700;margin-top:18px}
+.h1 span{display:block}
+.rule-accent{width:88px;height:2px;background:var(--accent);margin-top:22px}
+.sub{margin-top:14px;font-size:11px;letter-spacing:.02em;color:var(--dim)}
+.idx{margin-top:auto;border-top:1px solid var(--hair)}
+.idx a{display:flex;align-items:center;gap:14px;min-height:52px;border-bottom:1px solid var(--hair);text-decoration:none;color:var(--bone);font-size:17px;letter-spacing:-.01em}
+.idx b{font-weight:400;font-size:8.5px;letter-spacing:.16em;color:var(--dim)}
+.stamp{display:flex;justify-content:space-between;padding:14px 0 18px;font-size:8.5px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase}
+.composer{flex:0 0 auto;border-top:1px solid var(--bone);padding:0 var(--m)}
+.composer__row{display:flex;align-items:center;justify-content:space-between;min-height:64px;gap:16px}
+.ph{font-size:15px;color:var(--dim)}
+.send{color:var(--accent);font-size:26px;line-height:1;text-decoration:none;min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:flex-end}
+.agent{display:flex;align-items:center;gap:8px;font-size:8.5px;letter-spacing:.16em;color:var(--dim);text-transform:uppercase;min-height:44px}
+.agent i{width:10px;height:10px;border:1px solid var(--dim);display:inline-block}
+.composer__foot{display:flex;justify-content:space-between;padding-bottom:16px;font-size:8px;letter-spacing:.2em;color:#6c6862;text-transform:uppercase}
+.turn{padding-top:24px}
+.tlabel{display:flex;justify-content:space-between;gap:12px;font-size:8px;letter-spacing:.2em;color:var(--dim);text-transform:uppercase;border-bottom:1px solid var(--hair);padding-bottom:6px}
+.utext{font-size:22px;line-height:1.2;letter-spacing:-.025em;margin-top:12px}
+.u-rule{height:2px;width:56px;background:var(--accent);margin-top:14px}
+.prose{margin-top:12px;font-size:13.5px;line-height:1.68}
+.prose code{font-size:12.5px;border-bottom:1px solid var(--hair);padding-bottom:1px}
+table{width:100%;border-collapse:collapse;margin:16px 0 0}
+th{font-weight:400;font-size:8px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);text-align:left;padding:0 0 6px;border-bottom:1px solid var(--bone)}
+td{font-size:12px;padding:7px 0;border-bottom:1px solid var(--hair)}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.tool{display:flex;justify-content:space-between;align-items:center;min-height:46px;margin-top:18px;border-top:1px solid var(--hair);border-bottom:1px solid var(--hair);gap:12px}
+.tool__cmd{font-size:12px}
+.tool__cmd::before{content:'$ ';color:var(--dim)}
+.tool__end{display:flex;align-items:center;gap:8px;font-size:8.5px;letter-spacing:.16em;color:var(--bone);text-transform:uppercase;white-space:nowrap}
+.tool__ok{width:7px;height:7px;background:var(--accent);display:inline-block}
+.stats{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;font-size:9px;letter-spacing:.04em;color:var(--dim)}
+.acts{display:flex;gap:16px}
+.acts a{font-size:8.5px;letter-spacing:.16em;color:var(--bone);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px;text-decoration-color:var(--hair);min-height:44px;display:flex;align-items:center}
+</style>
+</head>
+<body>
+
+<figure>
+  <figcaption>B · night brutalist — empty</figcaption>
+  <div class="screen">
+    <div class="ticks" aria-hidden="true">┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───</div>
+    <header class="mast">
+      <div class="mast__row"><span class="mark">OMDROID</span><span class="meta">qwen3.5-9b · warm</span></div>
+    </header>
+    <main class="body">
+      <pre class="grid" aria-hidden="true">+ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + </pre>
+      <div class="inner">
+        <div class="kicker"><i class="sq"></i>local inference</div>
+        <h1 class="h1"><span>NO</span><span>CLOUD.</span></h1>
+        <div class="rule-accent"></div>
+        <p class="sub">private chat. on this phone.</p>
+        <nav class="idx">
+          <a href="#"><b>01</b><span>Shell debugging checklist</span></a>
+          <a href="#"><b>02</b><span>Python timestamp helper</span></a>
+        </nav>
+        <div class="stamp"><span>9b · warm</span><span>411 × 892</span></div>
+      </div>
+    </main>
+    <div class="composer">
+      <div class="composer__row"><span class="ph">type</span><a class="send" href="#">→</a></div>
+      <div class="composer__foot"><span>loopback only</span><span class="agent"><i></i>agent off</span></div>
+    </div>
+  </div>
+</figure>
+
+<figure>
+  <figcaption>B · night brutalist — chat</figcaption>
+  <div class="screen">
+    <div class="ticks" aria-hidden="true">┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───┬───</div>
+    <header class="mast">
+      <div class="mast__row"><span class="mark">OMDROID</span><span class="meta">chat 01 · 21:04</span></div>
+    </header>
+    <main class="body">
+      <pre class="grid" aria-hidden="true">+ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + 
++ + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + + </pre>
+      <div class="inner">
+        <section class="turn">
+          <div class="tlabel"><span>you · 21:04:12</span><span>01</span></div>
+          <p class="utext">How do I check free disk space?</p>
+          <div class="u-rule"></div>
+        </section>
+        <section class="turn">
+          <div class="tlabel"><span>agent · qwen3.5-9b</span><span>02</span></div>
+          <p class="prose">Two commands cover it: <code>df -h</code> for the mounts and <code>du -sh *</code> per directory. On this phone the data partition is the one that matters — it holds the guest.</p>
+          <table>
+            <thead><tr><th>mount</th><th class="num">size</th><th class="num">used</th><th class="num">avail</th></tr></thead>
+            <tbody>
+              <tr><td>/data</td><td class="num">114G</td><td class="num">37G</td><td class="num">77G</td></tr>
+              <tr><td>/system</td><td class="num">3.2G</td><td class="num">2.8G</td><td class="num">0.4G</td></tr>
+            </tbody>
+          </table>
+          <div class="tool">
+            <span class="tool__cmd">df -h /data</span>
+            <span class="tool__end"><i class="tool__ok"></i>ok · 1 line · copy</span>
+          </div>
+          <div class="stats"><span>tok/s 9.2 · ttft 1.55s · 10 tok</span><span class="acts"><a href="#">copy</a><a href="#">regen</a></span></div>
+        </section>
+      </div>
+    </main>
+    <div class="composer">
+      <div class="composer__row"><span class="ph">type</span><a class="send" href="#">→</a></div>
+      <div class="composer__foot"><span>loopback only</span><span class="agent"><i></i>agent off</span></div>
+    </div>
+  </div>
+</figure>
+
+</body>
+</html>

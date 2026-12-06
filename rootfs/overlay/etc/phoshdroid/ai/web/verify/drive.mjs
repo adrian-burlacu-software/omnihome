@@ -37,7 +37,18 @@ import {
   reduceLiveTurn,
   statsLineParts,
 } from '../src/lib/timeline.ts';
-import { ASCII_RAMP, BLOCK_RAMP, chatGutter, sparklineGlyphs } from '../src/lib/ascii.ts';
+import {
+  ASCII_RAMP,
+  BLOCK_RAMP,
+  HALFTONE_FPS,
+  HALFTONE_LIGHT,
+  HALFTONE_RAMP,
+  HALFTONE_STEP,
+  halftoneFigure,
+  rowLabel,
+  sparklineGlyphs,
+} from '../src/lib/ascii.ts';
+import { sphereMotionAllowed } from '../src/lib/motion.ts';
 import {
   applyToolDecisionAccepted,
   applyToolDecisionFailed,
@@ -644,11 +655,55 @@ async function main() {
     assert(sparklineGlyphs([1, 2], ['_', '#']) === '_#' && ASCII_RAMP.includes('*'), 'ascii ramp');
     return `tok=${parts.tokens} tps=${parts.tokPerSec} ttft=${parts.ttftMs}ms ${glyphs}`;
   });
-  await check('F3', 'chat list: one gutter rule per row, and the last row closes the branch', async () => {
-    assert(chatGutter(0, 3) === '├─' && chatGutter(1, 3) === '├─', 'middle rows are not ├─');
-    assert(chatGutter(2, 3) === '└─', 'last row does not close the list');
-    assert(chatGutter(0, 1) === '└─', 'a one-row list');
-    return '├─ ├─ └─';
+  await check('F3', 'chat list: every row prints the same fixed-width index', async () => {
+    assert(rowLabel(0) === '01' && rowLabel(1) === '02', `first two rows: ${rowLabel(0)},${rowLabel(1)}`);
+    assert(rowLabel(9) === '10' && rowLabel(0).length === 2, 'index is not two digits');
+    assert(rowLabel(0) === rowLabel(0), 'index is not stable');
+    return `${rowLabel(0)} ${rowLabel(1)} ${rowLabel(9)}`;
+  });
+  await check('F4', 'empty-state figure: 30 deterministic halftone rows from the density ramp', async () => {
+    const figure = halftoneFigure(30, 50);
+    const rows = figure.split('\n');
+    assert(rows.length === 30, `rows ${rows.length}`);
+    assert(figure === halftoneFigure(30, 50), 'the figure is not deterministic');
+    const allowed = new Set([...HALFTONE_RAMP]);
+    assert(rows.every((row) => row.length <= 50), 'a row is wider than the grid');
+    assert(rows.every((row) => [...row].every((ch) => allowed.has(ch))), 'a glyph is off the ramp');
+    assert(figure.includes('@') && figure.includes(' '), 'the figure lost its light or dark end');
+    assert(!rows.some((row) => /^\s*$/.test(row)), 'a blank row inside the figure');
+    return `${rows.length} rows, ${figure.replace(/\n/g, '').length} glyphs`;
+  });
+  await check('F5', 'motion: 8 fps sphere, deterministic phases, gate wins, cheap per frame', async () => {
+    // The gate is one pure rule: reduced motion or a hidden page means no frames at all.
+    assert(sphereMotionAllowed(true, false) === false, 'reduced motion still turns the sphere');
+    assert(sphereMotionAllowed(false, true) === false, 'a hidden page still turns the sphere');
+    assert(sphereMotionAllowed(false, false) === true, 'visible, welcome motion was blocked');
+    assert(HALFTONE_FPS === 8, `fps cap ${HALFTONE_FPS}`);
+
+    const pad = (figure) =>
+      figure
+        .split('\n')
+        .map((row) => row.padEnd(50, ' '))
+        .join('\n');
+    const first = halftoneFigure(30, 50, 0.14, HALFTONE_LIGHT, 0);
+    const again = halftoneFigure(30, 50, 0.14, HALFTONE_LIGHT, 0);
+    assert(first === again, 'the same phase printed two different figures');
+    const later = halftoneFigure(30, 50, 0.14, HALFTONE_LIGHT, 600 / (1000 / HALFTONE_FPS) * HALFTONE_STEP);
+    assert(pad(first) !== pad(later), 'the sphere printed the same frame 600ms later');
+    const a = pad(first);
+    const b = pad(later);
+    const ink = [...a].filter((ch) => ch !== ' ' && ch !== '\n').length;
+    const changed = [...a].filter((ch, i) => ch !== b[i]).length;
+    assert(ink > 800, `only ${ink} characters in the grid`);
+    assert(changed / ink > 0.1, `only ${changed}/${ink} characters changed in 600ms`);
+
+    const started = performance.now();
+    for (let n = 0; n < 120; n += 1) {
+      halftoneFigure(30, 50, 0.14, HALFTONE_LIGHT, n * HALFTONE_STEP);
+    }
+    const perFrame = (performance.now() - started) / 120;
+    assert(perFrame < 2, `${perFrame.toFixed(3)} ms per frame is over the 2 ms budget`);
+    return `${ink} glyphs, ${changed} changed per 600ms, ${perFrame.toFixed(3)} ms/frame`;
   });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');

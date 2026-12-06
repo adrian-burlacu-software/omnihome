@@ -1,6 +1,5 @@
 import React, { useEffect } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { DialogFrame } from './Ascii.tsx';
 
 interface AgentIntroDialogProps {
   open: boolean;
@@ -25,50 +24,64 @@ export const AgentIntroDialog: React.FC<AgentIntroDialogProps> = ({
   if (!open) return null;
 
   return (
-    <DialogFrame
-      title="AGENT MODE"
-      titleId="agent-intro-title"
-      closeLabel="Close"
-      onClose={onCancel}
-      compact
+    <div
+      className="dialog-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onCancel();
+      }}
     >
-      <div className="dialog-body">
-        <p className="intro-lead">
-          Agent mode lets the local model propose shell commands inside the unprivileged{' '}
-          <code>omarchy</code> Linux environment on this device.
-        </p>
-        <ul className="intro-list">
-          <li>
-            <ShieldCheck size={15} aria-hidden="true" />
-            <span>
-              <strong>Ask before running:</strong> Every command pauses for your approval
-              (Approve, Deny, or opt into Auto-run for that single chat).
-            </span>
-          </li>
-          <li>
-            <ShieldCheck size={15} aria-hidden="true" />
-            <span>
-              <strong>Built-in safety caps:</strong> Up to 6 steps per turn, 60 s per command,
-              8 KB output cap, and <code>sudo</code> / <code>/etc/phoshdroid</code> blocked.
-            </span>
-          </li>
-          <li>
-            <ShieldCheck size={15} aria-hidden="true" />
-            <span>
-              <strong>Stop anytime:</strong> Tapping Stop halts generation and terminates any
-              running command process group.
-            </span>
-          </li>
-        </ul>
-        <div className="dialog-foot dialog-foot--end">
-          <button type="button" className="btn btn--outline" onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="button" className="btn btn--primary" onClick={onConfirm}>
-            Enable agent mode
+      <div
+        className="dialog-sheet dialog-sheet--compact"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="agent-intro-title"
+      >
+        <div className="dialog-head">
+          <h2 id="agent-intro-title">Agent mode</h2>
+          <button type="button" className="icon-btn" onClick={onCancel} aria-label="Close">
+            <span aria-hidden="true">×</span>
           </button>
         </div>
+
+        <div className="dialog-body">
+          <p className="intro-lead">
+            Agent mode lets the local model propose shell commands inside the unprivileged{' '}
+            <code>omarchy</code> Linux environment on this device.
+          </p>
+          <ul className="intro-list">
+            <li>
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>
+                <strong>Ask before running:</strong> Every command pauses for your approval
+                (Approve, Deny, or opt into Auto-run for that single chat).
+              </span>
+            </li>
+            <li>
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>
+                <strong>Built-in safety caps:</strong> Up to 6 steps per turn, 60 s per command,
+                8 KB output cap, and <code>sudo</code> / <code>/etc/phoshdroid</code> blocked.
+              </span>
+            </li>
+            <li>
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>
+                <strong>Stop anytime:</strong> Tapping Stop halts generation and terminates any
+                running command process group.
+              </span>
+            </li>
+          </ul>
+          <div className="dialog-foot dialog-foot--end">
+            <button type="button" className="btn btn--outline" onClick={onCancel}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn--primary" onClick={onConfirm}>
+              Enable agent mode
+            </button>
+          </div>
+        </div>
       </div>
-    </DialogFrame>
+    </div>
   );
 };

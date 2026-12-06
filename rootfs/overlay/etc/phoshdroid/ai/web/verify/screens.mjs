@@ -218,6 +218,18 @@ await cdp('Page.addScriptToEvaluateOnNewDocument', {
 await viewport(412, 892, 'dark');
 await cdp('Page.navigate', { url: `${origin}/` });
 await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat');
+if (await js(`!!document.querySelector('.halftone')`)) {
+  throw new Error('motion: the empty-state figure is still mounted over an open chat');
+}
+if (await js(`document.body.textContent.includes('[image:')`)) {
+  throw new Error('markdown: a bracketed image fallback is still rendered');
+}
+const userParaMargin = await js(
+  `getComputedStyle(document.querySelector('.msg-bubble--user > *')).marginBottom`,
+);
+if (userParaMargin !== '0px') {
+  throw new Error(`layout: the user question still carries ${userParaMargin} of dead air`);
+}
 await shot('01-chat-dark');
 await viewport(412, 892, 'light');
 await shot('02-chat-light');
@@ -245,7 +257,64 @@ if (await js(`!!document.querySelector('button[aria-label="Close sidebar"]') && 
 // r20: the empty state (the wordmark's home), plus the same screen at the smallest phone width the
 // app targets, where the wordmark must shrink rather than wrap.
 await until(`!!document.querySelector('.welcome-card')`, 'empty state');
+
+// ---- motion, proved rather than photographed ----
+// (a) reduced motion: the sphere must be bit-identical after 700ms and no transition may run.
+const media = (reduced) =>
+  cdp('Emulation.setEmulatedMedia', {
+    features: [
+      { name: 'prefers-color-scheme', value: 'dark' },
+      { name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' },
+    ],
+  });
+await media(true);
+await sleep(300);
+const stillA = await js(`document.querySelector('.halftone')?.textContent ?? ''`);
+const durations = await js(
+  `['.sidebar', '.halftone', '.welcome-card'].map((s) => { const el = document.querySelector(s); return el ? getComputedStyle(el).transitionDuration : 'absent'; }).join(',')`,
+);
+await sleep(700);
+const stillB = await js(`document.querySelector('.halftone')?.textContent ?? ''`);
+if (!stillA) throw new Error('motion: no .halftone in the empty state');
+if (stillA !== stillB) throw new Error('motion: the sphere turned under prefers-reduced-motion');
+if (durations.split(',').some((d) => d !== '0s' && d !== 'absent')) {
+  throw new Error(`motion: a transition still runs under reduce (${durations})`);
+}
 await shot('02b-empty-dark');
+
+// (b) the live sphere at two phases, 600ms apart, with the character diff printed.
+await media(false);
+await sleep(250);
+const phase0 = await js(`document.querySelector('.halftone')?.textContent ?? ''`);
+await shot('19-sphere-t0-dark');
+await sleep(600);
+const phase1 = await js(`document.querySelector('.halftone')?.textContent ?? ''`);
+await shot('20-sphere-t600-dark');
+const padRows = (text) => text.split('\n').map((row) => row.padEnd(50, ' ')).join('\n');
+const grid0 = padRows(phase0);
+const grid1 = padRows(phase1);
+const inkChars = [...grid0].filter((ch) => ch !== ' ' && ch !== '\n').length;
+const changedChars = [...grid0].filter((ch, i) => ch !== grid1[i]).length;
+console.log(
+  `SPHERE ink=${inkChars} changed=${changedChars} (${((changedChars / Math.max(1, inkChars)) * 100).toFixed(1)}% in 600ms)`,
+);
+if (changedChars < 40) throw new Error('motion: the sphere did not turn in 600ms');
+
+// (c) hidden page: the sphere must hold its frame, then pick up again when the page returns.
+await js(
+  `Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); true`,
+);
+await sleep(200);
+const hiddenA = await js(`document.querySelector('.halftone')?.textContent ?? ''`);
+await sleep(500);
+const hiddenB = await js(`document.querySelector('.halftone')?.textContent ?? ''`);
+if (hiddenA !== hiddenB) throw new Error('motion: the sphere kept turning while the page was hidden');
+console.log('SPHERE hidden=static (500ms)');
+await js(
+  `Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); true`,
+);
+await sleep(200);
+
 await viewport(360, 640, 'dark');
 await shot('02c-empty-360x640-dark');
 await viewport(412, 892, 'dark');
