@@ -56,11 +56,12 @@ debug panel. Make it a clean launcher without redesigning:
 ```
 ./gradlew :app:test -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8"
 ./gradlew :app:lintDebug -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8"
-./gradlew :app:assembleTensorfoldDebug -Dorg.gradle.jvmargs="-Xmx8g -Dfile.encoding=UTF-8"
+./gradlew :app:compileTensorfoldDebugKotlin -Dorg.gradle.jvmargs="-Xmx8g -Dfile.encoding=UTF-8"
 ```
 
-`:app:assembleOmdroidDebug` fails in this checkout on the desktop guest-asset gate — that is known,
-not yours to fix. Do not touch `app/src/main/assets/*.bin` or `rootfs/`.
+**Both APK flavours are unbuildable in this checkout** (the desktop guest-asset gate and the agent image
+verification both fail on assets built before this round). That is known and not yours to fix: do not
+touch `app/src/main/assets/*.bin` or `rootfs/`. Compilation, lint and unit tests are your proof.
 
 ## Report
 

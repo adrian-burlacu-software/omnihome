@@ -88,7 +88,8 @@ Speech: Android `TextToSpeech`, sentence-chunked as tokens stream in, stopped by
 
 - Stream A: `./gradlew :app:test -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8"`,
   `./gradlew :app:lintDebug -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8"`,
-  `./gradlew :app:assembleTensorfoldDebug -Dorg.gradle.jvmargs="-Xmx8g -Dfile.encoding=UTF-8"`.
+  `./gradlew :app:compileTensorfoldDebugKotlin -Dorg.gradle.jvmargs="-Xmx8g -Dfile.encoding=UTF-8"`.
+  Both APK flavours cannot be assembled in this checkout (guest asset gates); compilation + tests are the gate.
 - Stream B: `npm ci`, `npm run typecheck`, `npm run build`, `npm run verify`, `npm run verify:screens -- --out <dir>`
   (view every screenshot it produces, one line of verdict each), `bash verify/static-checks.sh`.
 
