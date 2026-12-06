@@ -9,7 +9,6 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -223,9 +222,9 @@ class VoiceBridge(
         recognizer?.let { return it }
         val created =
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    SpeechRecognizer.isOnDeviceRecognitionAvailable(activity)
-                ) {
+                // On-device recognition (public since API 31, our minSdk) keeps audio on the
+                // phone; the platform recogniser is the fallback when no pack is installed.
+                if (SpeechRecognizer.isOnDeviceRecognitionAvailable(activity)) {
                     SpeechRecognizer.createOnDeviceSpeechRecognizer(activity)
                 } else {
                     SpeechRecognizer.createSpeechRecognizer(activity)
