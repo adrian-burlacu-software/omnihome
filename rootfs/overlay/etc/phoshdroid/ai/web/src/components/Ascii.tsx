@@ -1,33 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { ASCII_RAMP, BLOCK_RAMP, sparklineGlyphs } from '../lib/ascii.ts';
+import React from 'react';
+import { ASCII_RAMP, BLOCK_RAMP, halftoneFigure, sparklineGlyphs } from '../lib/ascii.ts';
 
-/**
- * A horizontal rule drawn from repeated box-drawing glyphs: real text, clipped to the width its
- * flex row gives it, so it fills any layout without measuring anything.
- */
-export const Rule: React.FC<{ glyph?: string; className?: string }> = ({ glyph = '─', className }) => (
-  <span className={className ? `rule ${className}` : 'rule'} aria-hidden="true">
-    {glyph.repeat(220)}
-  </span>
-);
-
-const SPIN_FRAMES = ['|', '/', '-', '\\'];
-
-/** The terminal spinner, `[|] [/] [-] [\]`, for anything that is still arriving. */
-export const AsciiSpinner: React.FC<{ className?: string }> = ({ className }) => {
-  const [frame, setFrame] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setFrame((n) => (n + 1) % SPIN_FRAMES.length);
-    }, 130);
-    return () => window.clearInterval(timer);
-  }, []);
-  return (
-    <span className={className ? `ascii-spinner ${className}` : 'ascii-spinner'} aria-hidden="true">
-      [{SPIN_FRAMES[frame]}]
-    </span>
-  );
-};
+// Drawn once from a fixed shape: the figure is deterministic, never re-randomised at render.
+const HALFTONE = halftoneFigure(30, 50);
 
 // One probe for the session: a monospace font gives a block glyph the same advance as a letter.
 // If the platform resolves it elsewhere, the sparkline falls back to pure ASCII rather than tofu.
@@ -62,78 +37,9 @@ export const Sparkline: React.FC<{ values: number[]; className?: string }> = ({ 
   );
 };
 
-/** The empty state's wordmark: block letters, drawn as text at the size the frame shows. */
-const WORDMARK = [
-  '████ █   █ ███  ████ ████ █ ███ ',
-  '█  █ ██ ██ █  █ █  █ █  █ █ █  █',
-  '█  █ █ █ █ █  █ ████ █  █ █ █  █',
-  '█  █ █   █ █  █ █ █  █  █ █ █  █',
-  '████ █   █ ███  █  █ ████ █ ███ ',
-].join('\n');
-
-export const AsciiWordmark: React.FC = () => (
-  <pre className="ascii-wordmark" aria-hidden="true">
-    {WORDMARK}
+/** The empty state's figure: a printed halftone sphere, generated once from a fixed shape. */
+export const HalftoneFigure: React.FC = () => (
+  <pre className="halftone" aria-hidden="true">
+    {HALFTONE}
   </pre>
-);
-
-interface DialogFrameProps {
-  title: string;
-  titleId: string;
-  closeLabel: string;
-  onClose: () => void;
-  compact?: boolean;
-  children: React.ReactNode;
-}
-
-/**
- * A dialog drawn as a box: `┌─ TITLE ─...─ [x] ┐` over the sheet and `└─...─┘` under it, with the
- * sheet's own left and right rules completing the frame. The backdrop owns click-to-close.
- */
-export const DialogFrame: React.FC<DialogFrameProps> = ({
-  title,
-  titleId,
-  closeLabel,
-  onClose,
-  compact,
-  children,
-}) => (
-  <div
-    className="dialog-backdrop"
-    role="presentation"
-    onClick={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}
-  >
-    <div className={compact ? 'dialog-frame dialog-frame--compact' : 'dialog-frame'}>
-      <div className="dialog-bar">
-        <span className="frame-glyph" aria-hidden="true">
-          ┌─
-        </span>
-        <h2 id={titleId} className="dialog-bar__title">
-          {title}
-        </h2>
-        <Rule />
-        <button
-          type="button"
-          className="icon-btn icon-btn--bare"
-          onClick={onClose}
-          aria-label={closeLabel}
-        >
-          <span aria-hidden="true">×</span>
-        </button>
-        <span className="frame-glyph" aria-hidden="true">
-          ┐
-        </span>
-      </div>
-      <div className="dialog-sheet" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        {children}
-      </div>
-      <div className="dialog-bar dialog-bar--bottom" aria-hidden="true">
-        <span className="frame-glyph">└</span>
-        <Rule />
-        <span className="frame-glyph">┘</span>
-      </div>
-    </div>
-  </div>
 );

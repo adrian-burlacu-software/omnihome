@@ -1,8 +1,8 @@
 /**
- * Pure helpers for the ASCII chrome: a sparkline that maps real measurements onto ramp glyphs,
- * and the wall-clock stamps the header and message rows print.
+ * Pure helpers behind the editorial skin: the block-element sparkline, the deterministic ASCII
+ * halftone figure, the chat-row index and the clock stamps.
  *
- * Kept free of React and the DOM so verify/drive.mjs can import them under Node's type stripping.
+ * No React, no DOM: verify/drive.mjs imports this module directly under Node's type stripping.
  */
 
 /** Block-element ramp: eight heights, the default because the bundled mono carries all of them. */
@@ -10,6 +10,9 @@ export const BLOCK_RAMP = ['\u2581', '\u2582', '\u2583', '\u2584', '\u2585', '\u
 
 /** Pure-ASCII fallback ramp, used when the platform cannot resolve a block glyph. */
 export const ASCII_RAMP = ['_', '-', '=', '+', '*', '#', '@', '%'];
+
+/** The character-density ramp a halftone figure prints with. */
+export const HALFTONE_RAMP = ' .:-=+*#%@';
 
 /**
  * One glyph per measurement, scaled to the series' own range so a small or flat run still reads.
@@ -31,11 +34,47 @@ export function sparklineGlyphs(values: number[], ramp: readonly string[] = BLOC
 }
 
 /**
- * The tree branch a chat row prints: `├─` for every row, `└─` closing the list. One rule for the
- * whole column, so every row starts at the same x and the active row is marked only by its `▸`.
+ * A printed halftone sphere: a fixed lit shape sampled onto a character-density ramp. Pure and
+ * deterministic — the same call always prints the same figure, so a screenshot is comparable
+ * between runs. Cells are 0.6:1, so `cols = rows * 1.67` gives a circle rather than an ellipse.
  */
-export function chatGutter(index: number, total: number): string {
-  return index >= total - 1 ? '└─' : '├─';
+export function halftoneFigure(
+  rows = 30,
+  cols = 50,
+  ambient = 0.14,
+  light: readonly [number, number, number] = [-0.42, -0.5, 0.76],
+): string {
+  const [rawX, rawY, rawZ] = light;
+  const len = Math.hypot(rawX, rawY, rawZ) || 1;
+  const lx = rawX / len;
+  const ly = rawY / len;
+  const lz = rawZ / len;
+  const out: string[] = [];
+  for (let j = 0; j < rows; j += 1) {
+    let line = '';
+    for (let i = 0; i < cols; i += 1) {
+      const x = (i - (cols - 1) / 2) / ((cols - 1) / 2);
+      // 0.985 keeps the top and bottom rows inside the disc, so no row prints blank.
+      const y = ((j - (rows - 1) / 2) / ((rows - 1) / 2)) * 0.985;
+      const d2 = x * x + y * y;
+      if (d2 > 1) {
+        line += ' ';
+        continue;
+      }
+      const z = Math.sqrt(Math.max(0, 1 - d2));
+      const lambert = Math.max(0, x * lx + y * ly + z * lz);
+      const shade = Math.max(ambient + (1 - ambient) * lambert, 0.05);
+      const index = Math.min(HALFTONE_RAMP.length - 1, Math.floor(shade * HALFTONE_RAMP.length));
+      line += HALFTONE_RAMP[index];
+    }
+    out.push(line.replace(/\s+$/, ''));
+  }
+  return out.join('\n');
+}
+
+/** The fixed-width index a chat row prints: `01`, `02`, … */
+export function rowLabel(index: number): string {
+  return String(index + 1).padStart(2, '0');
 }
 
 const two = (n: number): string => String(n).padStart(2, '0');
@@ -53,7 +92,7 @@ export function formatClock(when: Date | string | number = new Date()): string {
   return `${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
-/** Message stamp: `21:04:12`. Empty when the record carries no usable time. */
+/** Turn stamp: `21:04:12`. Empty when the record carries no usable time. */
 export function formatMessageClock(when: Date | string | number | undefined | null): string {
   const date = asDate(when);
   if (!date) return '';

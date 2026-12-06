@@ -16,16 +16,16 @@ export const AutoRunBanner: React.FC<AutoRunBannerProps> = ({
   return (
     <div className="autorun-banner" role="status">
       <div className="autorun-banner__text">
-        <span aria-hidden="true">[AUTO-RUN ON]</span>
+        <span>auto-run on</span>
         <span>shell commands execute without asking.</span>
       </div>
       <button
         type="button"
-        className="btn btn--danger-outline btn--xs"
+        className="btn btn--ghost btn--xs"
         disabled={busy}
         onClick={onDisable}
       >
-        {busy ? 'turning off…' : '[ turn off ]'}
+        {busy ? 'turning off…' : 'turn off'}
       </button>
     </div>
   );

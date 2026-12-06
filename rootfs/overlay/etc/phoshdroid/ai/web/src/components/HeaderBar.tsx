@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Download, FileJson, FileText, PanelLeft, SlidersHorizontal } from 'lucide-react';
 import type { EngineState, ModelsResponse } from '../lib/types.ts';
 import { formatClock } from '../lib/ascii.ts';
-import { Rule } from './Ascii.tsx';
 
 interface HeaderBarProps {
   chatTitle: string;
@@ -43,7 +42,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const [copiedKind, setCopiedKind] = useState<'md' | 'json' | null>(null);
   const [clock, setClock] = useState<string>(() => formatClock(new Date()));
 
-  // The lid's clock is the phone's own wall time, refreshed while the screen is up.
   useEffect(() => {
     const timer = window.setInterval(() => setClock(formatClock(new Date())), 20000);
     return () => window.clearInterval(timer);
@@ -87,8 +85,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     activeEngineModel && !knownIds.has(activeEngineModel) ? activeEngineModel : null;
 
   // The engine is resident for the session, so the honest states are: the model is loading, its
-  // prefix cache is warm, or it was released after an idle period and the next message reloads it
-  // (a cold prefill measured ~30 s on the device, a warm one ~0.4 s).
+  // prefix cache is warm, or it was released after an idle period and the next message reloads it.
   const statusText =
     engineState === 'warm'
       ? activeEngineModel
@@ -105,16 +102,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       : engineState === 'cold'
         ? 'status-dot--cold'
         : 'status-dot--off';
-  const statusGlyph = engineState === 'warm' ? '●' : engineState === 'cold' ? '◔' : '○';
 
   return (
     <header className="topbar">
-      <div className="topbar__frame" aria-hidden="true">
-        <span className="frame-glyph">╭─</span>
-        <span className="topbar__brand">OMDROID AGENT</span>
-        <Rule />
+      <div className="topbar__mast">
+        <span className="topbar__brand">OMDROID</span>
         <span className="topbar__clock">{clock}</span>
-        <span className="frame-glyph">╮</span>
       </div>
 
       <div className="topbar__row">
@@ -126,14 +119,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             aria-label="Toggle conversations sidebar"
             title="Conversations"
           >
-            <PanelLeft size={18} aria-hidden="true" />
+            <PanelLeft size={17} aria-hidden="true" />
           </button>
           <div className="topbar__titles">
             <h1 className="topbar__title">{chatTitle || 'Omdroid Agent'}</h1>
             <div className="topbar__status">
-              <span className={`status-dot ${dotClass}`} aria-hidden="true">
-                {statusGlyph}
-              </span>
+              <span className={`status-dot ${dotClass}`} aria-hidden="true" />
               <span>{statusText}</span>
             </div>
           </div>
@@ -156,11 +147,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 {selectedModel || 'Default local model'}
               </option>
             )}
-            {extraActive && (
-              <option value={extraActive}>● {extraActive} (Active)</option>
-            )}
+            {extraActive && <option value={extraActive}>● {extraActive} (Active)</option>}
             {catalogue.map((m) => (
-              // Short label for installed models so the closed picker fits a phone header.
               <option key={m.id} value={m.id}>
                 {m.installed ? `● ${m.name}` : `○ ${m.name} (not installed)`}
               </option>
@@ -175,7 +163,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             title="Per-chat settings"
           >
             <SlidersHorizontal size={15} aria-hidden="true" />
-            <span className="tool-btn__label">SETTINGS</span>
+            <span className="tool-btn__label">Settings</span>
             {hasCustomSettings && <span className="badge-dot" aria-hidden="true" />}
           </button>
 
@@ -190,7 +178,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               onClick={() => setExportOpen((prev) => !prev)}
             >
               <Download size={15} aria-hidden="true" />
-              <span className="tool-btn__label">EXPORT</span>
+              <span className="tool-btn__label">Export</span>
             </button>
             {exportOpen && (
               <div className="export-popover" role="menu">

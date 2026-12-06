@@ -37,7 +37,14 @@ import {
   reduceLiveTurn,
   statsLineParts,
 } from '../src/lib/timeline.ts';
-import { ASCII_RAMP, BLOCK_RAMP, chatGutter, sparklineGlyphs } from '../src/lib/ascii.ts';
+import {
+  ASCII_RAMP,
+  BLOCK_RAMP,
+  HALFTONE_RAMP,
+  halftoneFigure,
+  rowLabel,
+  sparklineGlyphs,
+} from '../src/lib/ascii.ts';
 import {
   applyToolDecisionAccepted,
   applyToolDecisionFailed,
@@ -644,11 +651,23 @@ async function main() {
     assert(sparklineGlyphs([1, 2], ['_', '#']) === '_#' && ASCII_RAMP.includes('*'), 'ascii ramp');
     return `tok=${parts.tokens} tps=${parts.tokPerSec} ttft=${parts.ttftMs}ms ${glyphs}`;
   });
-  await check('F3', 'chat list: one gutter rule per row, and the last row closes the branch', async () => {
-    assert(chatGutter(0, 3) === '├─' && chatGutter(1, 3) === '├─', 'middle rows are not ├─');
-    assert(chatGutter(2, 3) === '└─', 'last row does not close the list');
-    assert(chatGutter(0, 1) === '└─', 'a one-row list');
-    return '├─ ├─ └─';
+  await check('F3', 'chat list: every row prints the same fixed-width index', async () => {
+    assert(rowLabel(0) === '01' && rowLabel(1) === '02', `first two rows: ${rowLabel(0)},${rowLabel(1)}`);
+    assert(rowLabel(9) === '10' && rowLabel(0).length === 2, 'index is not two digits');
+    assert(rowLabel(0) === rowLabel(0), 'index is not stable');
+    return `${rowLabel(0)} ${rowLabel(1)} ${rowLabel(9)}`;
+  });
+  await check('F4', 'empty-state figure: 30 deterministic halftone rows from the density ramp', async () => {
+    const figure = halftoneFigure(30, 50);
+    const rows = figure.split('\n');
+    assert(rows.length === 30, `rows ${rows.length}`);
+    assert(figure === halftoneFigure(30, 50), 'the figure is not deterministic');
+    const allowed = new Set([...HALFTONE_RAMP]);
+    assert(rows.every((row) => row.length <= 50), 'a row is wider than the grid');
+    assert(rows.every((row) => [...row].every((ch) => allowed.has(ch))), 'a glyph is off the ramp');
+    assert(figure.includes('@') && figure.includes(' '), 'the figure lost its light or dark end');
+    assert(!rows.some((row) => /^\s*$/.test(row)), 'a blank row inside the figure');
+    return `${rows.length} rows, ${figure.replace(/\n/g, '').length} glyphs`;
   });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');

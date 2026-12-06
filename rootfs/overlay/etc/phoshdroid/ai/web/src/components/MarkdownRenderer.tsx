@@ -3,7 +3,6 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Check, Copy } from 'lucide-react';
 import { copyToClipboard, isSafeHref } from '../lib/export.ts';
-import { Rule } from './Ascii.tsx';
 
 interface CodeBlockProps {
   language: string;
@@ -25,7 +24,7 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
     <div className="md-code-block">
       <div className="md-code-head">
         <span className="md-code-lang">{language || 'text'}</span>
-        <Rule />
+        <span className="md-code-head__spacer" />
         <button
           type="button"
           className="md-code-copy"
