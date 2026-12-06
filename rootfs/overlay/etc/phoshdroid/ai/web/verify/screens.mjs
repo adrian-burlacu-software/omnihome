@@ -204,6 +204,17 @@ async function shot(name) {
 await cdp('Page.enable');
 await cdp('Network.enable');
 await cdp('Runtime.enable');
+// A browser has no native voice bridge. Stand one in before the page loads, so the voice surface
+// is driven over the documented contract rather than photographed as absent.
+await cdp('Page.addScriptToEvaluateOnNewDocument', {
+  source: `window.OmdroidVoice = {
+    available: () => '1',
+    start() { window.__voiceStarts = (window.__voiceStarts || 0) + 1; },
+    stop() {},
+    speak(text) { window.__spoken = (window.__spoken || []).concat(text); },
+    stopSpeaking() {},
+  };`,
+});
 await viewport(412, 892, 'dark');
 await cdp('Page.navigate', { url: `${origin}/` });
 await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat');
@@ -270,10 +281,68 @@ await sleep(1200);
 await viewport(1280, 800, 'dark');
 await shot('11-desktop-docked-dark');
 
+// ---- r20: hover actions, conversation search, the voice surface
+await viewport(1280, 800, 'dark');
+const rowBox = await js(`(() => {
+  const el = document.querySelector('.msg-row--assistant');
+  if (!el) return null;
+  el.scrollIntoView({ block: 'center' });
+  const r = el.getBoundingClientRect();
+  return [Math.round(r.left + r.width / 2), Math.round(r.top + 24)];
+})()`);
+const opacityBefore = await js(`(() => { const el = document.querySelector('.msg-row--assistant .msg-actions'); return el ? getComputedStyle(el).opacity : 'missing'; })()`);
+if (rowBox) {
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rowBox[0], y: rowBox[1], button: 'none' });
+}
+await sleep(300);
+const opacityAfter = await js(`(() => { const el = document.querySelector('.msg-row--assistant .msg-actions'); return el ? getComputedStyle(el).opacity : 'missing'; })()`);
+const hoverMedia = await js(`matchMedia('(hover: hover) and (pointer: fine)').matches`);
+await shot('12-message-actions-hover-dark');
+
+await viewport(412, 892, 'dark');
+await click('button[aria-label="Toggle conversations sidebar"]');
+await sleep(400);
+await js(`document.getElementById('chat-search').focus()`);
+await cdp('Input.insertText', { text: 'python' });
+await sleep(350);
+const searchRows = await js(`document.querySelectorAll('.chat-row').length`);
+await shot('13-sidebar-search-dark');
+await click('button[aria-label="Clear search"]');
+await sleep(250);
+const clearedRows = await js(`document.querySelectorAll('.chat-row').length`);
+await click('button[aria-label="Close sidebar"]');
+await sleep(300);
+
+await click('button[aria-label="Start voice input"]');
+await until(`!!document.querySelector('.voice-strip')`, 'listening strip');
+await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'partial', text: 'which kernel is this phone running' }))`);
+await until(`document.querySelector('.composer-input').value.length > 10`, 'partial transcript in the input');
+await shot('14-voice-listening-dark');
+
+await click('button[aria-label="Voice options"]');
+await until(`!!document.querySelector('.voice-panel')`, 'voice menu');
+await shot('15-voice-menu-dark');
+await click('.voice-option');
+await sleep(200);
+await click('button[aria-label="Voice options"]');
+await sleep(150);
+
+await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'final', text: 'and the kernel version' }))`);
+await sleep(250);
+const committed = await js(`document.querySelector('.composer-input').value`);
+await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'speakStart' }))`);
+await until(`!!document.querySelector('.voice-strip--speaking')`, 'speaking strip');
+await shot('16-voice-speaking-dark');
+await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'speakDone' }))`);
+const voiceStarts = await js(`window.__voiceStarts || 0`);
+
 const offBox = requests.filter((u) => !u.startsWith(origin) && !u.startsWith('data:') && !u.startsWith('about:'));
 console.log(`page requests: ${requests.length}, outside ${origin}: ${offBox.length ? offBox.join(' ') : 'none'}`);
 console.log(`origin ${origin} (${servesWeb ? 'proxy web/ route' : 'front server'})`);
 console.log(`composer box top/bottom/innerHeight with keyboard open: ${composer.join('/')}`);
+console.log(`message-actions opacity, no hover -> hovered: ${opacityBefore} -> ${opacityAfter} (this browser matches hover:hover: ${hoverMedia})`);
+console.log(`sidebar search "python": ${searchRows} row(s); cleared: ${clearedRows} row(s)`);
+console.log(`voice: bridge starts ${voiceStarts}; committed transcript ${JSON.stringify(committed)}`);
 for (const f of shots) console.log(f);
 ws.close();
 children.forEach((c) => c.kill('SIGTERM'));

@@ -44,6 +44,17 @@ import {
 } from '../src/lib/toolState.ts';
 import { buildJsonExport, buildMarkdownExport } from '../src/lib/export.ts';
 import { DEFAULT_CHAT_SETTINGS } from '../src/lib/types.ts';
+import { filterChats } from '../src/lib/search.ts';
+import {
+  SpeechChunker,
+  isVoiceAvailable,
+  speakText,
+  startListening,
+  stopListening,
+  stopSpeaking,
+  subscribeVoice,
+  voiceErrorMessage,
+} from '../src/lib/voice.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, '..');
@@ -600,6 +611,88 @@ async function main() {
       assert(/root|sudo/i.test(final.output), final.output);
     }
     return `root=${final.root} ${final.status} · ${final.output.split('\\n')[0].slice(0, 70)}`;
+  });
+  // ---- r20 additions: sidebar search, the voice wrapper, speech chunking
+  await check('F1', 'sidebar search: terms match titles case-insensitively; blank returns all', async () => {
+    const chats = [
+      { id: 'a', title: 'Shell debugging checklist', updated: '' },
+      { id: 'b', title: 'Python timestamp helper', updated: '' },
+      { id: 'c', title: 'Battery drain on standby', updated: '' },
+    ];
+    assert(filterChats(chats, '').length === 3, 'empty query filtered something out');
+    assert(filterChats(chats, '   ').length === 3, 'blank query filtered something out');
+    assert(filterChats(chats, 'TIMESTAMP').map((c) => c.id).join() === 'b', 'case-insensitive title match');
+    assert(filterChats(chats, 'drain standby').map((c) => c.id).join() === 'c', 'all terms must match');
+    assert(filterChats(chats, 'zzz').length === 0, 'no-match query returned rows');
+    return 'all=3 · TIMESTAMP=1 · "drain standby"=1 · zzz=0';
+  });
+  await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
+    assert(isVoiceAvailable() === false, 'reported available without a bridge');
+    assert(startListening() === false, 'startListening() claimed to start');
+    assert(speakText('hello') === false, 'speakText() claimed to speak');
+    stopListening();
+    stopSpeaking();
+    return 'available=0 start=0 speak=0';
+  });
+  await check('V2', 'voice: one emit function fans out every documented event and drops junk', async () => {
+    const seen = [];
+    const bridge = {
+      started: 0,
+      spoken: [],
+      available: () => '1',
+      start() {
+        this.started += 1;
+      },
+      stop() {},
+      speak(text) {
+        this.spoken.push(text);
+      },
+      stopSpeaking() {},
+    };
+    globalThis.OmdroidVoice = bridge;
+    const off = subscribeVoice((event) => seen.push(event));
+    assert(isVoiceAvailable() === true, 'available()=1 read as unavailable');
+    assert(startListening() === true && bridge.started === 1, 'start did not reach the bridge');
+    assert(speakText('  read this  ') === true && bridge.spoken.join('|') === 'read this', `speak: ${JSON.stringify(bridge.spoken)}`);
+    const emit = globalThis.__omdroidVoiceEmit;
+    assert(typeof emit === 'function', 'the page emit function was not installed');
+    for (const frame of [
+      { type: 'partial', text: 'hel' },
+      { type: 'final', text: 'hello there' },
+      { type: 'error', code: 7, message: 'no speech' },
+      { type: 'end' },
+      { type: 'speakStart' },
+      { type: 'speakDone' },
+    ]) {
+      emit(JSON.stringify(frame));
+    }
+    emit('{not json');
+    emit(JSON.stringify({ type: 'subscribe', text: 'nope' }));
+    off();
+    emit(JSON.stringify({ type: 'final', text: 'after unsubscribe' }));
+    const order = seen.map((e) => e.type).join(',');
+    assert(order === 'partial,final,error,end,speakStart,speakDone', `fan-out: ${order}`);
+    assert(seen[1].text === 'hello there', `final text: ${seen[1].text}`);
+    assert(voiceErrorMessage(seen[2]).includes('No speech heard'), voiceErrorMessage(seen[2]));
+    delete globalThis.OmdroidVoice;
+    return `6 events in order, 2 junk frames dropped, unsubscribe held`;
+  });
+  await check('V3', 'speech chunks: sentences at enders, markdown stripped, tail flushed', async () => {
+    const chunker = new SpeechChunker();
+    const spoken = [];
+    for (const token of ['Two commands cover it. ', 'Use **df -h** first. ', 'Then `du -sh` per folder']) {
+      spoken.push(...chunker.add(token));
+    }
+    assert(spoken.length === 2, `mid-stream chunks: ${JSON.stringify(spoken)}`);
+    assert(spoken[0] === 'Two commands cover it.', spoken[0]);
+    assert(spoken[1] === 'Use df -h first.', spoken[1]);
+    const tail = chunker.flush();
+    assert(tail.length === 1 && tail[0] === 'Then du -sh per folder', JSON.stringify(tail));
+    assert(chunker.flush().length === 0, 'flush() repeated');
+    const long = new SpeechChunker();
+    const parts = long.add(`${'word '.repeat(120)}.`);
+    assert(parts.length >= 2 && parts.every((p) => p.length <= 300), `long sentence -> ${parts.map((p) => p.length)}`);
+    return `${spoken.length} sentence chunks + tail "${tail[0]}"; 600 B sentence -> ${parts.length} chunks`;
   });
   await check('E1', 'Markdown and JSON exports carry the prompt, the command and its output', async () => {
     const chat = await getChat(approveRun.chatId);
