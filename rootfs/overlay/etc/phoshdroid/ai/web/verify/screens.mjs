@@ -242,6 +242,14 @@ if (await js(`!!document.querySelector('button[aria-label="Close sidebar"]') && 
   await sleep(300);
 }
 
+// r20: the empty state (the wordmark's home), plus the same screen at the smallest phone width the
+// app targets, where the wordmark must shrink rather than wrap.
+await until(`!!document.querySelector('.welcome-card')`, 'empty state');
+await shot('02b-empty-dark');
+await viewport(360, 640, 'dark');
+await shot('02c-empty-360x640-dark');
+await viewport(412, 892, 'dark');
+
 await type('long-stream');
 await click('button[aria-label="Send message"]');
 await until(`!!document.querySelector('.meta-live') && /tok\\/s/.test(document.querySelector('.meta-live').textContent)`, 'live tok/s');
@@ -275,7 +283,7 @@ await shot('10-desktop-docked-light');
 await click('button[aria-label="Export chat"]');
 await until(`!!document.querySelector('.export-popover')`, 'export menu');
 await click('.export-popover__item:nth-of-type(3)');
-await until(`/Copied Markdown/.test(document.querySelector('.export-popover').textContent)`, 'copy feedback', 4000);
+await until(`/copied markdown/i.test(document.querySelector('.export-popover')?.textContent ?? '')`, 'copy feedback', 4000);
 await shot('10b-export-menu-copied-light');
 await sleep(1200);
 await viewport(1280, 800, 'dark');
@@ -335,6 +343,30 @@ await until(`!!document.querySelector('.voice-strip--speaking')`, 'speaking stri
 await shot('16-voice-speaking-dark');
 await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'speakDone' }))`);
 const voiceStarts = await js(`window.__voiceStarts || 0`);
+
+// r20: the failure path. Taking the page offline makes the next send fail for real, so the live
+// turn renders its error with Retry — no stubbed state.
+await viewport(412, 892, 'dark');
+await cdp('Network.emulateNetworkConditions', {
+  offline: true,
+  latency: 0,
+  downloadThroughput: 0,
+  uploadThroughput: 0,
+});
+await type(' offline ping');
+await click('button[aria-label="Send message"]');
+await until(`!!document.querySelector('.msg-error')`, 'error state with retry', 15000);
+await shot('17-error-retry-dark');
+await cdp('Network.emulateNetworkConditions', {
+  offline: false,
+  latency: 0,
+  downloadThroughput: -1,
+  uploadThroughput: -1,
+});
+
+// r20: a sent turn at the 360x640 minimum, where every glyph frame has the least room.
+await viewport(360, 640, 'dark');
+await shot('18-chat-360x640-dark');
 
 const offBox = requests.filter((u) => !u.startsWith(origin) && !u.startsWith('data:') && !u.startsWith('about:'));
 console.log(`page requests: ${requests.length}, outside ${origin}: ${offBox.length ? offBox.join(' ') : 'none'}`);

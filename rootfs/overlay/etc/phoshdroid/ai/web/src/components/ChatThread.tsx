@@ -13,23 +13,19 @@ import {
 } from '@assistant-ui/react';
 import {
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
   Check,
-  ChevronUp,
   Copy,
-  Mic,
   Pencil,
   RotateCw,
-  Square,
-  Terminal,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type { ToolCardState, ToolDecision, UiMessage } from '../lib/types.ts';
-import { formatLiveMetricsBadge, formatStatsBadge } from '../lib/timeline.ts';
+import { formatMessageClock } from '../lib/ascii.ts';
+import { liveStatsLineParts, statsLineParts, type StatsLineParts } from '../lib/timeline.ts';
 import { normalizeToolApproval, normalizeToolStatus } from '../lib/toolState.ts';
 import { markVoicePrompt, type VoiceUiState } from '../lib/voice.ts';
+import { AsciiSpinner, AsciiWordmark, Rule, Sparkline } from './Ascii.tsx';
 import { MarkdownRenderer } from './MarkdownRenderer.tsx';
 import { NoticeNote } from './NoticeNote.tsx';
 import { ToolCard } from './ToolCard.tsx';
@@ -37,6 +33,10 @@ import { ToolCard } from './ToolCard.tsx';
 export interface ThreadCallbacksContextValue {
   toolsById: ReadonlyMap<string, ToolCardState>;
   uiMessagesById: ReadonlyMap<string, UiMessage>;
+  /** Recent finished turns' tok/s in timeline order, for the stats sparkline. */
+  statsSeries: ReadonlyArray<{ id: string; tokPerSec: number }>;
+  /** The row that just arrived: it gets one 300ms highlight sweep. */
+  freshMessageId: string | null;
   onToolDecision: (toolId: string, decision: ToolDecision) => void;
   /** Regenerates the last answer — the Retry on a failed turn and the header's retry path. */
   onRetryLast: () => void;
@@ -45,6 +45,8 @@ export interface ThreadCallbacksContextValue {
 export const ThreadCallbacksContext = createContext<ThreadCallbacksContextValue>({
   toolsById: new Map(),
   uiMessagesById: new Map(),
+  statsSeries: [],
+  freshMessageId: null,
   onToolDecision: () => {},
   onRetryLast: () => {},
 });
@@ -66,6 +68,18 @@ function composerApi(aui: ReturnType<typeof useAui>): ComposerApi | null {
 
 const MarkdownTextPart: React.FC<TextMessagePartProps> = ({ text }) => {
   return <MarkdownRenderer text={text} />;
+};
+
+/** A user turn prints its prompt glyph in front of the text, the way a shell echoes a command. */
+const UserTextPart: React.FC<TextMessagePartProps> = ({ text }) => {
+  return (
+    <div className="msg-user-text">
+      <span className="msg-user-prompt" aria-hidden="true">
+        &gt;&nbsp;
+      </span>
+      <span>{text}</span>
+    </div>
+  );
 };
 
 const NoticeDataPart: React.FC<DataMessagePartProps> = ({ data }) => {
@@ -114,7 +128,7 @@ const EmptyAssistantPart: React.FC = () => {
   if (uiMsg?.isStreaming && (!uiMsg.parts || uiMsg.parts.length === 0)) {
     return (
       <div className="first-token-indicator" role="status" aria-live="polite">
-        <span className="pulse-dot" aria-hidden="true" />
+        <AsciiSpinner />
         <span>Waiting for first token…</span>
       </div>
     );
@@ -122,28 +136,81 @@ const EmptyAssistantPart: React.FC = () => {
   return null;
 };
 
-const UserMessage: React.FC = () => {
+function ttftLabel(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
+}
+
+/** `tok/s ▁▂▃▅ 9.2 · ttft 1.55s · 10 tok` — every number comes from the turn's own stats. */
+const StatsLine: React.FC<{ parts: StatsLineParts; series: number[] }> = ({ parts, series }) => {
+  const bits: React.ReactNode[] = [];
+  if (parts.tokPerSec !== null) {
+    bits.push(
+      <span key="tps">
+        tok/s <Sparkline values={series} /> {parts.tokPerSec.toFixed(1)}
+      </span>,
+    );
+  }
+  if (parts.ttftMs !== null) {
+    bits.push(<span key="ttft">ttft {ttftLabel(parts.ttftMs)}</span>);
+  }
+  if (parts.tokens !== null) {
+    bits.push(<span key="tokens">{parts.tokens} tok</span>);
+  }
+  if (bits.length === 0) return null;
   return (
-    <MessagePrimitive.Root className="msg-row msg-row--user">
+    <span className="meta-stats">
+      {bits.map((bit, index) => (
+        <React.Fragment key={index}>
+          {index > 0 && (
+            <span className="meta-sep" aria-hidden="true">
+              {' '}
+              ·{' '}
+            </span>
+          )}
+          {bit}
+        </React.Fragment>
+      ))}
+    </span>
+  );
+};
+
+/** The live line while a turn is arriving: same numbers, same shape, plus the spinner. */
+function liveStatsText(parts: StatsLineParts): string {
+  const bits: string[] = [];
+  if (parts.tokPerSec !== null) bits.push(`tok/s ${parts.tokPerSec.toFixed(1)}`);
+  if (parts.ttftMs !== null) bits.push(`ttft ${ttftLabel(parts.ttftMs)}`);
+  if (parts.tokens !== null) bits.push(`${parts.tokens} tok`);
+  return bits.length > 0 ? bits.join(' · ') : 'Waiting for first token…';
+}
+
+const UserMessage: React.FC = () => {
+  const msgId = useAuiState((s) => s.message.id);
+  const { uiMessagesById, freshMessageId } = useContext(ThreadCallbacksContext);
+  const stamp = formatMessageClock(uiMessagesById.get(msgId)?.createdAt);
+
+  return (
+    <MessagePrimitive.Root
+      className={`msg-row msg-row--user${freshMessageId === msgId ? ' msg-row--fresh' : ''}`}
+    >
       <div className="msg-bubble msg-bubble--user">
-        <MessagePrimitive.Parts />
+        <MessagePrimitive.Parts components={{ Text: UserTextPart }} />
       </div>
-      <ActionBarPrimitive.Root
-        className="msg-actions msg-actions--user"
-        hideWhenRunning
-      >
-        <ActionBarPrimitive.Copy className="action-btn" aria-label="Copy message" title="Copy">
-          <AuiIf condition={(s) => s.message.isCopied}>
-            <Check size={13} aria-hidden="true" />
-          </AuiIf>
-          <AuiIf condition={(s) => !s.message.isCopied}>
-            <Copy size={13} aria-hidden="true" />
-          </AuiIf>
-        </ActionBarPrimitive.Copy>
-        <ActionBarPrimitive.Edit className="action-btn" aria-label="Edit message" title="Edit and resend">
-          <Pencil size={13} aria-hidden="true" />
-        </ActionBarPrimitive.Edit>
-      </ActionBarPrimitive.Root>
+      <div className="msg-footer">
+        {stamp && <span className="msg-time">[{stamp}]</span>}
+        <ActionBarPrimitive.Root className="msg-actions msg-actions--user" hideWhenRunning>
+          <ActionBarPrimitive.Copy className="action-btn" aria-label="Copy message" title="Copy">
+            <AuiIf condition={(s) => s.message.isCopied}>
+              <Check size={13} aria-hidden="true" />
+            </AuiIf>
+            <AuiIf condition={(s) => !s.message.isCopied}>
+              <Copy size={13} aria-hidden="true" />
+            </AuiIf>
+          </ActionBarPrimitive.Copy>
+          <ActionBarPrimitive.Edit className="action-btn" aria-label="Edit message" title="Edit and resend">
+            <Pencil size={13} aria-hidden="true" />
+          </ActionBarPrimitive.Edit>
+        </ActionBarPrimitive.Root>
+      </div>
     </MessagePrimitive.Root>
   );
 };
@@ -173,14 +240,15 @@ const EditComposer: React.FC = () => {
 const AssistantMessage: React.FC = () => {
   const msgId = useAuiState((s) => s.message.id);
   const isLast = useAuiState((s) => s.message.isLast);
-  const { uiMessagesById, onRetryLast } = useContext(ThreadCallbacksContext);
+  const { uiMessagesById, statsSeries, freshMessageId, onRetryLast } =
+    useContext(ThreadCallbacksContext);
   const uiMsg = uiMessagesById.get(msgId);
 
   const isStreaming = Boolean(uiMsg?.isStreaming);
   const truncated = Boolean(uiMsg?.truncated);
-  const statsLabel = !isStreaming ? formatStatsBadge(uiMsg?.stats) : null;
   const parts = uiMsg?.parts ?? [];
   const hasAnyParts = parts.length > 0;
+  const hasTool = parts.some((p) => p.kind === 'tool');
   const hasPendingTool = parts.some((p) => p.kind === 'tool' && p.tool.status === 'pending');
   const hasRunningTool = parts.some((p) => p.kind === 'tool' && p.tool.status === 'running');
   const liveLabel = isStreaming
@@ -188,87 +256,118 @@ const AssistantMessage: React.FC = () => {
       ? 'Awaiting tool approval…'
       : hasRunningTool
         ? 'Running shell command…'
-        : formatLiveMetricsBadge(uiMsg?.liveMetrics)
+        : liveStatsText(liveStatsLineParts(uiMsg?.liveMetrics))
     : null;
 
-  return (
-    <MessagePrimitive.Root className="msg-row msg-row--assistant">
-      <div className={`msg-bubble msg-bubble--assistant${isStreaming ? ' msg-bubble--streaming' : ''}`}>
-        <MessagePrimitive.Parts
-          components={{
-            Text: MarkdownTextPart,
-            Empty: EmptyAssistantPart,
-            data: {
-              by_name: {
-                notice: NoticeDataPart,
-              },
-              Fallback: NoticeDataPart,
-            },
-            tools: {
-              Override: ShellToolPart,
-            },
-          }}
-        />
-        {uiMsg?.errorText && (
-          <div className="msg-error" role="alert">
-            <AlertTriangle size={14} aria-hidden="true" />
-            <span className="msg-error__text">{uiMsg.errorText}</span>
-            {isLast && (
-              <button
-                type="button"
-                className="btn btn--outline btn--xs msg-error__retry"
-                onClick={onRetryLast}
-              >
-                <RotateCw size={12} aria-hidden="true" />
-                <span>Retry</span>
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+  const stamp = formatMessageClock(uiMsg?.createdAt);
 
-      <div className="msg-footer">
-        <div className="msg-meta">
-          {isStreaming && hasAnyParts && liveLabel && (
-            <span className="meta-live" role="status" aria-live="polite">
-              <span className="pulse-dot" aria-hidden="true" />
-              <span>{liveLabel}</span>
-            </span>
-          )}
-          {truncated && (
-            <span className="badge-truncated" title="Generation stopped before completion">
-              Truncated
-            </span>
-          )}
-          {!isStreaming && statsLabel && <span className="meta-stats">{statsLabel}</span>}
+  // The sparkline runs over this turn and the recent ones before it; one glyph per measured turn.
+  const seriesIndex = statsSeries.findIndex((entry) => entry.id === msgId);
+  const series =
+    seriesIndex >= 0
+      ? statsSeries.slice(Math.max(0, seriesIndex - 7), seriesIndex + 1).map((entry) => entry.tokPerSec)
+      : [];
+
+  return (
+    <MessagePrimitive.Root
+      className={`msg-row msg-row--assistant${freshMessageId === msgId ? ' msg-row--fresh' : ''}`}
+    >
+      <div className="msg-block">
+        <div className="msg-head">
+          <span className="msg-head__corner" aria-hidden="true">
+            ├─
+          </span>
+          <span className="msg-tag">[{hasTool ? 'agent' : 'model'}]</span>
+          {stamp && <span className="msg-time">[{stamp}]</span>}
+          <Rule className="msg-head__rule" />
+          <span className="msg-head__tail" aria-hidden="true">
+            ─
+          </span>
         </div>
 
-        <ActionBarPrimitive.Root
-          className="msg-actions msg-actions--assistant"
-          hideWhenRunning
-        >
-          <ActionBarPrimitive.Copy
-            className="action-btn"
-            aria-label="Copy reply"
-            title="Copy"
+        <div className={`msg-frame${isStreaming ? ' msg-frame--streaming' : ''}`}>
+          <pre className="msg-rail" aria-hidden="true">
+            {'│\n'.repeat(240)}
+          </pre>
+          <div
+            className={`msg-bubble msg-bubble--assistant${isStreaming ? ' msg-bubble--streaming' : ''}`}
           >
-            <AuiIf condition={(s) => s.message.isCopied}>
-              <Check size={13} aria-hidden="true" />
-            </AuiIf>
-            <AuiIf condition={(s) => !s.message.isCopied}>
-              <Copy size={13} aria-hidden="true" />
-            </AuiIf>
-          </ActionBarPrimitive.Copy>
-          {isLast && (
-            <ActionBarPrimitive.Reload
+            <MessagePrimitive.Parts
+              components={{
+                Text: MarkdownTextPart,
+                Empty: EmptyAssistantPart,
+                data: {
+                  by_name: {
+                    notice: NoticeDataPart,
+                  },
+                  Fallback: NoticeDataPart,
+                },
+                tools: {
+                  Override: ShellToolPart,
+                },
+              }}
+            />
+            {uiMsg?.errorText && (
+              <div className="msg-error" role="alert">
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span className="msg-error__text">{uiMsg.errorText}</span>
+                {isLast && (
+                  <button
+                    type="button"
+                    className="btn btn--outline btn--xs msg-error__retry"
+                    onClick={onRetryLast}
+                  >
+                    <RotateCw size={12} aria-hidden="true" />
+                    <span>Retry</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="msg-footer">
+          <div className="msg-meta">
+            {isStreaming && hasAnyParts && liveLabel && (
+              <span className="meta-live" role="status" aria-live="polite">
+                <AsciiSpinner />
+                <span>{liveLabel}</span>
+              </span>
+            )}
+            {truncated && (
+              <span className="badge-truncated" title="Generation stopped before completion">
+                TRUNCATED
+              </span>
+            )}
+            {!isStreaming && uiMsg?.stats && (
+              <StatsLine parts={statsLineParts(uiMsg.stats)} series={series} />
+            )}
+          </div>
+
+          <ActionBarPrimitive.Root className="msg-actions msg-actions--assistant" hideWhenRunning>
+            <ActionBarPrimitive.Copy
               className="action-btn"
-              aria-label="Regenerate reply"
-              title="Regenerate"
+              aria-label="Copy reply"
+              title="Copy"
             >
-              <RotateCw size={13} aria-hidden="true" />
-            </ActionBarPrimitive.Reload>
-          )}
-        </ActionBarPrimitive.Root>
+              <AuiIf condition={(s) => s.message.isCopied}>
+                <Check size={13} aria-hidden="true" />
+              </AuiIf>
+              <AuiIf condition={(s) => !s.message.isCopied}>
+                <Copy size={13} aria-hidden="true" />
+              </AuiIf>
+            </ActionBarPrimitive.Copy>
+            {isLast && (
+              <ActionBarPrimitive.Reload
+                className="action-btn"
+                aria-label="Regenerate reply"
+                title="Regenerate"
+              >
+                <RotateCw size={13} aria-hidden="true" />
+              </ActionBarPrimitive.Reload>
+            )}
+          </ActionBarPrimitive.Root>
+        </div>
       </div>
     </MessagePrimitive.Root>
   );
@@ -512,32 +611,8 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
         <div className="thread-column">
           <ThreadPrimitive.Empty>
             <div className="welcome-card">
-              <div className="welcome-card__mark" aria-hidden="true">
-                <svg width="36" height="36" viewBox="0 0 24 24" fill="none">
-                  <defs>
-                    <linearGradient
-                      id="welcome-grad"
-                      x1="0"
-                      y1="0"
-                      x2="24"
-                      y2="24"
-                      gradientUnits="userSpaceOnUse"
-                    >
-                      <stop offset="0%" stopColor="#4C5BF5" />
-                      <stop offset="100%" stopColor="#E85D9E" />
-                    </linearGradient>
-                  </defs>
-                  <rect width="24" height="24" rx="7" fill="url(#welcome-grad)" />
-                  <path
-                    d="M7 12.2L10.3 8.5L13.7 12.2L17 8.5M7 15.8H17"
-                    stroke="#FFFFFF"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </div>
-              <h2>Omdroid Agent</h2>
+              <AsciiWordmark />
+              <h2>Console ready</h2>
               {hasInstalledModel === false ? (
                 <p className="welcome-card__blocked">
                   No model is installed yet. Open the Omdroid Agent control panel, install a model
@@ -551,9 +626,11 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
               )}
               {hasInstalledModel !== false && bootstrapping && (
                 <p className="welcome-card__warming" role="status" aria-live="polite">
-                  <span className="pulse-dot" aria-hidden="true" />
-                  Starting the local engine — the first reply can take half a minute on a cold
-                  start.
+                  <AsciiSpinner />
+                  <span>
+                    Starting the local engine — the first reply can take half a minute on a cold
+                    start.
+                  </span>
                 </p>
               )}
               {hasInstalledModel !== false && !engineOnline && !bootstrapping && (
@@ -597,7 +674,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                   <kbd>Ctrl K</kbd> searches chats · <kbd>Ctrl Shift O</kbd> starts a new one
                 </span>
                 <button type="button" className="welcome-card__new" onClick={onNewChat}>
-                  Start a new chat
+                  [ start a new chat ]
                 </button>
               </div>
             </div>
@@ -618,10 +695,10 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
           className="scroll-bottom-btn"
           aria-label="Scroll to bottom"
         >
-          <ArrowDown size={16} aria-hidden="true" />
+          <span aria-hidden="true">▼</span>
           {isStreaming && !atBottom && <span className="scroll-bottom-dot" aria-hidden="true" />}
         </ThreadPrimitive.ScrollToBottom>
-        {isStreaming && !atBottom && <span className="scroll-bottom-hint">New content</span>}
+        {isStreaming && !atBottom && <span className="scroll-bottom-hint">NEW</span>}
       </div>
 
       <div className="composer-dock">
@@ -651,21 +728,26 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
               panelRef={voiceMenuRef}
             />
           )}
-          <ComposerPrimitive.Input
-            className="composer-input"
-            placeholder={
-              voice.listening
-                ? 'Speak now…'
-                : agentMode
-                  ? 'Ask the agent…'
-                  : 'Message Omdroid Agent…'
-            }
-            rows={1}
-            maxRows={6}
-            submitMode="enter"
-            unstable_insertNewlineOnTouchEnter
-            aria-label="Message input"
-          />
+          <div className="composer-line">
+            <span className="composer-prompt" aria-hidden="true">
+              &gt;
+            </span>
+            <ComposerPrimitive.Input
+              className="composer-input"
+              placeholder={
+                voice.listening
+                  ? 'Speak now…'
+                  : agentMode
+                    ? 'Ask the agent…'
+                    : 'Message Omdroid Agent…'
+              }
+              rows={1}
+              maxRows={6}
+              submitMode="enter"
+              unstable_insertNewlineOnTouchEnter
+              aria-label="Message input"
+            />
+          </div>
 
           <div className="composer-bar">
             <button
@@ -678,9 +760,9 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
               disabled={isStreaming}
               title="Toggle shell tool execution mode"
             >
-              <Terminal size={14} aria-hidden="true" />
-              <span>Agent</span>
+              <span aria-hidden="true">[AGENT:</span>
               <span className="agent-pill__state">{agentMode ? 'ON' : 'OFF'}</span>
+              <span aria-hidden="true">]</span>
             </button>
 
             <div className="composer-bar__right">
@@ -712,11 +794,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                           : 'Speak to Omdroid Agent'
                     }
                   >
-                    {voice.listening ? (
-                      <Square size={14} aria-hidden="true" />
-                    ) : (
-                      <Mic size={17} aria-hidden="true" />
-                    )}
+                    <span aria-hidden="true">{voice.listening ? '■' : '◉'}</span>
                   </button>
                   <button
                     type="button"
@@ -727,7 +805,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                     title="Voice options"
                     onClick={() => setVoiceMenuOpen((prev) => !prev)}
                   >
-                    <ChevronUp size={14} aria-hidden="true" />
+                    <span aria-hidden="true">▴</span>
                   </button>
                 </>
               )}
@@ -737,8 +815,11 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                   className="send-btn"
                   aria-label="Send message"
                 >
-                  <ArrowUp size={17} aria-hidden="true" />
-                  <span>Send</span>
+                  <span aria-hidden="true">[SEND</span>
+                  <span className="send-btn__key" aria-hidden="true">
+                    ⏎
+                  </span>
+                  <span aria-hidden="true">]</span>
                 </ComposerPrimitive.Send>
               </AuiIf>
               <AuiIf condition={(s) => s.thread.isRunning}>
@@ -748,8 +829,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                   aria-label="Stop generation"
                   onClick={onStop}
                 >
-                  <Square size={14} aria-hidden="true" />
-                  <span>Stop</span>
+                  <span aria-hidden="true">[STOP ■]</span>
                 </button>
               </AuiIf>
             </div>

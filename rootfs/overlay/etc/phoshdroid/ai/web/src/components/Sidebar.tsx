@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, MessageSquarePlus, Pencil, Search, Trash2, X, Zap } from 'lucide-react';
+import { Check, Pencil, Search, Trash2, X } from 'lucide-react';
 import type { ChatSummary } from '../lib/types.ts';
+import { chatGutter } from '../lib/ascii.ts';
 import { filterChats } from '../lib/search.ts';
+import { Rule } from './Ascii.tsx';
 
 interface SidebarProps {
   open: boolean;
@@ -103,13 +105,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {isNarrow && open && (
-        <div
-          className="scrim"
-          onClick={onClose}
-          aria-hidden="true"
-        />
-      )}
+      {isNarrow && open && <div className="scrim" onClick={onClose} aria-hidden="true" />}
       <aside
         className={`sidebar${open ? ' sidebar--open' : ' sidebar--closed'}${isNarrow ? ' sidebar--drawer' : ''}`}
         aria-label="Conversations"
@@ -117,41 +113,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         <div className="sidebar__brand">
           <div className="brand-lockup">
-            <svg
-              className="brand-mark"
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              aria-hidden="true"
-            >
-              <defs>
-                <linearGradient id="omdroid-grad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#4C5BF5" />
-                  <stop offset="100%" stopColor="#E85D9E" />
-                </linearGradient>
-              </defs>
-              <rect width="24" height="24" rx="7" fill="url(#omdroid-grad)" />
-              <path
-                d="M7 12.2L10.3 8.5L13.7 12.2L17 8.5M7 15.8H17"
-                stroke="#FFFFFF"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <pre className="brand-glyph" aria-hidden="true">{'╭─╮\n│◉│\n╰─╯'}</pre>
             <div className="brand-copy">
-              <span className="brand-name">Omdroid Agent</span>
-              <span className="brand-sub">Local offline chat</span>
+              <span className="brand-name">OMDROID</span>
+              <span className="brand-sub">local offline chat</span>
             </div>
           </div>
           {isNarrow && (
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onClose}
-              aria-label="Close sidebar"
-            >
+            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close sidebar">
               <X size={18} aria-hidden="true" />
             </button>
           )}
@@ -166,12 +135,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               if (isNarrow) onClose();
             }}
           >
-            <MessageSquarePlus size={16} aria-hidden="true" />
-            <span>New chat</span>
+            <span aria-hidden="true">[+ NEW CHAT]</span>
           </button>
           {streaming && (
             <p className="sidebar__new-hint" role="note">
-              Stops the reply in progress
+              stops the reply in progress
             </p>
           )}
         </div>
@@ -183,7 +151,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="search"
             className="sidebar__search-input"
             value={query}
-            placeholder="Search chats"
+            placeholder="grep chats"
             aria-label="Search conversations"
             onChange={(e) => onQueryChange(e.target.value)}
             onKeyDown={(e) => {
@@ -202,6 +170,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
+        <div className="sidebar__list-head" aria-hidden="true">
+          <span className="frame-glyph">┌</span>
+          <span className="sidebar__list-title">CHATS</span>
+          <Rule />
+          <span className="sidebar__list-count">{visibleChats.length}</span>
+          <span className="frame-glyph">┐</span>
+        </div>
+
         <div className="sidebar__list" role="list">
           {visibleChats.length === 0 ? (
             <div className="sidebar__empty">
@@ -210,7 +186,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : `No chats match “${query.trim()}”.`}
             </div>
           ) : (
-            visibleChats.map((chat) => {
+            visibleChats.map((chat, index) => {
               const isActive = chat.id === activeChatId;
               const isEditing = editingId === chat.id;
               const isConfirming = confirmDeleteId === chat.id;
@@ -222,6 +198,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   role="listitem"
                   className={`chat-row${isActive ? ' chat-row--active' : ''}`}
                 >
+                  <span className="chat-row__gutter" aria-hidden="true">
+                    {chatGutter(index, visibleChats.length)}
+                  </span>
                   {isEditing ? (
                     <form
                       className="chat-row__edit"
@@ -263,7 +242,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </form>
                   ) : isConfirming ? (
                     <div className="chat-row__confirm">
-                      <span className="chat-row__confirm-label">Delete this chat?</span>
+                      <span className="chat-row__confirm-label">delete this chat?</span>
                       <button
                         type="button"
                         className="btn btn--danger btn--xs"
@@ -291,14 +270,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           if (isNarrow) onClose();
                         }}
                       >
-                        <span className="chat-row__title">{chat.title || 'New chat'}</span>
+                        <span className="chat-row__line">
+                          <span className="chat-row__mark" aria-hidden="true">
+                            {isActive ? '▸' : ' '}
+                          </span>
+                          <span className="chat-row__title">{chat.title || 'New chat'}</span>
+                        </span>
                         <span className="chat-row__meta">
-                          {chat.auto_run && (
-                            <span className="chat-row__auto" title="Auto-run enabled">
-                              <Zap size={10} aria-hidden="true" />
-                              Auto
-                            </span>
-                          )}
+                          {chat.auto_run && <span className="chat-row__auto">AUTO</span>}
                           <span>{formatShortTime(chat.updated)}</span>
                         </span>
                       </button>
@@ -333,9 +312,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        <div className="sidebar__foot">
-          Loopback only · Saved on this device
+        <div className="sidebar__list-foot" aria-hidden="true">
+          <span className="frame-glyph">└</span>
+          <Rule />
+          <span className="frame-glyph">┘</span>
         </div>
+
+        <div className="sidebar__foot">loopback only · saved on this device</div>
       </aside>
     </>
   );

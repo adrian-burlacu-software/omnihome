@@ -35,7 +35,9 @@ import {
   createLiveTurnState,
   formatLiveMetricsBadge,
   reduceLiveTurn,
+  statsLineParts,
 } from '../src/lib/timeline.ts';
+import { ASCII_RAMP, BLOCK_RAMP, chatGutter, sparklineGlyphs } from '../src/lib/ascii.ts';
 import {
   applyToolDecisionAccepted,
   applyToolDecisionFailed,
@@ -625,6 +627,28 @@ async function main() {
     assert(filterChats(chats, 'drain standby').map((c) => c.id).join() === 'c', 'all terms must match');
     assert(filterChats(chats, 'zzz').length === 0, 'no-match query returned rows');
     return 'all=3 · TIMESTAMP=1 · "drain standby"=1 · zzz=0';
+  });
+  await check('F2', 'stats line: the turn\'s own numbers, and a sparkline that never invents a bar', async () => {
+    const chat = await getChat(plain.chatId);
+    const tl = buildTimelineFromServerMessages(chat.id, chat.messages);
+    const parts = statsLineParts(tl[1].stats);
+    assert(parts.tokens === 5, `tokens ${JSON.stringify(parts)}`);
+    assert(parts.tokPerSec !== null && parts.tokPerSec > 0, `tok/s ${JSON.stringify(parts)}`);
+    assert(parts.ttftMs !== null && parts.ttftMs >= 0, `ttft ${JSON.stringify(parts)}`);
+    const glyphs = sparklineGlyphs([1, 4, 2, 9]);
+    const idx = [...glyphs].map((g) => [...BLOCK_RAMP].indexOf(g));
+    assert(glyphs.length === 4 && idx.every((i) => i >= 0), `glyphs ${glyphs}`);
+    assert(idx[1] > idx[0] && idx[3] > idx[1] && idx[2] < idx[1], `not monotonic: ${glyphs}`);
+    assert(sparklineGlyphs([]) === '' && sparklineGlyphs([0, -2, Number.NaN]) === '', 'bar for no data');
+    assert(sparklineGlyphs([3, 3, 3]) === BLOCK_RAMP[3].repeat(3), `flat: ${sparklineGlyphs([3, 3, 3])}`);
+    assert(sparklineGlyphs([1, 2], ['_', '#']) === '_#' && ASCII_RAMP.includes('*'), 'ascii ramp');
+    return `tok=${parts.tokens} tps=${parts.tokPerSec} ttft=${parts.ttftMs}ms ${glyphs}`;
+  });
+  await check('F3', 'chat list: one gutter rule per row, and the last row closes the branch', async () => {
+    assert(chatGutter(0, 3) === '├─' && chatGutter(1, 3) === '├─', 'middle rows are not ├─');
+    assert(chatGutter(2, 3) === '└─', 'last row does not close the list');
+    assert(chatGutter(0, 1) === '└─', 'a one-row list');
+    return '├─ ├─ └─';
   });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');

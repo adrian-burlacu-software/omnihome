@@ -2,8 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Clock,
   Copy,
   Loader2,
@@ -84,6 +82,7 @@ export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
     >
       <div className="tool-card__head">
         <div className="tool-card__title">
+          <span className="tool-card__glyph" aria-hidden="true">▸</span>
           <Terminal size={14} className="tool-card__icon" aria-hidden="true" />
           <span className="tool-card__name">Shell</span>
           {isRoot && (
@@ -200,11 +199,9 @@ export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
             aria-expanded={expanded}
             onClick={() => setExpanded((prev) => !prev)}
           >
-            {expanded ? (
-              <ChevronDown size={14} aria-hidden="true" />
-            ) : (
-              <ChevronRight size={14} aria-hidden="true" />
-            )}
+            <span className="tool-card__output-glyph" aria-hidden="true">
+              {expanded ? '▾' : '▸'}
+            </span>
             <span>Output</span>
             <span className="tool-card__output-summary">{formatOutputSummary(card.output)}</span>
           </button>
