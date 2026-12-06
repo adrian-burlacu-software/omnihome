@@ -142,6 +142,10 @@
     <string name="tf_status_exited">Session stopped (exit %1$d)</string>
     <string name="tf_status_timeout">Engine did not answer in time</string>
     <string name="tf_free_ram">Free RAM: %1$.2f GiB / %2$.2f GiB total</string>
+    <string name="tf_engine_line">%1$s · chat server %2$s</string>
+    <string name="tf_engine_line_none">No model selected</string>
+    <string name="tf_action_chat">Open chat</string>
+    <string name="tf_status_in_use">In use</string>
     <string name="tf_ram_warn_title">Low free RAM</string>
     <string name="tf_action_start_anyway">Start anyway</string>
     <string name="tf_models_heading">Models</string>

@@ -80,6 +80,7 @@ import com.phoshdroid.app.ai.TensorFoldPalette
 import com.phoshdroid.app.ai.TensorFoldReadinessDecision
 import com.phoshdroid.app.ai.TensorFoldStartAction
 import com.phoshdroid.app.ai.TensorFoldWaitPhase
+import com.phoshdroid.app.agent.VoiceBridge
 import com.phoshdroid.app.extraction.AssetExtractor
 import com.phoshdroid.app.extraction.GuestImage
 import com.phoshdroid.app.extraction.GuestImageInstaller
@@ -117,7 +118,9 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var contentFrame: FrameLayout
     private lateinit var statusLine: TextView
     private lateinit var ramLine: TextView
+    private lateinit var engineLine: TextView
     private lateinit var startStopButton: MaterialButton
+    private lateinit var openChatButton: MaterialButton
     private lateinit var pickerContainer: ScrollView
     private lateinit var progressCard: LinearLayout
     private lateinit var progressGradientBar: View
@@ -150,6 +153,7 @@ class TensorFoldActivity : AppCompatActivity() {
     private var webViewLoadedForCurrentSession = false
     private var currentNightMode = false
     private var palette: TensorFoldColors = TensorFoldPalette.LIGHT
+    private var voiceBridge: VoiceBridge? = null
 
     private data class ModelRowBinding(
         val statusView: TextView,
@@ -162,6 +166,15 @@ class TensorFoldActivity : AppCompatActivity() {
         registerForActivityResult(
             ActivityResultContracts.RequestPermission(),
         ) { /* proceed regardless */ }
+
+    /**
+     * Asked the first time the chat page starts listening. The bridge makes available() return
+     * "0" after a denial so the page hides its voice controls.
+     */
+    private val micPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) { granted -> voiceBridge?.onMicPermissionResult(granted) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         delegate.localNightMode = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
@@ -179,7 +192,9 @@ class TensorFoldActivity : AppCompatActivity() {
         contentFrame = findViewById(R.id.contentFrame)
         statusLine = findViewById(R.id.statusLine)
         ramLine = findViewById(R.id.ramLine)
+        engineLine = findViewById(R.id.engineLine)
         startStopButton = findViewById(R.id.startStopButton)
+        openChatButton = findViewById(R.id.openChatButton)
         pickerContainer = findViewById(R.id.pickerContainer)
         progressCard = findViewById(R.id.progressCard)
         progressGradientBar = findViewById(R.id.progressGradientBar)
@@ -248,7 +263,18 @@ class TensorFoldActivity : AppCompatActivity() {
         }
         ViewCompat.requestApplyInsets(rootContainer)
 
+        // The chat page's microphone and speaker. Created before configureWebView() so the
+        // interface is registered before the first page load.
+        voiceBridge =
+            VoiceBridge(
+                activity = this,
+                webView = chatWebView,
+                requestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+            )
         configureWebView()
+        openChatButton.setOnClickListener {
+            if (engineReady) showChatReady()
+        }
         wifiOnlySwitch.isChecked = isWifiOnlyEnabled()
         wifiOnlySwitch.setOnCheckedChangeListener { _, isChecked ->
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -305,9 +331,17 @@ class TensorFoldActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        voiceBridge?.onResume()
         refreshInstalledModels()
         refreshRamReadout()
         syncEntryState()
+    }
+
+    override fun onPause() {
+        // No microphone and no speech once the screen leaves the foreground; a resume re-enables
+        // both without recreating the recogniser.
+        voiceBridge?.onPause()
+        super.onPause()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -335,6 +369,8 @@ class TensorFoldActivity : AppCompatActivity() {
         activeJob = null
         // Never stop ProotService here: the foreground service + wake lock keep inference alive
         // while the screen is off or the user switches apps.
+        voiceBridge?.shutdown()
+        voiceBridge = null
         chatWebView.stopLoading()
         chatWebView.destroy()
         super.onDestroy()
@@ -343,6 +379,11 @@ class TensorFoldActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView() {
         chatWebView.setBackgroundColor(palette.background)
+        voiceBridge?.let { bridge ->
+            // Only the local chat page can load here (see shouldOverrideUrlLoading below), and the
+            // page degrades gracefully in a plain browser when this object is absent.
+            chatWebView.addJavascriptInterface(bridge, VoiceBridge.JS_NAME)
+        }
         chatWebView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = false
@@ -370,6 +411,9 @@ class TensorFoldActivity : AppCompatActivity() {
                     error: WebResourceError?,
                 ) {
                     if (request?.isForMainFrame == true && engineReady) {
+                        // Let the picker's "Open chat" button reload the page instead of showing
+                        // the same failed load again.
+                        webViewLoadedForCurrentSession = false
                         val description = error?.description?.toString() ?: "connection error"
                         showFailure(
                             status = getString(R.string.tf_status_stopped),
@@ -446,6 +490,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 noModelsMessage = resolved.message
             }
         }
+        refreshEngineLine()
     }
 
     private fun currentStructureKey(sessionBusy: Boolean): String {
@@ -479,11 +524,15 @@ class TensorFoldActivity : AppCompatActivity() {
         val inflater = LayoutInflater.from(this)
         val colors = palette
         val activeDownloadId = downloadState.activeModelId()
+        val runningModelPath =
+            ProotService.currentHeadlessModelPath
+                ?: if (startInProgress) selectedModel()?.path else null
 
         for (entry in entries) {
             val row = inflater.inflate(R.layout.item_tensorfold_model, modelListContainer, false)
             val installed = entry.path in installedModelPaths
             val isSelected = installed && entry.id == selectedModelId
+            val isRunningModel = sessionBusy && runningModelPath != null && entry.path == runningModelPath
             val rowSelectable = installed && !sessionBusy
             val dl = downloadState
             val isDownloadingThis = dl is ModelDownloadState.Downloading && dl.modelId == entry.id
@@ -544,6 +593,11 @@ class TensorFoldActivity : AppCompatActivity() {
                     statusView.text = getString(R.string.tf_status_not_installed)
                     statusView.background = roundedCard(colors.surfaceVariant, colors.outline, strokeWidthDp = 0f, radiusDp = 8f)
                     statusView.setTextColor(colors.accent)
+                }
+                isRunningModel -> {
+                    statusView.text = getString(R.string.tf_status_in_use)
+                    statusView.background = roundedCard(colors.primaryContainer, colors.primary, strokeWidthDp = 0f, radiusDp = 8f)
+                    statusView.setTextColor(colors.onPrimaryContainer)
                 }
                 else -> {
                     statusView.text = entry.statusLabel()
@@ -621,12 +675,21 @@ class TensorFoldActivity : AppCompatActivity() {
                     secondaryAction.visibility = View.GONE
                     primaryAction.visibility = View.VISIBLE
                     primaryAction.text = getString(R.string.tf_action_delete)
-                    primaryAction.isEnabled = true
-                    val deleteFill = if (isSelected) colors.surface else colors.surfaceVariant
-                    primaryAction.backgroundTintList = ColorStateList.valueOf(deleteFill)
-                    primaryAction.setTextColor(colors.accent)
-                    primaryAction.strokeColor = ColorStateList.valueOf(colors.outline)
-                    primaryAction.strokeWidth = dpToPx(1f)
+                    // Removing the model the session is using cannot act from here: the
+                    // Start/Stop control above is the one that releases it.
+                    primaryAction.isEnabled = !isRunningModel
+                    if (isRunningModel) {
+                        primaryAction.backgroundTintList = ColorStateList.valueOf(colors.surfaceVariant)
+                        primaryAction.setTextColor(colors.onSurfaceVariant)
+                        primaryAction.strokeColor = ColorStateList.valueOf(colors.outline)
+                        primaryAction.strokeWidth = dpToPx(1f)
+                    } else {
+                        val deleteFill = if (isSelected) colors.surface else colors.surfaceVariant
+                        primaryAction.backgroundTintList = ColorStateList.valueOf(deleteFill)
+                        primaryAction.setTextColor(colors.accent)
+                        primaryAction.strokeColor = ColorStateList.valueOf(colors.outline)
+                        primaryAction.strokeWidth = dpToPx(1f)
+                    }
                     primaryAction.setOnClickListener {
                         requestDeleteModel(entry)
                     }
@@ -1573,6 +1636,8 @@ class TensorFoldActivity : AppCompatActivity() {
         errorCard.visibility = View.GONE
         pickerContainer.visibility = View.GONE
         chatWebView.visibility = View.VISIBLE
+        refreshEngineLine()
+        updateChatEntry()
         if (!webViewLoadedForCurrentSession) {
             webViewLoadedForCurrentSession = true
             chatWebView.loadUrl(TensorFoldEndpoints.CHAT_UI_URL)
@@ -1799,6 +1864,7 @@ class TensorFoldActivity : AppCompatActivity() {
         pickerContainer.visibility = View.VISIBLE
         chatWebView.visibility = View.GONE
         progressCard.visibility = View.VISIBLE
+        updateChatEntry()
         progressMessage.text = detail
         val trimmed = logTail.trim()
         if (trimmed.isNotEmpty()) {
@@ -1820,11 +1886,31 @@ class TensorFoldActivity : AppCompatActivity() {
         progressCard.visibility = View.GONE
         errorCard.visibility = View.VISIBLE
         errorText.text = detail
+        updateChatEntry()
     }
 
     private fun clearError() {
         errorCard.visibility = View.GONE
         errorText.text = ""
+    }
+
+    /** Header line: which model the session would run and where the chat page is served. */
+    private fun refreshEngineLine() {
+        val model = selectedModel()
+        engineLine.text =
+            if (model == null) {
+                getString(R.string.tf_engine_line_none)
+            } else {
+                getString(
+                    R.string.tf_engine_line,
+                    model.name,
+                    TensorFoldEndpoints.CHAT_UI_URL.removePrefix("http://"),
+                )
+            }
+    }
+
+    private fun updateChatEntry() {
+        openChatButton.visibility = if (engineReady) View.VISIBLE else View.GONE
     }
 
     private fun updateStartStopButton(running: Boolean) {
@@ -1861,6 +1947,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 noModelsCard.visibility = View.GONE
             }
         }
+        updateChatEntry()
     }
 
     private fun applyTheme(isNight: Boolean) {
@@ -1894,6 +1981,9 @@ class TensorFoldActivity : AppCompatActivity() {
         headerDivider.setBackgroundColor(colors.outline)
         statusLine.setTextColor(colors.onSurface)
         ramLine.setTextColor(colors.onSurfaceVariant)
+        engineLine.setTextColor(colors.onSurfaceVariant)
+        openChatButton.backgroundTintList = ColorStateList.valueOf(colors.primary)
+        openChatButton.setTextColor(colors.onPrimary)
 
         progressCard.background = roundedCard(colors.surface, colors.outline, strokeWidthDp = 1f)
         progressGradientBar.background = brandGradient(colors)
