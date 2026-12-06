@@ -30,6 +30,14 @@ export function sparklineGlyphs(values: number[], ramp: readonly string[] = BLOC
     .join('');
 }
 
+/**
+ * The tree branch a chat row prints: `├─` for every row, `└─` closing the list. One rule for the
+ * whole column, so every row starts at the same x and the active row is marked only by its `▸`.
+ */
+export function chatGutter(index: number, total: number): string {
+  return index >= total - 1 ? '└─' : '├─';
+}
+
 const two = (n: number): string => String(n).padStart(2, '0');
 
 function asDate(when: Date | string | number | undefined | null): Date | null {

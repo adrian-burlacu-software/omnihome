@@ -19,14 +19,6 @@
 
 @font-face {
   font-family: 'JetBrains Mono';
-  src: url('./fonts/JetBrainsMono-Medium.woff2') format('woff2');
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'JetBrains Mono';
   src: url('./fonts/JetBrainsMono-Bold.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
@@ -71,7 +63,7 @@
 
   --scrim: rgba(2, 6, 5, 0.72);
   --sweep: rgba(141, 255, 176, 0.16);
-  --scan: rgba(215, 255, 229, 0.035);
+  --scan: rgba(215, 255, 229, 0.018);
 
   --sp-1: 4px;
   --sp-2: 8px;
@@ -122,7 +114,7 @@
 
     --scrim: rgba(22, 21, 15, 0.42);
     --sweep: rgba(11, 107, 58, 0.14);
-    --scan: rgba(22, 21, 15, 0.035);
+    --scan: rgba(22, 21, 15, 0.018);
   }
 }
 
@@ -162,7 +154,7 @@ body,
   border: 0;
 }
 
-/* ---- App shell: the only decoration is a 3.5% scanline wash over everything ---- */
+/* ---- App shell: the only decoration is a 1.8% scanline wash over everything ---- */
 .app-shell {
   display: flex;
   width: 100%;
@@ -250,7 +242,7 @@ textarea:focus-visible,
   background: transparent;
   color: var(--ink);
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 400;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   cursor: pointer;
@@ -577,6 +569,12 @@ textarea:focus-visible,
   font-weight: 700;
 }
 
+.sidebar__list-count {
+  flex: 0 0 auto;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
 .sidebar__list {
   flex: 1 1 auto;
   min-height: 0;
@@ -596,9 +594,8 @@ textarea:focus-visible,
 
 .chat-row {
   display: flex;
-  align-items: stretch;
+  align-items: flex-start;
   gap: 0;
-  border-left: 2px solid transparent;
   transition: background-color 0.12s ease;
 }
 
@@ -608,15 +605,17 @@ textarea:focus-visible,
 
 .chat-row--active {
   background: var(--surface-2);
-  border-left-color: var(--phosphor);
 }
 
+/* One gutter for every row: the same x, the same branch, `└─` closing the list. The active row is
+   marked by the `▸` in its title line and by colour, never by a second left edge. */
 .chat-row__gutter {
-  flex: 0 0 auto;
-  padding: 13px 4px 0 8px;
-  color: var(--rule);
-  font-size: 12px;
+  flex: 0 0 3.2ch;
+  padding: 12px 0 0 8px;
+  color: var(--rule-strong);
+  font-size: 13px;
   line-height: 1;
+  white-space: pre;
   user-select: none;
 }
 
@@ -630,7 +629,7 @@ textarea:focus-visible,
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 4px 0 0;
+  padding: 4px 4px 4px 0;
 }
 
 .chat-row__select {
@@ -657,16 +656,16 @@ textarea:focus-visible,
 }
 
 .chat-row__mark {
-  flex: 0 0 auto;
-  width: 1ch;
+  flex: 0 0 1.2ch;
+  width: 1.2ch;
   color: var(--phosphor);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .chat-row__title {
   min-width: 0;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -865,7 +864,7 @@ textarea:focus-visible,
   background: var(--surface-2);
   color: var(--ink);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   letter-spacing: 0.02em;
 }
 
@@ -1339,7 +1338,7 @@ textarea:focus-visible,
   align-items: center;
   gap: 6px;
   color: var(--phosphor);
-  font-weight: 500;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2535,7 +2534,7 @@ textarea:focus-visible,
 
 .voice-option__label {
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .voice-option__sub {

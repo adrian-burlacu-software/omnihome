@@ -105,7 +105,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       : engineState === 'cold'
         ? 'status-dot--cold'
         : 'status-dot--off';
-  const statusGlyph = engineState === 'warm' ? '●' : engineState === 'cold' ? '◐' : '○';
+  const statusGlyph = engineState === 'warm' ? '●' : engineState === 'cold' ? '◔' : '○';
 
   return (
     <header className="topbar">

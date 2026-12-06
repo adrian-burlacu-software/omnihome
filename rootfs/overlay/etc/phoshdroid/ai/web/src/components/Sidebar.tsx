@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Pencil, Search, Trash2, X } from 'lucide-react';
 import type { ChatSummary } from '../lib/types.ts';
+import { chatGutter } from '../lib/ascii.ts';
 import { filterChats } from '../lib/search.ts';
 import { Rule } from './Ascii.tsx';
 
@@ -173,6 +174,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span className="frame-glyph">┌</span>
           <span className="sidebar__list-title">CHATS</span>
           <Rule />
+          <span className="sidebar__list-count">{visibleChats.length}</span>
           <span className="frame-glyph">┐</span>
         </div>
 
@@ -184,7 +186,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : `No chats match “${query.trim()}”.`}
             </div>
           ) : (
-            visibleChats.map((chat) => {
+            visibleChats.map((chat, index) => {
               const isActive = chat.id === activeChatId;
               const isEditing = editingId === chat.id;
               const isConfirming = confirmDeleteId === chat.id;
@@ -197,7 +199,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className={`chat-row${isActive ? ' chat-row--active' : ''}`}
                 >
                   <span className="chat-row__gutter" aria-hidden="true">
-                    ├─
+                    {chatGutter(index, visibleChats.length)}
                   </span>
                   {isEditing ? (
                     <form

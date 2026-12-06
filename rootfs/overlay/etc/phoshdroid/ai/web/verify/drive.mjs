@@ -37,7 +37,7 @@ import {
   reduceLiveTurn,
   statsLineParts,
 } from '../src/lib/timeline.ts';
-import { ASCII_RAMP, BLOCK_RAMP, sparklineGlyphs } from '../src/lib/ascii.ts';
+import { ASCII_RAMP, BLOCK_RAMP, chatGutter, sparklineGlyphs } from '../src/lib/ascii.ts';
 import {
   applyToolDecisionAccepted,
   applyToolDecisionFailed,
@@ -643,6 +643,12 @@ async function main() {
     assert(sparklineGlyphs([3, 3, 3]) === BLOCK_RAMP[3].repeat(3), `flat: ${sparklineGlyphs([3, 3, 3])}`);
     assert(sparklineGlyphs([1, 2], ['_', '#']) === '_#' && ASCII_RAMP.includes('*'), 'ascii ramp');
     return `tok=${parts.tokens} tps=${parts.tokPerSec} ttft=${parts.ttftMs}ms ${glyphs}`;
+  });
+  await check('F3', 'chat list: one gutter rule per row, and the last row closes the branch', async () => {
+    assert(chatGutter(0, 3) === '├─' && chatGutter(1, 3) === '├─', 'middle rows are not ├─');
+    assert(chatGutter(2, 3) === '└─', 'last row does not close the list');
+    assert(chatGutter(0, 1) === '└─', 'a one-row list');
+    return '├─ ├─ └─';
   });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');
