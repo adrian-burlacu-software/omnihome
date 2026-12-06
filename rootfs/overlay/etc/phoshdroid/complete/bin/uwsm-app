@@ -1,0 +1,33 @@
+#!/bin/sh
+# Omdroid app launch: the guest has no systemd user manager.
+if [ "${OMARCHY_PROOT:-0}" != 1 ]; then
+    exec /usr/bin/uwsm-app "$@"
+fi
+
+fail() { printf 'uwsm-app: %s\n' "$1" >&2; exit 2; }
+property() {
+    case "$1" in *=*) ;; *) fail "invalid unit property: $1" ;; esac
+    # Systemd property names begin with an uppercase letter. Values may be
+    # empty (reset), contain spaces, or contain further equals signs.
+    case "${1%%=*}" in [A-Z]*) ;; *) fail "invalid unit property: $1" ;; esac
+    case "${1%%=*}" in *[!A-Za-z0-9]*) fail "invalid unit property: $1" ;; esac
+}
+# Unit properties belong to UWSM, not the child process. Omarchy presentation
+# terminals pass -p OOMPolicy=continue before the command separator.
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --) shift; break ;;
+        -p|--property)
+            [ "$#" -ge 2 ] || fail "missing unit property"
+            property "$2"
+            shift 2 ;;
+        --property=*)
+            property "${1#*=}"
+            shift ;;
+        -p?*) property "${1#-p}"; shift ;;
+        -*) fail "unsupported launcher option: $1" ;;
+        *) break ;;
+    esac
+done
+[ "$#" -gt 0 ] || fail "missing command"
+exec "$@"
