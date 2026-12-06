@@ -94,8 +94,15 @@ existing `--surface`/`--outline`/`--primary`/`--accent`/`--err-*` tokens, light 
 | 12-message-actions-hover-dark | Actions visible over the message row; the frame is scrolled by the harness's `scrollIntoView`, not by the app. |
 | 13-sidebar-search-dark | One row for "python", clear button present, focus ring on the field. |
 | 14-voice-listening-dark | "Listening…" strip, live (pink) mic with a tap-to-stop square, partial transcript in the input. |
-| 15-voice-menu-dark | Voice panel now sits inline above the input: both switches, on/off states distinct, nothing covered. |
+| 15-voice-menu-dark | Voice panel sits inline above the input: both switches, on/off states distinct, nothing covered. |
 | 16-voice-speaking-dark | "Reading the answer aloud" strip, stop-speaking button, committed transcript left in the input. |
+
+**Frame provenance.** The 18 verdicts above are from the run against the build before the
+speech-guard fix (`index-BxuHY2oB.js`). After the fix the suite was re-run on the final bundle
+(`index-BxSNRI0n.js`); all 18 frames re-rendered with the same layout — the CSS bundle is
+byte-identical between the two builds and the only JS change is the speech flush guard — and six
+frames (01, 04, 13, 14, 15, 16) were re-viewed with the same verdicts. The frames differ only in
+volatile text (tok/s, clock times, the scratch path), which is why they are not byte-comparable.
 
 ## Numbers
 
@@ -103,9 +110,9 @@ Toolchain: Node 26.12.0, npm 12.2.1, `npm ci` clean (pinned lockfile).
 
 ```
 npm run typecheck   tsc 5.9.3, 0 errors
-npm run build       vite 6.4.6 — js 869,837 B raw / 259,892 B gzip
-                    css 31,781 B raw / 6,166 B gzip, index.html 470 B
-                    gzip total 266,365 B  (baseline 261,132 B: +5,233 B, +2.0%)
+npm run build       vite 6.4.6 — js 869,854 B raw / 259,906 B gzip
+                    css 31,781 B raw / 6,166 B gzip, index.html 470 B / 308 B gzip
+                    gzip total 266,380 B  (baseline 261,132 B: +5,248 B, +2.0%)
 npm run verify      31 PASS, 0 FAIL, 0 SKIP   (baseline 27 PASS; +F1, V1, V2, V3)
 npm run verify:screens
                     18 screenshots, page requests 20, outside origin: none
