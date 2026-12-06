@@ -61,6 +61,17 @@
                 android:layout_marginTop="2dp"
                 android:textColor="@color/tf_on_surface_variant"
                 android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/engineLine"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text="@string/tf_engine_line_none"
+                android:textColor="@color/tf_on_surface_variant"
+                android:textSize="12sp" />
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
@@ -97,6 +108,21 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:padding="16dp">
+
+                <!-- Recovery entry point: visible only when the engine is ready but the chat
+                     WebView is not on screen (it failed to load, or an error card is shown). -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/openChatButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="16dp"
+                    android:minHeight="48dp"
+                    android:text="@string/tf_action_chat"
+                    android:textColor="@color/tf_on_primary"
+                    android:textSize="15sp"
+                    android:visibility="gone"
+                    app:backgroundTint="@color/tf_primary"
+                    app:cornerRadius="12dp" />
 
                 <LinearLayout
                     android:id="@+id/progressCard"
