@@ -920,10 +920,10 @@ textarea:focus-visible,
 }
 
 .figure {
-  margin: 32px 0 0;
+  margin: 28px 0 0;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 10px;
 }
 
@@ -942,7 +942,7 @@ textarea:focus-visible,
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--ink-2);
-  text-align: right;
+  text-align: center;
 }
 
 .welcome-suggestions {
@@ -1084,6 +1084,12 @@ textarea:focus-visible,
   display: block;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The user part is assistant-ui's default text node, a bare <p> with 1em UA margins; on a 23px
+   question that is 46px of dead air between the question and its actions. */
+.msg-bubble--user > * {
+  margin: 0;
 }
 
 .msg-bubble--assistant {
@@ -1563,6 +1569,38 @@ textarea:focus-visible,
 .md-unsafe-link {
   color: var(--ink-2);
   text-decoration: line-through;
+}
+
+/* A markdown image never loads in the page: it becomes a figure slot — caption left, note right,
+   two hairlines. No brackets, no broken-image glyph. */
+.md-figure {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0;
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--ink);
+}
+
+.md-figure__note {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.md-figure--link:hover {
+  border-color: var(--hair-strong);
+  color: var(--ink);
+}
+
+.md-figure--link:hover .md-figure__note {
+  color: var(--ink);
 }
 
 .md-inline-code {
@@ -2345,18 +2383,9 @@ textarea:focus-visible,
   }
 }
 
-/* actions stay lit on touch; a mouse sees them on hover/focus */
-@media (hover: hover) and (pointer: fine) {
-  .msg-actions {
-    opacity: 0;
-    transition: opacity 0.12s ease;
-  }
-
-  .msg-row:hover .msg-actions,
-  .msg-row:focus-within .msg-actions {
-    opacity: 1;
-  }
-}
+/* The actions are part of the turn's record, like its stats line: always printed. Hover only
+   lifts them from ink-2 to ink (see .action-btn:hover). Hiding them on a fine pointer left a 44px
+   band of unexplained air under every question. */
 
 @media (prefers-reduced-motion: reduce) {
   .msg-bubble--streaming .md-body > p:last-child::after,

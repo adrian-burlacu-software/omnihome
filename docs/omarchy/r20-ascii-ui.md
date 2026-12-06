@@ -442,3 +442,22 @@ question.
    can drift; it cannot stall the compositor, but the actual cadence on the device is unmeasured.
 4. The voice switches are still only captured in the off state, and the native model `<select>` still
    truncates a long id at 360 px — both inherited from the art-direction pass.
+
+## Micro-polish before the merge
+
+Three defects from Phil's own review of `01`, `02`, `02b` and `07`, all visible in both modes.
+**Dead air under the question:** not a spacer — the user part is assistant-ui's default text node, a
+bare `<p>` whose UA margins are `1em` a side, i.e. 23px top and bottom at the mobile type size, 46px
+of air; `.msg-bubble--user > * { margin: 0 }` closes it. A second band survived in `07` because the
+action bar carried `hideWhenRunning`, so while a reply streamed the footer still reserved its 44px
+with nothing in it: the user bar is now always printed (a question can be copied or edited
+mid-answer), and the actions are always visible — the hover-only reveal was inherited from the old
+app and was what made that band read as emptiness. The screens harness now fails if the user
+paragraph keeps a margin. **`[image: …]`:** a markdown image is never fetched; it renders as a figure
+slot — tracked caps caption left, `not shown` / `open` right, two hairlines, no brackets — and a safe
+`src` becomes the same slot as a link, so a real image stays reachable; the harness fails if a
+bracketed fallback renders. **Empty-state balance:** the plate and its caption are centred
+(`align-items: center`, `text-align: center`, 28px above), so the sphere sits on the page's axis
+under the left-aligned manifesto instead of leaving a void top-left. Gates after the polish:
+`typecheck` clean · `build` ok (CSS 32.79 kB / gzip 6.32) · `verify` **35 PASS / 0 FAIL / 0 SKIP** ·
+`verify:screens` **24 frames** green; frames re-viewed `01`, `02`, `02b`, `07`, `12`.

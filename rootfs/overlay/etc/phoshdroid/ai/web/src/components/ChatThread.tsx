@@ -176,7 +176,9 @@ const UserMessage: React.FC = () => {
       </div>
       <div className="msg-footer">
         <span />
-        <ActionBarPrimitive.Root className="msg-actions msg-actions--user" hideWhenRunning>
+        {/* A question can be copied or edited while the answer is still arriving; without the
+            bar the footer keeps 44px of empty air. */}
+        <ActionBarPrimitive.Root className="msg-actions msg-actions--user">
           <ActionBarPrimitive.Copy className="action-btn" aria-label="Copy message" title="Copy">
             <AuiIf condition={(s) => s.message.isCopied}>
               <span>copied</span>

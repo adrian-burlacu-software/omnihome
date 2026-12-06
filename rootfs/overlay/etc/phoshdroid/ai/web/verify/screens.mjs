@@ -221,6 +221,15 @@ await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`,
 if (await js(`!!document.querySelector('.halftone')`)) {
   throw new Error('motion: the empty-state figure is still mounted over an open chat');
 }
+if (await js(`document.body.textContent.includes('[image:')`)) {
+  throw new Error('markdown: a bracketed image fallback is still rendered');
+}
+const userParaMargin = await js(
+  `getComputedStyle(document.querySelector('.msg-bubble--user > *')).marginBottom`,
+);
+if (userParaMargin !== '0px') {
+  throw new Error(`layout: the user question still carries ${userParaMargin} of dead air`);
+}
 await shot('01-chat-dark');
 await viewport(412, 892, 'light');
 await shot('02-chat-light');
