@@ -66,6 +66,7 @@ class VoiceBridge(
     private var retriedThisUtterance = false
     private var recreateScheduled = false
     private var endEmitted = false
+    private var stoppedByUser = false
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -198,6 +199,7 @@ class VoiceBridge(
         }
         endEmitted = false
         retriedThisUtterance = retried
+        stoppedByUser = false
         try {
             engine.startListening(recognizerIntent())
             listening = true
@@ -208,6 +210,9 @@ class VoiceBridge(
     }
 
     private fun stopListening() {
+        // A cancelled recogniser can still deliver an error on some implementations; remember
+        // that this end was asked for so that error never recreates the recogniser.
+        stoppedByUser = true
         if (!listening) return
         listening = false
         runCatching { recognizer?.cancel() }
@@ -308,6 +313,11 @@ class VoiceBridge(
             override fun onError(error: Int) {
                 listening = false
                 android.util.Log.w(TAG, "voice: recognition error $error (${errorMessage(error)})")
+                if (stoppedByUser) {
+                    // The page (or a pause) already ended this utterance.
+                    stoppedByUser = false
+                    return
+                }
                 if ((error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                         error == SpeechRecognizer.ERROR_CLIENT) &&
                     !retriedThisUtterance
