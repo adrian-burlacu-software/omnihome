@@ -50,7 +50,27 @@ import {
   slugifyFilename,
   triggerFileDownload,
 } from './lib/export.ts';
-import { readSidebarPref, writeSidebarPref } from './lib/storage.ts';
+import {
+  readSidebarPref,
+  readVoicePrefs,
+  writeSidebarPref,
+  writeVoicePrefs,
+  type VoicePrefs,
+} from './lib/storage.ts';
+import {
+  IDLE_VOICE_STATE,
+  SpeechChunker,
+  consumeVoicePrompt,
+  isVoiceAvailable,
+  speakText,
+  startListening,
+  stopListening,
+  stopSpeaking,
+  subscribeVoice,
+  voiceErrorMessage,
+  type VoiceEvent,
+  type VoiceUiState,
+} from './lib/voice.ts';
 import { Sidebar } from './components/Sidebar.tsx';
 import { HeaderBar } from './components/HeaderBar.tsx';
 import { AutoRunBanner } from './components/AutoRunBanner.tsx';
@@ -182,12 +202,26 @@ export const App: React.FC = () => {
   const [disablingAutoRun, setDisablingAutoRun] = useState<boolean>(false);
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [chatQuery, setChatQuery] = useState<string>('');
+
+  // Voice: the bridge is injected by the host before the page loads, so one check at mount is the
+  // honest answer for the whole session (a plain browser gets no controls at all).
+  const [voiceAvailable] = useState<boolean>(() => isVoiceAvailable());
+  const [voice, setVoice] = useState<VoiceUiState>(IDLE_VOICE_STATE);
+  const [voicePrefs, setVoicePrefs] = useState<VoicePrefs>(readVoicePrefs);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeRunIdRef = useRef<string | undefined>(undefined);
   const activeStreamChatIdRef = useRef<string | undefined>(undefined);
   const abortedByUserRef = useRef<boolean>(false);
   const liveTurnRef = useRef<LiveTurnState | null>(null);
+  // Bumped whenever the visible conversation changes: a turn that settles afterwards must not
+  // write its timeline over the chat the user just opened.
+  const turnEpochRef = useRef<number>(0);
+  const voiceSeqRef = useRef<number>(0);
+  const voicePrefsRef = useRef<VoicePrefs>(voicePrefs);
+  const isStreamingRef = useRef<boolean>(false);
+  const lastPromptFromVoiceRef = useRef<boolean>(false);
 
   // Track narrow vs desktop viewport cleanly at 900px.
   useEffect(() => {
@@ -202,6 +236,86 @@ export const App: React.FC = () => {
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    voicePrefsRef.current = voicePrefs;
+  }, [voicePrefs]);
+
+  useEffect(() => {
+    isStreamingRef.current = isStreaming;
+  }, [isStreaming]);
+
+  // One listener for the whole channel; voice.ts keeps the single window.__omdroidVoiceEmit.
+  useEffect(
+    () =>
+      subscribeVoice((event: VoiceEvent) => {
+        if (event.type === 'partial') {
+          setVoice((prev) => ({ ...prev, partial: event.text ?? '' }));
+          return;
+        }
+        if (event.type === 'final') {
+          const text = (event.text ?? '').trim();
+          voiceSeqRef.current += 1;
+          setVoice((prev) => ({
+            ...prev,
+            listening: false,
+            partial: '',
+            final: text ? { text, seq: voiceSeqRef.current } : prev.final,
+          }));
+          return;
+        }
+        if (event.type === 'error') {
+          setVoice((prev) => ({
+            ...prev,
+            listening: false,
+            partial: '',
+            error: voiceErrorMessage(event),
+          }));
+          return;
+        }
+        if (event.type === 'end') {
+          setVoice((prev) => ({ ...prev, listening: false, partial: '' }));
+          return;
+        }
+        if (event.type === 'speakStart') {
+          setVoice((prev) => ({ ...prev, speaking: true }));
+          return;
+        }
+        setVoice((prev) => ({ ...prev, speaking: false }));
+      }),
+    [],
+  );
+
+  // Hands-free: once a spoken answer has finished, the mic reopens by itself.
+  const wasSpeakingRef = useRef<boolean>(false);
+  useEffect(() => {
+    const wasSpeaking = wasSpeakingRef.current;
+    wasSpeakingRef.current = voice.speaking;
+    if (!wasSpeaking || voice.speaking) return;
+    if (!voicePrefs.handsFree || !voiceAvailable || isStreaming || voice.error) return;
+    if (startListening()) {
+      setVoice((prev) => ({ ...prev, listening: true, partial: '' }));
+    }
+  }, [voice.speaking, voice.error, voicePrefs.handsFree, voiceAvailable, isStreaming]);
+
+  // Leaving the screen ends recognition and stops speech; a backgrounded page must go quiet.
+  useEffect(() => {
+    const silence = () => {
+      stopListening();
+      stopSpeaking();
+      setVoice((prev) => ({ ...prev, listening: false, partial: '', speaking: false }));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') silence();
+    };
+    window.addEventListener('pagehide', silence);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', silence);
+      document.removeEventListener('visibilitychange', onVisibility);
+      silence();
+    };
   }, []);
 
   const handleToggleSidebar = useCallback(() => {
@@ -225,6 +339,7 @@ export const App: React.FC = () => {
   }, []);
 
   const loadChatById = useCallback(async (chatId: string) => {
+    turnEpochRef.current += 1;
     try {
       const record = await getChat(chatId);
       setActiveChat(record);
@@ -302,6 +417,11 @@ export const App: React.FC = () => {
 
   const stopOngoingStream = useCallback(async () => {
     abortedByUserRef.current = true;
+    stopListening();
+    stopSpeaking();
+    setVoice((prev) =>
+      prev.listening || prev.speaking ? { ...prev, listening: false, partial: '', speaking: false } : prev,
+    );
     const runId = activeRunIdRef.current;
     const chatId = activeStreamChatIdRef.current ?? activeChat?.id;
     if (abortControllerRef.current) {
@@ -314,6 +434,7 @@ export const App: React.FC = () => {
   }, [activeChat?.id]);
 
   const handleNewChat = useCallback(async () => {
+    turnEpochRef.current += 1;
     if (isStreaming) {
       await stopOngoingStream();
     }
@@ -337,6 +458,7 @@ export const App: React.FC = () => {
   const handleSelectChat = useCallback(
     async (chatId: string) => {
       if (chatId === activeChat?.id) return;
+      turnEpochRef.current += 1;
       if (isStreaming) {
         await stopOngoingStream();
       }
@@ -358,6 +480,7 @@ export const App: React.FC = () => {
 
   const handleDeleteChat = useCallback(
     async (chatId: string) => {
+      turnEpochRef.current += 1;
       if (isStreaming && activeChat?.id === chatId) {
         await stopOngoingStream();
       }
@@ -386,6 +509,11 @@ export const App: React.FC = () => {
     }
     return draftSettings;
   }, [activeChat, draftSettings]);
+
+  const hasInstalledModel = useMemo(
+    () => (modelsData ? modelsData.models.some((model) => model.installed) : null),
+    [modelsData],
+  );
 
   const hasCustomSettings = useMemo(() => {
     return (
@@ -556,6 +684,13 @@ export const App: React.FC = () => {
     }) => {
       if (isStreaming) return;
       setBannerError(null);
+      // A new turn never keeps reading the previous answer out loud.
+      stopSpeaking();
+      const epoch = turnEpochRef.current;
+      const speakTurn =
+        voiceAvailable && (voicePrefsRef.current.handsFree || lastPromptFromVoiceRef.current);
+      const chunker = speakTurn ? new SpeechChunker() : null;
+      let turnOk = true;
 
       const liveId = `live-${Date.now()}`;
       const initialLive = createLiveTurnState(liveId, Date.now());
@@ -633,10 +768,14 @@ export const App: React.FC = () => {
             if (!cur) return;
             const next = reduceLiveTurn(cur, ev, Date.now());
             syncLiveMessage(next);
+            if (chunker && ev.kind === 'token') {
+              for (const chunk of chunker.add(ev.text)) speakText(chunk);
+            }
           },
         });
         setEngineOnline(true);
       } catch (err) {
+        turnOk = false;
         const isAbort =
           abortedByUserRef.current ||
           (err instanceof DOMException && err.name === 'AbortError') ||
@@ -673,6 +812,22 @@ export const App: React.FC = () => {
       } finally {
         abortControllerRef.current = null;
         setIsStreaming(false);
+
+        if (chunker) {
+          if (turnOk) {
+            for (const chunk of chunker.flush()) speakText(chunk);
+          } else {
+            stopSpeaking();
+          }
+        }
+
+        if (turnEpochRef.current !== epoch) {
+          // Another chat (or a new one) took the screen while this turn settled: its state owns
+          // the timeline now, so this turn must not write anything else.
+          liveTurnRef.current = null;
+          activeRunIdRef.current = undefined;
+          return;
+        }
 
         const settledTurn = liveTurnRef.current;
         if (settledTurn && settledTurn.message.isStreaming) {
@@ -748,18 +903,24 @@ export const App: React.FC = () => {
     async (message: AppendMessage) => {
       const text = extractAppendText(message);
       if (!text) return;
+      lastPromptFromVoiceRef.current = consumeVoicePrompt();
+      if (voice.listening) {
+        stopListening();
+        setVoice((prev) => ({ ...prev, listening: false, partial: '' }));
+      }
       await runStreamTurn({
         prompt: text,
         baseTimeline: timeline,
       });
     },
-    [runStreamTurn, timeline],
+    [runStreamTurn, timeline, voice.listening],
   );
 
   const handleOnEdit = useCallback(
     async (message: AppendMessage) => {
       const text = extractAppendText(message);
       if (!text) return;
+      lastPromptFromVoiceRef.current = false;
       let targetIdx = 0;
       let serverIndex = 0;
       if (message.parentId === null) {
@@ -783,6 +944,7 @@ export const App: React.FC = () => {
 
   const handleOnReload = useCallback(async () => {
     if (!activeChat?.id) return;
+    lastPromptFromVoiceRef.current = false;
     let trimPos = timeline.length;
     while (trimPos > 0 && timeline[trimPos - 1].role === 'assistant') {
       trimPos -= 1;
@@ -796,6 +958,89 @@ export const App: React.FC = () => {
   const handleOnCancel = useCallback(async () => {
     await stopOngoingStream();
   }, [stopOngoingStream]);
+
+  // Banner errors come from chat loads, creates and settings saves: retrying means reading the
+  // current chat (or the lists) again, which is exactly what failed.
+  const handleRetryError = useCallback(async () => {
+    setBannerError(null);
+    if (activeChat?.id) {
+      await loadChatById(activeChat.id);
+      return;
+    }
+    await Promise.all([refreshChatsList(), refreshStatusAndModels()]);
+  }, [activeChat?.id, loadChatById, refreshChatsList, refreshStatusAndModels]);
+
+  const handleToggleVoicePref = useCallback((key: 'sendOnFinal' | 'handsFree') => {
+    setVoicePrefs((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      writeVoicePrefs(next);
+      if (key === 'handsFree' && !next.handsFree) {
+        stopListening();
+        setVoice((current) => ({ ...current, listening: false, partial: '' }));
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleListening = useCallback(() => {
+    if (voice.listening) {
+      stopListening();
+      setVoice((prev) => ({ ...prev, listening: false, partial: '' }));
+      return;
+    }
+    // startListening() stops any speech first: talking over the answer is a barge-in.
+    if (startListening()) {
+      setVoice((prev) => ({ ...prev, listening: true, partial: '', error: null }));
+    }
+  }, [voice.listening]);
+
+  const handleStopSpeaking = useCallback(() => {
+    stopSpeaking();
+    setVoice((prev) => ({ ...prev, speaking: false }));
+  }, []);
+
+  const handleDismissVoiceError = useCallback(() => {
+    setVoice((prev) => ({ ...prev, error: null }));
+  }, []);
+
+  // Keyboard: Enter sends (composer default), Shift+Enter newlines, Esc stops, Ctrl/Cmd+K searches,
+  // Ctrl/Cmd+Shift+O starts a chat, Ctrl/Cmd+B toggles the sidebar. Escape never steals a key from
+  // an open sheet or from the narrow drawer, which close on it themselves.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+      if (mod && !event.altKey && key === 'k') {
+        event.preventDefault();
+        setSidebarOpen(true);
+        window.setTimeout(() => {
+          const input = document.getElementById('chat-search') as HTMLInputElement | null;
+          input?.focus();
+          input?.select();
+        }, 0);
+        return;
+      }
+      if (mod && event.shiftKey && key === 'o') {
+        event.preventDefault();
+        void handleNewChat();
+        return;
+      }
+      if (mod && !event.shiftKey && !event.altKey && key === 'b') {
+        event.preventDefault();
+        handleToggleSidebar();
+        return;
+      }
+      if (event.key === 'Escape' && !mod && !event.altKey) {
+        if (document.querySelector('.dialog-backdrop')) return;
+        if (isNarrow && sidebarOpen) return;
+        if (!isStreaming) return;
+        event.preventDefault();
+        void stopOngoingStream();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleNewChat, handleToggleSidebar, isNarrow, isStreaming, sidebarOpen, stopOngoingStream]);
 
   const runtime = useExternalStoreRuntime<UiMessage>({
     messages: timeline,
@@ -824,8 +1069,9 @@ export const App: React.FC = () => {
       toolsById,
       uiMessagesById,
       onToolDecision: handleToolDecision,
+      onRetryLast: () => void handleOnReload(),
     };
-  }, [handleToolDecision, timeline]);
+  }, [handleOnReload, handleToolDecision, timeline]);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -836,7 +1082,9 @@ export const App: React.FC = () => {
             isNarrow={isNarrow}
             chats={chats}
             activeChatId={activeChat?.id ?? null}
-            disabled={isStreaming}
+            streaming={isStreaming}
+            query={chatQuery}
+            onQueryChange={setChatQuery}
             onClose={() => setSidebarOpen(false)}
             onNewChat={() => void handleNewChat()}
             onSelectChat={(id) => void handleSelectChat(id)}
@@ -874,8 +1122,20 @@ export const App: React.FC = () => {
               isStreaming={isStreaming}
               engineOnline={engineOnline}
               bannerError={bannerError}
+              bootstrapping={engineState === 'loading'}
+              hasInstalledModel={hasInstalledModel}
               onDismissError={() => setBannerError(null)}
+              onRetryError={() => void handleRetryError()}
               onToggleAgentMode={handleToggleAgentMode}
+              onStop={() => void handleOnCancel()}
+              onNewChat={() => void handleNewChat()}
+              voiceAvailable={voiceAvailable}
+              voice={voice}
+              voicePrefs={voicePrefs}
+              onToggleListening={handleToggleListening}
+              onStopSpeaking={handleStopSpeaking}
+              onToggleVoicePref={handleToggleVoicePref}
+              onDismissVoiceError={handleDismissVoiceError}
             />
           </main>
 

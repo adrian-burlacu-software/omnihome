@@ -1,13 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, MessageSquarePlus, Pencil, Trash2, X, Zap } from 'lucide-react';
+import { Check, MessageSquarePlus, Pencil, Search, Trash2, X, Zap } from 'lucide-react';
 import type { ChatSummary } from '../lib/types.ts';
+import { filterChats } from '../lib/search.ts';
 
 interface SidebarProps {
   open: boolean;
   isNarrow: boolean;
   chats: ChatSummary[];
   activeChatId: string | null;
-  disabled: boolean;
+  /** A turn is streaming: starting a chat or switching one stops it, never races it. */
+  streaming: boolean;
+  query: string;
+  onQueryChange: (query: string) => void;
   onClose: () => void;
   onNewChat: () => void;
   onSelectChat: (chatId: string) => void;
@@ -34,7 +38,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isNarrow,
   chats,
   activeChatId,
-  disabled,
+  streaming,
+  query,
+  onQueryChange,
   onClose,
   onNewChat,
   onSelectChat,
@@ -46,6 +52,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const visibleChats = filterChats(chats, query);
 
   useEffect(() => {
     if (editingId && inputRef.current) {
@@ -158,20 +165,52 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onNewChat();
               if (isNarrow) onClose();
             }}
-            disabled={disabled}
           >
             <MessageSquarePlus size={16} aria-hidden="true" />
             <span>New chat</span>
           </button>
+          {streaming && (
+            <p className="sidebar__new-hint" role="note">
+              Stops the reply in progress
+            </p>
+          )}
+        </div>
+
+        <div className="sidebar__search">
+          <Search size={14} className="sidebar__search-icon" aria-hidden="true" />
+          <input
+            id="chat-search"
+            type="search"
+            className="sidebar__search-input"
+            value={query}
+            placeholder="Search chats"
+            aria-label="Search conversations"
+            onChange={(e) => onQueryChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') onQueryChange('');
+            }}
+          />
+          {query && (
+            <button
+              type="button"
+              className="sidebar__search-clear"
+              aria-label="Clear search"
+              onClick={() => onQueryChange('')}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <div className="sidebar__list" role="list">
-          {chats.length === 0 ? (
+          {visibleChats.length === 0 ? (
             <div className="sidebar__empty">
-              No conversations yet. Start a new chat to begin.
+              {chats.length === 0
+                ? 'No conversations yet. Start a new chat to begin.'
+                : `No chats match “${query.trim()}”.`}
             </div>
           ) : (
-            chats.map((chat) => {
+            visibleChats.map((chat) => {
               const isActive = chat.id === activeChatId;
               const isEditing = editingId === chat.id;
               const isConfirming = confirmDeleteId === chat.id;
