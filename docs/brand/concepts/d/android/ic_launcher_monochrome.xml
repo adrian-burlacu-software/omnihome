@@ -1,0 +1,8 @@
+<!-- Omdroid concept d monochrome: one silhouette, no accent, no ground -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path
+        android:fillColor="#ffffff"
+        android:pathData="M 36 22 H 71 V 85 H 36 Z M 29 29 H 36 V 78 H 29 Z M 71 29 H 78 V 78 H 71 Z M 22 36 H 29 V 71 H 22 Z M 78 36 H 85 V 71 H 78 Z"/>
+</vector>

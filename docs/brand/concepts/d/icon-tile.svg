@@ -1,0 +1,6 @@
+<!-- Omdroid concept d icon tile, 9x9 disc -->
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 768 768">
+<rect x="0" y="0" width="768" height="768" fill="#F2EFE9"/>
+<path fill="#141413" d="M 300 132 H 524 V 636 H 300 Z M 244 188 H 300 V 636 H 244 Z M 524 188 H 580 V 580 H 524 Z M 188 244 H 244 V 580 H 188 Z M 580 244 H 636 V 524 H 580 Z M 132 356 H 188 V 524 H 132 Z"/>
+<path fill="#B83410" d="M 244 132 H 300 V 188 H 244 Z M 188 188 H 244 V 244 H 188 Z M 132 244 H 188 V 356 H 132 Z"/>
+</svg>

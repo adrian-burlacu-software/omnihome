@@ -612,3 +612,138 @@ what the README header shows, and what the app ships: `app/src/main/res/drawable
 and `mipmap-anydpi-v26/ic_launcher.xml` are byte-identical to `concepts/a/android/`. Concepts B and
 C stay in `concepts/` as the record of what was considered. The constant was renamed from
 `PROVISIONAL`; the generator's outputs are byte-identical before and after the rename.
+
+## Concept D — the halftone disc, shipped as the launcher icon (r20)
+
+Phil: "Let's redesign the app icon to match the Android branding better." Concept A was a robot head
+in a broken frame on Tokyo Night; since r20 the product is paper, ink, one vermilion and coarse
+cells. Concept D is the chat page's `FIG. A` halftone sphere reduced to a cell bitmap: a disc of
+square cells in ink on flat paper, four vermilion cells on the lamp's leading edge, a real
+monochrome silhouette for themed icons, everything inside the adaptive safe box. `CHOSEN = "d"`, so
+`docs/brand/omdroid-icon.svg`, the two lockups and `docs/brand/omdroid-icon-512.png` are concept D's,
+and the generator stages the drawables the app loads. Concepts A-C are untouched: their directories,
+`contact-sheet-wordmark.png`, `omdroid-logo.txt` and `omdroid-wordmark-*.svg` are byte-identical
+before and after this change.
+
+The lamp, the ambient term and the limb darkening are the plate's own
+(`rootfs/overlay/etc/phoshdroid/ai/web/src/lib/ascii.ts`: `HALFTONE_LIGHT = (-0.42, -0.5, 0.76)`,
+ambient `0.14`), copied into the generator so the accent cells are chosen by that model rather than
+by eye — check D3b prints each accent cell's shade.
+
+### The two discs, measured
+
+| Grid | Radius (cells) | Lit cells per row | Lit / grid | Shortest run H / V | Cell at 48 dp | Verdict |
+| --- | ---: | --- | ---: | ---: | ---: | --- |
+| **13 × 13** | 6.3 | `3,7,9,11,11,13,13,13,11,11,9,7,3` | `121 / 169` | `3 / 3` | **2.22 px** | FAIL the 3 px floor |
+| **9 × 9** | 4.6 | `5,7,9,9,9,9,9,7,5` | `69 / 81` | `5 / 5` | **3.11 px** | **chosen** |
+
+The 13-cell disc is the rounder mark and is what the contact sheet's `D13` row shows; it cannot hold
+3 px cells inside the 66-unit safe box, because 66 / 13 = 5.08 units and the largest whole-unit cell
+is 5 (5 × 48 / 108 = 2.22 px). The 9-cell disc takes 7-unit cells (63 of the 66-unit box) and clears
+the floor at 3.11 px. The radius is per grid for a reason: the 9-cell disc at the 13-cell disc's
+relative cut (r = 4.3) has rows `3,7,7,9,9,9,7,7,3` and renders with four two-cell arms — a cross,
+not a disc — so the coarser grid takes r = 4.6, whose extreme rows are five cells wide.
+
+### Check lines (verbatim, `python3 docs/brand/build_brand.py`)
+
+```text
+D1  safe-zone d13 PASS cells x 21..86 y 21..86 inside the 21..87 box of 108 (frame at 0/108 untouched); disc 65 of 66 units = 98.5% of the safe circle, furthest lit cell corner 34.0 units from centre
+D3  stroke d13 PASS shortest run of lit cells 3 horizontal / 3 vertical (floor 2); 121 lit cells of 169
+D3b accent d13 4 cells on the lamp's upper-left limb: 3,1 0.743; 1,3 0.725; 4,1 0.808; 2,2 0.783 (brightest ring cell 0.808, disc radius 6.3 cells)
+D1  safe-zone d9 PASS cells x 22..85 y 22..85 inside the 21..87 box of 108 (frame at 0/108 untouched); disc 63 of 66 units = 95.5% of the safe circle, furthest lit cell corner 36.7 units from centre
+D3  stroke d9 PASS shortest run of lit cells 5 horizontal / 5 vertical (floor 2); 69 lit cells of 81
+D3b accent d9 4 cells on the lamp's upper-left limb: 1,1 0.751; 0,3 0.706; 2,0 0.646; 0,2 0.623 (brightest ring cell 0.751, disc radius 4.6 cells)
+D6  legible d9 PASS on-screen cell 7 of 108 units = 3.11 px at 48 dp (floor 3 px)
+D6  legible d13 FAIL on-screen cell 5 of 108 units = 2.22 px at 48 dp (floor 3 px)
+D6c chosen d9 d9 (the finer disc cannot reach 3 px per cell inside the safe box: 13 x 5 units = 2.22 px)
+D2  integer geometry d PASS cell 7/56 units, offsets 22 and 4, xml parses
+D4a palette d PASS only the product block, no call-site hexes: #141413 #b83410 #c0caf5 #d2451e #f2efe9 #ffffff
+D4b contrast d PASS ink/paper 16.06, vermilion/paper 3.97 = below AA, moved to the darker cut, accent cut #B83410/paper 5.17, ink-2/paper 6.44 (floor 4.5)
+D5  raster d PASS 81 cell centres sampled in icon-512.png, 0 mismatches against the bitmap (ink, accent, paper)
+D7  determinism digest 81 files (generated tree + 9 staged resources, sources excluded), aggregate sha256 1568310f34b45d57d80fe50caabd418acb2606f85c865dafb622ba4833054fa3
+SUMMARY checks failed: none
+```
+
+The 13-cell disc's D6 `FAIL` is the measurement that chooses the 9-cell disc, not a defect: the
+summary records the chosen disc (`results[("d", "legible")]`), and the 13-cell FAIL stays printed.
+
+**Determinism.** Two consecutive runs, each hashing every generated file: `1568310f34b45d57d80fe50
+caabd418acb2606f85c865dafb622ba4833054fa3` on both, and `sha256sum` over all 80 `docs/brand` outputs
+plus the 9 staged resources is byte-identical between the two runs (`diff` clean, 80/80). The
+generator writes no timestamps; the only per-run difference in its log is the STAGE line's
+`staged`/`unchanged` wording for files it had just written.
+
+### Palette and contrast (check D4)
+
+| Token | Value | On paper `#F2EFE9` | Use |
+| --- | --- | ---: | --- |
+| `paper` | `#F2EFE9` | — | the ground |
+| `ink` | `#141413` | **16.06 : 1** | the disc |
+| `vermilion` | `#D2451E` | 3.97 : 1 | the dark-page lockup only |
+| `vermilion_ink` | `#B83410` | **5.17 : 1** | the accent cells on paper |
+| `ink_2` | `#5A554D` | 6.44 : 1 | unused, see below |
+
+The raw signal is 3.97 : 1 on paper — under AA — so the icon takes the panel's own darker accent cut
+(`--accent-ink`), exactly as the page does for accent text. Every hex in concept D's files comes from
+the `PRODUCT` block; there is no literal at a call site, and the palette check proves it by listing
+the six values the outputs actually contain (the other three are the paper ground, white for the
+monochrome silhouette and the dark page's wordmark colour).
+
+### Rejected on the way (measured, not guessed)
+
+- **A literal threshold of the plate.** Thresholding `halftoneFigure`'s own ramp at 13 and 9 cells
+  was the first attempt to "use the sphere as the mark": at every cutoff from 0.45 to 0.70 the lit
+  region leaves one-cell runs at the rim (shortest run 1 horizontal and 1 vertical), failing the
+  ≥ 2-cell stroke rule. The icon therefore takes the plate's *form* (a disc, lit from the same lamp)
+  with the accent marking the leading edge, not a threshold of its glyphs.
+- **9 cells at the 13-cell disc's relative radius** (r = 4.3): rows `3,7,7,9,9,9,7,7,3`, which reads
+  as a cross. Rejected on sight against r = 4.6.
+- **The optional `ink_2` falling cells** below the disc: dropped. Each is an isolated single cell, so
+  it would make the mark's shortest run 1 cell (constraint 3), and at 3.11 px per cell they are
+  specks at 48 dp. `ink_2`'s contrast is still printed (6.44 : 1).
+
+### What the app now loads
+
+| File | Content |
+| --- | --- |
+| `app/src/main/res/drawable/ic_launcher_background.xml` | flat paper `#F2EFE9` |
+| `app/src/main/res/drawable/ic_launcher_foreground.xml` | 9 × 9 disc, 7-unit cells, offset 22; ink path + 4-cell vermilion `#B83410` path |
+| `app/src/main/res/drawable/ic_launcher_monochrome.xml` | the same disc as one white silhouette (no accent, no ground) |
+| `app/src/main/res/drawable/ic_launcher_tile.xml` | the icon as a square: paper rect + the two paths (used by the launcher screen) |
+| `app/src/main/res/drawable/ic_tensorfold_{background,foreground,monochrome}.xml` | the same triple for the AGENT entry |
+| `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` | unchanged refs; comment now names concept d |
+| `app/src/main/res/mipmap-anydpi-v26/ic_launcher_tensorfold.xml` | monochrome now `@drawable/ic_tensorfold_monochrome` |
+| `docs/brand/omdroid-icon-512.png` | 512 × 512 store icon |
+
+`minSdk` is 31, so `mipmap-anydpi-v26` stays the only density set; no PNG mipmaps were added.
+
+**One extra change the brief did not name.** `activity_launcher.xml` draws `@drawable/ic_launcher_foreground`
+as its 180 dp logo over `@android:color/black`. The new foreground is ink on nothing, so it would have
+been invisible there; the ImageView now draws `@drawable/ic_launcher_tile` (paper square + disc), which
+is the icon as the launcher screen should show it. A test pins both the `src` and the tile's identity
+with the generator's output.
+
+**TensorFold flavour, left as it was.** The standalone TensorFold APK's launch icon still comes from
+`app/src/tensorfold/res/mipmap-anydpi-v26/` → `ic_tensorfold_brand_*` (the indigo-to-magenta gradient,
+pinned by its own test). The new `ic_tensorfold_*` triple is what the AGENT entry inside the Omdroid
+APK loads. If the standalone APK should also carry the disc, that is a follow-up: swap those three
+flavour mipmaps and retire the brand trio with its test.
+
+### Tests
+
+`TensorFoldBrandingTest.launcher icon is the halftone disc, staged from the generator with a real
+monochrome layer` asserts the seven staged drawables are byte-identical to
+`concepts/d/android/*.xml`, the foreground is exactly two paths (ink + a four-cell accent), the
+monochrome layer is a single white path, the background is flat paper with no gradient, both adaptive
+declarations name their own triple, and the launcher screen draws the tile. All previous tests stay
+as they were, including the standalone TensorFold brand-icon test.
+
+### Not verified without a device
+
+- **How a real launcher masks it.** The disc is 63 of the 66-unit safe circle and 63 of the 72-unit
+  masked circle, so no Android mask (circle, squircle, rounded square) can clip it — calculated from
+  the geometry, not photographed on a home screen.
+- **The themed-icon tint.** The monochrome layer is one white silhouette; how a given OEM tints it
+  (and against which wallpaper colour) was not observed.
+- **The 48 dp render on hardware.** The 3.11 px cell figure is arithmetic; the tile was rendered at
+  48 px and inspected at 4× nearest-neighbour here, not viewed on a device.

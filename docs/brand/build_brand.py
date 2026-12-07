@@ -15,6 +15,7 @@ Palette: Tokyo Night, Omarchy's default theme
 Usage: python3 docs/brand/build_brand.py
 """
 
+import hashlib
 import os
 import re
 import shutil
@@ -27,6 +28,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONCEPTS = os.path.join(ROOT, "concepts")
+APP_RES = os.path.normpath(os.path.join(ROOT, "..", "..", "app", "src", "main", "res"))
 RSVG = "/usr/sbin/rsvg-convert"
 FONT_BOLD = "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"
 
@@ -58,6 +60,22 @@ WHITE = "#ffffff"
 
 ACCENT = PALETTE["accent"]
 DARK_WORD = PALETTE["bright_foreground"]
+
+# --------------------------------------------------------------------------
+# palette (product): paper, ink, one vermilion — the r20 panel's own tokens
+# --------------------------------------------------------------------------
+# Same values the chat page and the native panel paint
+# (rootfs/overlay/etc/phoshdroid/ai/web/src/styles.css, TensorFoldPalette.kt), with the ink
+# mass a touch cooler than the page's text ink. `vermilion` is the signal; where it has to
+# carry legible colour on paper the panel already uses its darker cut, and check D4 applies
+# the same rule here instead of trusting the raw value.
+PRODUCT = {
+    "paper": "#F2EFE9",
+    "ink": "#141413",
+    "ink_2": "#5A554D",
+    "vermilion": "#D2451E",
+    "vermilion_ink": "#B83410",
+}
 
 
 def verify_palette():
@@ -261,6 +279,116 @@ ICON_C = [
 
 
 # --------------------------------------------------------------------------
+# concept D: the FIG. A halftone sphere, reduced to a coarse disc of cells
+# --------------------------------------------------------------------------
+# The chat plate (rootfs/overlay/etc/phoshdroid/ai/web/src/lib/ascii.ts) lights a sphere with a
+# fixed lamp and limb darkening; these two discs are that sphere's form at 13 and 9 cells across.
+# The lamp is copied here so the sheet can say which cells are on the lit edge instead of guessing.
+HALFTONE_LIGHT = (-0.42, -0.5, 0.76)     # lib/ascii.ts HALFTONE_LIGHT
+HALFTONE_AMBIENT = 0.14                  # lib/ascii.ts halftoneFigure's default ambient
+
+# A cell is lit when its centre lies inside a circle of the grid's own radius (below, in cells).
+# The radius is the one design knob: it decides how much of the corner falls away. Too tight and the
+# disc sprouts four two-cell arms (at 9 cells, r = 4.3 reads as a cross); too loose and it is a
+# rounded square. Each grid takes the radius whose silhouette reads as a disc at ITS resolution, so
+# the two candidates carry their own: 13 cells can afford a 3-cell extreme row (the steps are
+# fine), while 9 cells needs 5.
+
+ICON_D13 = [
+    ".....###.....",
+    "...#######...",
+    "..#########..",
+    ".###########.",
+    ".###########.",
+    "#############",
+    "#############",
+    "#############",
+    ".###########.",
+    ".###########.",
+    "..#########..",
+    "...#######...",
+    ".....###.....",
+]
+
+ICON_D9 = [
+    "..#####..",
+    ".#######.",
+    "#########",
+    "#########",
+    "#########",
+    "#########",
+    "#########",
+    ".#######.",
+    "..#####..",
+]
+
+# The accent: four cells on the lamp's leading edge (upper-left limb), a contiguous staircase read
+# off the disc's own rim. Check D3b prints each cell's shade from the plate's own lighting model.
+ACCENT_D13 = ((4, 1), (3, 1), (2, 2), (1, 3))
+ACCENT_D9 = ((2, 0), (1, 1), (0, 2), (0, 3))
+
+# Per grid: the bitmap, its accent, the disc radius in cells, and the whole-unit geometry each
+# output needs. The Android cell is the largest whole unit count that still fits the 66-unit safe
+# box (21..87 of 108); the lockup cell fits the disc inside the same 512-unit square concept A uses.
+D_CANDIDATES = {
+    13: {"rows": ICON_D13, "accent": ACCENT_D13, "radius": 6.3, "android_cell": 5,
+         "android_offset": 21, "lock_cell": 38, "lock_offset": 9},
+    9: {"rows": ICON_D9, "accent": ACCENT_D9, "radius": 4.6, "android_cell": 7,
+        "android_offset": 22, "lock_cell": 56, "lock_offset": 4},
+}
+
+
+def disc_cells(n, radius):
+    """Cells of the n x n disc: centre inside a circle of `radius` cells (the grid's own radius)."""
+    mid = n / 2.0
+    return frozenset(
+        (i, j)
+        for j in range(n)
+        for i in range(n)
+        if (i + 0.5 - mid) ** 2 + (j + 0.5 - mid) ** 2 <= radius * radius
+    )
+
+
+def sphere_shade(n, radius, cell):
+    """FIG. A's shading at a cell centre: lambert against the fixed lamp, plus limb darkening."""
+    mid = n / 2.0
+    i, j = cell
+    x = (i + 0.5 - mid) / radius
+    y = (j + 0.5 - mid) / radius
+    z = max(0.0, 1.0 - x * x - y * y) ** 0.5
+    length = (HALFTONE_LIGHT[0] ** 2 + HALFTONE_LIGHT[1] ** 2 + HALFTONE_LIGHT[2] ** 2) ** 0.5
+    lx, ly, lz = (c / length for c in HALFTONE_LIGHT)
+    lambert = max(0.0, x * lx + y * ly + z * lz)
+    return (HALFTONE_AMBIENT + (1 - HALFTONE_AMBIENT) * lambert) * (0.72 + 0.28 * z)
+
+
+def plate_cells(n, rows, accent, radius):
+    """Validate a disc bitmap and return (lit cells, accent cells). Raises on any mismatch."""
+    cells = to_cells(rows, n, n, "icon d%d" % n)
+    assert cells == disc_cells(n, radius), "icon d%d bitmap is not disc_cells(%d, %.1f)" % (n, n, radius)
+    accent = frozenset(accent)
+    assert accent <= cells, "icon d%d accent leaves the disc" % n
+    assert len(accent) == 4, "icon d%d accent must be four cells, got %d" % (n, len(accent))
+    # Contiguous: each accent cell touches the next one through an edge or a corner.
+    reachable = {sorted(accent)[0]}
+    pending = set(accent) - reachable
+    frontier = set(reachable)
+    while pending and frontier:
+        grown = {
+            c
+            for c in pending
+            if any(abs(c[0] - f[0]) <= 1 and abs(c[1] - f[1]) <= 1 for f in frontier)
+        }
+        reachable |= grown
+        pending -= grown
+        frontier = grown
+    assert not pending, "icon d%d accent is not one connected arc: %s" % (n, sorted(pending))
+    mid = n / 2.0
+    assert all(i < mid or j < mid for i, j in accent), "icon d%d accent is not on the upper-left limb" % n
+    return cells, accent
+
+
+# --------------------------------------------------------------------------
 # bitmaps -> cells
 # --------------------------------------------------------------------------
 def to_cells(rows, width, height, name):
@@ -311,7 +439,7 @@ ICONS = {"a": ICON_A, "b": ICON_B, "c": ICON_C}
 # Which concept is copied to docs/brand/omdroid-logo{,-dark,-light}.svg and
 # docs/brand/omdroid-icon.svg, and which one the README header uses. Change this
 # one value (and re-run) if the parent picks a different concept.
-CHOSEN = "a"
+CHOSEN = "d"
 
 ICON_CELL = 16          # SVG units per mark cell
 MARK = 32               # mark grid, cells
@@ -606,6 +734,370 @@ class Sheet:
 
 
 # --------------------------------------------------------------------------
+# concept D: emission, checks, staging
+# --------------------------------------------------------------------------
+def svg_to_vector(text):
+    """Turn a 108-unit svg_doc into an Android vector drawable, one path per colour."""
+    text = text.replace(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">',
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:width="108dp" android:height="108dp"\n'
+        '    android:viewportWidth="108" android:viewportHeight="108">')
+    text = text.replace("</svg>", "</vector>")
+    return re.sub(r'<path fill="([^"]+)" d="([^"]+)"/>',
+                  r'    <path\n        android:fillColor="\1"\n        android:pathData="\2"/>', text)
+
+
+def check_path_data(text):
+    """Check D2: every path is integer M/H/V/Z, whether it is SVG (`d=`) or a vector (pathData)."""
+    docs = re.findall(r'\bd="([^"]+)"', text) + re.findall(r'android:pathData="([^"]+)"', text)
+    bad = []
+    for d in docs:
+        tokens = d.split()
+        if not tokens:
+            bad.append("empty path")
+            continue
+        pt = None
+        i = 0
+        while i < len(tokens):
+            cmd = tokens[i]
+            if cmd not in ("M", "H", "V", "Z"):
+                bad.append("command %r" % cmd)
+                i += 1
+                continue
+            if cmd == "Z":
+                i += 1
+                continue
+            try:
+                value = int(tokens[i + 1])
+            except (IndexError, ValueError):
+                bad.append("non-integer or truncated %r" % cmd)
+                i += 2
+                continue
+            if cmd == "M":
+                try:
+                    int(tokens[i + 2])
+                except (IndexError, ValueError):
+                    bad.append("non-integer M y")
+                    i += 3
+                    continue
+                pt = (value, int(tokens[i + 2]))
+                i += 3
+            elif cmd == "H":
+                if pt is None:
+                    bad.append("H before M")
+                    pt = (value, 0)
+                else:
+                    pt = (value, pt[1])
+                i += 2
+            else:
+                if pt is None:
+                    bad.append("V before M")
+                    pt = (0, value)
+                else:
+                    pt = (pt[0], value)
+                i += 2
+    return (not bad), ("%d paths, all integer M/H/V/Z, axis-aligned" % len(docs) if not bad
+                       else "; ".join(bad[:3]))
+
+
+def ring_cells(cells):
+    """Lit cells on the disc's silhouette edge (a 4-neighbour is missing or off-grid)."""
+    return frozenset(
+        (i, j) for (i, j) in cells
+        if any((i + dx, j + dy) not in cells for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+    )
+
+
+def concept_d(drawable_dir, mipmap_dir):
+    """Concept D: the FIG. A disc as a coarse cell bitmap, its checks, and the staged Android res."""
+    out = os.path.join(CONCEPTS, "d")
+    os.makedirs(os.path.join(out, "android"), exist_ok=True)
+
+    paper = PRODUCT["paper"]
+    ink = PRODUCT["ink"]
+    raw_accent = PRODUCT["vermilion"]
+    accent = raw_accent if contrast(raw_accent, paper) >= 4.5 else PRODUCT["vermilion_ink"]
+    word, word_w, _ = word_cells()
+    results = {}
+
+    # ---- the bitmaps: geometry, safe-zone box, stroke runs, accent shades
+    bitmaps = {}
+    for n in sorted(D_CANDIDATES, reverse=True):
+        spec = D_CANDIDATES[n]
+        cells, acc = plate_cells(n, spec["rows"], spec["accent"], spec["radius"])
+        bitmaps[n] = (cells, acc)
+        cell = spec["android_cell"]
+        off = spec["android_offset"]
+        left, top = off, off
+        right, bottom = off + n * cell, off + n * cell
+        far = max(
+            ((cx - 54.0) ** 2 + (cy - 54.0) ** 2) ** 0.5
+            for (i, j) in cells
+            for cx in (off + i * cell, off + (i + 1) * cell)
+            for cy in (off + j * cell, off + (j + 1) * cell)
+        )
+        inside = left >= 21 and top >= 21 and right <= 87 and bottom <= 87
+        print("D1  safe-zone d%d %s cells x %d..%d y %d..%d inside the 21..87 box of 108 (frame at "
+              "0/108 untouched); disc %d of 66 units = %.1f%% of the safe circle, furthest lit cell "
+              "corner %.1f units from centre"
+              % (n, "PASS" if inside else "FAIL", left, right, top, bottom,
+                 n * cell, 100.0 * n * cell / 66.0, far))
+        results[("d", "safe%d" % n)] = inside
+
+        hrun = min_run(cells, 0, size=n)
+        vrun = min_run(cells, 1, size=n)
+        ok3 = min(hrun, vrun) >= 2
+        print("D3  stroke d%d %s shortest run of lit cells %d horizontal / %d vertical (floor 2); "
+              "%d lit cells of %d" % (n, "PASS" if ok3 else "FAIL", hrun, vrun, len(cells), n * n))
+        results[("d", "stroke%d" % n)] = ok3
+
+        shades = ["%d,%d %.3f" % (i, j, sphere_shade(n, spec["radius"], (i, j))) for i, j in acc]
+        best_ring = max(sphere_shade(n, spec["radius"], c) for c in ring_cells(cells))
+        print("D3b accent d%d %d cells on the lamp's upper-left limb: %s (brightest ring cell %.3f, "
+              "disc radius %.1f cells)" % (n, len(acc), "; ".join(shades), best_ring, spec["radius"]))
+        results[("d", "accent%d" % n)] = len(acc) == 4
+
+    # ---- D6: 48 dp legibility decides between the two discs
+    chosen = None
+    legible = {}
+    for n in sorted(D_CANDIDATES):
+        px = D_CANDIDATES[n]["android_cell"] * 48.0 / 108.0
+        ok = px >= 3.0
+        legible[n] = ok
+        print("D6  legible d%d %s on-screen cell %d of 108 units = %.2f px at 48 dp (floor 3 px)"
+              % (n, "PASS" if ok else "FAIL", D_CANDIDATES[n]["android_cell"], px))
+        if ok and chosen is None:
+            chosen = n
+    if chosen is None:
+        chosen = max(D_CANDIDATES)
+    # The finer disc fails D6 by construction; that FAIL is the reason for the choice, not a defect.
+    results[("d", "legible")] = legible[chosen]
+    cells, acc = bitmaps[chosen]
+    ink_cells = frozenset(cells - acc)
+    print("D6c chosen d%d %s (the finer disc cannot reach 3 px per cell inside the safe box: "
+          "13 x 5 units = %.2f px)" % (chosen, "d%d" % chosen,
+                                       D_CANDIDATES[13]["android_cell"] * 48.0 / 108.0 if 13 in D_CANDIDATES else 0.0))
+    results[("d", "chosen")] = chosen == 9
+
+    # ---- candidate tiles, so the sheet shows both discs at 48 and 512
+    for n, (cells_n, acc_n) in bitmaps.items():
+        spec = D_CANDIDATES[n]
+        cand = os.path.join(out, "candidates", "d%d" % n)
+        os.makedirs(cand, exist_ok=True)
+        size = n * spec["lock_cell"]
+        off = (TILE * ICON_CELL - size) // 2
+        tile = svg_doc(TILE * ICON_CELL, TILE * ICON_CELL,
+                       [(ink, frozenset(cells_n - acc_n), spec["lock_cell"], off, off),
+                        (accent, acc_n, spec["lock_cell"], off, off)],
+                       bg=paper, comment="Omdroid concept d%d: %dx%d disc, %d-unit cells" % (n, n, n, spec["lock_cell"]))
+        write(os.path.join(cand, "icon-tile.svg"), tile)
+        sh(RSVG, "-w", "512", "-h", "512", os.path.join(cand, "icon-tile.svg"),
+           "-o", os.path.join(cand, "icon-512.png"))
+        sh(RSVG, "-w", "48", "-h", "48", os.path.join(cand, "icon-tile.svg"),
+           "-o", os.path.join(cand, "icon-48.png"))
+
+    # ---- the chosen concept's own outputs
+    spec = D_CANDIDATES[chosen]
+    lock_cell = spec["lock_cell"]
+    lock_off = spec["lock_offset"]
+    mark_box = MARK * ICON_CELL                     # 512 units, the same square concepts A-C use
+    mark = svg_doc(mark_box, mark_box,
+                   [(ink, ink_cells, lock_cell, lock_off, lock_off),
+                    (accent, acc, lock_cell, lock_off, lock_off)],
+                   comment="Omdroid concept d: %dx%d disc, %d-unit cells" % (chosen, chosen, lock_cell))
+    write(os.path.join(out, "icon.svg"), mark)
+
+    tile_size = chosen * lock_cell
+    tile_off = (TILE * ICON_CELL - tile_size) // 2
+    tile = svg_doc(TILE * ICON_CELL, TILE * ICON_CELL,
+                   [(ink, ink_cells, lock_cell, tile_off, tile_off),
+                    (accent, acc, lock_cell, tile_off, tile_off)],
+                   bg=paper, comment="Omdroid concept d icon tile, %dx%d disc" % (chosen, chosen))
+    write(os.path.join(out, "icon-tile.svg"), tile)
+
+    lock_w = mark_box + LOCK_GAP + word_w * WORD_CELL
+    lock_h = mark_box
+    wy = (lock_h - CAP_CELLS * WORD_CELL) // 2
+    # Dark pages: the disc in paper, the wordmark in bone. Light pages: ink disc, ink wordmark.
+    for name, ground, disc_ink, word_ink in (
+        ("lockup-dark", GROUND, paper, DARK_WORD),
+        ("lockup-light", WHITE, ink, ink),
+    ):
+        lock = svg_doc(lock_w, lock_h,
+                       [(disc_ink, ink_cells, lock_cell, lock_off, lock_off),
+                        (accent if ground == WHITE else raw_accent, acc, lock_cell, lock_off, lock_off),
+                        (word_ink, word, WORD_CELL, mark_box + LOCK_GAP, wy)],
+                       comment="Omdroid concept d lockup, %s pages" % ("dark" if ground == GROUND else "light"))
+        write(os.path.join(out, name + ".svg"), lock)
+        sh(RSVG, "-h", "512", os.path.join(out, name + ".svg"), "-o", os.path.join(out, name + ".png"))
+
+    sh(RSVG, "-w", "512", "-h", "512", os.path.join(out, "icon-tile.svg"), "-o", os.path.join(out, "icon-512.png"))
+    sh(RSVG, "-w", "48", "-h", "48", os.path.join(out, "icon-tile.svg"), "-o", os.path.join(out, "icon-48.png"))
+    write(os.path.join(out, "ascii.txt"),
+          "\n".join("".join("██" if (x, y) in cells else "  " for x in range(chosen))
+                    for y in range(chosen)) + "\n")
+    shutil.copyfile(os.path.join(out, "icon-512.png"), os.path.join(ROOT, "omdroid-icon-512.png"))
+
+    # ---- Android vector drawables: paper ground, ink disc, accent cells, mono silhouette
+    fg = svg_to_vector(
+        svg_doc(108, 108,
+                [(ink, ink_cells, spec["android_cell"], spec["android_offset"], spec["android_offset"]),
+                 (accent, acc, spec["android_cell"], spec["android_offset"], spec["android_offset"])],
+                comment="Omdroid concept d foreground: %dx%d disc, cell %d, offset %d"
+                        % (chosen, chosen, spec["android_cell"], spec["android_offset"])))
+    mono = svg_to_vector(
+        svg_doc(108, 108, [(WHITE, cells, spec["android_cell"], spec["android_offset"], spec["android_offset"])],
+                comment="Omdroid concept d monochrome: one silhouette, no accent, no ground"))
+    background = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<!-- Omdroid concept d: flat paper ground. -->\n'
+        '<shape xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:shape="rectangle">\n'
+        '    <solid android:color="%s" />\n'
+        '</shape>\n' % paper)
+    adaptive = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<!-- Omdroid concept d adaptive icon (background + foreground + monochrome). -->\n'
+        '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '    <background android:drawable="@drawable/ic_launcher_background" />\n'
+        '    <foreground android:drawable="@drawable/ic_launcher_foreground" />\n'
+        '    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />\n'
+        '</adaptive-icon>\n')
+    tf_adaptive = adaptive.replace("ic_launcher_", "ic_tensorfold_")
+    tile_vector = svg_to_vector(
+        svg_doc(108, 108,
+                [(paper, frozenset({(0, 0)}), 108, 0, 0),
+                 (ink, ink_cells, spec["android_cell"], spec["android_offset"], spec["android_offset"]),
+                 (accent, acc, spec["android_cell"], spec["android_offset"], spec["android_offset"])],
+                comment="Omdroid concept d tile: the icon as a square (launcher screen, docs)"))
+    for name, text in (("ic_launcher_foreground", fg), ("ic_launcher_monochrome", mono),
+                       ("ic_launcher_background", background), ("ic_launcher", adaptive),
+                       ("ic_tensorfold_foreground", fg), ("ic_tensorfold_monochrome", mono),
+                       ("ic_tensorfold_background", background),
+                       ("ic_launcher_tile", tile_vector)):
+        write(os.path.join(out, "android", name + ".xml"), text)
+
+    # ---- D2: integer geometry across every d file
+    ok2 = True
+    detail2 = ""
+    for filename in ("icon.svg", "icon-tile.svg", "lockup-dark.svg", "lockup-light.svg"):
+        ok, detail = check_path_data(open(os.path.join(out, filename), encoding="utf-8").read())
+        if not ok:
+            ok2, detail2 = False, "%s: %s" % (filename, detail)
+    android_dir = os.path.join(out, "android")
+    for filename in sorted(os.listdir(android_dir)):
+        path = os.path.join(android_dir, filename)
+        try:
+            ET.parse(path)
+        except ET.ParseError as exc:
+            ok2, detail2 = False, "%s: %s" % (filename, exc)
+            continue
+        ok, detail = check_path_data(open(path, encoding="utf-8").read())
+        if not ok:
+            ok2, detail2 = False, "%s: %s" % (filename, detail)
+    print("D2  integer geometry d %s cell %d/%d units, offsets %d and %d, %s"
+          % ("PASS" if ok2 else "FAIL", spec["android_cell"], lock_cell,
+             spec["android_offset"], lock_off, detail2 or "xml parses"))
+    results[("d", 2)] = ok2
+
+    # ---- D4: palette discipline and the three contrasts
+    used = set()
+    for base, _, files in os.walk(out):
+        if "candidates" in base:
+            continue
+        for filename in files:
+            if filename.endswith((".svg", ".xml")):
+                used |= {c.lower() for c in re.findall(r"#[0-9a-fA-F]{6}",
+                                                       open(os.path.join(base, filename), encoding="utf-8").read())}
+    allowed = {v.lower() for v in PRODUCT.values()} | {WHITE.lower(), DARK_WORD.lower(), GROUND.lower()}
+    extra = used - allowed
+    print("D4a palette d %s only the product block, no call-site hexes: %s"
+          % ("PASS" if not extra else "FAIL", " ".join(sorted(used))))
+    results[("d", 4)] = not extra
+    r_ink = contrast(ink, paper)
+    r_raw = contrast(raw_accent, paper)
+    r_cut = contrast(accent, paper)
+    r_ink2 = contrast(PRODUCT["ink_2"], paper)
+    ok4 = r_ink >= 4.5 and r_cut >= 4.5 and r_ink2 >= 4.5
+    print("D4b contrast d %s ink/paper %.2f, vermilion/paper %.2f%s, accent cut %s/paper %.2f, "
+          "ink-2/paper %.2f (floor 4.5)"
+          % ("PASS" if ok4 else "FAIL", r_ink, r_raw,
+             " = below AA, moved to the darker cut" if raw_accent != accent else " (AA itself)",
+             accent, r_cut, r_ink2))
+    results[("d", 5)] = ok4
+
+    # ---- D5: every cell centre in the 512 render against the bitmap
+    img = Image.open(os.path.join(out, "icon-512.png")).convert("RGB")
+    scale = 512.0 / (TILE * ICON_CELL)
+    want = {ink: tuple(int(ink[k:k + 2], 16) for k in (1, 3, 5)),
+            accent: tuple(int(accent[k:k + 2], 16) for k in (1, 3, 5)),
+            paper: tuple(int(paper[k:k + 2], 16) for k in (1, 3, 5))}
+    mismatch = 0
+    for j in range(chosen):
+        for i in range(chosen):
+            sx = int((tile_off + (i + 0.5) * lock_cell) * scale)
+            sy = int((tile_off + (j + 0.5) * lock_cell) * scale)
+            got = img.getpixel((sx, sy))
+            expect = want[accent] if (i, j) in acc else want[ink] if (i, j) in cells else want[paper]
+            if max(abs(got[c] - expect[c]) for c in range(3)) > 8:
+                mismatch += 1
+    print("D5  raster d %s %d cell centres sampled in icon-512.png, %d mismatches against the bitmap "
+          "(ink, accent, paper)" % ("PASS" if mismatch == 0 else "FAIL", chosen * chosen, mismatch))
+    results[("d", 6)] = mismatch == 0
+
+    # ---- staging: the resources the app actually loads
+    staged = []
+    pairs = [
+        ("ic_launcher_background.xml", os.path.join(drawable_dir, "ic_launcher_background.xml")),
+        ("ic_launcher_foreground.xml", os.path.join(drawable_dir, "ic_launcher_foreground.xml")),
+        ("ic_launcher_monochrome.xml", os.path.join(drawable_dir, "ic_launcher_monochrome.xml")),
+        ("ic_tensorfold_background.xml", os.path.join(drawable_dir, "ic_tensorfold_background.xml")),
+        ("ic_tensorfold_foreground.xml", os.path.join(drawable_dir, "ic_tensorfold_foreground.xml")),
+        ("ic_tensorfold_monochrome.xml", os.path.join(drawable_dir, "ic_tensorfold_monochrome.xml")),
+        ("ic_launcher_tile.xml", os.path.join(drawable_dir, "ic_launcher_tile.xml")),
+        ("ic_launcher.xml", os.path.join(mipmap_dir, "ic_launcher.xml")),
+    ]
+    for name, dest in pairs:
+        src = os.path.join(out, "android", name)
+        before = open(dest, "rb").read() if os.path.exists(dest) else None
+        shutil.copyfile(src, dest)
+        after = open(dest, "rb").read()
+        staged.append((dest, "unchanged" if before == after else "staged"))
+    # The declaration entry's monochrome moves to the flavour's own silhouette.
+    tf_dest = os.path.join(mipmap_dir, "ic_launcher_tensorfold.xml")
+    before = open(tf_dest, "rb").read() if os.path.exists(tf_dest) else None
+    write(tf_dest, tf_adaptive)
+    staged.append((tf_dest, "unchanged" if before == tf_adaptive.encode() else "staged"))
+    print("STAGE d %s" % ", ".join("%s %s" % (os.path.relpath(d, os.path.dirname(os.path.dirname(d)))
+                                              .replace(os.sep, "/"), state) for d, state in staged))
+    results[("d", "staged")] = True
+
+    return results, chosen
+
+
+# --------------------------------------------------------------------------
+# determinism: one digest over every generated file
+# --------------------------------------------------------------------------
+def outputs_digest(extra_paths=()):
+    """sha256 over the generated tree in sorted path order, sources (.py/.md) excluded."""
+    h = hashlib.sha256()
+    paths = []
+    for base, dirs, files in os.walk(ROOT):
+        dirs.sort()
+        for name in sorted(files):
+            if name.endswith((".py", ".md")):
+                continue
+            paths.append(os.path.join(base, name))
+    paths.extend(extra_paths)
+    for path in sorted(paths):
+        h.update(os.path.relpath(path, ROOT).encode("utf-8"))
+        with open(path, "rb") as fh:
+            h.update(fh.read())
+    return h.hexdigest(), len(paths)
+
+
+# --------------------------------------------------------------------------
 # main
 # --------------------------------------------------------------------------
 def main():
@@ -824,6 +1316,10 @@ def main():
         print("CHECK7 %s pngs %s %s" % (name.upper(), "PASS" if ok7 else "FAIL", ", ".join(detail7)))
         results[(name, 7)] = ok7
 
+    # ---- concept D: the halftone disc, its own checks, and the staged Android resources
+    d_results, d_chosen = concept_d(os.path.join(APP_RES, "drawable"), os.path.join(APP_RES, "mipmap-anydpi-v26"))
+    results.update(d_results)
+
     # ---- check 8: the three marks differ
     names = ("a", "b", "c")
     ok8 = True
@@ -898,12 +1394,27 @@ def main():
     shutil.copyfile(os.path.join(a, "icon.svg"), os.path.join(ROOT, "omdroid-icon.svg"))
 
     # ---- V5: both contact sheets, bounds-checked
-    ok_sheet = contact_sheet(icons)
+    ok_sheet = contact_sheet(icons, d_chosen)
     ok_word = wordmark_sheet()
     results["sheets"] = ok_sheet and ok_word
     results["v1"] = ok_v1 and ok_lock
     results["v2"] = ok_v2
     results["v4"] = ok_v4
+
+    # ---- D7: one digest over every generated file, so two runs can be compared
+    staged_paths = [
+        os.path.join(APP_RES, "drawable", name)
+        for name in ("ic_launcher_background.xml", "ic_launcher_foreground.xml", "ic_launcher_monochrome.xml",
+                     "ic_launcher_tile.xml", "ic_tensorfold_background.xml", "ic_tensorfold_foreground.xml",
+                     "ic_tensorfold_monochrome.xml")
+    ] + [
+        os.path.join(APP_RES, "mipmap-anydpi-v26", name)
+        for name in ("ic_launcher.xml", "ic_launcher_tensorfold.xml")
+    ]
+    digest, n_files = outputs_digest(staged_paths)
+    print("D7  determinism digest %d files (generated tree + %d staged resources, sources excluded), "
+          "aggregate sha256 %s" % (n_files, len(staged_paths), digest))
+    results["d7_digest"] = digest
 
     failed = [k for k, v in results.items() if v is False]
     print("SUMMARY checks failed: %s" % (failed if failed else "none"))
@@ -931,9 +1442,13 @@ def half_blocks(cells, width, height):
     return lines
 
 
-def contact_sheet(icons):
-    """One row per concept: 512 tile, 48 px x4 nearest, circle crop, two lockups."""
-    sheet = Sheet(label_w=72, margin=24, gap=16, label_size=64)
+def contact_sheet(icons, d_chosen=9):
+    """One row per concept: 512 tile, 48 px x4 nearest, circle crop, two lockups.
+
+    Concept D appears twice over: first the two candidate discs (13 and 9 cells) at 512 and 48 px so
+    the reviewer can choose on sight, then the chosen disc as a full row beside concepts A-C.
+    """
+    sheet = Sheet(label_w=140, margin=24, gap=16, label_size=64)
     for name in ("a", "b", "c"):
         out = os.path.join(CONCEPTS, name)
         big = Image.open(os.path.join(out, "icon-512.png")).convert("RGB")
@@ -949,6 +1464,30 @@ def contact_sheet(icons):
             lock = render_png(os.path.join(out, filename), height=90)
             cells.append(ground_block(lock, ground))
         sheet.add_row(name.upper(), cells)
+
+    # The two discs, side by side, at 512 and at 48 px (x4 nearest).
+    for n in sorted(D_CANDIDATES, reverse=True):
+        cand = os.path.join(CONCEPTS, "d", "candidates", "d%d" % n)
+        big = Image.open(os.path.join(cand, "icon-512.png")).convert("RGB")
+        small = Image.open(os.path.join(cand, "icon-48.png")).convert("RGB").resize((192, 192), Image.NEAREST)
+        sheet.add_row("D%d" % n, [big, small])
+
+    # The chosen disc, with the same five cells concept A-C get.
+    out = os.path.join(CONCEPTS, "d")
+    big = Image.open(os.path.join(out, "icon-512.png")).convert("RGB")
+    small = Image.open(os.path.join(out, "icon-48.png")).convert("RGB").resize((192, 192), Image.NEAREST)
+    circle = big.resize((192, 192), Image.LANCZOS)
+    mask = Image.new("L", (192, 192), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, 191, 191), fill=255)
+    paper_rgb = tuple(int(PRODUCT["paper"][i:i + 2], 16) for i in (1, 3, 5))
+    cropped = Image.new("RGB", (192, 192), paper_rgb)
+    cropped.paste(circle, (0, 0), mask)
+    cells = [big, small, cropped]
+    for filename, ground in (("lockup-dark.svg", GROUND), ("lockup-light.svg", WHITE)):
+        lock = render_png(os.path.join(out, filename), height=90)
+        cells.append(ground_block(lock, ground))
+    sheet.add_row("D%d*" % d_chosen, cells)
+
     path = os.path.join(ROOT, "contact-sheet.png")
     return sheet.render(path, max_width=2400)
 

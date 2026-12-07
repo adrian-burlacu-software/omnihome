@@ -266,6 +266,91 @@ class TensorFoldBrandingTest {
     }
 
     @Test
+    fun `launcher icon is the halftone disc, staged from the generator with a real monochrome layer`() {
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val product =
+            mapOf(
+                "paper" to "#F2EFE9",
+                "ink" to "#141413",
+                // The signal itself is 3.97:1 on paper, so the icon uses the panel's darker cut.
+                "accent" to "#B83410",
+            )
+
+        // The staged resources are the generator's own concept-d output, byte for byte.
+        for (name in
+            listOf(
+                "ic_launcher_background",
+                "ic_launcher_foreground",
+                "ic_launcher_monochrome",
+                "ic_launcher_tile",
+                "ic_tensorfold_background",
+                "ic_tensorfold_foreground",
+                "ic_tensorfold_monochrome",
+            )) {
+            val staged = File(repoRoot, "app/src/main/res/drawable/$name.xml")
+            val source = File(repoRoot, "docs/brand/concepts/d/android/$name.xml")
+            assertTrue(source.isFile, "Expected the generator's concept-d source for $name")
+            assertEquals(
+                source.readText(),
+                staged.readText(),
+                "$name.xml must be staged by docs/brand/build_brand.py, not edited by hand",
+            )
+        }
+
+        // Foreground: the ink disc plus the vermilion accent, both rectilinear, one path per colour.
+        val fg = parseXml("app/src/main/res/drawable/ic_launcher_foreground.xml")
+        val fgPaths = fg.getElementsByTagName("path")
+        assertEquals(2, fgPaths.length, "Foreground must be two paths: the ink disc and the accent")
+        assertEquals(product["ink"], (fgPaths.item(0) as Element).getAttributeNS(androidNs, "fillColor"))
+        assertEquals(product["accent"], (fgPaths.item(1) as Element).getAttributeNS(androidNs, "fillColor"))
+        val accentPath = (fgPaths.item(1) as Element).getAttributeNS(androidNs, "pathData")
+        // Adjacent accent cells merge into taller rects, so check the covered area, not the rect count.
+        val accentArea =
+            Regex("""M (-?\d+) (-?\d+) H (-?\d+) V (-?\d+) H -?\d+ Z""").findAll(accentPath).sumOf { m ->
+                val (x0, y0, x1, y1) = m.destructured
+                (x1.toInt() - x0.toInt()) * (y1.toInt() - y0.toInt())
+            }
+        assertEquals(4 * 7 * 7, accentArea, "The accent covers exactly four 7-unit cells")
+        val vector = fg.getElementsByTagName("vector").item(0) as Element
+        assertEquals("108", vector.getAttributeNS(androidNs, "viewportWidth"))
+        assertEquals("108", vector.getAttributeNS(androidNs, "viewportHeight"))
+
+        // Monochrome: one white silhouette, no accent, no ground.
+        val mono = parseXml("app/src/main/res/drawable/ic_launcher_monochrome.xml")
+        val monoPaths = mono.getElementsByTagName("path")
+        assertEquals(1, monoPaths.length, "Monochrome must be a single-colour silhouette")
+        assertEquals("#FFFFFF", (monoPaths.item(0) as Element).getAttributeNS(androidNs, "fillColor").uppercase(Locale.US))
+
+        // Background: flat paper, no gradient (the old Tokyo Night ground is gone).
+        val bg = parseXml("app/src/main/res/drawable/ic_launcher_background.xml")
+        val solid = bg.getElementsByTagName("solid").item(0) as Element
+        assertEquals(product["paper"], solid.getAttributeNS(androidNs, "color"))
+        assertEquals(0, bg.getElementsByTagName("gradient").length)
+
+        // Both adaptive declarations name the three layers, and the AGENT entry uses its own triple.
+        for ((mipmap, prefix) in listOf("ic_launcher" to "ic_launcher_", "ic_launcher_tensorfold" to "ic_tensorfold_")) {
+            val doc = parseXml("app/src/main/res/mipmap-anydpi-v26/$mipmap.xml")
+            assertEquals(
+                "@drawable/${prefix}background",
+                (doc.getElementsByTagName("background").item(0) as Element).getAttributeNS(androidNs, "drawable"),
+            )
+            assertEquals(
+                "@drawable/${prefix}foreground",
+                (doc.getElementsByTagName("foreground").item(0) as Element).getAttributeNS(androidNs, "drawable"),
+            )
+            assertEquals(
+                "@drawable/${prefix}monochrome",
+                (doc.getElementsByTagName("monochrome").item(0) as Element).getAttributeNS(androidNs, "drawable"),
+            )
+        }
+
+        // The launcher screen draws the tile: the foreground alone is ink-on-nothing over black.
+        val layout = parseXml("app/src/main/res/layout/activity_launcher.xml")
+        val logo = requireNotNull(findById(layout.documentElement, "logo"))
+        assertEquals("@drawable/ic_launcher_tile", logo.getAttributeNS(androidNs, "src"))
+    }
+
+    @Test
     fun `TensorFoldActivity builds every dialog from the live activity context and guards lifecycle`() {
         val src = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/TensorFoldActivity.kt").readText()
         assertFalse(

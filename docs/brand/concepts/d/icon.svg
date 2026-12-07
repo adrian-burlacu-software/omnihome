@@ -1,0 +1,5 @@
+<!-- Omdroid concept d: 9x9 disc, 56-unit cells -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<path fill="#141413" d="M 172 4 H 396 V 508 H 172 Z M 116 60 H 172 V 508 H 116 Z M 396 60 H 452 V 452 H 396 Z M 60 116 H 116 V 452 H 60 Z M 452 116 H 508 V 396 H 452 Z M 4 228 H 60 V 396 H 4 Z"/>
+<path fill="#B83410" d="M 116 4 H 172 V 60 H 116 Z M 60 60 H 116 V 116 H 60 Z M 4 116 H 60 V 228 H 4 Z"/>
+</svg>
