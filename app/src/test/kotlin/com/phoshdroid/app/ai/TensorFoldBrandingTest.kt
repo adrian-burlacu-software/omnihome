@@ -574,4 +574,49 @@ class TensorFoldBrandingTest {
         assertTrue(activitySrc.contains("override fun onPageCommitVisible("))
         assertTrue(activitySrc.contains("override fun onPageFinished("))
     }
+
+    @Test
+    fun `splash caption borrows the masthead caps voice in secondary ink and adds no a11y node`() {
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val panelRoot = parseXml("app/src/main/res/layout/activity_tensorfold.xml").documentElement
+
+        // The caption is set at the voice the panel already uses for tracked caps: the masthead's
+        // 10 sp brand line and 0.12 em tracking.
+        val mastheadBrand = requireNotNull(findById(panelRoot, "mastheadBrand"))
+        assertEquals("10sp", mastheadBrand.getAttributeNS(androidNs, "textSize"))
+        assertEquals("0.12", mastheadBrand.getAttributeNS(androidNs, "letterSpacing"))
+        assertEquals(10.0f, TensorFoldSplashLayout.CAPTION_MIN_TEXT_SIZE_DP, 1e-6f)
+        assertEquals(0.12f, TensorFoldSplashLayout.CAPTION_TRACKING_EM, 1e-6f)
+
+        val splashSrc = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/ai/MatrixSplashView.kt").readText()
+        // Decoration-plus-name: painted on the canvas, never a child view, so the splash keeps its
+        // single "Loading" description and the panel's focus order is untouched.
+        assertFalse(splashSrc.contains("addView("), "The caption must be painted, not a focusable child")
+        assertEquals(
+            1,
+            Regex("""contentDescription\s*=""").findAll(splashSrc).count(),
+            "The splash must keep exactly one content description: its own",
+        )
+        assertTrue(splashSrc.contains("captionColor = colors.onSurfaceVariant"), "Caption ink is the secondary ink")
+        assertTrue(splashSrc.contains("captionBaselineY"), "The caption must draw on the layout's reserved baseline")
+        assertTrue(
+            splashSrc.contains("TensorFoldSplashLayout.CAPTION_TEXT"),
+            "The caption text must come from the pure layout's constant",
+        )
+
+        // Secondary ink on the page is the AA pair the masthead clock already uses.
+        for (colors in listOf(TensorFoldPalette.LIGHT, TensorFoldPalette.DARK)) {
+            val ratio = WcagContrast.ratio(colors.onSurfaceVariant, colors.background)
+            assertTrue(
+                ratio >= WcagContrast.MIN_BODY_TEXT,
+                "Caption ink must stay at AA body contrast, got $ratio",
+            )
+            assertTrue(
+                TensorFoldPalette.uiContrastPairs(colors).any {
+                    it.name == "status line on page" && it.foreground == colors.onSurfaceVariant
+                },
+                "The caption's ink/paper pair must stay in the audited contrast list",
+            )
+        }
+    }
 }

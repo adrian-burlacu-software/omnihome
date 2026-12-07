@@ -112,6 +112,26 @@ data class SplashLayoutResult(
     val logoHeight: Float,
     /** Scaled inter-letter whitespace width (1 cell column). */
     val letterSpacing: Float,
+    /** Live-text caption text size in the caller's units (never below the caption floor). */
+    val captionTextSize: Float,
+    /** Left edge of the caption's cap-height ink box. */
+    val captionOriginX: Float,
+    /** Top edge of the caption's cap-height ink box, one cell below the wordmark's last row. */
+    val captionOriginY: Float,
+    /** Baseline the caption is drawn on (`captionOriginY + captionHeight`; `AGENT` has no descenders). */
+    val captionBaselineY: Float,
+    /** Width of the caption's ink box, without the trailing tracking unit. */
+    val captionWidth: Float,
+    /** Height of the caption's cap-height ink box. */
+    val captionHeight: Float,
+    /** Extra advance added after every caption glyph, in caller units. */
+    val captionLetterSpacing: Float,
+    /** Air between the wordmark's last row and the caption's caps. */
+    val captionGap: Float,
+    /** Total height of the centred block: wordmark + gap + caption ink box. */
+    val blockHeight: Float,
+    /** Top edge of the centred block (equal to [logoOriginY]). */
+    val blockOriginY: Float,
     val rainDensityTier: RainDensityTier,
     val rainColumnCount: Int,
     val rainCellWidth: Float,
@@ -120,6 +140,10 @@ data class SplashLayoutResult(
     val rainGlyphPool: String,
     /** True when the 7 dp cell-height floor was satisfied without overflowing the bounding box. */
     val floorHeld: Boolean,
+    /** True when the caption never dropped below [TensorFoldSplashLayout.CAPTION_MIN_TEXT_SIZE_DP]. */
+    val captionFloorHeld: Boolean,
+    /** True when the caption floor forced the block past the height budget, so rain gave way. */
+    val blockExceedsBudget: Boolean,
 ) {
     val cellAspect: Float get() = if (cellHeight > 0f) cellWidth / cellHeight else 0f
 }
@@ -132,6 +156,18 @@ data class SplashLayoutResult(
  * viewport size.
  */
 object TensorFoldSplashLayout {
+    /** The wordmark's companion caption: live text in the panel's mono, never ASCII cells. */
+    const val CAPTION_TEXT: String = "AGENT"
+
+    /** Caption floor: the panel's 10 sp tracked-caps voice is the smallest legible size. */
+    const val CAPTION_MIN_TEXT_SIZE_DP: Float = 10.0f
+
+    /** The panel's caps tracking, matching `android:letterSpacing="0.12"` on every caps label. */
+    const val CAPTION_TRACKING_EM: Float = 0.12f
+
+    /** Air between the wordmark's last row and the caption's caps, in wordmark cells. */
+    const val CAPTION_GAP_CELLS: Float = 1.0f
+
     /** Target logo span as a fraction of available width (brief target: ~72–80 %). */
     const val TARGET_WIDTH_FRACTION: Float = 0.76f
 
@@ -154,8 +190,14 @@ object TensorFoldSplashLayout {
     private const val COMPACT_WIDTH_DP: Float = 400f
 
     /**
-     * Maps available area and font metrics to the ASCII logo cell size, centred logo origin, and
-     * rain column/glyph budget.
+     * Maps available area and font metrics to the ASCII logo cell size, the centred
+     * wordmark-plus-caption block, and the rain column/glyph budget.
+     *
+     * The block is what gets centred and fitted: the wordmark's seven rows, one cell of air, then
+     * the caption's cap-height ink box. The caption is set at the wordmark's cell height, which
+     * lands on the panel's 10 sp caps voice at phone widths and scales with the mark on the
+     * unfolded viewport, and it never falls below [CAPTION_MIN_TEXT_SIZE_DP]: when the budget is
+     * short the wordmark shrinks and the rain thins out rather than the caption.
      *
      * Pass `density = 1f` to compute in dp, or `displayMetrics.density` to compute directly in px.
      */
@@ -176,6 +218,16 @@ object TensorFoldSplashLayout {
                 logoWidth = 0f,
                 logoHeight = 0f,
                 letterSpacing = 0f,
+                captionTextSize = 0f,
+                captionOriginX = 0f,
+                captionOriginY = 0f,
+                captionBaselineY = 0f,
+                captionWidth = 0f,
+                captionHeight = 0f,
+                captionLetterSpacing = 0f,
+                captionGap = 0f,
+                blockHeight = 0f,
+                blockOriginY = 0f,
                 rainDensityTier = RainDensityTier.SPARSE,
                 rainColumnCount = 0,
                 rainCellWidth = 0f,
@@ -183,24 +235,32 @@ object TensorFoldSplashLayout {
                 rainTextSize = 0f,
                 rainGlyphPool = RainDensityTier.SPARSE.glyphPool,
                 floorHeld = false,
+                captionFloorHeld = false,
+                blockExceedsBudget = false,
             )
         }
 
         val cellAspect = fontMetrics.logoCellAspect
         val minCellHeight = MIN_CELL_HEIGHT_DP * density
+        val minCaptionTextSize = CAPTION_MIN_TEXT_SIZE_DP * density
         val targetWidth = availableWidth * TARGET_WIDTH_FRACTION
         val maxWidth = availableWidth * MAX_WIDTH_FRACTION
         val maxHeight = availableHeight * MAX_HEIGHT_FRACTION
 
+        // Rows, the one-cell gap, and the caption's cap box all scale with the cell, so above the
+        // caption floor the block is a fixed multiple of it and the height ceiling divides by
+        // that multiple instead of by the row count alone.
+        val blockCellPitch = OmdroidAsciiLogo.ROW_COUNT + CAPTION_GAP_CELLS + fontMetrics.capHeightPerEm
+
         val idealCellHeight = (targetWidth / OmdroidAsciiLogo.COLUMNS) / cellAspect
-        val ceilingByHeight = maxHeight / OmdroidAsciiLogo.ROW_COUNT
+        val ceilingByHeight = maxHeight / blockCellPitch
         val ceilingByWidth = maxWidth / (OmdroidAsciiLogo.COLUMNS * cellAspect)
         val maxAllowedCellHeight = minOf(ceilingByHeight, ceilingByWidth)
 
         val raisedToFloor = idealCellHeight < minCellHeight
         val clampedByBounds = maxOf(idealCellHeight, minCellHeight) > maxAllowedCellHeight
 
-        val cellHeight =
+        var cellHeight =
             if (maxAllowedCellHeight < minCellHeight) {
                 // Floor and bounding box collide in a tiny viewport: keep the word inside bounds
                 // with exact aspect and sacrifice rain columns/glyphs first.
@@ -208,20 +268,44 @@ object TensorFoldSplashLayout {
             } else {
                 idealCellHeight.coerceIn(minCellHeight, maxAllowedCellHeight)
             }
+
+        // The caption floor outranks the height budget: shorten the wordmark to hold it, never the
+        // caption. Only floor-forced blocks can reach this branch, because a scaled caption keeps
+        // the block inside the 55 % cap by construction.
+        if (cellHeight < minCaptionTextSize) {
+            val roomForWordmark = availableHeight - fontMetrics.capHeightPerEm * minCaptionTextSize
+            val tallestFloorCell = roomForWordmark / (OmdroidAsciiLogo.ROW_COUNT + CAPTION_GAP_CELLS)
+            cellHeight = minOf(cellHeight, tallestFloorCell.coerceAtLeast(0f))
+        }
+
         val cellWidth = cellHeight * cellAspect
         val floorHeld = cellHeight + 1e-3f >= minCellHeight
 
         val logoWidth = cellWidth * OmdroidAsciiLogo.COLUMNS
         val logoHeight = cellHeight * OmdroidAsciiLogo.ROW_COUNT
+        val captionTextSize = maxOf(minCaptionTextSize, cellHeight)
+        val captionHeight = captionTextSize * fontMetrics.capHeightPerEm
+        val captionGap = cellHeight * CAPTION_GAP_CELLS
+        // Ink width: advances plus the tracking between glyphs only — the tracking unit Android
+        // appends after the final glyph is trailing air, not ink.
+        val captionWidth =
+            captionTextSize *
+                (CAPTION_TEXT.length * fontMetrics.advancePerEm + (CAPTION_TEXT.length - 1) * CAPTION_TRACKING_EM)
+        val blockHeight = logoHeight + captionGap + captionHeight
+        val blockOriginY = (availableHeight - blockHeight) * 0.5f
         val logoOriginX = (availableWidth - logoWidth) * 0.5f
-        val logoOriginY = (availableHeight - logoHeight) * 0.5f
+        val logoOriginY = blockOriginY
+        val captionOriginX = (availableWidth - captionWidth) * 0.5f
+        val captionOriginY = logoOriginY + logoHeight + captionGap
         val logoTextSize = cellHeight / fontMetrics.logoRowPitchPerEm
+        val blockExceedsBudget = blockHeight > maxHeight + 1e-3f
 
         val widthDp = availableWidth / density
         val heightDp = availableHeight / density
         val rainTier =
             when {
-                raisedToFloor || clampedByBounds || widthDp < SPARSE_WIDTH_DP || heightDp < SPARSE_HEIGHT_DP ->
+                raisedToFloor || clampedByBounds || blockExceedsBudget ||
+                    widthDp < SPARSE_WIDTH_DP || heightDp < SPARSE_HEIGHT_DP ->
                     RainDensityTier.SPARSE
                 widthDp < COMPACT_WIDTH_DP -> RainDensityTier.COMPACT
                 else -> RainDensityTier.FULL
@@ -258,6 +342,16 @@ object TensorFoldSplashLayout {
             logoWidth = logoWidth,
             logoHeight = logoHeight,
             letterSpacing = cellWidth * OmdroidAsciiLogo.LETTER_SPACING_COLUMNS,
+            captionTextSize = captionTextSize,
+            captionOriginX = captionOriginX,
+            captionOriginY = captionOriginY,
+            captionBaselineY = captionOriginY + captionHeight,
+            captionWidth = captionWidth,
+            captionHeight = captionHeight,
+            captionLetterSpacing = captionTextSize * CAPTION_TRACKING_EM,
+            captionGap = captionGap,
+            blockHeight = blockHeight,
+            blockOriginY = blockOriginY,
             rainDensityTier = rainTier,
             rainColumnCount = rainColumnCount,
             rainCellWidth = rainColumnWidth,
@@ -265,6 +359,8 @@ object TensorFoldSplashLayout {
             rainTextSize = rainTextSize,
             rainGlyphPool = rainTier.glyphPool,
             floorHeld = floorHeld,
+            captionFloorHeld = captionTextSize + 1e-3f >= minCaptionTextSize,
+            blockExceedsBudget = blockExceedsBudget,
         )
     }
 

@@ -43,9 +43,18 @@ class MatrixSplashView
                 style = Paint.Style.FILL
             }
 
+        /** Live-text caption: the panel's mono, left-aligned from the layout's ink-left edge. */
+        private val captionPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textAlign = Paint.Align.LEFT
+                style = Paint.Style.FILL
+            }
+
         private val boundsRect = Rect()
         private val glyphBuf = CharArray(1)
         private val logoGlyphBuf = charArrayOf(OmdroidAsciiLogo.LOGO_GLYPH)
+        private val captionGlyphBuf = CharArray(1)
+        private val captionChars = TensorFoldSplashLayout.CAPTION_TEXT.toCharArray()
 
         private var logoBaselineOffset: Float = 0f
         private var rainBaselineOffset: Float = 0f
@@ -63,6 +72,9 @@ class MatrixSplashView
         private var inkRgb: Int = palette.onSurface and 0x00FFFFFF
         private var accentRgb: Int = palette.accent and 0x00FFFFFF
         private var logoColor: Int = palette.onSurface
+        private var captionColor: Int = palette.onSurfaceVariant
+
+        private var captionAdvance: Float = 0f
 
         private var activityResumed: Boolean = true
         private var animating: Boolean = false
@@ -125,6 +137,9 @@ class MatrixSplashView
         fun setMonoTypeface(typeface: Typeface) {
             rainPaint.typeface = Typeface.create(typeface, Typeface.NORMAL)
             logoPaint.typeface = Typeface.create(typeface, Typeface.BOLD)
+            // The caption is live text in the same mono, regular weight: the wordmark is the bold
+            // ink, the caption the quiet secondary line beneath it.
+            captionPaint.typeface = Typeface.create(typeface, Typeface.NORMAL)
             fontMetrics = measureFontMetrics()
             if (width > 0 && height > 0) {
                 recomputeLayout(width, height)
@@ -138,7 +153,9 @@ class MatrixSplashView
             inkRgb = colors.onSurface and 0x00FFFFFF
             accentRgb = colors.accent and 0x00FFFFFF
             logoColor = colors.onSurface
+            captionColor = colors.onSurfaceVariant
             logoPaint.color = logoColor
+            captionPaint.color = captionColor
             invalidate()
         }
 
@@ -254,6 +271,9 @@ class MatrixSplashView
             logoPaint.getTextBounds("#", 0, 1, boundsRect)
             logoBaselineOffset = computed.cellHeight * 0.5f - (boundsRect.top + boundsRect.bottom) * 0.5f
 
+            captionPaint.textSize = computed.captionTextSize
+            captionAdvance = computed.captionTextSize * fontMetrics.advancePerEm
+
             rainPaint.textSize = computed.rainTextSize
             rainPaint.getTextBounds("0", 0, 1, boundsRect)
             rainBaselineOffset = computed.rainCellHeight * 0.5f - (boundsRect.top + boundsRect.bottom) * 0.5f
@@ -331,11 +351,14 @@ class MatrixSplashView
             val current = layout
             if (current.logoWidth <= 0f || current.logoHeight <= 0f) return
 
-            // Keep a crisp 1-cell paper halo around OMDROID so falling rain never blurs the letters.
-            val clearLeft = current.logoOriginX - current.cellWidth
+            // Keep a crisp 1-cell paper halo around the whole wordmark-and-caption block so falling
+            // rain never blurs the letters or the AGENT line beneath them.
+            val clearLeft = minOf(current.logoOriginX, current.captionOriginX) - current.cellWidth
             val clearTop = current.logoOriginY - current.cellHeight
-            val clearRight = current.logoOriginX + current.logoWidth + current.cellWidth
-            val clearBottom = current.logoOriginY + current.logoHeight + current.cellHeight
+            val clearRight =
+                maxOf(current.logoOriginX + current.logoWidth, current.captionOriginX + current.captionWidth) +
+                    current.cellWidth
+            val clearBottom = current.captionBaselineY + current.cellHeight
 
             val cols = rainColCount
             val rows = rainRowCount
@@ -417,6 +440,25 @@ class MatrixSplashView
                     c++
                 }
                 r++
+            }
+
+            // Draw the AGENT caption as live mono text: one glyph per advance plus the panel's caps
+            // tracking, from the ink-left edge and on the baseline the pure layout reserved, so the
+            // painted line matches the centred block the layout measured.
+            captionPaint.color = captionColor
+            val captionStep = captionAdvance + current.captionLetterSpacing
+            var i = 0
+            while (i < captionChars.size) {
+                captionGlyphBuf[0] = captionChars[i]
+                canvas.drawText(
+                    captionGlyphBuf,
+                    0,
+                    1,
+                    current.captionOriginX + i * captionStep,
+                    current.captionBaselineY,
+                    captionPaint,
+                )
+                i++
             }
         }
 
