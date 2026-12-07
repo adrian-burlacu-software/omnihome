@@ -26,8 +26,9 @@ Device verification is the parent's step: nothing here was rendered on the phone
 
 No id the code queries was removed: `startStopButton`, `statusLine`, `ramLine`, `engineLine`,
 `pickerContainer`, `modelListContainer`, `chatWebView` and every dialog/action id are unchanged. The
-two renamed ids (`brandBanner` → `masthead`, `headerTitle` → `mastheadBrand`, `progressGradientBar` →
-`progressRule`) were lookups whose names described the deleted gradient; both sides were updated.
+three renamed ids (`brandBanner` → `masthead`, `headerTitle` → `mastheadBrand`,
+`progressGradientBar` → `progressRule`) were lookups whose names described the deleted gradient; both
+sides were updated.
 
 ## Palette, measured
 
@@ -97,10 +98,11 @@ Items 3 and 4 of the brief describe controls that exist only inside the WebView 
 owns (`r20-COMMON.md`, “Owns / Must not touch”; this brief: “do not touch the WebView sources”):
 
 - **“Segmented strip of cards (My / Agents / AutoRun-…)”** — there is no such strip in the native
-  panel. `activity_tensorfold.xml` before this change was masthead + status + model list only, and a
-  repository-wide search for those labels returns nothing outside the brief itself. Its closest
-  native analogue — the model picker — is what got the treatment: hairline-separated rows, tracked
-  small caps, one live mark, no filled pills, no gradient tiles, no shadows.
+  panel. `activity_tensorfold.xml` before this change was masthead + status + model list only; the
+  labels exist nowhere in the repository except the web bundle's own auto-run tag and banner
+  (`Sidebar.tsx`, `AutoRunBanner.tsx`), not as a native tab strip. Its closest native analogue — the
+  model picker — is what got the treatment: hairline-separated rows, tracked small caps, one live
+  mark, no filled pills, no gradient tiles, no shadows.
 - **“Chat title row … sliders and download icons move into the overflow sheet”** — that row is
   `rootfs/overlay/etc/phoshdroid/ai/web/src/components/HeaderBar.tsx` (title at `topbar__title`,
   `SlidersHorizontal` settings button, `Download` export popover). Today it is 15 px bold
@@ -171,4 +173,5 @@ BUILD SUCCESSFUL
   (`app/src/tensorfold/res/drawable/ic_tensorfold_brand_background.xml`, pinned by an existing test).
   Not the panel, so untouched; it is now the only gradient left in the Agent product.
 - Brief items 3 and 4 as written are web-owned (see above) — they need a stream B pass.
-- No PR was opened from here; the branch is pushed for the parent/integration step.
+- PR: https://github.com/zweck/omdroid/pull/136 (`feat/panel-art-direction` → `r20/integration`),
+  draft-free and green on the three gates above.
