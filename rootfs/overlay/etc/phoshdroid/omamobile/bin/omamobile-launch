@@ -379,6 +379,42 @@ def window_for_app(app_id, clients=None):
 # ---------------------------------------------------------------- commands
 
 
+CHROMIUM_FAMILY = (
+    "chromium",
+    "chromium-browser",
+    "google-chrome",
+    "google-chrome-stable",
+    "brave",
+    "brave-browser",
+    "microsoft-edge",
+    "vivaldi",
+    "vivaldi-stable",
+)
+
+WAYLAND_CHROMIUM_FLAGS = [
+    "--ozone-platform=wayland",
+    "--use-angle=swiftshader",
+    "--disable-features=Vulkan",
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+]
+
+
+def wayland_fallback(argv):
+    """A Chromium where there is no X server to land on.
+
+    Chromium tries X11 first, and this guest has no X display: Xwayland cannot
+    start on the Android driver (no DRM node for its screen, no Vulkan
+    swapchain for its presenter), so an unqualified launch exits with "Missing
+    X server or $DISPLAY". Wayland with software GL renders instead, at
+    software speed."""
+    if os.environ.get("DISPLAY"):
+        return argv
+    if os.path.basename(argv[0]) not in CHROMIUM_FAMILY:
+        return argv
+    return [argv[0]] + [f for f in WAYLAND_CHROMIUM_FLAGS if f not in argv] + list(argv[1:])
+
+
 def cmd_app(args):
     new = False
     if args and args[0] == "--new":
@@ -398,7 +434,7 @@ def cmd_app(args):
     entry_file = find_desktop_file(app_id)
     words = exec_words(read_entry(entry_file).get("Exec")) if entry_file else []
     if words:
-        return 0 if launch(scoped(words)) else 1
+        return 0 if launch(scoped(wayland_fallback(words))) else 1
     return 0 if launch(scoped(["gtk-launch", app_id + ".desktop"])) else 1
 
 
