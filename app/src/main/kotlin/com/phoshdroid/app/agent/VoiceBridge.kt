@@ -109,6 +109,9 @@ class VoiceBridge(
     private var utteranceSeq = 0
     private var audioFocusRequest: AudioFocusRequest? = null
 
+    private var workingRequested = false
+    private var workingTone: WorkingToneOutput? = null
+
     private val speechAudioAttributes: AudioAttributes =
         AudioAttributes
             .Builder()
@@ -138,7 +141,12 @@ class VoiceBridge(
     @JavascriptInterface
     fun start() {
         if (destroyed || paused) return
-        mainHandler.post { startListening() }
+        mainHandler.post {
+            // A microphone tap means the user is talking, so the working pulse goes quiet until
+            // the page reports a new working turn.
+            cancelWorkingTone()
+            startListening()
+        }
     }
 
     /** Ends listening early; the page still receives `end`. */
@@ -165,6 +173,18 @@ class VoiceBridge(
     fun stopSpeaking() {
         if (destroyed) return
         mainHandler.post { stopSpeakingInternal(notifyPage = true) }
+    }
+
+    /**
+     * `true` while the page has a turn streaming, `false` once it settled, was stopped or failed.
+     *
+     * Idempotent, and safe before TTS has initialised: the pulse comes from the working-tone
+     * output and never touches TTS. Repeating the current state does nothing.
+     */
+    @JavascriptInterface
+    fun setWorking(working: Boolean) {
+        if (destroyed) return
+        mainHandler.post { applyWorking(working) }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -332,16 +352,21 @@ class VoiceBridge(
 
     fun onResume() {
         paused = false
+        resumeWorkingTone()
     }
 
     fun onPause() {
         paused = true
+        stopWorkingTone()
         stopListening()
         stopSpeakingInternal(notifyPage = true)
     }
 
     fun shutdown() {
         destroyed = true
+        workingRequested = false
+        stopWorkingTone()
+        workingTone = null
         ttsBindEpoch++
         mainHandler.removeCallbacksAndMessages(null)
         destroyRecognizer()
@@ -355,6 +380,88 @@ class VoiceBridge(
         shutdownCatalogProbes()
         shutdownActiveTtsOnly()
         abandonAudioFocus()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Working tone: a quiet repeating pulse while the page reports a turn streaming.
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * The cadence. Each tick re-reads the gate, so a ringer-mode or volume change takes effect
+     * within one period, while every stop that must be instant (working off, microphone, speech,
+     * pause, destroy) silences the output at the event itself.
+     */
+    private val workingPulse =
+        object : Runnable {
+            override fun run() {
+                if (destroyed || !workingRequested) return
+                if (WorkingTone.shouldPulse(workingToneInputs())) {
+                    workingToneOutput().playPulse()
+                } else {
+                    workingTone?.stop()
+                }
+                mainHandler.postDelayed(this, WorkingTone.PERIOD_MS)
+            }
+        }
+
+    private fun applyWorking(requested: Boolean) {
+        if (destroyed || requested == workingRequested) return
+        workingRequested = requested
+        if (!requested) {
+            stopWorkingTone()
+            return
+        }
+        if (paused) return
+        mainHandler.removeCallbacks(workingPulse)
+        workingPulse.run()
+    }
+
+    /** Continues the cadence after a pause, while the page still reports a working turn. */
+    private fun resumeWorkingTone() {
+        if (destroyed || paused || !workingRequested) return
+        mainHandler.removeCallbacks(workingPulse)
+        workingPulse.run()
+    }
+
+    /** Stops the cadence and releases the output; the page's working state is remembered. */
+    private fun stopWorkingTone() {
+        mainHandler.removeCallbacks(workingPulse)
+        workingTone?.stop()
+    }
+
+    /** Silences an in-flight pulse but keeps the cadence, so it can resume when speech ends. */
+    private fun hushWorkingTone() {
+        workingTone?.stop()
+    }
+
+    /** Ends the tone until the page asks again; a microphone tap takes this path. */
+    private fun cancelWorkingTone() {
+        workingRequested = false
+        stopWorkingTone()
+    }
+
+    private fun workingToneOutput(): WorkingToneOutput =
+        workingTone ?: MediaWorkingToneOutput(mainHandler).also { workingTone = it }
+
+    private fun workingToneInputs(): WorkingToneInputs {
+        val audio = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val ringer =
+            when (audio?.ringerMode) {
+                AudioManager.RINGER_MODE_NORMAL -> RingerMode.NORMAL
+                AudioManager.RINGER_MODE_VIBRATE -> RingerMode.VIBRATE
+                else -> RingerMode.SILENT
+            }
+        val volume =
+            audio?.let { manager ->
+                runCatching { manager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+            } ?: 0
+        return WorkingToneInputs(
+            working = workingRequested,
+            speaking = speakStarted || activeSampleUtterances.isNotEmpty(),
+            ringerMode = ringer,
+            musicVolume = volume,
+            foreground = !paused,
+        )
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1022,6 +1129,9 @@ class VoiceBridge(
         val isFirstChunk = !speakStarted
         if (isFirstChunk) {
             speakStarted = true
+            // The answer is audible now; the pulse must not sit under it. The cadence keeps
+            // running and its gate stays closed until speech ends.
+            hushWorkingTone()
             requestAudioFocus()
             emit(VoiceEvents.speakStart())
         }
@@ -1064,6 +1174,7 @@ class VoiceBridge(
         val sentences = sampleIngest.ingest(VoiceRanking.SAMPLE_SENTENCE) + sampleIngest.flush()
         if (sentences.isEmpty()) return
 
+        hushWorkingTone()
         requestAudioFocus()
         sentences.forEachIndexed { index, sentence ->
             val silenceMs =
