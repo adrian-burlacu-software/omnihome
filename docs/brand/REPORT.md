@@ -613,144 +613,118 @@ and `mipmap-anydpi-v26/ic_launcher.xml` are byte-identical to `concepts/a/androi
 C stay in `concepts/` as the record of what was considered. The constant was renamed from
 `PROVISIONAL`; the generator's outputs are byte-identical before and after the rename.
 
-## Concept D — the halftone disc, shipped as the launcher icon (r20)
+## Concept D — two launcher-icon candidates, judged at 48 px (r20)
 
-Phil: "Let's redesign the app icon to match the Android branding better." Concept A was a robot head
-in a broken frame on Tokyo Night; since r20 the product is paper, ink, one vermilion and coarse
-cells. Concept D is the chat page's `FIG. A` halftone sphere reduced to a cell bitmap: a disc of
-square cells in ink on flat paper, four vermilion cells on the lamp's leading edge, a real
-monochrome silhouette for themed icons, everything inside the adaptive safe box. `CHOSEN = "d"`, so
-`docs/brand/omdroid-icon.svg`, the two lockups and `docs/brand/omdroid-icon-512.png` are concept D's,
-and the generator stages the drawables the app loads. Concepts A-C are untouched: their directories,
-`contact-sheet-wordmark.png`, `omdroid-logo.txt` and `omdroid-wordmark-*.svg` are byte-identical
-before and after this change.
+Phil rejected the first disc on sight: *"it reads as a SOLID INK BLOB with a red patch on the
+upper-left shoulder … every cell is lit so there is no interior and nothing spherical … the numbers
+all passed because they check geometry, not legibility of the IDEA."* That is the right diagnosis:
+every check below measures a property, and none of them measured whether the mark says anything.
 
-The lamp, the ambient term and the limb darkening are the plate's own
-(`rootfs/overlay/etc/phoshdroid/ai/web/src/lib/ascii.ts`: `HALFTONE_LIGHT = (-0.42, -0.5, 0.76)`,
-ambient `0.14`), copied into the generator so the accent cells are chosen by that model rather than
-by eye — check D3b prints each accent cell's shade.
+Concept D is now drawn twice. Both are in `concepts/d/candidates/`, both are in `contact-sheet.png`
+at 512 px, at 48 px, and at 48 px through the launcher's circle and squircle masks, and the
+recommendation is `D_CHOSEN = "d-orb"`.
 
-### The two discs, measured
+### d-orb — a solid ink disc with a carved paper crescent
 
-| Grid | Radius (cells) | Lit cells per row | Lit / grid | Shortest run H / V | Cell at 48 dp | Verdict |
-| --- | ---: | --- | ---: | ---: | ---: | --- |
-| **13 × 13** | 6.3 | `3,7,9,11,11,13,13,13,11,11,9,7,3` | `121 / 169` | `3 / 3` | **2.22 px** | FAIL the 3 px floor |
-| **9 × 9** | 4.6 | `5,7,9,9,9,9,9,7,5` | `69 / 81` | `5 / 5` | **3.11 px** | **chosen** |
+A 13-cell ink disc with a paper crescent carved out of its upper-left, two cells deep and stepped,
+**two cells in from the rim** (rings 3-4), with three vermilion cells along the inner edge the
+crescent reveals. Keeping two cells of ink outside the crescent is what makes it read as a lit limb
+*inside* a disc rather than a bite out of its edge — and it is also what keeps every lit run ≥ 2
+cells, which the one-cell-inside version could not (its taper left single-cell ink slivers). The
+carve is read off the plate's own form: `lib/ascii.ts` lights a sphere from
+`(-0.42, -0.5, 0.76)` and check D3b prints each accent cell's shade from that model.
 
-The 13-cell disc is the rounder mark and is what the contact sheet's `D13` row shows; it cannot hold
-3 px cells inside the 66-unit safe box, because 66 / 13 = 5.08 units and the largest whole-unit cell
-is 5 (5 × 48 / 108 = 2.22 px). The 9-cell disc takes 7-unit cells (63 of the 66-unit box) and clears
-the floor at 3.11 px. The radius is per grid for a reason: the 9-cell disc at the 13-cell disc's
-relative cut (r = 4.3) has rows `3,7,7,9,9,9,7,7,3` and renders with four two-cell arms — a cross,
-not a disc — so the coarser grid takes r = 4.6, whose extreme rows are five cells wide.
+### d-o — the wordmark's first letter
+
+A blocky O from two-cell strokes on the 7 x 9 grid the brief pinned: 7 wide, 9 tall, counter 3 x 5,
+with one vermilion cell at its upper-left shoulder. `concepts/d/candidates/d-o-7x8/` draws the same
+letter on a 7 x 8 grid (counter 3 x 4) as the counter-example.
+
+### What each one looks like at 48 px (viewed 1:1, not hoped for)
+
+| Candidate | At 512 px | At 48 px, true size |
+| --- | --- | --- |
+| **d-orb** | a solid ink disc with a clean paper crescent sweeping the upper-left limb and a vermilion stepped arc just inside it | a dark disc with a bright sliver on its top-left edge and a faint red line: reads as a sphere lit from the upper-left, not a coin. Survives the circle and squircle masks unchanged — the crescent sits inside the mask. |
+| **d-o** (7 x 9) | a bold rounded rectangle with a tall rectangular hole and a red notch at the top-left | reads as a **zero**: a dark glyph with a vertical slot. The red cell is a small chip on the shoulder, not a highlight. |
+| **d-o** (7 x 8, sheet only) | the same weight with a squarer counter | reads as a bold **letter O** — the counter's proportion is what decides it, not the corner cuts. |
+
+**So the 7 x 9 O does not pass its own acceptance test** ("must not read as a zero"); the 7 x 8
+counter is the version that does, and it is drawn in the sheet so the choice is visible rather than
+argued.
+
+### Recommendation: d-orb
+
+- It reads as a solid, lit object at 48 px, which is the job.
+- It survives any launcher mask (circle and squircle are in the sheet) because the crescent is
+  inside the silhouette.
+- It is the product's own mark — the plate's sphere at cell scale — not a second letterform
+  competing with the wordmark, and it cannot be read as a digit.
+
+The 7 x 8 O is a reasonable second choice if the letterform is wanted; the 7 x 9 one is not.
 
 ### Check lines (verbatim, `python3 docs/brand/build_brand.py`)
 
 ```text
-D1  safe-zone d13 PASS cells x 21..86 y 21..86 inside the 21..87 box of 108 (frame at 0/108 untouched); disc 65 of 66 units = 98.5% of the safe circle, furthest lit cell corner 34.0 units from centre
-D3  stroke d13 PASS shortest run of lit cells 3 horizontal / 3 vertical (floor 2); 121 lit cells of 169
-D3b accent d13 4 cells on the lamp's upper-left limb: 3,1 0.743; 1,3 0.725; 4,1 0.808; 2,2 0.783 (brightest ring cell 0.808, disc radius 6.3 cells)
-D1  safe-zone d9 PASS cells x 22..85 y 22..85 inside the 21..87 box of 108 (frame at 0/108 untouched); disc 63 of 66 units = 95.5% of the safe circle, furthest lit cell corner 36.7 units from centre
-D3  stroke d9 PASS shortest run of lit cells 5 horizontal / 5 vertical (floor 2); 69 lit cells of 81
-D3b accent d9 4 cells on the lamp's upper-left limb: 1,1 0.751; 0,3 0.706; 2,0 0.646; 0,2 0.623 (brightest ring cell 0.751, disc radius 4.6 cells)
-D6  legible d9 PASS on-screen cell 7 of 108 units = 3.11 px at 48 dp (floor 3 px)
-D6  legible d13 FAIL on-screen cell 5 of 108 units = 2.22 px at 48 dp (floor 3 px)
-D6c chosen d9 d9 (the finer disc cannot reach 3 px per cell inside the safe box: 13 x 5 units = 2.22 px)
-D2  integer geometry d PASS cell 7/56 units, offsets 22 and 4, xml parses
-D4a palette d PASS only the product block, no call-site hexes: #141413 #b83410 #c0caf5 #d2451e #f2efe9 #ffffff
-D4b contrast d PASS ink/paper 16.06, vermilion/paper 3.97 = below AA, moved to the darker cut, accent cut #B83410/paper 5.17, ink-2/paper 6.44 (floor 4.5)
-D5  raster d PASS 81 cell centres sampled in icon-512.png, 0 mismatches against the bitmap (ink, accent, paper)
-D7  determinism digest 85 files (generated tree + 12 staged resources, sources excluded), aggregate sha256 e2ba2965010eef941694f2de4996c599decf184d90d683c16c8d86313ad38eb1
+D1  d-orb safe-zone PASS x 21..86 y 21..86 inside the 21..87 box of 108 (13x13 grid, cell 5, frame untouched)
+D3  d-orb stroke PASS shortest run of lit cells 2 horizontal / 2 vertical (floor 2); 108 lit cells of 169
+D3b d-orb accent PASS 3 cells on the lit edge: 4,2 0.905; 5,4 0.926; 4,5 0.915 (disc radius 6.3 cells)
+D2  d-orb integer geometry PASS cell 38 units, offsets 21/21, 2 paths, all integer M/H/V/Z, axis-aligned
+D4  d-orb palette PASS #141413 #b83410 #f2efe9; contrast ink/paper 16.06, vermilion/paper 3.97 below AA -> darker cut, cut #B83410 5.17, ink-2/paper 6.44 (floor 4.5)
+D5  d-orb raster PASS 169 cell centres sampled in icon-512.png, 0 mismatches against the bitmap (ink, accent, paper)
+D6  d-orb 48 px PASS coverage 30.5% of the tile, 1 distinct interior holes at 48 px, 1 interior paper region(s) in the bitmap (largest 13 cells; requirement >=1)
+D1  d-o safe-zone PASS x 33..75 y 27..81 inside the 21..87 box of 108 (7x9 grid, cell 6, frame untouched)
+D3  d-o stroke PASS shortest run of lit cells 2 horizontal / 2 vertical (floor 2); 44 lit cells of 63
+D3b d-o accent PASS 1 cell at the shoulder: [(1, 0)]
+D2  d-o integer geometry PASS cell 56 units, offsets 33/27, 2 paths, all integer M/H/V/Z, axis-aligned
+D4  d-o palette PASS #141413 #b83410 #f2efe9; contrast ink/paper 16.06, vermilion/paper 3.97 below AA -> darker cut, cut #B83410 5.17, ink-2/paper 6.44 (floor 4.5)
+D5  d-o raster PASS 63 cell centres sampled in icon-512.png, 0 mismatches against the bitmap (ink, accent, paper)
+D6  d-o 48 px PASS coverage 27.1% of the tile, 1 distinct interior holes at 48 px, 1 interior paper region(s) in the bitmap (largest 15 cells; requirement ==1)
+D6b d-o 7x8 variant 1 counter(s) at 7x8, sheet only (the 7x9 O reads as a zero)
+D7  determinism digest 102 files (generated tree + 12 staged resources, sources excluded), aggregate sha256 e861120233c571743462f6fb0c686d588ed0052ef67afa930f5cce8f4d74dfae
 SUMMARY checks failed: none
 ```
 
-The 13-cell disc's D6 `FAIL` is the measurement that chooses the 9-cell disc, not a defect: the
-summary records the chosen disc (`results[("d", "legible")]`), and the 13-cell FAIL stays printed.
+`D6` is the print the brief asked for: the lit-pixel coverage of the 48 px tile and the count of
+distinct interior paper regions, measured twice — by flood-fill on the rendered pixels (paper regions
+not reachable from the tile border) and on the bitmap itself (paper components that do not touch the
+grid edge). The orb's crescent is one enclosed paper region of 13 cells and one hole at 48 px; the
+O's counter is exactly one of each, which is what "exactly one counter" means.
 
-**Determinism.** Two consecutive runs, each hashing every generated file: `e2ba2965010eef941694f2de
-4996c599decf184d90d683c16c8d86313ad38eb1` on both, and `sha256sum` over all 84 `docs/brand` outputs
-plus the 12 staged resources is byte-identical between the two runs (`diff` clean, 84/84). The
-generator writes no timestamps; the only per-run difference in its log is the STAGE line's
-`staged`/`unchanged` wording for files it had just written.
+### Rejected on the way (each measured, not guessed)
 
-### Palette and contrast (check D4)
+- **The first solid disc** (every cell lit): no interior region at all, because it is solid, and on
+  sight a coin with a red patch. This is the design the earlier numbers blessed.
+- **The 9-cell orb**: the same carve at 9 cells makes each step a third of the disc; it reads as a
+  bitten coin, not a sphere.
+- **A crescent that opens through the rim** (carved from rings 2-3, so the paper merges with the
+  tile's ground): at 512 px it reads as a crescent *moon* — the silhouette loses its upper-left — and
+  its taper leaves single-cell ink slivers, failing the ≥ 2-cell run rule. Both were rendered
+  and looked at while this round ran; the shipped design keeps a two-cell rim and passes the rule.
+- **The 7 x 9 O**: reads as a zero at 48 px (see the table).
 
-| Token | Value | On paper `#F2EFE9` | Use |
-| --- | --- | ---: | --- |
-| `paper` | `#F2EFE9` | — | the ground |
-| `ink` | `#141413` | **16.06 : 1** | the disc |
-| `vermilion` | `#D2451E` | 3.97 : 1 | the dark-page lockup only |
-| `vermilion_ink` | `#B83410` | **5.17 : 1** | the accent cells on paper |
-| `ink_2` | `#5A554D` | 6.44 : 1 | unused, see below |
+### Determinism
 
-The raw signal is 3.97 : 1 on paper — under AA — so the icon takes the panel's own darker accent cut
-(`--accent-ink`), exactly as the page does for accent text. Every hex in concept D's files comes from
-the `PRODUCT` block; there is no literal at a call site, and the palette check proves it by listing
-the six values the outputs actually contain (the other three are the paper ground, white for the
-monochrome silhouette and the dark page's wordmark colour).
+Two consecutive runs, one digest each over the whole output set, identical:
+`e861120233c571743462f6fb0c686d588ed0052ef67afa930f5cce8f4d74dfae` on both. `sha256sum` over every
+generated file plus the 12 staged resources diffs clean between the runs; the generator writes no
+timestamps.
 
-### Rejected on the way (measured, not guessed)
+### What the app loads
 
-- **A literal threshold of the plate.** Thresholding `halftoneFigure`'s own ramp at 13 and 9 cells
-  was the first attempt to "use the sphere as the mark": at every cutoff from 0.45 to 0.70 the lit
-  region leaves one-cell runs at the rim (shortest run 1 horizontal and 1 vertical), failing the
-  ≥ 2-cell stroke rule. The icon therefore takes the plate's *form* (a disc, lit from the same lamp)
-  with the accent marking the leading edge, not a threshold of its glyphs.
-- **9 cells at the 13-cell disc's relative radius** (r = 4.3): rows `3,7,7,9,9,9,7,7,3`, which reads
-  as a cross. Rejected on sight against r = 4.6.
-- **The optional `ink_2` falling cells** below the disc: dropped. Each is an isolated single cell, so
-  it would make the mark's shortest run 1 cell (constraint 3), and at 3.11 px per cell they are
-  specks at 48 dp. `ink_2`'s contrast is still printed (6.44 : 1).
+The staged resources are **d-orb's**: `drawable/ic_launcher_{background,foreground,monochrome}.xml`,
+the same triple as `ic_tensorfold_*`, `drawable/ic_launcher_tile.xml`, and the three
+`app/src/tensorfold/res/mipmap-anydpi-v26/` declarations, which now point at the disc triple (the
+standalone APK on the phone is the `tensorfold` flavour, so its launcher icon had to move too). The
+retired indigo-to-magenta `ic_tensorfold_brand_*` pair is deleted. `activity_launcher.xml` draws
+`@drawable/ic_launcher_tile` — the foreground alone is ink on nothing over black.
 
-### What the app now loads
-
-| File | Content |
-| --- | --- |
-| `app/src/main/res/drawable/ic_launcher_background.xml` | flat paper `#F2EFE9` |
-| `app/src/main/res/drawable/ic_launcher_foreground.xml` | 9 × 9 disc, 7-unit cells, offset 22; ink path + 4-cell vermilion `#B83410` path |
-| `app/src/main/res/drawable/ic_launcher_monochrome.xml` | the same disc as one white silhouette (no accent, no ground) |
-| `app/src/main/res/drawable/ic_launcher_tile.xml` | the icon as a square: paper rect + the two paths (used by the launcher screen) |
-| `app/src/main/res/drawable/ic_tensorfold_{background,foreground,monochrome}.xml` | the same triple for the AGENT entry |
-| `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` | unchanged refs; comment now names concept d |
-| `app/src/main/res/mipmap-anydpi-v26/ic_launcher_tensorfold.xml` | monochrome now `@drawable/ic_tensorfold_monochrome` |
-| `app/src/tensorfold/res/mipmap-anydpi-v26/{ic_launcher,ic_launcher_round,ic_launcher_tensorfold}.xml` | the standalone flavour's three declarations, now the same disc triple |
-| `docs/brand/omdroid-icon-512.png` | 512 × 512 store icon |
-
-`minSdk` is 31, so `mipmap-anydpi-v26` stays the only density set; no PNG mipmaps were added.
-
-**One extra change the brief did not name.** `activity_launcher.xml` draws `@drawable/ic_launcher_foreground`
-as its 180 dp logo over `@android:color/black`. The new foreground is ink on nothing, so it would have
-been invisible there; the ImageView now draws `@drawable/ic_launcher_tile` (paper square + disc), which
-is the icon as the launcher screen should show it. A test pins both the `src` and the tile's identity
-with the generator's output.
-
-**TensorFold flavour, now on the disc.** The APK on the phone is the `tensorfold` flavour
-(`com.phoshdroid.tensorfold`), so the redesign would not have reached Phil's launcher if the flavour
-had kept its own icon. Its three declarations in `app/src/tensorfold/res/mipmap-anydpi-v26/` now name
-the same `ic_tensorfold_{background,foreground,monochrome}` triple, which the generator writes into
-that source set as well as into `app/src/main/res/`, and the retired indigo-to-magenta pair
-(`ic_tensorfold_brand_{background,foreground}.xml`) is deleted — no gradient resource survives in the
-flavour. The test that pinned the gradient is rewritten rather than dropped: it now requires the disc
-triple, requires each flavour mipmap to be byte-identical to the generator's
-`concepts/d/android/ic_launcher_tensorfold.xml`, and fails if either retired file or either old
-gradient colour (`#4C5BF5`, `#E85D9E`) reappears anywhere in `app/src/tensorfold/res/`.
-
-### Tests
-
-`TensorFoldBrandingTest.launcher icon is the halftone disc, staged from the generator with a real
-monochrome layer` asserts the seven staged drawables are byte-identical to
-`concepts/d/android/*.xml`, the foreground is exactly two paths (ink + a four-cell accent), the
-monochrome layer is a single white path, the background is flat paper with no gradient, both adaptive
-declarations name their own triple, and the launcher screen draws the tile. The standalone flavour's
-test is rewritten to pin the same disc triple in `app/src/tensorfold/res/` (see above), so both
-products cannot drift apart. All other tests stay as they were.
+`docs/brand/omdroid-icon-512.png` is the 512 px store icon and is d-orb's tile.
 
 ### Not verified without a device
 
-- **How a real launcher masks it.** The disc is 63 of the 66-unit safe circle and 63 of the 72-unit
-  masked circle, so no Android mask (circle, squircle, rounded square) can clip it — calculated from
-  the geometry, not photographed on a home screen.
-- **The themed-icon tint.** The monochrome layer is one white silhouette; how a given OEM tints it
-  (and against which wallpaper colour) was not observed.
-- **The 48 dp render on hardware.** The 3.11 px cell figure is arithmetic; the tile was rendered at
-  48 px and inspected at 4× nearest-neighbour here, not viewed on a device.
+- How a real launcher masks it: the disc is 63 of the 66-unit safe circle and 63 of the 72-unit
+  masked circle, so no mask should clip it, and the 48 px circle/squircle crops in
+  `concepts/d/candidates/d-orb/` are the simulation — not a home screen.
+- The themed-icon tint of the monochrome layer.
+- How the crescent reads on an OLED at arm's length; the 48 px crops were inspected at 1:1 and at 4x
+  nearest-neighbour here, not on the phone.
