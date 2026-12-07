@@ -151,4 +151,23 @@ class RamGateTest {
             RamGate.check(availMemBytes = gib(8.0), totalMemBytes = gib(12.0), weightsGib = Double.POSITIVE_INFINITY)
         }
     }
+
+    @Test
+    fun `a paged model asks for its resident footprint, not its file size`() {
+        val paged = LlamaCppFixtures.entry()
+
+        assertEquals(4.5, paged.ramGib, 1e-9)
+        assertEquals(6.0, RamGate.requiredGibFor(paged), 1e-9)
+
+        // The regression this pins: the model row derived its requirement from weights_gib and claimed
+        // 21.79 + 1.5 = 23.29 GiB of free RAM for a model the start gate launches in 6.00 GiB, so the
+        // row contradicted the low-RAM dialog on the same screen.
+        assertTrue(RamGate.requiredGibFor(paged) < RamGate.requiredGib(paged.weightsGib))
+    }
+
+    @Test
+    fun `a dense model asks for its weights plus headroom`() {
+        assertEquals(5.57, qwen9b.ramGib, 1e-9)
+        assertEquals(7.07, RamGate.requiredGibFor(qwen9b), 1e-9)
+    }
 }
