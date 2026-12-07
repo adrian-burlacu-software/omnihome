@@ -86,6 +86,7 @@ Item {
   Process {
     id: launcherSpawner
     running: false
+    onExited: (exitCode, exitStatus) => console.log("omamobile-launcher: exited", exitCode, exitStatus)
   }
 
   readonly property int columns: Math.max(3, Math.min(6, Number(settings.columns) || 4))
@@ -158,10 +159,12 @@ Item {
   // own if it is already open. Omarchy's "Launching…" feedback stays.
   function launchApp(entry) {
     if (!entry || !entry.id) return
+    console.log("omamobile-launcher: launch", entry.id)
     if (appLibrary && typeof appLibrary.beginLaunchFeedback === "function" && !LauncherModel.opensShellSurface(entry))
       appLibrary.beginLaunchFeedback(appLibrary.entryName(entry))
     launcherSpawner.command = LauncherModel.appArgv(entry.id)
     launcherSpawner.running = true
+    console.log("omamobile-launcher: spawn", launcherSpawner.command.join(" "))
     dismiss()
   }
 
