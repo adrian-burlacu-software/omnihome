@@ -381,7 +381,7 @@ D_CANDIDATES = {
 }
 
 # Which candidate the report recommends, the top-level copies and the staged resources use.
-D_CHOSEN = "d-o"
+D_CHOSEN = "glyph"
 
 
 def disc_cells(n, radius):
@@ -600,6 +600,211 @@ def mark_doc(width, height, spec, lit, acc, cell, ox, oy, colours, bg=None, comm
         groups.append((colours[1], acc_rects))
     groups.extend(extra)
     return svg_doc_rects(width, height, groups, bg=bg, comment=comment)
+
+
+# --------------------------------------------------------------------------
+# concept d, the real glyph: the app's own typeface, pulled with fontTools
+# --------------------------------------------------------------------------
+from fontTools.pens.basePen import BasePen   # the glyph candidate's outline pull
+
+GLYPH_TTF = os.path.join(APP_RES, "font", "jetbrains_mono_bold.ttf")
+GLYPH_CHAR = "O"
+GLYPH_CAP_UNITS = 64.0       # cap height in the 108-unit viewport
+GLYPH_SAFE_LO, GLYPH_SAFE_HI = 21.0, 87.0
+GLYPH_ACCENT_SIDE = 10.0     # the accent square, units
+GLYPH_ACCENT_MARGIN = 4.0    # paper margin it keeps from the counter's walls
+GLYPH_MIN_STROKE_PX = 3.0    # at 48 dp
+GLYPH_SAMPLES = 24           # curve flattening, for the measurements only
+
+
+class _FlattenPen(BasePen):
+    """Records a glyph's contours as polylines and its commands, in font units."""
+
+    def __init__(self, glyph_set, samples=GLYPH_SAMPLES):
+        BasePen.__init__(self, glyph_set)
+        self.samples = samples
+        self.contours = []
+        self.cmds = []
+        self._cur = None
+
+    def _moveTo(self, pt):
+        self.contours.append([pt])
+        self._cur = pt
+        self.cmds.append(("M", pt))
+
+    def _lineTo(self, pt):
+        self.contours[-1].append(pt)
+        self._cur = pt
+        self.cmds.append(("L", pt))
+
+    def _qCurveToOne(self, p1, p2):
+        s = self._cur
+        for i in range(1, self.samples + 1):
+            t = i / float(self.samples)
+            a = 1 - t
+            self.contours[-1].append((a * a * s[0] + 2 * a * t * p1[0] + t * t * p2[0],
+                                      a * a * s[1] + 2 * a * t * p1[1] + t * t * p2[1]))
+        self._cur = p2
+        self.cmds.append(("Q", p1, p2))
+
+    def _curveToOne(self, p1, p2, p3):
+        s = self._cur
+        for i in range(1, self.samples + 1):
+            t = i / float(self.samples)
+            a = 1 - t
+            self.contours[-1].append((a ** 3 * s[0] + 3 * a * a * t * p1[0] + 3 * a * t * t * p2[0]
+                                      + t ** 3 * p3[0],
+                                      a ** 3 * s[1] + 3 * a * a * t * p1[1] + 3 * a * t * t * p2[1]
+                                      + t ** 3 * p3[1]))
+        self._cur = p3
+        self.cmds.append(("C", p1, p2, p3))
+
+    def _closePath(self):
+        self.cmds.append(("Z",))
+
+
+def glyph_units(char=GLYPH_CHAR, path=GLYPH_TTF):
+    """Pull one glyph out of the app's typeface: bounds, contours and commands, in font units."""
+    from fontTools.ttLib import TTFont
+    from fontTools.pens.boundsPen import BoundsPen
+    font = TTFont(path)
+    glyph_set = font.getGlyphSet()
+    name = font.getBestCmap()[ord(char)]
+    bp = BoundsPen(glyph_set)
+    glyph_set[name].draw(bp)
+    pen = _FlattenPen(glyph_set)
+    glyph_set[name].draw(pen)
+    return {"font": font, "path": path, "glyph": name, "upem": font["head"].unitsPerEm,
+            "cap": font["OS/2"].sCapHeight or (bp.bounds[3] - bp.bounds[1]),
+            "bounds": bp.bounds, "contours": pen.contours, "cmds": pen.cmds}
+
+
+def _num(value):
+    text = ("%.2f" % value).rstrip("0").rstrip(".")
+    return text if text not in ("-0", "") else "0"
+
+
+def _poly_area(poly):
+    total = 0.0
+    for i in range(len(poly)):
+        x0, y0 = poly[i]
+        x1, y1 = poly[(i + 1) % len(poly)]
+        total += x0 * y1 - x1 * y0
+    return abs(total) / 2.0
+
+
+def _poly_bbox(poly):
+    return (min(p[0] for p in poly), min(p[1] for p in poly),
+            max(p[0] for p in poly), max(p[1] for p in poly))
+
+
+def _crossings(poly, y):
+    """x where a horizontal line crosses a polygon, sorted."""
+    xs = []
+    for i in range(len(poly)):
+        a, b = poly[i], poly[(i + 1) % len(poly)]
+        if (a[1] - y) * (b[1] - y) < 0:
+            xs.append(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
+    return sorted(xs)
+
+
+def _seg_distance(point, a, b):
+    ax, ay = a
+    bx, by = b
+    px, py = point
+    dx, dy = bx - ax, by - ay
+    if dx == 0 and dy == 0:
+        return ((px - ax) ** 2 + (py - ay) ** 2) ** 0.5
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    return ((px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2) ** 0.5
+
+
+def _poly_distance(point, poly):
+    return min(_seg_distance(point, poly[i], poly[(i + 1) % len(poly)]) for i in range(len(poly)))
+
+
+def _inside(point, poly):
+    x, y = point
+    hits = 0
+    for i in range(len(poly)):
+        a, b = poly[i], poly[(i + 1) % len(poly)]
+        if (a[1] > y) != (b[1] > y):
+            if a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) > x:
+                hits += 1
+    return hits % 2 == 1
+
+
+def glyph_layout(units):
+    """Scale the glyph to a 64-unit cap height, centre it, and measure what the icon needs."""
+    x0, y0, x1, y1 = units["bounds"]
+    scale = GLYPH_CAP_UNITS / float(units["cap"])
+    fitted = ""
+    tall = (y1 - y0) * scale
+    if tall > GLYPH_SAFE_HI - GLYPH_SAFE_LO:
+        scale = (GLYPH_SAFE_HI - GLYPH_SAFE_LO) / float(y1 - y0)
+        fitted = "shrank to %.4f so the bbox clears the safe box" % scale
+    tx = 54.0 - (x0 + x1) / 2.0 * scale
+    ty = 54.0 + (y0 + y1) / 2.0 * scale
+
+    def place(pt):
+        return (pt[0] * scale + tx, -pt[1] * scale + ty)
+
+    d_parts = []
+    for cmd in units["cmds"]:
+        if cmd[0] == "Z":
+            d_parts.append("Z")
+        else:
+            d_parts.append(cmd[0] + " " + " ".join(_num(v) for pt in cmd[1:] for v in place(pt)))
+    contours = [[place(pt) for pt in contour] for contour in units["contours"]]
+    outer = contours[0]
+    counter = contours[1] if len(contours) > 1 else None
+    bbox = _poly_bbox(outer)
+    counter_bbox = _poly_bbox(counter) if counter else bbox
+    mid = (bbox[1] + bbox[3]) / 2.0
+    stroke = _crossings(counter, mid)[0] - _crossings(outer, mid)[0]
+
+    # the accent square: 10 units, upper-left of the counter, at least 4 units off the walls.
+    # A bold O's counter corner is rounded, so the square has to sit below the arc to keep the margin.
+    accent = None
+    for step in range(0, 80):
+        cx = counter_bbox[0] + GLYPH_ACCENT_MARGIN
+        cy = counter_bbox[1] + step * 0.25
+        rect = (cx, cy, GLYPH_ACCENT_SIDE)
+        pts = []
+        for u in [i / 8.0 for i in range(9)]:
+            pts += [(cx + u * GLYPH_ACCENT_SIDE, cy), (cx + u * GLYPH_ACCENT_SIDE, cy + GLYPH_ACCENT_SIDE),
+                    (cx, cy + u * GLYPH_ACCENT_SIDE), (cx + GLYPH_ACCENT_SIDE, cy + u * GLYPH_ACCENT_SIDE)]
+        if not all(_inside(pt, counter) for pt in pts):
+            continue
+        margin = min(_poly_distance(pt, counter) for pt in pts)
+        if margin >= GLYPH_ACCENT_MARGIN - 1e-9:
+            accent = {"x": cx, "y": cy, "side": GLYPH_ACCENT_SIDE, "margin": margin,
+                      "drop": step * 0.25,
+                      "d": "M %s %s H %s V %s H %s Z" % (_num(cx), _num(cy), _num(cx + GLYPH_ACCENT_SIDE),
+                                                         _num(cy + GLYPH_ACCENT_SIDE), _num(cx))}
+            break
+    areas = [_poly_area(c) for c in contours]
+    return {"scale": scale, "fitted": fitted, "d": " ".join(d_parts), "contours": contours,
+            "bbox": bbox, "counter_bbox": counter_bbox, "stroke": stroke,
+            "stroke_px": stroke * 48.0 / 108.0, "counter_ratio": 100.0 * min(areas) / max(areas),
+            "accent": accent, "mid": mid,
+            "stroke_centre": ((_crossings(outer, mid)[0] + _crossings(counter, mid)[0]) / 2.0, mid),
+            "counter_centre": ((counter_bbox[0] + counter_bbox[2]) / 2.0,
+                               (counter_bbox[1] + counter_bbox[3]) / 2.0)}
+
+
+def svg_doc_paths(width, height, groups, bg=None, comment=""):
+    """groups: list of (colour, d) raw path data, drawn in order (used for the real glyph)."""
+    body = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" '
+            'viewBox="0 0 108 108">' % (width, height)]
+    if comment:
+        body.insert(0, "<!-- %s -->" % comment)
+    if bg:
+        body.append('<rect x="0" y="0" width="108" height="108" fill="%s"/>' % bg)
+    for colour, d in groups:
+        body.append('<path fill="%s" d="%s"/>' % (colour, d))
+    body.append("</svg>")
+    return "\n".join(body) + "\n"
 
 
 def word_cells():
@@ -1001,6 +1206,207 @@ def masked_png(path, size, kind):
     return out
 
 
+def _near(got, want, tol=8):
+    return max(abs(got[i] - want[i]) for i in range(3)) <= tol
+
+
+def glyph_candidate(out, paper, ink, raw_accent, accent, results):
+    """Pull the product's own O out of the app's typeface, measure it, and render its tiles."""
+    units = glyph_units()
+    g = glyph_layout(units)
+    cand = os.path.join(out, "candidates", "glyph")
+    os.makedirs(cand, exist_ok=True)
+    rel_font = os.path.relpath(units["path"], os.path.dirname(os.path.dirname(os.path.dirname(APP_RES))))
+    rel_font = rel_font.replace(os.sep, "/")
+
+    tile_svg = svg_doc_paths(768, 768, [(ink, g["d"]), (accent, g["accent"]["d"])], bg=paper,
+                             comment="Omdroid glyph: the icon tile")
+    write(os.path.join(cand, "icon-tile.svg"), tile_svg)
+    ET.fromstring(tile_svg)
+    for size in (512, 48):
+        sh(RSVG, "-w", str(size), "-h", str(size), os.path.join(cand, "icon-tile.svg"),
+           "-o", os.path.join(cand, "icon-%d.png" % size))
+    masked_png(os.path.join(cand, "icon-48.png"), 48, "circle").save(
+        os.path.join(cand, "masked-circle-48.png"))
+    masked_png(os.path.join(cand, "icon-48.png"), 48, "squircle").save(
+        os.path.join(cand, "masked-squircle-48.png"))
+
+    cmds = sorted({t for t in re.findall(r"[A-Za-z]", g["d"])})
+    ok1 = cmds == ["H", "L", "M", "Q", "V", "Z"] or set(cmds) <= {"M", "L", "Q", "C", "Z"}
+    print("DG1 glyph source %s %r from %s: %d contours (outer + counter), path parses, commands %s"
+          % ("PASS" if ok1 and len(g["contours"]) == 2 else "FAIL", units["glyph"], rel_font,
+             len(g["contours"]), "".join(cmds)))
+    results[("glyph", "source")] = ok1 and len(g["contours"]) == 2
+
+    x0, y0, x1, y1 = g["bbox"]
+    ok2 = GLYPH_SAFE_LO <= x0 and x1 <= GLYPH_SAFE_HI and GLYPH_SAFE_LO <= y0 and y1 <= GLYPH_SAFE_HI
+    print("DG2 glyph bbox %s x %.2f..%.2f y %.2f..%.2f inside %.0f..%.0f on both axes (108-unit "
+          "viewport, scale %.5f, cap %.0f units)"
+          % ("PASS" if ok2 else "FAIL", x0, x1, y0, y1, GLYPH_SAFE_LO, GLYPH_SAFE_HI,
+             g["scale"], GLYPH_CAP_UNITS))
+    results[("glyph", "bbox")] = ok2
+
+    ok3 = g["stroke_px"] >= GLYPH_MIN_STROKE_PX
+    print("DG3 glyph stroke %s horizontal thickness %.2f units = %.2f px at 48 dp (floor %.1f); "
+          "counter wall to outer wall at mid-height, scale %.5f kept%s"
+          % ("PASS" if ok3 else "FAIL", g["stroke"], g["stroke_px"], GLYPH_MIN_STROKE_PX, g["scale"],
+             (" (%s)" % g["fitted"]) if g["fitted"] else ""))
+    results[("glyph", "stroke")] = ok3
+
+    ok4 = g["counter_ratio"] >= 25.0
+    cb = g["counter_bbox"]
+    print("DG4 glyph counter %s %.1f%% of the glyph's outer area, %.2f x %.2f units (under 25%% reads "
+          "as a dot)" % ("PASS" if ok4 else "FAIL", g["counter_ratio"], cb[2] - cb[0], cb[3] - cb[1]))
+    results[("glyph", "counter")] = ok4
+
+    acc = g["accent"]
+    ok5 = acc is not None and acc["margin"] >= GLYPH_ACCENT_MARGIN - 1e-9
+    if acc:
+        share_w = 100.0 * acc["side"] / (cb[2] - cb[0])
+        share_h = 100.0 * acc["side"] / (cb[3] - cb[1])
+        print("DG5 glyph accent %s %.0fx%.0f-unit #B83410 square at (%.2f, %.2f) = %.2f px at 48 dp, "
+              "min margin %.2f units from the counter's walls (floor %.0f; %.2f units below the "
+              "counter's top, its corner arc); it is %.0f%% of the counter's width, %.0f%% of its "
+              "height"
+              % ("PASS" if ok5 else "FAIL", acc["side"], acc["side"], acc["x"], acc["y"],
+                 acc["side"] * 48.0 / 108.0, acc["margin"], GLYPH_ACCENT_MARGIN, acc["drop"],
+                 share_w, share_h))
+    else:
+        print("DG5 glyph accent FAIL no placement keeps the %.0f-unit margin inside the counter"
+              % GLYPH_ACCENT_MARGIN)
+    results[("glyph", "accent")] = ok5
+
+    img = Image.open(os.path.join(cand, "icon-512.png")).convert("RGB")
+    unit = 512.0 / 108.0
+    want = {ink: tuple(int(ink[k:k + 2], 16) for k in (1, 3, 5)),
+            paper: tuple(int(paper[k:k + 2], 16) for k in (1, 3, 5)),
+            accent: tuple(int(accent[k:k + 2], 16) for k in (1, 3, 5))}
+    sx, sy = int(g["stroke_centre"][0] * unit), int(g["stroke_centre"][1] * unit)
+    cx, cy = int(g["counter_centre"][0] * unit), int(g["counter_centre"][1] * unit)
+    ax_, ay_ = int((acc["x"] + acc["side"] / 2) * unit), int((acc["y"] + acc["side"] / 2) * unit)
+    stroke_px, counter_px, accent_px = img.getpixel((sx, sy)), img.getpixel((cx, cy)), img.getpixel((ax_, ay_))
+    ok6 = _near(stroke_px, want[ink]) and _near(counter_px, want[paper]) and _near(accent_px, want[accent])
+    print("DG6 glyph raster %s in icon-512.png the stroke centre (%d, %d) is ink, the counter centre "
+          "(%d, %d) is paper, the accent centre (%d, %d) is vermilion"
+          % ("PASS" if ok6 else "FAIL", sx, sy, cx, cy, ax_, ay_))
+    results[("glyph", "raster")] = ok6
+
+    r_ink = contrast(ink, paper)
+    r_acc = contrast(accent, paper)
+    ok7 = r_ink >= 4.5 and r_acc >= 4.5
+    print("D4  glyph palette %s %s %s %s; contrast ink/paper %.2f, accent/paper %.2f%s, accent/ink %.2f "
+          "(floor 4.5)"
+          % ("PASS" if ok7 else "FAIL", ink, accent, paper,
+             r_ink, contrast(raw_accent, paper),
+             " below AA -> darker cut" if raw_accent != accent else "", r_acc))
+    results[("glyph", "palette")] = ok7
+    return g
+
+
+def glyph_ship(out, g, paper, ink, raw_accent, accent, drawable_dir, mipmap_dir):
+    """Write the glyph's concept outputs, its Android triple, and stage it into the app."""
+    mark_box = MARK * ICON_CELL
+    glyph_doc = svg_doc_paths(mark_box, mark_box, [(ink, g["d"]), (accent, g["accent"]["d"])],
+                              comment="Omdroid glyph: the mark, 108 units scaled to %d" % mark_box)
+    write(os.path.join(out, "icon.svg"), glyph_doc)
+    tile = svg_doc_paths(mark_box, mark_box, [(ink, g["d"]), (accent, g["accent"]["d"])], bg=paper,
+                         comment="Omdroid glyph: the icon tile")
+    write(os.path.join(out, "icon-tile.svg"), tile)
+    for size in (512, 48):
+        sh(RSVG, "-w", str(size), "-h", str(size), os.path.join(out, "icon-tile.svg"),
+           "-o", os.path.join(out, "icon-%d.png" % size))
+    masked_png(os.path.join(out, "icon-48.png"), 48, "circle").save(os.path.join(out, "masked-circle-48.png"))
+    masked_png(os.path.join(out, "icon-48.png"), 48, "squircle").save(os.path.join(out, "masked-squircle-48.png"))
+    shutil.copyfile(os.path.join(out, "icon-512.png"), os.path.join(ROOT, "omdroid-icon-512.png"))
+
+    word, word_w, _ = word_cells()
+    scale = mark_box / 108.0
+    lock_w = mark_box + LOCK_GAP + word_w * WORD_CELL
+    wy = (mark_box - CAP_CELLS * WORD_CELL) // 2
+    for name, ground, mark_ink, accent_col, word_ink in (("lockup-dark", GROUND, paper, raw_accent, DARK_WORD),
+                                                        ("lockup-light", WHITE, ink, accent, ink)):
+        body = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">'
+                % (lock_w, mark_box, lock_w, mark_box),
+                '<g transform="scale(%s)">' % _num(scale),
+                '<path fill="%s" d="%s"/>' % (mark_ink, g["d"]),
+                '<path fill="%s" d="%s"/>' % (accent_col, g["accent"]["d"]),
+                '</g>',
+                '<path fill="%s" d="%s"/>' % (word_ink, path_data(word, WORD_CELL, mark_box + LOCK_GAP, wy)),
+                "</svg>"]
+        lock = "\n".join(body) + "\n"
+        write(os.path.join(out, name + ".svg"), lock)
+        sh(RSVG, "-h", "512", os.path.join(out, name + ".svg"), "-o", os.path.join(out, name + ".png"))
+
+    fg = svg_to_vector(svg_doc_paths(108, 108, [(ink, g["d"]), (accent, g["accent"]["d"])],
+                                     comment="Omdroid glyph foreground: the typeface's O, cap 64 units"))
+    mono = svg_to_vector(svg_doc_paths(108, 108, [(WHITE, g["d"])],
+                                       comment="Omdroid glyph monochrome: the glyph alone, no accent, no ground"))
+    background = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<!-- Omdroid glyph: flat paper ground. -->\n'
+        '<shape xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:shape="rectangle">\n'
+        '    <solid android:color="%s" />\n'
+        '</shape>\n' % paper)
+    adaptive = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<!-- Omdroid glyph adaptive icon (background + foreground + monochrome). -->\n'
+        '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '    <background android:drawable="@drawable/ic_launcher_background" />\n'
+        '    <foreground android:drawable="@drawable/ic_launcher_foreground" />\n'
+        '    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />\n'
+        '</adaptive-icon>\n')
+    tf_adaptive = adaptive.replace("ic_launcher_", "ic_tensorfold_")
+    tile_vector = svg_to_vector(svg_doc_paths(
+        108, 108, [(paper, "M 0 0 H 108 V 108 H 0 Z"), (ink, g["d"]), (accent, g["accent"]["d"])],
+        comment="Omdroid glyph tile: the icon as a square (launcher screen, docs)"))
+    for name, text in (("ic_launcher_foreground", fg), ("ic_launcher_monochrome", mono),
+                       ("ic_launcher_background", background), ("ic_launcher", adaptive),
+                       ("ic_tensorfold_foreground", fg), ("ic_tensorfold_monochrome", mono),
+                       ("ic_tensorfold_background", background), ("ic_launcher_tensorfold", tf_adaptive),
+                       ("ic_launcher_tile", tile_vector)):
+        write(os.path.join(out, "android", name + ".xml"), text)
+    return stage_android(out, drawable_dir, mipmap_dir, tf_adaptive)
+
+
+def stage_android(out, drawable_dir, mipmap_dir, tf_adaptive):
+    """Copy the generator's android/*.xml into the app's resource dirs and report each one."""
+    staged = []
+    pairs = [
+        ("ic_launcher_background.xml", os.path.join(drawable_dir, "ic_launcher_background.xml")),
+        ("ic_launcher_foreground.xml", os.path.join(drawable_dir, "ic_launcher_foreground.xml")),
+        ("ic_launcher_monochrome.xml", os.path.join(drawable_dir, "ic_launcher_monochrome.xml")),
+        ("ic_tensorfold_background.xml", os.path.join(drawable_dir, "ic_tensorfold_background.xml")),
+        ("ic_tensorfold_foreground.xml", os.path.join(drawable_dir, "ic_tensorfold_foreground.xml")),
+        ("ic_tensorfold_monochrome.xml", os.path.join(drawable_dir, "ic_tensorfold_monochrome.xml")),
+        ("ic_launcher_tile.xml", os.path.join(drawable_dir, "ic_launcher_tile.xml")),
+        ("ic_launcher.xml", os.path.join(mipmap_dir, "ic_launcher.xml")),
+    ]
+    for name, dest in pairs:
+        src = os.path.join(out, "android", name)
+        before = open(dest, "rb").read() if os.path.exists(dest) else None
+        shutil.copyfile(src, dest)
+        after = open(dest, "rb").read()
+        staged.append((dest, "unchanged" if before == after else "staged"))
+    tf_dest = os.path.join(mipmap_dir, "ic_launcher_tensorfold.xml")
+    before = open(tf_dest, "rb").read() if os.path.exists(tf_dest) else None
+    write(tf_dest, tf_adaptive)
+    staged.append((tf_dest, "unchanged" if before == tf_adaptive.encode() else "staged"))
+    tf_mipmap_dir = os.path.join(APP_RES_TF, "mipmap-anydpi-v26")
+    for name in ("ic_launcher.xml", "ic_launcher_round.xml", "ic_launcher_tensorfold.xml"):
+        dest = os.path.join(tf_mipmap_dir, name)
+        before = open(dest, "rb").read() if os.path.exists(dest) else None
+        write(dest, tf_adaptive)
+        staged.append((dest, "unchanged" if before == tf_adaptive.encode() else "staged"))
+    return staged
+
+
+def stage_line(staged):
+    base = os.path.dirname(os.path.dirname(APP_RES))
+    return "STAGE d %s" % ", ".join("%s %s" % (os.path.relpath(d, base).replace(os.sep, "/"), st)
+                                    for d, st in staged)
+
+
 def concept_d(drawable_dir, mipmap_dir):
     """Concept D's two candidates, every check, and the staged Android resources for the chosen one."""
     out = os.path.join(CONCEPTS, "d")
@@ -1164,8 +1570,15 @@ def concept_d(drawable_dir, mipmap_dir):
                  region_bbox[0], region_bbox[1], aw, ah, block_px, need))
         results[(name, "48px")] = ok6
 
+    # ---- the real glyph candidate: the product's own typeface
+    glyph = glyph_candidate(out, paper, ink, raw_accent, accent, results)
+
     # ---- the chosen candidate's concept outputs (top-level copies, lockups, ascii, Android triple)
     chosen = D_CHOSEN
+    if chosen == "glyph":
+        print(stage_line(glyph_ship(out, glyph, paper, ink, raw_accent, accent, drawable_dir, mipmap_dir)))
+        results[("d", "staged")] = True
+        return results, chosen
     spec = D_CANDIDATES[chosen]
     lit, acc, w, h = candidate_bitmap(chosen, spec)
     ink_cells = frozenset(lit - acc)
@@ -1243,37 +1656,8 @@ def concept_d(drawable_dir, mipmap_dir):
         write(os.path.join(out, "android", name + ".xml"), text)
 
     # ---- staging: the resources the app actually loads
-    staged = []
-    pairs = [
-        ("ic_launcher_background.xml", os.path.join(drawable_dir, "ic_launcher_background.xml")),
-        ("ic_launcher_foreground.xml", os.path.join(drawable_dir, "ic_launcher_foreground.xml")),
-        ("ic_launcher_monochrome.xml", os.path.join(drawable_dir, "ic_launcher_monochrome.xml")),
-        ("ic_tensorfold_background.xml", os.path.join(drawable_dir, "ic_tensorfold_background.xml")),
-        ("ic_tensorfold_foreground.xml", os.path.join(drawable_dir, "ic_tensorfold_foreground.xml")),
-        ("ic_tensorfold_monochrome.xml", os.path.join(drawable_dir, "ic_tensorfold_monochrome.xml")),
-        ("ic_launcher_tile.xml", os.path.join(drawable_dir, "ic_launcher_tile.xml")),
-        ("ic_launcher.xml", os.path.join(mipmap_dir, "ic_launcher.xml")),
-    ]
-    for name, dest in pairs:
-        src = os.path.join(out, "android", name)
-        before = open(dest, "rb").read() if os.path.exists(dest) else None
-        shutil.copyfile(src, dest)
-        after = open(dest, "rb").read()
-        staged.append((dest, "unchanged" if before == after else "staged"))
-    tf_dest = os.path.join(mipmap_dir, "ic_launcher_tensorfold.xml")
-    before = open(tf_dest, "rb").read() if os.path.exists(tf_dest) else None
-    write(tf_dest, tf_adaptive)
-    staged.append((tf_dest, "unchanged" if before == tf_adaptive.encode() else "staged"))
-    # The standalone tensorfold product loads its launcher icon from the flavour source set, so the
-    # same triple is written there: the APK on the phone must show the disc, not the retired brand.
-    tf_mipmap_dir = os.path.join(APP_RES_TF, "mipmap-anydpi-v26")
-    for name in ("ic_launcher.xml", "ic_launcher_round.xml", "ic_launcher_tensorfold.xml"):
-        dest = os.path.join(tf_mipmap_dir, name)
-        before = open(dest, "rb").read() if os.path.exists(dest) else None
-        write(dest, tf_adaptive)
-        staged.append((dest, "unchanged" if before == tf_adaptive.encode() else "staged"))
-    print("STAGE d %s" % ", ".join("%s %s" % (os.path.relpath(d, os.path.dirname(os.path.dirname(APP_RES)))
-                                              .replace(os.sep, "/"), state) for d, state in staged))
+    staged = stage_android(out, drawable_dir, mipmap_dir, tf_adaptive)
+    print(stage_line(staged))
     results[("d", "staged")] = True
 
     return results, chosen
@@ -1672,7 +2056,7 @@ def contact_sheet(icons, chosen="d-orb"):
             cells.append(ground_block(lock, ground))
         sheet.add_row(name.upper(), cells)
 
-    for name in ("d-orb", "d-o", "dot-9", "dot-13"):
+    for name in ("d-orb", "d-o", "dot-9", "dot-13", "glyph"):
         cand = os.path.join(CONCEPTS, "d", "candidates", name)
         cells = [Image.open(os.path.join(cand, "icon-512.png")).convert("RGB")]
         for suffix in ("icon-48", "masked-circle-48", "masked-squircle-48"):
