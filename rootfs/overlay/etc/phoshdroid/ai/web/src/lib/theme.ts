@@ -1,12 +1,12 @@
-// The palette is an explicit preference, not an echo of the system theme: paper ships by default,
-// because a phone in system dark mode must not turn the app charcoal. `auto` stays available for
-// anyone who wants the system to decide; the settings sheet offers the two explicit choices.
+// A stored choice wins; with nothing stored the page follows the system, so the chat matches the
+// panel's own appearance choice instead of forcing paper at night. The settings sheet offers the
+// two explicit choices, and `auto` keeps the system followed deliberately.
 
 export type Theme = 'paper' | 'night';
 export type ThemeChoice = Theme | 'auto';
 
 export const THEME_KEY = 'omdroid.ui.theme';
-export const DEFAULT_THEME_CHOICE: ThemeChoice = 'paper';
+export const DEFAULT_THEME_CHOICE: ThemeChoice = 'auto';
 
 /** A stored choice wins; a missing or unknown value is paper; only `auto` consults the system. */
 export function resolveTheme(stored: string | null | undefined, prefersDark: boolean): Theme {

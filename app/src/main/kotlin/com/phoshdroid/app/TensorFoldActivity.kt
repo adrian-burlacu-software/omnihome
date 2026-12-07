@@ -9,6 +9,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -61,10 +62,12 @@ import com.phoshdroid.app.agent.VoiceChoice
 import com.phoshdroid.app.agent.VoiceRanking
 import com.phoshdroid.app.agent.VoiceSnapshot
 import com.phoshdroid.app.ai.AiModelFile
+import com.phoshdroid.app.ai.AppearancePreferences
 import com.phoshdroid.app.ai.DownloadNetworkDecision
 import com.phoshdroid.app.ai.DownloadSpacePlan
 import com.phoshdroid.app.ai.MatrixSplashView
 import com.phoshdroid.app.ai.ModelCatalogue
+import com.phoshdroid.app.ai.resolveNight
 import android.system.Os
 import android.system.OsConstants
 import com.phoshdroid.app.ai.AiEngineFile
@@ -185,11 +188,11 @@ class TensorFoldActivity : AppCompatActivity() {
     private var activeActionDialogPositiveAccent = false
     private var webViewLoadedForCurrentSession = false
     /**
-     * The palette the panel is painted with. It is a constant of the build's preference today
-     * (paper) and is never derived from the system configuration — that was the source of a
-     * dark masthead over a paper page.
+     * The palette the panel is painted with. `system` follows the phone; an explicit choice in the
+     * appearance preference overrides it. The chat page resolves its own palette from the same
+     * signal, so the masthead and the page agree in either mode.
      */
-    private val paletteIsNight: Boolean = TensorFoldPalette.DEFAULT_IS_NIGHT
+    private var paletteIsNight: Boolean = TensorFoldPalette.DEFAULT_IS_NIGHT
     private var palette: TensorFoldColors = TensorFoldPalette.LIGHT
     private var voiceBridge: VoiceBridge? = null
     private var voiceSnapshot: VoiceSnapshot = VoiceSnapshot()
@@ -244,12 +247,13 @@ class TensorFoldActivity : AppCompatActivity() {
         ) { granted -> voiceBridge?.onMicPermissionResult(granted) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // ONE switch decides the appearance: the stored preference (paper today). It sets the
+        // ONE switch decides the appearance: the stored choice (system unless set). It sets the
         // AppCompat night mode — so every resource, theme attribute and dialog resolves the same
-        // way — and the palette that `applyTheme` paints with. Nothing else selects a palette;
-        // in particular the system configuration never does, which is what produced a dark
-        // masthead over a paper page when the activity used to follow `Configuration.uiMode`.
-        delegate.localNightMode = appCompatNightMode(TensorFoldPalette.DEFAULT_IS_NIGHT)
+        // way — and the palette that `applyTheme` paints with. The stored appearance decides;
+        // `system` follows the phone, and the chat page resolves the same signal, so the two
+        // cannot disagree.
+        paletteIsNight = resolveNight(AppearancePreferences.read(this), systemNight())
+        delegate.localNightMode = appCompatNightMode(paletteIsNight)
         super.onCreate(savedInstanceState)
         // Draw edge-to-edge consistently on Android 12-16 so the masthead extends behind the
         // status bar and window.decorView's background fills the navigation bar area.
@@ -301,7 +305,7 @@ class TensorFoldActivity : AppCompatActivity() {
         monoTypeface = ResourcesCompat.getFont(this, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
         matrixSplashView.setMonoTypeface(monoTypeface)
 
-        palette = TensorFoldPalette.default()
+        palette = TensorFoldPalette.forNightMode(paletteIsNight)
 
         val mastheadBaseLeft = masthead.paddingLeft
         val mastheadBaseTop = masthead.paddingTop
@@ -2623,6 +2627,11 @@ class TensorFoldActivity : AppCompatActivity() {
 
     private fun appCompatNightMode(isNight: Boolean): Int =
         if (isNight) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+
+    /** The phone's own night setting, which only the `system` appearance choice consults. */
+    private fun systemNight(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
 
     /** A flat fill with no stroke and no radius: the editorial replacement for the old cards. */
     private fun flatFill(fillColor: Int): GradientDrawable = GradientDrawable().apply { setColor(fillColor) }

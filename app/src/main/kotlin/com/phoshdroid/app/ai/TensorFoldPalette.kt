@@ -43,13 +43,10 @@ data class ContrastPair(
 
 object TensorFoldPalette {
     /**
-     * Paper is the panel's default surface, independent of the system dark-mode setting, because the
-     * chat page it hosts renders paper by default. `TensorFoldActivity` pins
-     * `AppCompatDelegate.MODE_NIGHT_NO` to that effect.
-     *
-     * TODO(r20+): when the app grows a stored appearance preference, feed it into
-     * `forNightMode()` here and drop the pinned mode — the night palette below is already colour-
-     * checked, it is simply unreachable while the mode is pinned.
+     * Paper is the panel's surface when nothing selects otherwise. `TensorFoldActivity` resolves
+     * the stored appearance (`system`, `light`, `dark`) with [resolveNight] and paints
+     * [forNightMode]; the chat page resolves the same signal, so the masthead and the page agree.
+     * The night palette below is colour-checked, not a fallback.
      */
     const val DEFAULT_IS_NIGHT: Boolean = false
 
