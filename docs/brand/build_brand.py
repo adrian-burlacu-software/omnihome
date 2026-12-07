@@ -310,27 +310,15 @@ D_ORB_ROWS = [
 ]
 D_ORB_RADIUS = 6.3      # the disc the crescent is carved out of, in cells
 
-# d-o: the wordmark's first letter as a cell form — a blocky O, two-cell strokes on a 7x9 grid, one
-# vermilion cell at its upper-left shoulder. The counter is 3x5.
+# d-o: the wordmark's first letter as a cell form — a blocky O, two-cell strokes on a 7x8 grid, with
+# a 2x2 vermilion block in the counter's upper-left corner. The counter is 3x4 cells, which is what
+# keeps the letter from reading as a zero at 48 px; the block sits inside it, so the accent is a lit
+# corner rather than a chip of paint on the outside edge.
 D_O_ROWS = [
-    ".R####.",
-    "#######",
-    "##...##",
-    "##...##",
-    "##...##",
-    "##...##",
-    "##...##",
-    "#######",
     ".#####.",
-]
-
-# The 7x8 O, drawn for the sheet only: a 3x4 counter is what makes an O read as a letter rather than
-# a zero at 48 px, so the sheet shows both and the report says which one reads.
-D_O_WIDE_ROWS = [
-    ".R####.",
     "#######",
-    "##...##",
-    "##...##",
+    "##RR.##",
+    "##RR.##",
     "##...##",
     "##...##",
     "#######",
@@ -346,12 +334,12 @@ D_CANDIDATES = {
               "android_cell": 5, "android_offset_x": 21, "android_offset_y": 21,
               "lock_cell": 38, "lock_offset_x": 9, "lock_offset_y": 9},
     "d-o": {"rows": D_O_ROWS, "radius": None, "holes": "==1",
-            "android_cell": 6, "android_offset_x": 33, "android_offset_y": 27,
-            "lock_cell": 56, "lock_offset_x": (512 - 7 * 56) // 2, "lock_offset_y": (512 - 9 * 56) // 2},
+            "android_cell": 6, "android_offset_x": 33, "android_offset_y": 30,
+            "lock_cell": 56, "lock_offset_x": (512 - 7 * 56) // 2, "lock_offset_y": (512 - 8 * 56) // 2},
 }
 
 # Which candidate the report recommends, the top-level copies and the staged resources use.
-D_CHOSEN = "d-orb"
+D_CHOSEN = "d-o"
 
 
 def disc_cells(n, radius):
@@ -940,9 +928,12 @@ def concept_d(drawable_dir, mipmap_dir):
                   % (name, "PASS" if len(acc) == 3 else "FAIL", len(acc), shades, spec["radius"]))
             results[(name, "accent")] = len(acc) == 3
         else:
-            print("D3b %s accent %s %d cell at the shoulder: %s"
-                  % (name, "PASS" if len(acc) == 1 else "FAIL", len(acc), sorted(acc)))
-            results[(name, "accent")] = len(acc) == 1
+            aw = max(c[0] for c in acc) - min(c[0] for c in acc) + 1
+            ah = max(c[1] for c in acc) - min(c[1] for c in acc) + 1
+            print("D3b %s accent %s %d cells in a %dx%d block at (%d,%d): the counter's upper-left "
+                  "corner" % (name, "PASS" if len(acc) == 4 else "FAIL", len(acc), aw, ah,
+                              min(c[0] for c in acc), min(c[1] for c in acc)))
+            results[(name, "accent")] = len(acc) == 4
 
         # candidate tiles at 512, 48 and 48 through both launcher masks
         cand = os.path.join(out, "candidates", name)
@@ -977,10 +968,11 @@ def concept_d(drawable_dir, mipmap_dir):
         r_ink, r_raw = contrast(ink, paper), contrast(raw_accent, paper)
         r_cut, r_ink2 = contrast(accent, paper), contrast(PRODUCT["ink_2"], paper)
         ok4 = not extra and r_ink >= 4.5 and r_cut >= 4.5 and r_ink2 >= 4.5
-        print("D4  %s palette %s %s; contrast ink/paper %.2f, vermilion/paper %.2f%s, cut %s %.2f, "
-              "ink-2/paper %.2f (floor 4.5)"
+        print("D4  %s palette %s %s; contrast ink/paper %.2f, vermilion/paper %.2f%s, cut %s %.2f "
+              "on paper %.2f on ink, ink-2/paper %.2f (floor 4.5)"
               % (name, "PASS" if ok4 else "FAIL", " ".join(sorted(used)), r_ink, r_raw,
-                 " below AA -> darker cut" if raw_accent != accent else "", accent, r_cut, r_ink2))
+                 " below AA -> darker cut" if raw_accent != accent else "", accent, r_cut,
+                 contrast(accent, ink), r_ink2))
         results[(name, "palette")] = ok4
 
         # D5: every cell centre in the 512 render against the bitmap
@@ -1009,35 +1001,24 @@ def concept_d(drawable_dir, mipmap_dir):
         largest = max((len(c) for c in enclosed_cells), default=0)
         need = spec["holes"]
         ok6 = (len(enclosed_cells) >= 1) if need == ">=1" else (len(enclosed_cells) == 1)
+        px_per_cell = 48.0 / 108.0 * spec["android_cell"]
+        aw = max(c[0] for c in acc) - min(c[0] for c in acc) + 1
+        ah = max(c[1] for c in acc) - min(c[1] for c in acc) + 1
+        block_px = max(aw, ah) * px_per_cell
+        region_bbox = (0, 0, 0, 0)
+        if enclosed_cells:
+            big = max(enclosed_cells, key=len)
+            region_bbox = (max(c[0] for c in big) - min(c[0] for c in big) + 1,
+                           max(c[1] for c in big) - min(c[1] for c in big) + 1)
+        ok6 = ok6 and block_px >= 2.0
+        if name == "d-o":
+            ok6 = ok6 and region_bbox[0] >= 3 and region_bbox[1] >= 4
         print("D6  %s 48 px %s coverage %.1f%% of the tile, %d distinct interior holes at 48 px, "
-              "%d interior paper region(s) in the bitmap (largest %d cells; requirement %s)"
-              % (name, "PASS" if ok6 else "FAIL", coverage, holes_px, len(enclosed_cells), largest, need))
+              "%d interior paper region(s) in the bitmap (largest %d cells, %dx%d cells); accent "
+              "%dx%d cells = %.2f px at 48; requirement %s"
+              % (name, "PASS" if ok6 else "FAIL", coverage, holes_px, len(enclosed_cells), largest,
+                 region_bbox[0], region_bbox[1], aw, ah, block_px, need))
         results[(name, "48px")] = ok6
-
-    # ---- the 7x8 O, drawn for the sheet: a 3x4 counter is what reads as a letter, not a zero
-    wide_rows = D_O_WIDE_ROWS
-    wide_spec = dict(D_CANDIDATES["d-o"], rows=wide_rows)
-    wide_lit, wide_acc, wide_w, wide_h = candidate_bitmap("d-o 7x8", wide_spec)
-    cand = os.path.join(out, "candidates", "d-o-7x8")
-    os.makedirs(cand, exist_ok=True)
-    lock_cell = 56
-    tile = svg_doc(TILE * ICON_CELL, TILE * ICON_CELL,
-                   [(ink, frozenset(wide_lit - wide_acc), lock_cell,
-                     (TILE * ICON_CELL - wide_w * lock_cell) // 2,
-                     (TILE * ICON_CELL - wide_h * lock_cell) // 2),
-                    (accent, wide_acc, lock_cell,
-                     (TILE * ICON_CELL - wide_w * lock_cell) // 2,
-                     (TILE * ICON_CELL - wide_h * lock_cell) // 2)],
-                   bg=paper, comment="Omdroid d-o, 7x8 grid (3x4 counter)")
-    write(os.path.join(cand, "icon-tile.svg"), tile)
-    for size in (512, 48):
-        sh(RSVG, "-w", str(size), "-h", str(size), os.path.join(cand, "icon-tile.svg"),
-           "-o", os.path.join(cand, "icon-%d.png" % size))
-    masked_png(os.path.join(cand, "icon-48.png"), 48, "circle").save(os.path.join(cand, "masked-circle-48.png"))
-    masked_png(os.path.join(cand, "icon-48.png"), 48, "squircle").save(os.path.join(cand, "masked-squircle-48.png"))
-    wide_enclosed, _ = paper_regions(wide_lit, wide_w, wide_h)
-    print("D6b d-o 7x8 variant %d counter(s) at %dx%d, sheet only (the 7x9 O reads as a zero)" %
-          (len(wide_enclosed), wide_w, wide_h))
 
     # ---- the chosen candidate's concept outputs (top-level copies, lockups, ascii, Android triple)
     chosen = D_CHOSEN
@@ -1549,13 +1530,13 @@ def contact_sheet(icons, chosen="d-orb"):
             cells.append(ground_block(lock, ground))
         sheet.add_row(name.upper(), cells)
 
-    for name in ("d-orb", "d-o", "d-o-7x8"):
+    for name in ("d-orb", "d-o"):
         cand = os.path.join(CONCEPTS, "d", "candidates", name)
         cells = [Image.open(os.path.join(cand, "icon-512.png")).convert("RGB")]
         for suffix in ("icon-48", "masked-circle-48", "masked-squircle-48"):
             im = Image.open(os.path.join(cand, suffix + ".png")).convert("RGB")
             cells.append(im.resize((192, 192), Image.NEAREST))
-        label = name.upper().replace("D-O-7X8", "D-O 7x8")
+        label = name.upper()
         if name == chosen:
             label += " *"
             for filename, ground in (("lockup-dark.svg", GROUND), ("lockup-light.svg", WHITE)):

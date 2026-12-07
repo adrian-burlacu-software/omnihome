@@ -7,8 +7,8 @@
         android:pathData="M 0 0 H 108 V 108 H 0 Z"/>
     <path
         android:fillColor="#141413"
-        android:pathData="M 46 21 H 61 V 31 H 46 Z M 36 26 H 46 V 31 H 36 Z M 61 26 H 71 V 81 H 61 Z M 31 31 H 41 V 36 H 31 Z M 71 31 H 76 V 76 H 71 Z M 26 36 H 36 V 46 H 26 Z M 56 36 H 61 V 86 H 56 Z M 76 36 H 81 V 71 H 76 Z M 51 41 H 56 V 86 H 51 Z M 21 46 H 31 V 61 H 21 Z M 46 46 H 51 V 86 H 46 Z M 81 46 H 86 V 61 H 81 Z M 41 51 H 46 V 81 H 41 Z M 31 56 H 41 V 76 H 31 Z M 26 61 H 31 V 71 H 26 Z M 36 76 H 41 V 81 H 36 Z"/>
+        android:pathData="M 39 30 H 69 V 42 H 39 Z M 33 36 H 39 V 72 H 33 Z M 69 36 H 75 V 72 H 69 Z M 39 42 H 45 V 78 H 39 Z M 63 42 H 69 V 78 H 63 Z M 45 66 H 63 V 78 H 45 Z"/>
     <path
         android:fillColor="#B83410"
-        android:pathData="M 41 31 H 46 V 36 H 41 Z M 46 41 H 51 V 46 H 46 Z M 41 46 H 46 V 51 H 41 Z"/>
+        android:pathData="M 45 42 H 57 V 54 H 45 Z"/>
 </vector>

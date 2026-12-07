@@ -613,54 +613,46 @@ and `mipmap-anydpi-v26/ic_launcher.xml` are byte-identical to `concepts/a/androi
 C stay in `concepts/` as the record of what was considered. The constant was renamed from
 `PROVISIONAL`; the generator's outputs are byte-identical before and after the rename.
 
-## Concept D — two launcher-icon candidates, judged at 48 px (r20)
+## Concept D — the O, shipped (r20)
 
-Phil rejected the first disc on sight: *"it reads as a SOLID INK BLOB with a red patch on the
-upper-left shoulder … every cell is lit so there is no interior and nothing spherical … the numbers
-all passed because they check geometry, not legibility of the IDEA."* That is the right diagnosis:
-every check below measures a property, and none of them measured whether the mark says anything.
+The first disc was rejected on sight ("a SOLID INK BLOB with a red patch"), so concept D was drawn
+twice: `d-orb`, a disc with a carved paper crescent, and `d-o`, the wordmark's first letter. Phil
+judged the sheet and **chose the O**: the orb's highlight is the loudest element in the mark and it
+reads as a crescent moon or a bitten disc, while the O reads as a letter at 48 px and is the
+wordmark's own first letter.
 
-Concept D is now drawn twice. Both are in `concepts/d/candidates/`, both are in `contact-sheet.png`
-at 512 px, at 48 px, and at 48 px through the launcher's circle and squircle masks, and the
-recommendation is `D_CHOSEN = "d-orb"`.
+The shipped form is the revision he asked for:
 
-### d-orb — a solid ink disc with a carved paper crescent
+- **d-o on a 7 x 8 grid** — the 7 x 9 version's 3 x 5 counter read as a **zero** at 48 px; the 7 x 8
+  form's counter is **3 x 4 cells**, which is what makes it a letter.
+- **The vermilion moved inside.** It is no longer a chip on the outside shoulder; it is a **2 x 2-cell
+  block of `#B83410` in the counter's upper-left corner**. Measured: **5.33 px at 48 dp** (two cells of
+  6 units at 48/108), clear of the 2 px floor. At 48 px it reads as a lit red corner inside the
+  paper counter — the one detail that survives the size drop. Nothing else was changed: no lit run is
+  under 2 cells, so no counter-side chamfer had to be cut (D3 prints 2/2), and the outer silhouette
+  keeps the wordmark O's single-cell corner cuts.
+- **Contrast, measured both ways**: the accent is `#B83410`, **5.17 : 1 on paper** (the panel's
+  accent-text cut, since the raw `#D2451E` is 3.97 : 1 and fails AA) and **3.10 : 1 against the ink**
+  it sits inside. The block reads on paper, not as a tint of the ink: at 48 px it is a saturated brick
+  red against the near-black strokes, not a darker patch.
 
-A 13-cell ink disc with a paper crescent carved out of its upper-left, two cells deep and stepped,
-**two cells in from the rim** (rings 3-4), with three vermilion cells along the inner edge the
-crescent reveals. Keeping two cells of ink outside the crescent is what makes it read as a lit limb
-*inside* a disc rather than a bite out of its edge — and it is also what keeps every lit run ≥ 2
-cells, which the one-cell-inside version could not (its taper left single-cell ink slivers). The
-carve is read off the plate's own form: `lib/ascii.ts` lights a sphere from
-`(-0.42, -0.5, 0.76)` and check D3b prints each accent cell's shade from that model.
+### The two candidates, as measured
 
-### d-o — the wordmark's first letter
+| Candidate | Grid | Cell at 48 dp | Coverage at 48 px | Interior holes | Accent | Verdict |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| **d-o (shipped)** | 7 x 8 | **2.67 px** | **25.6 %** | 1 (the counter, 3x4 cells) | 2x2 cells = **5.33 px** | chosen |
+| d-orb | 13 x 13 | 2.22 px | 30.5 % | 1 (the crescent, 13 cells) | 3 cells | rejected on sight |
 
-A blocky O from two-cell strokes on the 7 x 9 grid the brief pinned: 7 wide, 9 tall, counter 3 x 5,
-with one vermilion cell at its upper-left shoulder. `concepts/d/candidates/d-o-7x8/` draws the same
-letter on a 7 x 8 grid (counter 3 x 4) as the counter-example.
+Both rows stay in `contact-sheet.png` for the record: 512 px, 48 px, and 48 px through the launcher's
+circle and squircle masks. `D_CHOSEN = "d-o"`.
 
-### What each one looks like at 48 px (viewed 1:1, not hoped for)
+### What they look like at 48 px (viewed 1:1)
 
-| Candidate | At 512 px | At 48 px, true size |
-| --- | --- | --- |
-| **d-orb** | a solid ink disc with a clean paper crescent sweeping the upper-left limb and a vermilion stepped arc just inside it | a dark disc with a bright sliver on its top-left edge and a faint red line: reads as a sphere lit from the upper-left, not a coin. Survives the circle and squircle masks unchanged — the crescent sits inside the mask. |
-| **d-o** (7 x 9) | a bold rounded rectangle with a tall rectangular hole and a red notch at the top-left | reads as a **zero**: a dark glyph with a vertical slot. The red cell is a small chip on the shoulder, not a highlight. |
-| **d-o** (7 x 8, sheet only) | the same weight with a squarer counter | reads as a bold **letter O** — the counter's proportion is what decides it, not the corner cuts. |
-
-**So the 7 x 9 O does not pass its own acceptance test** ("must not read as a zero"); the 7 x 8
-counter is the version that does, and it is drawn in the sheet so the choice is visible rather than
-argued.
-
-### Recommendation: d-orb
-
-- It reads as a solid, lit object at 48 px, which is the job.
-- It survives any launcher mask (circle and squircle are in the sheet) because the crescent is
-  inside the silhouette.
-- It is the product's own mark — the plate's sphere at cell scale — not a second letterform
-  competing with the wordmark, and it cannot be read as a digit.
-
-The 7 x 8 O is a reasonable second choice if the letterform is wanted; the 7 x 9 one is not.
+- **d-o**: a bold rounded O — dark strokes, a paper counter and a brick-red square in its upper-left
+  corner. It reads as a letter at true 48 px, and the red corner is still legible; in the circle and
+  squircle masks the glyph sits well inside the crop.
+- **d-orb**: a dark disc with a bright crescent on the upper-left. At 48 px the crescent is the mark's
+  dominant element, which is why it reads as a moon rather than as a sphere with a light source.
 
 ### Check lines (verbatim, `python3 docs/brand/build_brand.py`)
 
@@ -669,62 +661,56 @@ D1  d-orb safe-zone PASS x 21..86 y 21..86 inside the 21..87 box of 108 (13x13 g
 D3  d-orb stroke PASS shortest run of lit cells 2 horizontal / 2 vertical (floor 2); 108 lit cells of 169
 D3b d-orb accent PASS 3 cells on the lit edge: 4,2 0.905; 5,4 0.926; 4,5 0.915 (disc radius 6.3 cells)
 D2  d-orb integer geometry PASS cell 38 units, offsets 21/21, 2 paths, all integer M/H/V/Z, axis-aligned
-D4  d-orb palette PASS #141413 #b83410 #f2efe9; contrast ink/paper 16.06, vermilion/paper 3.97 below AA -> darker cut, cut #B83410 5.17, ink-2/paper 6.44 (floor 4.5)
+D4  d-orb palette PASS #141413 #b83410 #f2efe9; contrast ink/paper 16.06, vermilion/paper 3.97 below AA -> darker cut, cut #B83410 5.17 on paper 3.10 on ink, ink-2/paper 6.44 (floor 4.5)
 D5  d-orb raster PASS 169 cell centres sampled in icon-512.png, 0 mismatches against the bitmap (ink, accent, paper)
-D6  d-orb 48 px PASS coverage 30.5% of the tile, 1 distinct interior holes at 48 px, 1 interior paper region(s) in the bitmap (largest 13 cells; requirement >=1)
-D1  d-o safe-zone PASS x 33..75 y 27..81 inside the 21..87 box of 108 (7x9 grid, cell 6, frame untouched)
-D3  d-o stroke PASS shortest run of lit cells 2 horizontal / 2 vertical (floor 2); 44 lit cells of 63
-D3b d-o accent PASS 1 cell at the shoulder: [(1, 0)]
-D2  d-o integer geometry PASS cell 56 units, offsets 33/27, 2 paths, all integer M/H/V/Z, axis-aligned
-D4  d-o palette PASS #141413 #b83410 #f2efe9; contrast ink/paper 16.06, vermilion/paper 3.97 below AA -> darker cut, cut #B83410 5.17, ink-2/paper 6.44 (floor 4.5)
-D5  d-o raster PASS 63 cell centres sampled in icon-512.png, 0 mismatches against the bitmap (ink, accent, paper)
-D6  d-o 48 px PASS coverage 27.1% of the tile, 1 distinct interior holes at 48 px, 1 interior paper region(s) in the bitmap (largest 15 cells; requirement ==1)
-D6b d-o 7x8 variant 1 counter(s) at 7x8, sheet only (the 7x9 O reads as a zero)
-D7  determinism digest 102 files (generated tree + 12 staged resources, sources excluded), aggregate sha256 e861120233c571743462f6fb0c686d588ed0052ef67afa930f5cce8f4d74dfae
+D6  d-orb 48 px PASS coverage 30.5% of the tile, 1 distinct interior holes at 48 px, 1 interior paper region(s) in the bitmap (largest 13 cells, 6x5 cells); accent 2x4 cells = 8.89 px at 48; requirement >=1
+D1  d-o safe-zone PASS x 33..75 y 30..78 inside the 21..87 box of 108 (7x8 grid, cell 6, frame untouched)
+D3  d-o stroke PASS shortest run of lit cells 2 horizontal / 2 vertical (floor 2); 44 lit cells of 56
+D3b d-o accent PASS 4 cells in a 2x2 block at (2,2): the counter's upper-left corner
+D2  d-o integer geometry PASS cell 56 units, offsets 33/30, 2 paths, all integer M/H/V/Z, axis-aligned
+D4  d-o palette PASS #141413 #b83410 #f2efe9; contrast ink/paper 16.06, vermilion/paper 3.97 below AA -> darker cut, cut #B83410 5.17 on paper 3.10 on ink, ink-2/paper 6.44 (floor 4.5)
+D5  d-o raster PASS 56 cell centres sampled in icon-512.png, 0 mismatches against the bitmap (ink, accent, paper)
+D6  d-o 48 px PASS coverage 25.6% of the tile, 1 distinct interior holes at 48 px, 1 interior paper region(s) in the bitmap (largest 8 cells, 3x4 cells); accent 2x2 cells = 5.33 px at 48; requirement ==1
+D7  determinism digest 91 files (generated tree + 12 staged resources, sources excluded), aggregate sha256 7b183af0e07f0f24c13b66260f996b06056aed656f4f64fa8322564bbf237b98
 SUMMARY checks failed: none
 ```
 
-`D6` is the print the brief asked for: the lit-pixel coverage of the 48 px tile and the count of
-distinct interior paper regions, measured twice — by flood-fill on the rendered pixels (paper regions
-not reachable from the tile border) and on the bitmap itself (paper components that do not touch the
-grid edge). The orb's crescent is one enclosed paper region of 13 cells and one hole at 48 px; the
-O's counter is exactly one of each, which is what "exactly one counter" means.
+`D6` reports the two numbers the brief asked for at 48 px — the lit-pixel coverage and the count of
+distinct interior paper regions, measured by flood fill on the render and on the bitmap — plus the
+accent block's size in px and the counter's size in cells (3 x 4, so it cannot read as a zero).
 
 ### Rejected on the way (each measured, not guessed)
 
-- **The first solid disc** (every cell lit): no interior region at all, because it is solid, and on
-  sight a coin with a red patch. This is the design the earlier numbers blessed.
-- **The 9-cell orb**: the same carve at 9 cells makes each step a third of the disc; it reads as a
-  bitten coin, not a sphere.
-- **A crescent that opens through the rim** (carved from rings 2-3, so the paper merges with the
-  tile's ground): at 512 px it reads as a crescent *moon* — the silhouette loses its upper-left — and
-  its taper leaves single-cell ink slivers, failing the ≥ 2-cell run rule. Both were rendered
-  and looked at while this round ran; the shipped design keeps a two-cell rim and passes the rule.
-- **The 7 x 9 O**: reads as a zero at 48 px (see the table).
+- **The first solid disc** (every cell lit): no interior region at all, and on sight a coin with a red
+  patch. This is the design the earlier numbers blessed.
+- **The 9-cell orb**: each carve step is a third of the disc; it reads as a bitten coin.
+- **A crescent that opens through the rim** (rings 2-3): reads as a crescent moon, and its taper
+  leaves single-cell ink slivers, failing the >= 2-cell run rule.
+- **A 9-cell-wide O on the 7 x 9 grid with the 3 x 5 counter**: a zero at 48 px, and the accent on the
+  outside shoulder read as chipped paint.
+- **The orb as the shipped icon**: its highlight is the loudest element; a moon, not a sphere.
 
 ### Determinism
 
 Two consecutive runs, one digest each over the whole output set, identical:
-`e861120233c571743462f6fb0c686d588ed0052ef67afa930f5cce8f4d74dfae` on both. `sha256sum` over every
+`7b183af0e07f0f24c13b66260f996b06056aed656f4f64fa8322564bbf237b98` on both. `sha256sum` over every
 generated file plus the 12 staged resources diffs clean between the runs; the generator writes no
 timestamps.
 
 ### What the app loads
 
-The staged resources are **d-orb's**: `drawable/ic_launcher_{background,foreground,monochrome}.xml`,
-the same triple as `ic_tensorfold_*`, `drawable/ic_launcher_tile.xml`, and the three
-`app/src/tensorfold/res/mipmap-anydpi-v26/` declarations, which now point at the disc triple (the
-standalone APK on the phone is the `tensorfold` flavour, so its launcher icon had to move too). The
-retired indigo-to-magenta `ic_tensorfold_brand_*` pair is deleted. `activity_launcher.xml` draws
-`@drawable/ic_launcher_tile` — the foreground alone is ink on nothing over black.
-
-`docs/brand/omdroid-icon-512.png` is the 512 px store icon and is d-orb's tile.
+The staged resources are **d-o's**: `drawable/ic_launcher_{background,foreground,monochrome}.xml`, the
+same triple as `ic_tensorfold_*`, `drawable/ic_launcher_tile.xml`, and the three
+`app/src/tensorfold/res/mipmap-anydpi-v26/` declarations, which point at the triple (the phone runs the
+`tensorfold` flavour). The retired indigo-to-magenta `ic_tensorfold_brand_*` pair stays deleted.
+`activity_launcher.xml` draws `@drawable/ic_launcher_tile` — the foreground alone is ink on nothing
+over black. `docs/brand/omdroid-icon-512.png` is d-o's tile.
 
 ### Not verified without a device
 
-- How a real launcher masks it: the disc is 63 of the 66-unit safe circle and 63 of the 72-unit
-  masked circle, so no mask should clip it, and the 48 px circle/squircle crops in
-  `concepts/d/candidates/d-orb/` are the simulation — not a home screen.
+- How a real launcher masks it: the glyph is 42 x 48 units inside the 66-unit safe box and the 72-unit
+  masked circle, so no mask should clip it; the 48 px circle/squircle crops is the simulation, not a
+  home screen.
 - The themed-icon tint of the monochrome layer.
-- How the crescent reads on an OLED at arm's length; the 48 px crops were inspected at 1:1 and at 4x
+- How the 5.33 px red block reads on an OLED at arm's length; it was inspected at 1:1 and at 4x
   nearest-neighbour here, not on the phone.

@@ -336,14 +336,13 @@ class TensorFoldBrandingTest {
         assertEquals(product["ink"], (fgPaths.item(0) as Element).getAttributeNS(androidNs, "fillColor"))
         assertEquals(product["accent"], (fgPaths.item(1) as Element).getAttributeNS(androidNs, "fillColor"))
         val accentPath = (fgPaths.item(1) as Element).getAttributeNS(androidNs, "pathData")
-        // Three accent cells of five units; adjacent cells merge into taller rects, so check the
-        // covered area rather than the rect count.
+        // A 2x2 vermilion block of six-unit cells in the counter's upper-left corner.
         val accentArea =
             Regex("""M (-?\d+) (-?\d+) H (-?\d+) V (-?\d+) H -?\d+ Z""").findAll(accentPath).sumOf { m ->
                 val (x0, y0, x1, y1) = m.destructured
                 (x1.toInt() - x0.toInt()) * (y1.toInt() - y0.toInt())
             }
-        assertEquals(3 * 5 * 5, accentArea, "The accent covers exactly three 5-unit cells")
+        assertEquals(4 * 6 * 6, accentArea, "The accent covers exactly four 6-unit cells")
         val vector = fg.getElementsByTagName("vector").item(0) as Element
         assertEquals("108", vector.getAttributeNS(androidNs, "viewportWidth"))
         assertEquals("108", vector.getAttributeNS(androidNs, "viewportHeight"))
