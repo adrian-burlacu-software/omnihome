@@ -52,6 +52,16 @@ import { sphereMotionAllowed } from '../src/lib/motion.ts';
 import { DEFAULT_THEME_CHOICE, resolveTheme } from '../src/lib/theme.ts';
 import { isEmbedded } from '../src/lib/embed.ts';
 import {
+  MIN_CONTROL_PX,
+  MIN_FIELD_PADDING_PX,
+  MIN_TEXT_CONTRAST,
+  MIN_UI_CONTRAST,
+  agentControlState,
+  contrastRatio,
+  micControlState,
+  primaryActionState,
+} from '../src/lib/composer.ts';
+import {
   applyToolDecisionAccepted,
   applyToolDecisionFailed,
   formatToolStatusLabel,
@@ -731,6 +741,180 @@ async function main() {
     assert(isEmbedded('?embedded=1', false) === false, 'a longer flag was treated as embed');
     assert(isEmbedded('', true) === true, 'the bridge did not mark the page embedded');
     return 'flag wins (1/0) · else the bridge · a plain tab keeps the masthead';
+  });
+
+  // ---- r20 composer affordances: boundary, >=44px targets, >=3:1 disabled send, focus ring
+  const stylesCss = readFileSync(join(webDir, 'src', 'styles.css'), 'utf8');
+  const chatThreadTsx = readFileSync(join(webDir, 'src', 'components', 'ChatThread.tsx'), 'utf8');
+  const parseCssVars = (block) => {
+    const out = {};
+    for (const m of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+      out[m[1]] = m[2].trim();
+    }
+    return out;
+  };
+  const cssRule = (selector) => {
+    const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?:^|\\n)\\s*${esc}\\s*\\{([^}]*)\\}`, 'g');
+    const chunks = [];
+    for (const m of stylesCss.matchAll(re)) chunks.push(m[1]);
+    return chunks.join('\n');
+  };
+  const pxVal = (block, prop) => {
+    const m = block.match(new RegExp(`(?:^|[;\\s])${prop}\\s*:\\s*(\\d+(?:\\.\\d+)?)px`, 'i'));
+    return m ? Number(m[1]) : null;
+  };
+  const rootMatch = stylesCss.match(/:root\s*\{([^}]*)\}/);
+  const nightMatch = stylesCss.match(/:root\[data-theme='night'\]\s*\{([^}]*)\}/);
+  const paperVars = rootMatch ? parseCssVars(rootMatch[1]) : {};
+  const nightVars = nightMatch ? { ...paperVars, ...parseCssVars(nightMatch[1]) } : {};
+
+  await check('F8', 'composer field: 1px boundary, >=12px padding, >=44px tall, 2px focus ring', async () => {
+    const field = cssRule('.composer-input');
+    const focus = cssRule('.composer-input:focus,\n.composer-input:focus-visible');
+    const placeholder = cssRule('.composer-input::placeholder');
+    assert(field.length > 0, '.composer-input rule missing');
+    assert(/border\s*:\s*1px\s+solid\s+var\(--control-border\)/.test(field), `field border missing: ${field}`);
+    assert(!/border\s*:\s*0\b/.test(field), 'field still strips border');
+    const minH = pxVal(field, 'min-height');
+    assert(minH !== null && minH >= MIN_CONTROL_PX, `field min-height ${minH}px < ${MIN_CONTROL_PX}px`);
+    const padMatch = field.match(/padding\s*:\s*(\d+)px\s+(\d+)px/);
+    assert(padMatch && Number(padMatch[1]) >= MIN_FIELD_PADDING_PX && Number(padMatch[2]) >= MIN_FIELD_PADDING_PX, `field padding: ${field}`);
+    assert(/caret-color\s*:/.test(field), 'caret-color not set');
+    assert(/border-radius\s*:\s*0\b/.test(field), 'field border-radius is not 0');
+
+    assert(focus.length > 0, '.composer-input focus rule missing');
+    assert(/outline\s*:\s*2px\s+solid\s+var\(--accent\)/.test(focus), `focus ring missing: ${focus}`);
+    assert(!/outline\s*:\s*none/.test(focus), 'focus still suppresses outline');
+    assert(/border\s*:\s*2px\s+solid\s+var\(--ink\)/.test(focus), `raised focus boundary missing: ${focus}`);
+    const focusPad = focus.match(/padding\s*:\s*(\d+)px\s+(\d+)px/);
+    assert(focusPad && Number(focusPad[1]) >= MIN_FIELD_PADDING_PX && Number(focusPad[2]) >= MIN_FIELD_PADDING_PX, `focus padding < 12px`);
+    // 1px border + 13px pad === 2px border + 12px pad => 0px shift on focus.
+    assert(Number(padMatch[1]) + 1 === Number(focusPad[1]) + 2, 'vertical border+padding shifts on focus');
+    assert(Number(padMatch[2]) + 1 === Number(focusPad[2]) + 2, 'horizontal border+padding shifts on focus');
+
+    assert(/opacity\s*:\s*1\b/.test(placeholder) && /color\s*:\s*var\(--ink-3\)/.test(placeholder), `placeholder rule: ${placeholder}`);
+    const pRing = contrastRatio(paperVars['--accent'], paperVars['--paper']);
+    const nRing = contrastRatio(nightVars['--accent'], nightVars['--paper']);
+    assert(pRing >= MIN_UI_CONTRAST && nRing >= MIN_UI_CONTRAST, `focus ring contrast ${pRing.toFixed(2)} / ${nRing.toFixed(2)}`);
+    return `1px->2px boundary · pad ${padMatch[1]}/${focusPad[1]}px · min-h ${minH}px · ring ${pRing.toFixed(2)}/${nRing.toFixed(2)}:1`;
+  });
+
+  await check('F9', 'composer controls: every control >=44x44 px, bordered, greyscale-distinct states', async () => {
+    const idleMic = micControlState(false, false);
+    const liveMic = micControlState(true, false);
+    const streamMic = micControlState(false, true);
+    assert(idleMic.state === 'idle' && idleMic.label === 'mic' && idleMic.glyph === '', JSON.stringify(idleMic));
+    assert(liveMic.state === 'listening' && liveMic.label === 'mic' && liveMic.glyph === '■', JSON.stringify(liveMic));
+    assert(streamMic.state === 'streaming' && streamMic.label === '…' && streamMic.glyph === '', JSON.stringify(streamMic));
+    assert(agentControlState(false).glyph === '○' && agentControlState(true).glyph === '●', 'agent switch glyphs');
+    assert(
+      primaryActionState(false, false, false) === 'disabled' &&
+        primaryActionState(true, false, false) === 'ready' &&
+        primaryActionState(false, false, true) === 'sent' &&
+        primaryActionState(false, true, false) === 'streaming',
+      'primary action state machine',
+    );
+
+    const sharedPrimary = cssRule('.send-btn,\n.stop-btn');
+    const checks = [
+      ['.agent-switch', cssRule('.agent-switch')],
+      ['.voice-btn', cssRule('.voice-btn')],
+      ['.voice-menu-btn', cssRule('.voice-menu-btn')],
+      ['.send-btn', `${sharedPrimary}\n${cssRule('.send-btn')}`],
+      ['.stop-btn', `${sharedPrimary}\n${cssRule('.stop-btn')}`],
+    ];
+    for (const [sel, block] of checks) {
+      const h = pxVal(block, 'min-height') ?? pxVal(block, 'height');
+      const w = pxVal(block, 'min-width') ?? pxVal(block, 'width');
+      assert(h !== null && h >= MIN_CONTROL_PX, `${sel} height ${h}px < ${MIN_CONTROL_PX}px`);
+      assert(w !== null && w >= MIN_CONTROL_PX, `${sel} width ${w}px < ${MIN_CONTROL_PX}px`);
+      assert(/border\s*:\s*[12]px\s+solid\s+var\(--/.test(block), `${sel} missing solid border`);
+    }
+    const micLive = cssRule('.voice-btn--live');
+    assert(/border\s*:\s*2px\s+solid/.test(micLive) && /background\s*:\s*var\(--accent-ink\)/.test(micLive), 'mic live border/fill');
+    const agentOn = cssRule('.agent-switch--on');
+    assert(/border\s*:\s*2px\s+solid/.test(agentOn) && /background\s*:\s*var\(--field-on\)/.test(agentOn), 'agent on border/fill');
+    const sendActive = cssRule('.send-btn:active:not(:disabled)');
+    const sendSent = cssRule(".send-btn[data-sent='true']");
+    assert(/border\s*:\s*2px\s+solid/.test(sendActive) && /background\s*:\s*var\(--field-press\)/.test(sendActive), 'send pressed non-colour state');
+    assert(/border\s*:\s*2px\s+solid/.test(sendSent) && /background\s*:\s*var\(--field-on\)/.test(sendSent), 'send sent non-colour state');
+    const bar = cssRule('.composer-bar');
+    assert(/border-top\s*:\s*1px\s+solid\s+var\(--hair\)/.test(bar), 'hairline separating field from controls missing');
+    return 'agent/mic/menu/send/stop >=44x44 · bordered · mic=MIC/MIC ■/… · hairline present';
+  });
+
+  await check('F10', 'composer contrast: text >=4.5:1, boundaries >=3:1, disabled send >=3:1 (both themes)', async () => {
+    const disabledSend = cssRule('.send-btn:disabled');
+    assert(/opacity\s*:\s*1\b/.test(disabledSend), 'disabled send still relies on opacity < 1');
+    assert(/background\s*:\s*transparent\b/.test(disabledSend), 'disabled send is not a hairline ghost');
+    assert(/border\s*:\s*1px\s+solid\s+var\(--control-disabled-border\)/.test(disabledSend), 'disabled send missing hairline border');
+
+    const summary = [];
+    for (const [name, v] of [['paper', paperVars], ['night', nightVars]]) {
+      const textPairs = [
+        ['typed', v['--ink'], v['--paper']],
+        ['typed-focus', v['--ink'], v['--field-focus']],
+        ['placeholder', v['--ink-3'], v['--paper']],
+        ['placeholder-focus', v['--ink-3'], v['--field-focus']],
+        ['send-ready', v['--paper'], v['--ink']],
+        ['send-disabled-text', v['--ink-3'], v['--paper']],
+        ['send-pressed', v['--ink'], v['--field-press']],
+        ['stop-text', v['--accent-ink'], v['--paper']],
+        ['mic-live-text', v['--paper'], v['--accent-ink']],
+        ['agent-on-text', v['--ink'], v['--field-on']],
+      ];
+      for (const [label, fg, bg] of textPairs) {
+        const r = contrastRatio(fg, bg);
+        assert(r >= MIN_TEXT_CONTRAST, `${name} ${label}: ${r.toFixed(2)}:1 < ${MIN_TEXT_CONTRAST}:1`);
+      }
+      const uiPairs = [
+        ['field-border', v['--control-border'], v['--paper']],
+        ['disabled-send-border', v['--control-disabled-border'], v['--paper']],
+        ['focus-ring', v['--accent'], v['--paper']],
+        ['focus-ring-field', v['--accent'], v['--field-focus']],
+        ['agent-on-dot', v['--accent'], v['--field-on']],
+      ];
+      for (const [label, fg, bg] of uiPairs) {
+        const r = contrastRatio(fg, bg);
+        assert(r >= MIN_UI_CONTRAST, `${name} ${label}: ${r.toFixed(2)}:1 < ${MIN_UI_CONTRAST}:1`);
+      }
+      summary.push(
+        `${name}: dis-border=${contrastRatio(v['--control-disabled-border'], v['--paper']).toFixed(2)} dis-txt=${contrastRatio(v['--ink-3'], v['--paper']).toFixed(2)} border=${contrastRatio(v['--control-border'], v['--paper']).toFixed(2)} ring=${contrastRatio(v['--accent'], v['--paper']).toFixed(2)}`,
+      );
+    }
+    return summary.join(' | ');
+  });
+
+  await check('F11', 'composer guardrails: no shadows/gradients/pills; inset, motion & aria contracts intact', async () => {
+    const composerSection = stylesCss.slice(
+      stylesCss.indexOf('/* ---- composer ---- */'),
+      stylesCss.indexOf('/* ---- dialogs: hairline sheets ---- */'),
+    );
+    assert(composerSection.length > 200, 'composer section not found');
+    assert(!/box-shadow\s*:/i.test(composerSection), 'composer introduces box-shadow');
+    assert(!/gradient\s*\(/i.test(composerSection), 'composer introduces a gradient');
+    const radii = [...composerSection.matchAll(/border-radius\s*:\s*([^;]+);/gi)].map((m) => m[1].trim());
+    assert(radii.every((r) => r === '0' || r === '0px'), `non-zero border-radius in composer: ${radii.join(', ')}`);
+    assert(
+      /\.composer-dock,\s*\.composer-box,\s*\.composer-line,\s*\.composer-input,\s*\.composer__foot\s*\{\s*transform:\s*none\s*!important;\s*animation:\s*none\s*!important;\s*\}/m.test(
+        stylesCss,
+      ),
+      'keyboard-inset transform/animation guardrail removed',
+    );
+    for (const token of [
+      'role="switch"',
+      'aria-checked={agentState.checked}',
+      'aria-label="Message input"',
+      'aria-label="Send message"',
+      'aria-label="Stop generation"',
+      'aria-label="Voice options"',
+      'submitMode="enter"',
+      'unstable_insertNewlineOnTouchEnter',
+    ]) {
+      assert(chatThreadTsx.includes(token), `ChatThread.tsx lost ${token}`);
+    }
+    return 'no shadow/gradient/pill · inset & reduced-motion guardrails · aria & keyboard intact';
   });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');

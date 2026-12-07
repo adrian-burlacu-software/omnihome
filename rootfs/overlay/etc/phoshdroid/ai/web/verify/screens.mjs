@@ -14,6 +14,7 @@ import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { contrastRatio } from '../src/lib/composer.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, '..');
@@ -194,6 +195,23 @@ async function closeMore() {
 async function type(text) {
   await js(`document.querySelector('textarea[aria-label="Message input"]').focus()`);
   await cdp('Input.insertText', { text });
+}
+async function clearInput() {
+  const len = await js(`(() => {
+    const el = document.querySelector('textarea[aria-label="Message input"]');
+    if (!el) return 0;
+    el.focus();
+    el.setSelectionRange(0, el.value.length);
+    return el.value.length;
+  })()`);
+  if (len > 0) {
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    await until(`document.querySelector('textarea[aria-label="Message input"]').value === ''`, 'cleared input', 4000);
+  }
+}
+async function blurInput() {
+  await js(`(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); return true; })()`);
 }
 async function viewport(width, height, scheme) {
   await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width < 900 });
@@ -632,6 +650,344 @@ if (wide.barLeft < wide.inputRight - 1) {
 }
 await shot('18b-wide-composer-paper');
 
+// ---- r20 composer affordances: 8 states across all 3 target viewports + live contrast audit ----
+const inspectComposer = () =>
+  js(`(() => {
+    const pageBg = getComputedStyle(document.body).backgroundColor;
+    const box = document.querySelector('.composer-box');
+    const line = document.querySelector('.composer-line');
+    const input = document.querySelector('.composer-input');
+    const bar = document.querySelector('.composer-bar');
+    const foot = document.querySelector('.composer__foot');
+    const agent = document.querySelector('#agent-mode-toggle');
+    const mic = document.querySelector('button[aria-label="Start voice input"], button[aria-label="Stop voice input"]');
+    const menu = document.querySelector('button[aria-label="Voice options"]');
+    const send = document.querySelector('.send-btn');
+    const stop = document.querySelector('.stop-btn');
+    const primary = send || stop;
+    const rect = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+    };
+    const style = (el) => {
+      if (!el) return null;
+      const s = getComputedStyle(el);
+      return {
+        color: s.color,
+        bg: s.backgroundColor,
+        borderColor: s.borderTopColor,
+        borderWidth: parseFloat(s.borderTopWidth) || 0,
+        borderStyle: s.borderTopStyle,
+        outlineColor: s.outlineColor,
+        outlineWidth: parseFloat(s.outlineWidth) || 0,
+        outlineStyle: s.outlineStyle,
+        opacity: parseFloat(s.opacity),
+        padTop: parseFloat(s.paddingTop) || 0,
+        padBottom: parseFloat(s.paddingBottom) || 0,
+        padLeft: parseFloat(s.paddingLeft) || 0,
+        padRight: parseFloat(s.paddingRight) || 0,
+        radius: s.borderRadius,
+        shadow: s.boxShadow,
+        fontWeight: s.fontWeight,
+      };
+    };
+    const arrow = send ? send.querySelector('.send-btn__key') : null;
+    const dot = agent ? agent.querySelector('.agent-switch__dot') : null;
+    const col = document.querySelector('.thread-column');
+    const controls = [
+      ['agent', agent],
+      ['mic', mic],
+      ['menu', menu],
+      [send ? 'send' : 'stop', primary],
+    ].filter(([, el]) => !!el).map(([name, el]) => ({
+      name,
+      disabled: !!el.disabled,
+      text: (el.textContent || '').trim(),
+      role: el.getAttribute('role'),
+      ariaChecked: el.getAttribute('aria-checked'),
+      micState: el.getAttribute('data-mic-state'),
+      rect: rect(el),
+      style: style(el),
+    }));
+    const barStyle = bar ? getComputedStyle(bar) : null;
+    return {
+      theme: document.documentElement.getAttribute('data-theme'),
+      innerWidth,
+      innerHeight,
+      pageBg,
+      colRect: rect(col),
+      boxRect: rect(box),
+      lineRect: rect(line),
+      inputRect: rect(input),
+      inputStyle: style(input),
+      inputValue: input ? input.value : '',
+      barRect: rect(bar),
+      barSep: barStyle ? { top: parseFloat(barStyle.borderTopWidth) || 0, left: parseFloat(barStyle.borderLeftWidth) || 0 } : null,
+      footStyle: style(foot),
+      arrowColor: arrow ? getComputedStyle(arrow).color : null,
+      dotColor: dot ? getComputedStyle(dot).color : null,
+      controls,
+    };
+  })()`);
+
+const assertControls44 = (snap, label) => {
+  if (!snap.boxRect || !snap.inputRect) throw new Error(`${label}: composer missing`);
+  for (const c of snap.controls) {
+    if (c.rect.width < 43.5 || c.rect.height < 43.5) {
+      throw new Error(`${label}: ${c.name} is ${c.rect.width.toFixed(1)}x${c.rect.height.toFixed(1)}px (< 44x44)`);
+    }
+    if (c.style.borderWidth < 1 || c.style.borderStyle === 'none') {
+      throw new Error(`${label}: ${c.name} has no visible border (${JSON.stringify(c.style)})`);
+    }
+    if (c.style.shadow !== 'none') {
+      throw new Error(`${label}: ${c.name} has shadow ${c.style.shadow}`);
+    }
+    if (c.rect.right > snap.boxRect.right + 1 || c.rect.left < snap.boxRect.left - 1) {
+      throw new Error(`${label}: ${c.name} escaped composer-box (${JSON.stringify(c.rect)} vs ${JSON.stringify(snap.boxRect)})`);
+    }
+    if (c.rect.bottom > snap.innerHeight + 1) {
+      throw new Error(`${label}: ${c.name} clipped below viewport (${c.rect.bottom} > ${snap.innerHeight})`);
+    }
+  }
+  // No pairwise overlap among controls in the bar.
+  for (let i = 0; i < snap.controls.length; i += 1) {
+    for (let j = i + 1; j < snap.controls.length; j += 1) {
+      const a = snap.controls[i].rect;
+      const b = snap.controls[j].rect;
+      const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (overlapX > 0.5 && overlapY > 0.5) {
+        throw new Error(`${label}: ${snap.controls[i].name} overlaps ${snap.controls[j].name}`);
+      }
+    }
+  }
+};
+
+const assertZeroShift = (before, after, label) => {
+  const keys = ['top', 'bottom', 'left', 'right', 'width', 'height'];
+  for (const k of keys) {
+    const dIn = Math.abs(after.inputRect[k] - before.inputRect[k]);
+    if (dIn > 0.5) {
+      throw new Error(`${label}: composer-input ${k} shifted by ${dIn.toFixed(2)}px (${before.inputRect[k]} -> ${after.inputRect[k]})`);
+    }
+  }
+  if (Math.abs(after.boxRect.height - before.boxRect.height) > 0.5) {
+    throw new Error(`${label}: composer-box height shifted (${before.boxRect.height} -> ${after.boxRect.height})`);
+  }
+  const sendBefore = before.controls.find((c) => c.name === 'send');
+  const sendAfter = after.controls.find((c) => c.name === 'send');
+  if (sendBefore && sendAfter && Math.abs(sendAfter.rect.width - sendBefore.rect.width) > 0.5) {
+    throw new Error(`${label}: SEND width shifted (${sendBefore.rect.width} -> ${sendAfter.rect.width})`);
+  }
+};
+
+const measuredContrasts = { paper: {}, night: {} };
+const recordContrast = (theme, key, fg, bg, min) => {
+  const ratio = contrastRatio(fg, bg);
+  if (ratio < min) {
+    throw new Error(`contrast(${theme} ${key}): ${ratio.toFixed(2)}:1 < ${min}:1 (fg=${fg}, bg=${bg})`);
+  }
+  measuredContrasts[theme][key] = Number(ratio.toFixed(2));
+  return ratio;
+};
+
+// Ensure agent mode starts OFF cleanly before the 3-size sweep.
+if ((await js(`document.querySelector('#agent-mode-toggle').getAttribute('aria-checked')`)) === 'true') {
+  await click('#agent-mode-toggle');
+  await until(`document.querySelector('#agent-mode-toggle').getAttribute('aria-checked') === 'false'`, 'agent off');
+}
+
+const composerSizes = [
+  [384, 896, 470],
+  [411, 892, 470],
+  [890, 613, 320],
+];
+
+for (const [w, h, kbH] of composerSizes) {
+  const tag = `c-${w}x${h}`;
+  await viewport(w, h, 'dark');
+  await clearInput();
+  await blurInput();
+  if ((await js(`document.querySelector('#agent-mode-toggle').getAttribute('aria-checked')`)) === 'true') {
+    await click('#agent-mode-toggle');
+    await until(`document.querySelector('#agent-mode-toggle').getAttribute('aria-checked') === 'false'`, `${tag} reset agent`);
+  }
+  await sleep(150);
+
+  // 1. idle
+  const idle = await inspectComposer();
+  assertControls44(idle, `${tag} idle`);
+  if (idle.inputStyle.borderWidth < 1 || idle.inputStyle.borderStyle !== 'solid') {
+    throw new Error(`${tag} idle: field has no solid border (${JSON.stringify(idle.inputStyle)})`);
+  }
+  if (
+    idle.inputStyle.padTop < 12 ||
+    idle.inputStyle.padBottom < 12 ||
+    idle.inputStyle.padLeft < 12 ||
+    idle.inputStyle.padRight < 12
+  ) {
+    throw new Error(`${tag} idle: field padding < 12px (${JSON.stringify(idle.inputStyle)})`);
+  }
+  if (idle.inputRect.height < 44) {
+    throw new Error(`${tag} idle: field height ${idle.inputRect.height} < 44px`);
+  }
+  if (w >= 820) {
+    if (Math.abs(idle.boxRect.left - idle.colRect.left) > 1 || Math.abs(idle.boxRect.right - idle.colRect.right) > 1) {
+      throw new Error(`${tag} idle: wide composer does not match 720px thread column`);
+    }
+    if (idle.barSep.left < 1) throw new Error(`${tag} idle: wide vertical hairline separator missing`);
+  } else if (idle.barSep.top < 1) {
+    throw new Error(`${tag} idle: narrow horizontal hairline separator missing`);
+  }
+  const idleMic = idle.controls.find((c) => c.name === 'mic');
+  const idleAgent = idle.controls.find((c) => c.name === 'agent');
+  const idleSend = idle.controls.find((c) => c.name === 'send');
+  if (!idleMic || idleMic.text.toLowerCase() !== 'mic' || idleMic.micState !== 'idle') {
+    throw new Error(`${tag} idle: mic should read MIC (${JSON.stringify(idleMic)})`);
+  }
+  if (!idleAgent || idleAgent.role !== 'switch' || idleAgent.ariaChecked !== 'false' || !idleAgent.text.includes('○')) {
+    throw new Error(`${tag} idle: agent switch broken (${JSON.stringify(idleAgent)})`);
+  }
+  recordContrast('paper', 'field-border-rest', idle.inputStyle.borderColor, idle.pageBg, 3);
+  recordContrast('paper', 'control-border-rest', idleAgent.style.borderColor, idle.pageBg, 3);
+  recordContrast('paper', 'control-text-rest', idleAgent.style.color, idle.pageBg, 4.5);
+  recordContrast('paper', 'disabled-send-border', idleSend.style.borderColor, idle.pageBg, 3);
+  recordContrast('paper', 'disabled-send-text', idleSend.style.color, idle.pageBg, 4.5);
+  recordContrast('paper', 'microcopy-text', idle.footStyle.color, idle.pageBg, 4.5);
+  await shot(`${tag}-01-idle-paper`);
+
+  // 2. focused (empty -> 2px vermilion focus ring + raised 2px ink boundary, 0px shift)
+  await js(`document.querySelector('.composer-input').focus()`);
+  await sleep(120);
+  const focused = await inspectComposer();
+  assertControls44(focused, `${tag} focused`);
+  assertZeroShift(idle, focused, `${tag} idle->focused`);
+  if (focused.inputStyle.outlineStyle !== 'solid' || focused.inputStyle.outlineWidth < 2) {
+    throw new Error(`${tag} focused: 2px focus ring missing (${JSON.stringify(focused.inputStyle)})`);
+  }
+  if (focused.inputStyle.borderWidth < 2) {
+    throw new Error(`${tag} focused: raised 2px boundary missing (${JSON.stringify(focused.inputStyle)})`);
+  }
+  if (focused.inputStyle.padTop < 12 || focused.inputStyle.padLeft < 12) {
+    throw new Error(`${tag} focused: inner padding dropped below 12px`);
+  }
+  recordContrast('paper', 'focus-ring-on-paper', focused.inputStyle.outlineColor, focused.pageBg, 3);
+  recordContrast('paper', 'focus-ring-on-field', focused.inputStyle.outlineColor, focused.inputStyle.bg, 3);
+  recordContrast('paper', 'field-border-focus', focused.inputStyle.borderColor, focused.pageBg, 3);
+  recordContrast('paper', 'typed-text-focus', focused.inputStyle.color, focused.inputStyle.bg, 4.5);
+  await shot(`${tag}-02-focused-paper`);
+
+  // 3. typing: first character must land with 0px layout shift, SEND becomes filled ink block
+  await cdp('Input.insertText', { text: 'C' });
+  await sleep(100);
+  const firstChar = await inspectComposer();
+  assertZeroShift(focused, firstChar, `${tag} focused->first-char`);
+  const readySend = firstChar.controls.find((c) => c.name === 'send');
+  if (!readySend || readySend.disabled) {
+    throw new Error(`${tag} typing: SEND did not enable after first char`);
+  }
+  recordContrast('paper', 'send-ready-fill', readySend.style.bg, firstChar.pageBg, 3);
+  recordContrast('paper', 'send-ready-text', readySend.style.color, readySend.style.bg, 4.5);
+  recordContrast('paper', 'send-ready-arrow', firstChar.arrowColor, readySend.style.bg, 4.5);
+  await cdp('Input.insertText', { text: 'heck disk usage on /data' });
+  await sleep(100);
+  const typing = await inspectComposer();
+  assertControls44(typing, `${tag} typing`);
+  await shot(`${tag}-03-typing-paper`);
+
+  // 4. agent on: bordered switch with aria-checked=true, 2px border, tinted fill, ● glyph
+  await click('#agent-mode-toggle');
+  await until(`document.querySelector('#agent-mode-toggle').getAttribute('aria-checked') === 'true'`, `${tag} agent on`);
+  await sleep(120);
+  const agentOn = await inspectComposer();
+  assertControls44(agentOn, `${tag} agent-on`);
+  const aOn = agentOn.controls.find((c) => c.name === 'agent');
+  if (!aOn || aOn.role !== 'switch' || aOn.ariaChecked !== 'true' || !aOn.text.includes('●') || aOn.style.borderWidth < 2) {
+    throw new Error(`${tag} agent-on: switch state wrong (${JSON.stringify(aOn)})`);
+  }
+  recordContrast('paper', 'agent-on-text', aOn.style.color, aOn.style.bg, 4.5);
+  recordContrast('paper', 'agent-on-dot', agentOn.dotColor, aOn.style.bg, 3);
+  await shot(`${tag}-04-agent-on-paper`);
+
+  // 5. listening: MIC ■ with changed border & fill (greyscale distinct)
+  await clearInput();
+  await click('button[aria-label="Start voice input"]');
+  await until(`!!document.querySelector('.voice-strip')`, `${tag} listening strip`);
+  await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'partial', text: 'check disk usage on data' }))`);
+  await until(`document.querySelector('.composer-input').value.includes('check disk')`, `${tag} partial transcript`);
+  await sleep(120);
+  const listening = await inspectComposer();
+  assertControls44(listening, `${tag} listening`);
+  const liveMic = listening.controls.find((c) => c.name === 'mic');
+  if (!liveMic || liveMic.micState !== 'listening' || !liveMic.text.includes('■') || liveMic.style.borderWidth < 2 || liveMic.style.bg === 'rgba(0, 0, 0, 0)') {
+    throw new Error(`${tag} listening: mic state wrong (${JSON.stringify(liveMic)})`);
+  }
+  recordContrast('paper', 'mic-listening-text', liveMic.style.color, liveMic.style.bg, 4.5);
+  recordContrast('paper', 'mic-listening-border', liveMic.style.borderColor, listening.pageBg, 3);
+  await shot(`${tag}-05-listening-paper`);
+  await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'end' }))`);
+  await sleep(120);
+
+  // Turn agent off so `long-stream` streams tokens directly for state 6.
+  await click('#agent-mode-toggle');
+  await until(`document.querySelector('#agent-mode-toggle').getAttribute('aria-checked') === 'false'`, `${tag} agent off`);
+  await clearInput();
+
+  // 6. streaming: STOP ■ bordered 2px block + MIC … disabled >=3:1
+  await type('long-stream');
+  await click('button[aria-label="Send message"]');
+  await until(`!!document.querySelector('.stop-btn') && !!document.querySelector('.meta-live')`, `${tag} streaming`);
+  await sleep(450);
+  const streaming = await inspectComposer();
+  assertControls44(streaming, `${tag} streaming`);
+  const streamMic = streaming.controls.find((c) => c.name === 'mic');
+  const stopBtn = streaming.controls.find((c) => c.name === 'stop');
+  if (!streamMic || streamMic.micState !== 'streaming' || streamMic.text !== '…' || !streamMic.disabled || streamMic.style.opacity !== 1) {
+    throw new Error(`${tag} streaming: mic state wrong (${JSON.stringify(streamMic)})`);
+  }
+  if (!stopBtn || !stopBtn.text.includes('■') || stopBtn.style.borderWidth < 2) {
+    throw new Error(`${tag} streaming: stop button state wrong (${JSON.stringify(stopBtn)})`);
+  }
+  recordContrast('paper', 'stop-text', stopBtn.style.color, stopBtn.style.bg, 4.5);
+  recordContrast('paper', 'stop-border', stopBtn.style.borderColor, streaming.pageBg, 3);
+  recordContrast('paper', 'mic-streaming-border', streamMic.style.borderColor, streaming.pageBg, 3);
+  recordContrast('paper', 'mic-streaming-text', streamMic.style.color, streaming.pageBg, 4.5);
+  await shot(`${tag}-06-streaming-paper`);
+  await click('button[aria-label="Stop generation"]');
+  await until(`!!document.querySelector('button[aria-label="Send message"]')`, `${tag} stopped`, 8000);
+  await sleep(150);
+
+  // 7. disabled send: whitespace-only keeps SEND disabled as hairline ghost (>=3:1 border, >=4.5:1 text)
+  await clearInput();
+  await type('   ');
+  await sleep(120);
+  const dis = await inspectComposer();
+  assertControls44(dis, `${tag} disabled-send`);
+  const disSend = dis.controls.find((c) => c.name === 'send');
+  if (!disSend || !disSend.disabled || disSend.style.opacity !== 1 || disSend.style.bg !== 'rgba(0, 0, 0, 0)') {
+    throw new Error(`${tag} disabled-send: SEND should be transparent hairline ghost with opacity 1 (${JSON.stringify(disSend)})`);
+  }
+  recordContrast('paper', 'disabled-send-border', disSend.style.borderColor, dis.pageBg, 3);
+  recordContrast('paper', 'disabled-send-text', disSend.style.color, dis.pageBg, 4.5);
+  await shot(`${tag}-07-disabled-send-paper`);
+
+  // 8. keyboard open: short viewport with focused composer completely on screen
+  await clearInput();
+  await viewport(w, kbH, 'dark');
+  await js(`document.querySelector('.composer-input').focus()`);
+  await sleep(150);
+  const kb = await inspectComposer();
+  assertControls44(kb, `${tag} keyboard-open`);
+  if (kb.boxRect.top < 0 || kb.boxRect.bottom > kb.innerHeight + 0.5) {
+    throw new Error(`${tag} keyboard-open: composer off screen (${kb.boxRect.top}/${kb.boxRect.bottom}/${kb.innerHeight})`);
+  }
+  if (kb.inputStyle.outlineStyle !== 'solid' || kb.inputStyle.outlineWidth < 2) {
+    throw new Error(`${tag} keyboard-open: focus ring lost`);
+  }
+  await shot(`${tag}-08-keyboard-open-paper`);
+}
+
 
 // ---- the alternative palette, chosen in the sheet: no reload, one attribute write ----
 await viewport(412, 892, 'dark');
@@ -650,6 +1006,54 @@ await shot('21b-settings-sheet-night');
 await click('button[aria-label="Close settings"]');
 await sleep(250);
 await shot('21c-chat-night');
+
+// Night-mode live contrast audit on the composer.
+await clearInput();
+await blurInput();
+await sleep(120);
+const nightIdle = await inspectComposer();
+assertControls44(nightIdle, 'night idle');
+const nAgent = nightIdle.controls.find((c) => c.name === 'agent');
+const nDisSend = nightIdle.controls.find((c) => c.name === 'send');
+recordContrast('night', 'field-border-rest', nightIdle.inputStyle.borderColor, nightIdle.pageBg, 3);
+recordContrast('night', 'control-border-rest', nAgent.style.borderColor, nightIdle.pageBg, 3);
+recordContrast('night', 'control-text-rest', nAgent.style.color, nightIdle.pageBg, 4.5);
+recordContrast('night', 'disabled-send-border', nDisSend.style.borderColor, nightIdle.pageBg, 3);
+recordContrast('night', 'disabled-send-text', nDisSend.style.color, nightIdle.pageBg, 4.5);
+recordContrast('night', 'microcopy-text', nightIdle.footStyle.color, nightIdle.pageBg, 4.5);
+
+await js(`document.querySelector('.composer-input').focus()`);
+await sleep(100);
+const nightFocus = await inspectComposer();
+recordContrast('night', 'focus-ring-on-paper', nightFocus.inputStyle.outlineColor, nightFocus.pageBg, 3);
+recordContrast('night', 'focus-ring-on-field', nightFocus.inputStyle.outlineColor, nightFocus.inputStyle.bg, 3);
+recordContrast('night', 'field-border-focus', nightFocus.inputStyle.borderColor, nightFocus.pageBg, 3);
+recordContrast('night', 'typed-text-focus', nightFocus.inputStyle.color, nightFocus.inputStyle.bg, 4.5);
+
+await cdp('Input.insertText', { text: 'Night contrast check' });
+await sleep(100);
+const nightTyping = await inspectComposer();
+const nReadySend = nightTyping.controls.find((c) => c.name === 'send');
+recordContrast('night', 'send-ready-fill', nReadySend.style.bg, nightTyping.pageBg, 3);
+recordContrast('night', 'send-ready-text', nReadySend.style.color, nReadySend.style.bg, 4.5);
+recordContrast('night', 'send-ready-arrow', nightTyping.arrowColor, nReadySend.style.bg, 4.5);
+
+await click('#agent-mode-toggle');
+await until(`document.querySelector('#agent-mode-toggle').getAttribute('aria-checked') === 'true'`, 'night agent on');
+await click('button[aria-label="Start voice input"]');
+await until(`!!document.querySelector('.voice-strip')`, 'night listening');
+await sleep(100);
+const nightLive = await inspectComposer();
+const nLiveMic = nightLive.controls.find((c) => c.name === 'mic');
+const nAgentOn = nightLive.controls.find((c) => c.name === 'agent');
+recordContrast('night', 'agent-on-text', nAgentOn.style.color, nAgentOn.style.bg, 4.5);
+recordContrast('night', 'agent-on-dot', nightLive.dotColor, nAgentOn.style.bg, 3);
+recordContrast('night', 'mic-listening-text', nLiveMic.style.color, nLiveMic.style.bg, 4.5);
+recordContrast('night', 'mic-listening-border', nLiveMic.style.borderColor, nightLive.pageBg, 3);
+await shot('21d-composer-night-active');
+await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'end' }))`);
+
+console.log(`COMPOSER_CONTRASTS ${JSON.stringify(measuredContrasts)}`);
 
 const offBox = requests.filter((u) => !u.startsWith(origin) && !u.startsWith('data:') && !u.startsWith('about:'));
 console.log(`page requests: ${requests.length}, outside ${origin}: ${offBox.length ? offBox.join(' ') : 'none'}`);

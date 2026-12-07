@@ -586,3 +586,72 @@ action bar has width, that its buttons have width, and that its right edge stays
 halftone of at least 300 glyphs, the starters finishing above the composer, and the headline not
 opening above the viewport's top edge. New frames: `02d-empty-890x613-paper`,
 `02e-empty-384x896-paper`, `01c-chat-890x613-paper`.
+
+## Composer affordances
+
+Phil on 0.1.16: "I'd like to make the inputs and buttons at the bottom more obvious." The composer
+previously rendered bare text and glyphs (`Message`, `AGENT ○`, `MIC ◉`, `▴`, `SEND →`) with no
+field boundary and an `opacity: 0.4` disabled send button (~2.58:1 on paper), so at phone width it
+read like a caption.
+
+The composer now reads as explicit interactive controls inside the same editorial system (paper,
+ink, one vermilion accent, square hairlines, JetBrains Mono, no shadows, no gradients, no rounded
+pills, no icon font):
+
+1. **The field (`.composer-input`).** 1 px solid ink hairline (`--control-border`) on paper, 13×14 px
+   inner padding, 48 px single-row height (`line-height: 20px`, `minRows={1}`), visible `--ink`
+   caret, and `--ink-3` placeholder (`opacity: 1`) clearly distinct from `--ink` typed text. On
+   focus, the field lifts to `--field-focus`, its border steps up to 2 px solid `--ink` with padding
+   compensated by 1 px (`12×13 px`, still ≥ 12 px) so total height stays 48 px with **0 px layout
+   shift** on focus and on the first typed character, and a 2 px vermilion focus ring (`outline: 2px
+   solid var(--accent); outline-offset: 2px`) frames the field.
+2. **Primary action (`SEND →` / `STOP ■`).** Ready `SEND` is a filled `--ink` block (84×44 px min)
+   with `--paper` label and `→`. Disabled `SEND` is a transparent 1 px hairline ghost (`opacity: 1`,
+   `--control-disabled-border`, `--ink-3` text) — visibly disabled without fading below 3:1. Pressed
+   (`:active`) and `data-sent="true"` invert to a tinted surface with a 2 px `--ink` border, and
+   streaming swaps to a hollow 2 px `--ink`-bordered `STOP ■` block of the same 84×44 px footprint —
+   all distinguishable in greyscale without colour alone.
+3. **Mic and voice options.** The mic is a bordered 64×44 px control whose text, border and fill all
+   name its state (`src/lib/composer.ts`): idle `MIC` (hollow 1 px border), listening `MIC ■` (filled
+   `--accent-ink` with `--paper` text and 2 px `--ink` border), streaming `…` (disabled 1 px ghost,
+   `opacity: 1`). The voice options button (`▴` / `▾` when open) grew from 30 px to a true 44×44 px
+   bordered control; the stop-speaking button keeps a bordered 44×44 px box.
+4. **Agent toggle (`#agent-mode-toggle`).** Bordered 44 px control preserving `role="switch"` and
+   `aria-checked`: hollow 1 px border with `AGENT ○` off, 2 px `--ink` border + `--field-on` wash +
+   bold text + vermilion `●` when on, and 1 px ghost when disabled during streaming.
+5. **Structure and guardrails.** A 1 px `--hair` rule separates the field from the control row
+   (horizontal below 820 px; vertical in the one-row 720 px wide layout at ≥ 820 px). `LOOPBACK
+   ONLY` / `ENTER SENDS` sit demoted below the controls at 9 px `--ink-3` (still ≥ 4.5:1). The
+   keyboard-inset `transform: none !important; animation: none !important` guardrail, reduced-motion
+   rules, `window.OmdroidVoice` gating, ARIA labels, Enter/Shift+Enter/Esc shortcuts and `?embed`
+   handling are unchanged. Short-phone padding under `max-width: 640px and max-height: 700px` was
+   placed after the 640 px mobile block so `360×640` keeps the empty-state plate and starters above
+   the taller bordered composer without scrolling, and mobile `.thread-viewport` padding tightened to
+   `12px 16px 16px` so a two-turn chat still opens unclipped at `412×892`.
+
+### Measured composer contrasts (live Chromium `getComputedStyle`, WCAG 2.x)
+
+| pair | paper | night | floor |
+| --- | --- | --- | --- |
+| field & idle control border vs page (`--control-border`) | **5.96:1** | **6.57:1** | ≥ 3.0:1 |
+| idle control label vs page (`--ink`) | **16.54:1** | **15.89:1** | ≥ 4.5:1 |
+| focused field border vs page (`--ink`) | **16.54:1** | **15.89:1** | ≥ 3.0:1 |
+| typed text on focused field (`--ink` / `--field-focus`) | **17.90:1** | **14.95:1** | ≥ 4.5:1 |
+| placeholder on paper / focused field (`--ink-3`) | **4.82:1** / **5.22:1** | **5.33:1** / **5.02:1** | ≥ 4.5:1 |
+| 2 px vermilion focus ring vs page / focused field (`--accent`) | **3.72:1** / **4.03:1** | **6.30:1** / **5.93:1** | ≥ 3.0:1 |
+| disabled `SEND` border vs page (`--control-disabled-border`) | **3.98:1** | **4.08:1** | ≥ 3.0:1 |
+| disabled `SEND` text vs page (`--ink-3`) | **4.82:1** | **5.33:1** | ≥ 4.5:1 |
+| ready `SEND` fill / text / `→` (`--paper` on `--ink`) | **16.54:1** | **15.89:1** | ≥ 4.5:1 |
+| pressed `SEND` text (`--ink` on `--field-press`) | **13.48:1** | **10.86:1** | ≥ 4.5:1 |
+| `STOP ■` text / border (`--accent-ink` / `--ink` on page) | **5.17:1** / **16.54:1** | **6.30:1** / **15.89:1** | ≥ 4.5:1 / ≥ 3.0:1 |
+| `MIC ■` listening text / border (`--paper` on `--accent-ink` / `--ink`) | **5.17:1** / **16.54:1** | **6.30:1** / **15.89:1** | ≥ 4.5:1 / ≥ 3.0:1 |
+| `MIC …` streaming border / text | **3.98:1** / **4.82:1** | **4.08:1** / **5.33:1** | ≥ 3.0:1 / ≥ 4.5:1 |
+| `AGENT ●` on text / dot (`--ink` / `--accent` on `--field-on`) | **14.68:1** / **3.30:1** | **12.89:1** / **5.11:1** | ≥ 4.5:1 / ≥ 3.0:1 |
+| demoted microcopy (`LOOPBACK ONLY` / `ENTER SENDS`, `--ink-3`) | **4.82:1** | **5.33:1** | ≥ 4.5:1 |
+
+### Gates
+
+- `npm run typecheck` — clean.
+- `npm run build` — CSS 39.51 kB (gzip 7.31 kB), JS 871.09 kB (gzip 262.47 kB), fonts 78.65 kB.
+- `npm run verify` — **41 PASS, 0 FAIL, 0 SKIP** (was 37; added **F8** field boundary/padding/height/focus ring, **F9** ≥ 44×44 px bordered controls & state helpers, **F10** WCAG contrast matrix across paper + night including disabled send ≥ 3:1, **F11** no shadows/gradients/pills + inset/motion/ARIA guardrails).
+- `npm run verify:screens` — **55 frames** into `~/.hermes/cache/scratch/r20-ascii/frames-composer/` (30 existing + 24 new `c-{384x896,411x892,890x613}-{01-idle,02-focused,03-typing,04-agent-on,05-listening,06-streaming,07-disabled-send,08-keyboard-open}-paper.png` + `21d-composer-night-active.png`), requests outside origin: none, asserting 0 px shift on focus and first character, ≥ 44×44 px controls with no pairwise overlap, 720 px wide alignment, and live WCAG contrasts in both themes. All 24 new state frames, the night active frame, and the affected existing frames (`01`, `02c`, `02d`, `02e`, `15`, `16`, `18`, `18b`, `21c`) were viewed and verified.
