@@ -14,7 +14,7 @@ import {
 import { AlertTriangle, VolumeX } from 'lucide-react';
 import type { EngineState, ToolCardState, ToolDecision, UiMessage } from '../lib/types.ts';
 import { formatMessageClock, rowLabel } from '../lib/ascii.ts';
-import { agentControlState, micControlState } from '../lib/composer.ts';
+import { agentControlState, micControlState, voiceMenuControlState } from '../lib/composer.ts';
 import { liveStatsLineParts, statsLineParts, type StatsLineParts } from '../lib/timeline.ts';
 import { normalizeToolApproval, normalizeToolStatus } from '../lib/toolState.ts';
 import { markVoicePrompt, type VoiceUiState } from '../lib/voice.ts';
@@ -609,6 +609,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
   const stateLabel = engineState;
   const micState = micControlState(voice.listening, isStreaming);
   const agentState = agentControlState(agentMode);
+  const voiceMenuState = voiceMenuControlState(voiceMenuOpen);
 
   return (
     <ThreadPrimitive.Root className="thread-root">
@@ -831,13 +832,18 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                   <button
                     type="button"
                     ref={voiceBtnRef}
-                    className={`icon-btn voice-menu-btn${voiceMenuOpen ? ' voice-menu-btn--open' : ''}`}
-                    aria-expanded={voiceMenuOpen}
+                    className={`icon-btn voice-menu-btn${voiceMenuState.expanded ? ' voice-menu-btn--open' : ''}`}
+                    aria-expanded={voiceMenuState.expanded}
                     aria-label="Voice options"
                     title="Voice options"
                     onClick={() => setVoiceMenuOpen((prev) => !prev)}
                   >
-                    <span aria-hidden="true">{voiceMenuOpen ? '▾' : '▴'}</span>
+                    <span className="voice-menu-btn__label" aria-hidden="true">
+                      {voiceMenuState.label}
+                    </span>
+                    <span className="voice-menu-btn__glyph" aria-hidden="true">
+                      {voiceMenuState.glyph}
+                    </span>
                   </button>
                 </>
               )}

@@ -35,6 +35,17 @@ export function agentControlState(on: boolean): AgentControlDescriptor {
   return { label: 'agent', glyph: on ? '●' : '○', checked: on };
 }
 
+export interface VoiceMenuDescriptor {
+  label: string;
+  glyph: '▴' | '▾';
+  expanded: boolean;
+}
+
+/** Voice options trigger names itself in tracked caps and flips its glyph when open. */
+export function voiceMenuControlState(open: boolean): VoiceMenuDescriptor {
+  return { label: 'voice', glyph: open ? '▾' : '▴', expanded: open };
+}
+
 export type PrimaryActionState = 'disabled' | 'ready' | 'sent' | 'streaming';
 
 export function primaryActionState(

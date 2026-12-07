@@ -60,6 +60,7 @@ import {
   contrastRatio,
   micControlState,
   primaryActionState,
+  voiceMenuControlState,
 } from '../src/lib/composer.ts';
 import {
   applyToolDecisionAccepted,
@@ -915,6 +916,27 @@ async function main() {
       assert(chatThreadTsx.includes(token), `ChatThread.tsx lost ${token}`);
     }
     return 'no shadow/gradient/pill · inset & reduced-motion guardrails · aria & keyboard intact';
+  });
+  await check('F12', 'voice menu control: labelled VOICE ▴/▾, >=44px, open fill/underline, aria-expanded', async () => {
+    const closed = voiceMenuControlState(false);
+    const open = voiceMenuControlState(true);
+    assert(closed.label === 'voice' && closed.glyph === '▴' && closed.expanded === false, JSON.stringify(closed));
+    assert(open.label === 'voice' && open.glyph === '▾' && open.expanded === true, JSON.stringify(open));
+    assert(chatThreadTsx.includes('aria-expanded={voiceMenuState.expanded}'), 'aria-expanded missing on voice menu');
+    assert(chatThreadTsx.includes('aria-label="Voice options"'), 'aria-label="Voice options" missing');
+    assert(chatThreadTsx.includes('voiceMenuState.label') && chatThreadTsx.includes('voiceMenuState.glyph'), 'VOICE label/glyph missing');
+    const menuBase = cssRule('.voice-menu-btn');
+    const menuLabel = cssRule('.voice-menu-btn__label');
+    const menuOpen = cssRule('.voice-menu-btn--open');
+    const menuOpenLabel = cssRule('.voice-menu-btn--open .voice-menu-btn__label');
+    assert((pxVal(menuBase, 'min-height') ?? 0) >= MIN_CONTROL_PX && (pxVal(menuBase, 'min-width') ?? 0) >= MIN_CONTROL_PX, 'voice menu < 44px');
+    assert(/text-transform\s*:\s*uppercase/.test(menuLabel), 'voice menu label not tracked caps');
+    assert(/border\s*:\s*2px\s+solid\s+var\(--ink\)/.test(menuOpen) && /background\s*:\s*var\(--field-on\)/.test(menuOpen), 'voice menu open fill/border missing');
+    assert(/text-decoration\s*:\s*underline/.test(menuOpenLabel), 'voice menu open underline missing');
+    const pOpen = contrastRatio(paperVars['--ink'], paperVars['--field-on']);
+    const nOpen = contrastRatio(nightVars['--ink'], nightVars['--field-on']);
+    assert(pOpen >= MIN_TEXT_CONTRAST && nOpen >= MIN_TEXT_CONTRAST, `voice menu open contrast ${pOpen.toFixed(2)}/${nOpen.toFixed(2)}`);
+    return `VOICE ▴/▾ · >=44px · open fill+underline+2px · contrast ${pOpen.toFixed(2)}/${nOpen.toFixed(2)}:1`;
   });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');

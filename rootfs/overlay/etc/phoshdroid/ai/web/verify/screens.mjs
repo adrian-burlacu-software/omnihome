@@ -564,6 +564,42 @@ await shot('14-voice-listening-paper');
 
 await click('button[aria-label="Voice options"]');
 await until(`!!document.querySelector('.voice-panel')`, 'voice menu');
+const openMenu = await js(`(() => {
+  const btn = document.querySelector('button[aria-label="Voice options"]');
+  const lbl = btn ? btn.querySelector('.voice-menu-btn__label') : null;
+  if (!btn || !lbl) return null;
+  const s = getComputedStyle(btn);
+  const ls = getComputedStyle(lbl);
+  const r = btn.getBoundingClientRect();
+  return {
+    text: (btn.textContent || '').trim(),
+    expanded: btn.getAttribute('aria-expanded'),
+    w: r.width,
+    h: r.height,
+    bg: s.backgroundColor,
+    color: s.color,
+    borderWidth: parseFloat(s.borderTopWidth) || 0,
+    borderColor: s.borderTopColor,
+    underline: ls.textDecorationLine,
+    pageBg: getComputedStyle(document.body).backgroundColor,
+  };
+})()`);
+if (
+  !openMenu ||
+  openMenu.expanded !== 'true' ||
+  !openMenu.text.toLowerCase().includes('voice') ||
+  !openMenu.text.includes('▾') ||
+  openMenu.w < 43.5 ||
+  openMenu.h < 43.5 ||
+  openMenu.borderWidth < 2 ||
+  openMenu.bg === 'rgba(0, 0, 0, 0)' ||
+  !openMenu.underline.includes('underline')
+) {
+  throw new Error(`voice-menu open state invalid: ${JSON.stringify(openMenu)}`);
+}
+if (contrastRatio(openMenu.color, openMenu.bg) < 4.5) {
+  throw new Error(`voice-menu open contrast < 4.5:1 (${JSON.stringify(openMenu)})`);
+}
 await shot('15-voice-menu-paper');
 await click('.voice-option');
 await sleep(200);
@@ -706,6 +742,7 @@ const inspectComposer = () =>
       text: (el.textContent || '').trim(),
       role: el.getAttribute('role'),
       ariaChecked: el.getAttribute('aria-checked'),
+      ariaExpanded: el.getAttribute('aria-expanded'),
       micState: el.getAttribute('data-mic-state'),
       rect: rect(el),
       style: style(el),
@@ -748,6 +785,13 @@ const assertControls44 = (snap, label) => {
     }
     if (c.rect.bottom > snap.innerHeight + 1) {
       throw new Error(`${label}: ${c.name} clipped below viewport (${c.rect.bottom} > ${snap.innerHeight})`);
+    }
+  }
+  // All controls in the bar must sit on one clean row (no wrap).
+  const firstTop = snap.controls[0]?.rect.top ?? 0;
+  for (const c of snap.controls) {
+    if (Math.abs(c.rect.top - firstTop) > 2) {
+      throw new Error(`${label}: ${c.name} wrapped onto a second row (top ${c.rect.top} vs ${firstTop})`);
     }
   }
   // No pairwise overlap among controls in the bar.
@@ -841,10 +885,14 @@ for (const [w, h, kbH] of composerSizes) {
     throw new Error(`${tag} idle: narrow horizontal hairline separator missing`);
   }
   const idleMic = idle.controls.find((c) => c.name === 'mic');
+  const idleMenu = idle.controls.find((c) => c.name === 'menu');
   const idleAgent = idle.controls.find((c) => c.name === 'agent');
   const idleSend = idle.controls.find((c) => c.name === 'send');
   if (!idleMic || idleMic.text.toLowerCase() !== 'mic' || idleMic.micState !== 'idle') {
     throw new Error(`${tag} idle: mic should read MIC (${JSON.stringify(idleMic)})`);
+  }
+  if (!idleMenu || !idleMenu.text.toLowerCase().includes('voice') || !idleMenu.text.includes('▴') || idleMenu.ariaExpanded !== 'false') {
+    throw new Error(`${tag} idle: voice menu should read VOICE ▴ (${JSON.stringify(idleMenu)})`);
   }
   if (!idleAgent || idleAgent.role !== 'switch' || idleAgent.ariaChecked !== 'false' || !idleAgent.text.includes('○')) {
     throw new Error(`${tag} idle: agent switch broken (${JSON.stringify(idleAgent)})`);
@@ -852,6 +900,8 @@ for (const [w, h, kbH] of composerSizes) {
   recordContrast('paper', 'field-border-rest', idle.inputStyle.borderColor, idle.pageBg, 3);
   recordContrast('paper', 'control-border-rest', idleAgent.style.borderColor, idle.pageBg, 3);
   recordContrast('paper', 'control-text-rest', idleAgent.style.color, idle.pageBg, 4.5);
+  recordContrast('paper', 'voice-menu-closed-border', idleMenu.style.borderColor, idle.pageBg, 3);
+  recordContrast('paper', 'voice-menu-closed-text', idleMenu.style.color, idle.pageBg, 4.5);
   recordContrast('paper', 'disabled-send-border', idleSend.style.borderColor, idle.pageBg, 3);
   recordContrast('paper', 'disabled-send-text', idleSend.style.color, idle.pageBg, 4.5);
   recordContrast('paper', 'microcopy-text', idle.footStyle.color, idle.pageBg, 4.5);
