@@ -1105,7 +1105,7 @@ textarea:focus-visible,
   justify-content: space-between;
   gap: 12px;
   min-height: 32px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .msg-meta {
@@ -1113,6 +1113,7 @@ textarea:focus-visible,
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  flex: 1 1 auto;
   min-width: 0;
   font-size: 11px;
   color: var(--ink-2);
@@ -1166,6 +1167,7 @@ textarea:focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 18px;
+  flex: 0 0 auto;
 }
 
 .action-btn {
@@ -2323,16 +2325,59 @@ textarea:focus-visible,
   font-size: 0.92em;
 }
 
+/* Short viewports keep the plate — it is the point of the empty state — and pay for it with a
+   tighter manifesto, figure and starter block. The halftone itself drops to a 20×34 grid in
+   Ascii.tsx at this height, so its glyph size stays the same. */
 @media (max-height: 720px) {
-  .welcome-card .figure {
-    display: none;
+  .manifesto {
+    margin-top: 12px;
+  }
+
+  .figure {
+    margin-top: 14px;
+    gap: 6px;
+  }
+
+  .welcome-suggestions {
+    padding-top: 16px;
+  }
+
+  .thread-viewport {
+    padding-top: 12px;
+    padding-bottom: 16px;
+  }
+}
+
+/* A short phone still shows the whole plate and the starters without a scroll: the headline drops
+   to one line and the manifesto tightens. Nothing is hidden. */
+@media (max-width: 640px) and (max-height: 700px) {
+  .display {
+    font-size: 28px;
+  }
+
+  .manifesto {
+    margin-top: 10px;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .figure {
+    margin-top: 10px;
+  }
+
+  .welcome-suggestions {
+    padding-top: 8px;
+  }
+
+  .thread-viewport {
+    padding-top: 8px;
   }
 }
 
 /* ---- mobile ---- */
 @media (max-width: 640px) {
   .topbar {
-    padding: 0 10px;
+    padding: 0 var(--margin);
     padding-top: max(0px, env(safe-area-inset-top));
   }
 
@@ -2368,7 +2413,7 @@ textarea:focus-visible,
   }
 
   .thread-viewport {
-    padding: 20px 12px 32px;
+    padding: 20px var(--margin) 32px;
   }
 
   .display {
@@ -2410,9 +2455,17 @@ textarea:focus-visible,
     max-width: 100px;
   }
 
-  .manifesto,
-  .figure {
-    display: none;
+  .display {
+    font-size: 34px;
+  }
+
+  .manifesto {
+    font-size: 14px;
+    max-width: none;
+  }
+
+  .halftone {
+    font-size: 4px;
   }
 }
 
@@ -2614,6 +2667,51 @@ textarea:focus-visible,
    At tablet width the stacked composer put the input on its own line and pushed the microphone and
    SEND under the fold; here the input takes the free column and the controls sit on its baseline. */
 @media (min-width: 820px) {
+  /* One margin for the page: the masthead, the title row, the thread and the composer all share
+     the same centred column inside the main stage, so no edge disagrees at any width. */
+  .topbar__mast,
+  .topbar__row,
+  .composer-box {
+    width: 100%;
+    max-width: 720px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .thread-viewport {
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .thread-column {
+    max-width: 720px;
+  }
+
+  /* the empty state is a two-column plate at width: manifesto left, figure right, starters full */
+  .welcome-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 36px;
+    align-items: start;
+    max-width: 100%;
+  }
+
+  .display,
+  .manifesto {
+    grid-column: 1;
+  }
+
+  .figure {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    margin-top: 0;
+  }
+
+  .welcome-suggestions {
+    grid-column: 1 / -1;
+  }
+
   .composer-box {
     flex-direction: row;
     flex-wrap: wrap;

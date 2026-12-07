@@ -82,9 +82,31 @@ export const HalftoneFigure: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [reduced, hidden]);
 
+  // A phone cannot hold the full 30×50 plate without pushing the starters off screen, so the grid
+  // steps down with the viewport: 20×34 on a short phone, 15×28 on a very short one. The glyph size
+  // stays the same, so the sphere stays legible instead of being switched off.
+  const [grid, setGrid] = React.useState<'full' | 'compact' | 'tiny'>('full');
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const short = window.matchMedia('(max-height: 720px) and (max-width: 819px)');
+    const shorter = window.matchMedia('(max-height: 660px) and (max-width: 819px)');
+    const update = () => setGrid(shorter.matches ? 'tiny' : short.matches ? 'compact' : 'full');
+    update();
+    short.addEventListener?.('change', update);
+    shorter.addEventListener?.('change', update);
+    return () => {
+      short.removeEventListener?.('change', update);
+      shorter.removeEventListener?.('change', update);
+    };
+  }, []);
+
+  const rows = grid === 'tiny' ? 15 : grid === 'compact' ? 20 : 34;
+  const cols = grid === 'tiny' ? 28 : grid === 'compact' ? 34 : 50;
+
   const text = React.useMemo(
-    () => halftoneFigure(30, 50, 0.14, HALFTONE_LIGHT, frame * HALFTONE_STEP),
-    [frame],
+    () => halftoneFigure(rows, cols, 0.14, HALFTONE_LIGHT, frame * HALFTONE_STEP),
+    [frame, rows, cols],
   );
 
   return (

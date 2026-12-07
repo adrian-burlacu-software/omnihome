@@ -251,6 +251,52 @@ if (userParaMargin !== '0px') {
   throw new Error(`layout: the user question still carries ${userParaMargin} of dead air`);
 }
 await shot('01-chat-paper');
+// the unfolded tablet, chat open: one left margin for the page, and the actions stay on the
+// stats line (a wrapped footer is how `copy regenerate` disappeared at this width)
+await viewport(890, 613, 'dark');
+const wideAlign = await js(`(() => {
+  const box = (sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { left: Math.round(b.left), right: Math.round(b.right), w: Math.round(b.width) };
+  };
+  const acts = [...document.querySelectorAll('.msg-actions')].map((el) => {
+    const b = el.getBoundingClientRect();
+    return {
+      w: Math.round(b.width),
+      right: Math.round(b.right),
+      btns: [...el.querySelectorAll('.action-btn')].map((x) => Math.round(x.getBoundingClientRect().width)),
+    };
+  });
+  return {
+    row: box('.topbar__row'),
+    col: box('.thread-column'),
+    composer: box('.composer-box'),
+    fig: box('.figure'),
+    acts,
+  };
+})()`);
+for (const key of ['row', 'col', 'composer']) {
+  if (!wideAlign[key]) throw new Error(`wide: ${key} is missing (${JSON.stringify(wideAlign)})`);
+  if (Math.abs(wideAlign[key].left - wideAlign.col.left) > 1) {
+    throw new Error(`wide: ${key} starts at ${wideAlign[key].left}, the thread at ${wideAlign.col.left}`);
+  }
+  if (Math.abs(wideAlign[key].right - wideAlign.col.right) > 1) {
+    throw new Error(`wide: ${key} ends at ${wideAlign[key].right}, the thread at ${wideAlign.col.right}`);
+  }
+}
+if (wideAlign.acts.length === 0) throw new Error('wide: no message action bar rendered');
+for (const a of wideAlign.acts) {
+  if (a.w === 0 || a.btns.length === 0 || a.btns.some((w) => w === 0)) {
+    throw new Error(`wide: a message action bar collapsed (${JSON.stringify(a)})`);
+  }
+  if (a.right > wideAlign.col.right + 1) {
+    throw new Error(`wide: an action bar overflows the column (${JSON.stringify(a)})`);
+  }
+}
+await shot('01c-chat-890x613-paper');
+await viewport(412, 892, 'dark');
 if (!(await js(`!!document.querySelector('.topbar__mast .topbar__brand')`))) {
   throw new Error('embed: a plain tab lost the masthead');
 }
@@ -364,6 +410,62 @@ await sleep(200);
 
 await viewport(360, 640, 'dark');
 await shot('02c-empty-360x640-paper');
+
+// The signature plate must never be switched off. Four viewports: the shipped phone, a small
+// phone, his folded phone and the unfolded tablet (613 CSS px tall), each with the empty state live.
+const emptyViews = [
+  [411, 892, null],
+  [360, 640, null],
+  [384, 896, '02e-empty-384x896-paper'],
+  [890, 613, '02d-empty-890x613-paper'],
+];
+for (const [w, h, name] of emptyViews) {
+  await viewport(w, h, 'dark');
+  const fig = await js(`(() => {
+    const el = document.querySelector('.figure');
+    const half = document.querySelector('.halftone');
+    const starters = document.querySelector('.welcome-suggestions');
+    const dock = document.querySelector('.composer-dock');
+    if (!el) return { missing: true };
+    const b = el.getBoundingClientRect();
+    const hb = half ? half.getBoundingClientRect() : null;
+    const sb = starters ? starters.getBoundingClientRect() : null;
+    const db = dock ? dock.getBoundingClientRect() : null;
+    const head = document.querySelector('.display');
+    const hd = head ? head.getBoundingClientRect() : null;
+    const vp = document.querySelector('.thread-viewport');
+    const vb = vp ? vp.getBoundingClientRect() : null;
+    return {
+      display: getComputedStyle(el).display,
+      headlineVisible: hd && vb ? hd.top >= vb.top - 0.5 : null,
+      headTop: hd ? Math.round(hd.top) : null,
+      vpTop: vb ? Math.round(vb.top) : null,
+      startersBottom: sb ? Math.round(sb.bottom) : null,
+      dockTop: db ? Math.round(db.top) : null,
+      scrollH: vp ? vp.scrollHeight : null,
+      clientH: vp ? vp.clientHeight : null,
+      w: Math.round(b.width),
+      h: Math.round(b.height),
+      sphere: hb ? { w: Math.round(hb.width), h: Math.round(hb.height), glyphs: (half.textContent || '').length } : null,
+      startersAbove: sb && db ? sb.bottom <= db.top + 0.5 : null,
+    };
+  })()`);
+  if (fig.missing) throw new Error(`figure: the empty state has no plate at ${w}x${h}`);
+  if (fig.display === 'none' || fig.h < 20) {
+    throw new Error(`figure: hidden at ${w}x${h} (${JSON.stringify(fig)})`);
+  }
+  if (!fig.sphere || fig.sphere.h < 40 || fig.sphere.glyphs < 300) {
+    throw new Error(`figure: the halftone collapsed at ${w}x${h} (${JSON.stringify(fig)})`);
+  }
+  if (!fig.startersAbove) {
+    throw new Error(`figure: the starters fell below the fold at ${w}x${h} (${JSON.stringify(fig)})`);
+  }
+  if (!fig.headlineVisible) {
+    throw new Error(`figure: the empty state opened scrolled at ${w}x${h} (${JSON.stringify(fig)})`);
+  }
+  if (name) await shot(name);
+}
+await viewport(412, 892, 'dark');
 await viewport(412, 892, 'dark');
 
 await type('long-stream');
@@ -529,6 +631,7 @@ if (wide.barLeft < wide.inputRight - 1) {
   throw new Error(`wide: the input column overlaps the control column (${JSON.stringify(wide)})`);
 }
 await shot('18b-wide-composer-paper');
+
 
 // ---- the alternative palette, chosen in the sheet: no reload, one attribute write ----
 await viewport(412, 892, 'dark');

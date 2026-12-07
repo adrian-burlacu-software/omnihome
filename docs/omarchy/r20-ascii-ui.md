@@ -549,3 +549,40 @@ the `LOOPBACK ONLY / ENTER SENDS` foot span the full width beneath. `verify:scre
 tablet's CSS size at dpr 2 (`18b-wide-composer-paper`, 1252×1128 → 2504×2256) and asserts that
 `SEND →` and the mic are within 8 px of the input's centre line, fully inside the composer and the
 viewport, and that the input's right edge stops before the control column.
+
+## The plate is never switched off
+
+On the unfolded tablet the signature figure was missing entirely: `src/styles.css` had two rules
+that hid it — `@media (max-height: 720px) { .welcome-card .figure { display: none } }` and the
+tiny-phone block's `.manifesto, .figure { display: none }`. At 613 CSS px tall the unfolded tablet
+hit the first one, so the one thing Phil was looking at was the one thing turned off. Both rules are
+gone; the empty state now fits instead:
+
+- **The grid steps down with the viewport, the glyph size does not.** `HalftoneFigure` renders 34×50
+  normally, 20×34 on a short phone (`max-height: 720px and max-width: 819px`) and 15×28 on a very
+  short one (`max-height: 660px`), so the sphere stays legible and the starters stay above the fold.
+- **At width the plate moves beside the manifesto.** Above 820px `.welcome-card` is a two-column
+  grid (display + manifesto left, figure right, starters full width), which is how the full 34×50
+  plate still fits at 890×613 — verified in `02d-empty-890x613-paper`.
+- **Short viewports pay in rhythm, not content:** the manifesto, figure margin and starter padding
+  tighten under `max-height: 720px`, and on a short phone the headline drops to 28px and the
+  manifesto to 13px so the whole card lands without a scroll (`02c-empty-360x640-paper`).
+
+**One margin for the page.** Above 820px the masthead, the title row, the thread column and the
+composer box all share one 720px column centred inside the main stage, so the row, the turn labels,
+the tables and the composer start on the same axis (the page's own sidebar, when docked, is part of
+the main stage's width, so the axis holds there too). On the phone the topbar's 10px and the thread
+viewport's 12px were the last strays: both now use `--margin` (16px), matching the composer.
+
+**The stats line keeps its actions.** `.msg-footer` wrapped, so a wide stats line plus the sparkline
+could push `copy`/`regenerate` onto a second row at tablet width; the footer is `nowrap` now, the
+meta takes the free space (`flex: 1 1 auto`) and the actions never shrink (`flex: 0 0 auto`). In the
+harness at 890×613 the actions measured present before the change, so this is a hardening plus a
+guard rather than a reproduced disappearance: `verify:screens` now asserts, at 890, that every
+action bar has width, that its buttons have width, and that its right edge stays inside the column.
+
+**The regression guard.** The empty state is now checked at four viewports — 411×892, 360×640,
+384×896 and 890×613 — for the plate's computed `display` never being `none`, a height above 20px, a
+halftone of at least 300 glyphs, the starters finishing above the composer, and the headline not
+opening above the viewport's top edge. New frames: `02d-empty-890x613-paper`,
+`02e-empty-384x896-paper`, `01c-chat-890x613-paper`.
