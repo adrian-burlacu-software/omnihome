@@ -80,6 +80,14 @@ Item {
     onLoadFailed: root.agentId = ""
   }
 
+  // Quickshell.execDetached spawns nothing on the 0.3.1 runtime the guest
+  // image carries (no process, no error), so launches go through a Process of
+  // this plugin's own, which does start the command there.
+  Process {
+    id: launcherSpawner
+    running: false
+  }
+
   readonly property int columns: Math.max(3, Math.min(6, Number(settings.columns) || 4))
   // The drawer's columns for a grid this wide: `columns` across the
   // screen's shorter side, more of the same width on its side (TOUCH-PLAN
@@ -152,7 +160,8 @@ Item {
     if (!entry || !entry.id) return
     if (appLibrary && typeof appLibrary.beginLaunchFeedback === "function" && !LauncherModel.opensShellSurface(entry))
       appLibrary.beginLaunchFeedback(appLibrary.entryName(entry))
-    Quickshell.execDetached(LauncherModel.appArgv(entry.id))
+    launcherSpawner.command = LauncherModel.appArgv(entry.id)
+    launcherSpawner.running = true
     dismiss()
   }
 
