@@ -155,6 +155,7 @@
     <string name="tf_action_start_anyway">Start anyway</string>
     <string name="tf_models_heading">Models</string>
     <string name="tf_model_weights">%1$.2f GiB weights · needs at least %2$.2f GiB free RAM</string>
+    <string name="tf_model_weights_paged">%1$.2f GiB on disk · %2$.2f GiB resident with the expert pager · needs at least %3$.2f GiB free RAM</string>
     <string name="tf_model_details">%1$s · %2$s · %3$s</string>
     <string name="tf_model_details_not_installed">%1$s · %2$s · %3$s · %4$s</string>
     <string name="tf_status_not_installed">Not installed</string>

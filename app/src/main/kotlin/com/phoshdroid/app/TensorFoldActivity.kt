@@ -675,7 +675,18 @@ class TensorFoldActivity : AppCompatActivity() {
 
             val weightsView = row.findViewById<TextView>(R.id.modelWeights)
             weightsView.text =
-                getString(R.string.tf_model_weights, entry.weightsGib, RamGate.requiredGib(entry.weightsGib))
+                if (entry.llamaCpp != null) {
+                    // Paged experts: the file size is not the footprint, and saying it needs 23 GiB of
+                    // free RAM for a model that starts in 6 GiB contradicted the start dialog.
+                    getString(
+                        R.string.tf_model_weights_paged,
+                        entry.weightsGib,
+                        entry.ramGib,
+                        RamGate.requiredGibFor(entry),
+                    )
+                } else {
+                    getString(R.string.tf_model_weights, entry.weightsGib, RamGate.requiredGibFor(entry))
+                }
             weightsView.setTextColor(colors.onSurfaceVariant)
 
             val detailsView = row.findViewById<TextView>(R.id.modelDetails)
