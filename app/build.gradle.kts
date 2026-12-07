@@ -245,7 +245,10 @@ val stageOmdroidAssets =
 val stageTensorfoldAssets =
     tasks.register<Sync>("stageTensorfoldAssets") {
         from(layout.projectDirectory.dir("src/main/assets")) {
-            exclude(desktopGuestImage, "desktop.bin", "desktop.properties")
+            // The standalone agent carries its own guest-runtime.properties in
+            // src/tensorfold/assets/ (cohort=none) instead of inheriting the
+            // desktop graphics cohort from src/main/assets/.
+            exclude(desktopGuestImage, "desktop.bin", "desktop.properties", "guest-runtime.properties")
         }
         into(stagedGuestAssetsRoot.map { it.dir("tensorfold") })
     }
