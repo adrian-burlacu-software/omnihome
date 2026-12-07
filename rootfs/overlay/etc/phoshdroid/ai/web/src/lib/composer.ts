@@ -25,16 +25,6 @@ export function micControlState(listening: boolean, streaming: boolean): MicCont
   return { state: 'idle', label: 'mic', glyph: '' };
 }
 
-export interface AgentControlDescriptor {
-  label: string;
-  glyph: '●' | '○';
-  checked: boolean;
-}
-
-export function agentControlState(on: boolean): AgentControlDescriptor {
-  return { label: 'agent', glyph: on ? '●' : '○', checked: on };
-}
-
 export interface VoiceMenuDescriptor {
   label: string;
   glyph: '▴' | '▾';

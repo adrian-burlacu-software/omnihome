@@ -56,7 +56,6 @@ import {
   MIN_FIELD_PADDING_PX,
   MIN_TEXT_CONTRAST,
   MIN_UI_CONTRAST,
-  agentControlState,
   contrastRatio,
   micControlState,
   primaryActionState,
@@ -747,6 +746,10 @@ async function main() {
   // ---- r20 composer affordances: boundary, >=44px targets, >=3:1 disabled send, focus ring
   const stylesCss = readFileSync(join(webDir, 'src', 'styles.css'), 'utf8');
   const chatThreadTsx = readFileSync(join(webDir, 'src', 'components', 'ChatThread.tsx'), 'utf8');
+  const appTsx = readFileSync(join(webDir, 'src', 'App.tsx'), 'utf8');
+  const apiTs = readFileSync(join(webDir, 'src', 'lib', 'api.ts'), 'utf8');
+  const typesTs = readFileSync(join(webDir, 'src', 'lib', 'types.ts'), 'utf8');
+  const storageTs = readFileSync(join(webDir, 'src', 'lib', 'storage.ts'), 'utf8');
   const parseCssVars = (block) => {
     const out = {};
     for (const m of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
@@ -808,7 +811,6 @@ async function main() {
     assert(idleMic.state === 'idle' && idleMic.label === 'mic' && idleMic.glyph === '', JSON.stringify(idleMic));
     assert(liveMic.state === 'listening' && liveMic.label === 'mic' && liveMic.glyph === '■', JSON.stringify(liveMic));
     assert(streamMic.state === 'streaming' && streamMic.label === '…' && streamMic.glyph === '', JSON.stringify(streamMic));
-    assert(agentControlState(false).glyph === '○' && agentControlState(true).glyph === '●', 'agent switch glyphs');
     assert(
       primaryActionState(false, false, false) === 'disabled' &&
         primaryActionState(true, false, false) === 'ready' &&
@@ -819,7 +821,6 @@ async function main() {
 
     const sharedPrimary = cssRule('.send-btn,\n.stop-btn');
     const checks = [
-      ['.agent-switch', cssRule('.agent-switch')],
       ['.voice-btn', cssRule('.voice-btn')],
       ['.voice-menu-btn', cssRule('.voice-menu-btn')],
       ['.send-btn', `${sharedPrimary}\n${cssRule('.send-btn')}`],
@@ -832,17 +833,16 @@ async function main() {
       assert(w !== null && w >= MIN_CONTROL_PX, `${sel} width ${w}px < ${MIN_CONTROL_PX}px`);
       assert(/border\s*:\s*[12]px\s+solid\s+var\(--/.test(block), `${sel} missing solid border`);
     }
+    assert(cssRule('.agent-switch') === '', '.agent-switch rule still exists in styles.css');
     const micLive = cssRule('.voice-btn--live');
     assert(/border\s*:\s*2px\s+solid/.test(micLive) && /background\s*:\s*var\(--accent-ink\)/.test(micLive), 'mic live border/fill');
-    const agentOn = cssRule('.agent-switch--on');
-    assert(/border\s*:\s*2px\s+solid/.test(agentOn) && /background\s*:\s*var\(--field-on\)/.test(agentOn), 'agent on border/fill');
     const sendActive = cssRule('.send-btn:active:not(:disabled)');
     const sendSent = cssRule(".send-btn[data-sent='true']");
     assert(/border\s*:\s*2px\s+solid/.test(sendActive) && /background\s*:\s*var\(--field-press\)/.test(sendActive), 'send pressed non-colour state');
     assert(/border\s*:\s*2px\s+solid/.test(sendSent) && /background\s*:\s*var\(--field-on\)/.test(sendSent), 'send sent non-colour state');
     const bar = cssRule('.composer-bar');
     assert(/border-top\s*:\s*1px\s+solid\s+var\(--hair\)/.test(bar), 'hairline separating field from controls missing');
-    return 'agent/mic/menu/send/stop >=44x44 · bordered · mic=MIC/MIC ■/… · hairline present';
+    return 'mic/voice/send/stop >=44x44 · bordered · mic=MIC/MIC ■/… · hairline present · no agent switch';
   });
 
   await check('F10', 'composer contrast: text >=4.5:1, boundaries >=3:1, disabled send >=3:1 (both themes)', async () => {
@@ -863,7 +863,7 @@ async function main() {
         ['send-pressed', v['--ink'], v['--field-press']],
         ['stop-text', v['--accent-ink'], v['--paper']],
         ['mic-live-text', v['--paper'], v['--accent-ink']],
-        ['agent-on-text', v['--ink'], v['--field-on']],
+        ['voice-menu-open-text', v['--ink'], v['--field-on']],
       ];
       for (const [label, fg, bg] of textPairs) {
         const r = contrastRatio(fg, bg);
@@ -874,7 +874,6 @@ async function main() {
         ['disabled-send-border', v['--control-disabled-border'], v['--paper']],
         ['focus-ring', v['--accent'], v['--paper']],
         ['focus-ring-field', v['--accent'], v['--field-focus']],
-        ['agent-on-dot', v['--accent'], v['--field-on']],
       ];
       for (const [label, fg, bg] of uiPairs) {
         const r = contrastRatio(fg, bg);
@@ -904,8 +903,6 @@ async function main() {
       'keyboard-inset transform/animation guardrail removed',
     );
     for (const token of [
-      'role="switch"',
-      'aria-checked={agentState.checked}',
       'aria-label="Message input"',
       'aria-label="Send message"',
       'aria-label="Stop generation"',
@@ -937,6 +934,29 @@ async function main() {
     const nOpen = contrastRatio(nightVars['--ink'], nightVars['--field-on']);
     assert(pOpen >= MIN_TEXT_CONTRAST && nOpen >= MIN_TEXT_CONTRAST, `voice menu open contrast ${pOpen.toFixed(2)}/${nOpen.toFixed(2)}`);
     return `VOICE ▴/▾ · >=44px · open fill+underline+2px · contrast ${pOpen.toFixed(2)}/${nOpen.toFixed(2)}:1`;
+  });
+  await check('F13', 'agent always on: no AGENT control, agent:true unconditional, intro dialog removed', async () => {
+    assert(!existsSync(join(webDir, 'src', 'components', 'AgentIntroDialog.tsx')), 'AgentIntroDialog.tsx still exists');
+    const composerSlice = chatThreadTsx.slice(chatThreadTsx.indexOf('<div className="composer-dock">'));
+    for (const forbidden of ['agent-mode-toggle', 'agent-switch', 'agentMode', 'onToggleAgentMode', 'AgentIntroDialog']) {
+      assert(!chatThreadTsx.includes(forbidden), `ChatThread.tsx still mentions ${forbidden}`);
+    }
+    assert(!/role="switch"/i.test(composerSlice), 'composer still contains a role="switch" control');
+    assert(!/aria-checked/i.test(composerSlice), 'composer still contains aria-checked');
+    assert(!/>\s*agent\s*</i.test(composerSlice), 'composer still renders an AGENT label');
+    assert(chatThreadTsx.includes('Check disk space &amp; kernel'), '3rd starter prompt missing');
+    assert(!chatThreadTsx.includes('suggestion-chip--agent'), 'dead .suggestion-chip--agent class remains');
+
+    assert(/\bagent\s*:\s*true\b/.test(appTsx), 'App.tsx does not unconditionally send agent: true');
+    assert(/warmAgentPrefix\(\)/.test(appTsx), 'App.tsx does not warm the agent prefix on boot');
+    for (const forbidden of ['agentMode', 'agentIntro', 'AgentIntroDialog', 'fetchPrefs', 'updatePrefs']) {
+      assert(!appTsx.includes(forbidden), `App.tsx still mentions ${forbidden}`);
+    }
+    assert(!/fetchPrefs|updatePrefs|agent_intro_seen/.test(apiTs), 'api.ts still carries agent_intro prefs');
+    assert(!/UiPrefs|agent_intro_seen/.test(typesTs), 'types.ts still carries UiPrefs/agent_intro_seen');
+    assert(!/agent/i.test(storageTs), 'storage.ts carries an agent-mode key');
+    assert(!/\.agent-switch|\.intro-lead|\.intro-list|\.suggestion-chip--agent/.test(stylesCss), 'dead agent/intro CSS remains');
+    return 'no AGENT control · agent:true + warmAgentPrefix on boot · 3 starters · intro dialog & prefs gone';
   });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');
