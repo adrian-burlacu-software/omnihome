@@ -63,6 +63,7 @@ import com.phoshdroid.app.agent.VoiceSnapshot
 import com.phoshdroid.app.ai.AiModelFile
 import com.phoshdroid.app.ai.DownloadNetworkDecision
 import com.phoshdroid.app.ai.DownloadSpacePlan
+import com.phoshdroid.app.ai.MatrixSplashView
 import com.phoshdroid.app.ai.ModelCatalogue
 import android.system.Os
 import android.system.OsConstants
@@ -139,6 +140,10 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var startStopButton: MaterialButton
     private lateinit var openChatButton: MaterialButton
     private lateinit var pickerContainer: ScrollView
+    private lateinit var loadingSplash: LinearLayout
+    private lateinit var matrixSplashView: MatrixSplashView
+    private lateinit var splashStatusDot: TextView
+    private lateinit var splashStatusWord: TextView
     private lateinit var progressCard: LinearLayout
     private lateinit var progressRule: View
     private lateinit var progressMessage: TextView
@@ -264,6 +269,10 @@ class TensorFoldActivity : AppCompatActivity() {
         startStopButton = findViewById(R.id.startStopButton)
         openChatButton = findViewById(R.id.openChatButton)
         pickerContainer = findViewById(R.id.pickerContainer)
+        loadingSplash = findViewById(R.id.loadingSplash)
+        matrixSplashView = findViewById(R.id.matrixSplashView)
+        splashStatusDot = findViewById(R.id.splashStatusDot)
+        splashStatusWord = findViewById(R.id.splashStatusWord)
         progressCard = findViewById(R.id.progressCard)
         progressRule = findViewById(R.id.progressRule)
         progressMessage = findViewById(R.id.progressMessage)
@@ -290,6 +299,7 @@ class TensorFoldActivity : AppCompatActivity() {
         thermalNotice = findViewById(R.id.thermalNotice)
         chatWebView = findViewById(R.id.chatWebView)
         monoTypeface = ResourcesCompat.getFont(this, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
+        matrixSplashView.setMonoTypeface(monoTypeface)
 
         palette = TensorFoldPalette.default()
 
@@ -408,6 +418,7 @@ class TensorFoldActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        matrixSplashView.setActivityResumed(true)
         voiceBridge?.onResume()
         if (openedSystemTtsSettings) {
             openedSystemTtsSettings = false
@@ -420,14 +431,16 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        // No microphone and no speech once the screen leaves the foreground; a resume re-enables
-        // both without recreating the recogniser. The masthead clock stops with the screen.
+        // No microphone, no speech, and no splash rain animation once the screen leaves the
+        // foreground; a resume re-enables them without recreating anything.
+        matrixSplashView.setActivityResumed(false)
         clockHandler.removeCallbacks(clockTick)
         voiceBridge?.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        matrixSplashView.setActivityResumed(false)
         clockHandler.removeCallbacks(clockTick)
         ramWarningDialog?.dismiss()
         ramWarningDialog = null
@@ -474,6 +487,24 @@ class TensorFoldActivity : AppCompatActivity() {
                 ): Boolean {
                     val url = request?.url?.toString()
                     return !TensorFoldEndpoints.isAllowedChatUrl(url)
+                }
+
+                override fun onPageCommitVisible(
+                    view: WebView?,
+                    url: String?,
+                ) {
+                    if (engineReady && TensorFoldEndpoints.isAllowedChatUrl(url)) {
+                        hideSplash()
+                    }
+                }
+
+                override fun onPageFinished(
+                    view: WebView?,
+                    url: String?,
+                ) {
+                    if (engineReady && TensorFoldEndpoints.isAllowedChatUrl(url)) {
+                        hideSplash()
+                    }
                 }
 
                 override fun onReceivedError(
@@ -1358,8 +1389,8 @@ class TensorFoldActivity : AppCompatActivity() {
         webViewLoadedForCurrentSession = false
         chatWebView.stopLoading()
         chatWebView.visibility = View.GONE
+        hideSplash()
         pickerContainer.visibility = View.VISIBLE
-        progressCard.visibility = View.GONE
         val headline = getString(R.string.tf_error_exited, event.exitCode)
         val tail = event.outputTail.trim().ifEmpty { readAiLogTail() }
         val detail = if (tail.isEmpty()) headline else "$headline\n\n$tail"
@@ -1408,8 +1439,8 @@ class TensorFoldActivity : AppCompatActivity() {
                 engineReady = false
                 webViewLoadedForCurrentSession = false
                 chatWebView.visibility = View.GONE
+                hideSplash()
                 pickerContainer.visibility = View.VISIBLE
-                progressCard.visibility = View.GONE
                 updateSessionBar(starting = false, headlessRunning = false)
                 renderModelRows()
             }
@@ -1525,7 +1556,7 @@ class TensorFoldActivity : AppCompatActivity() {
         startInProgress = true
         engineReady = false
         webViewLoadedForCurrentSession = false
-        updateSessionBar(starting = true, headlessRunning = false)
+        showProgress(detail = getString(R.string.tf_progress_starting_session))
         renderModelRows()
 
         activeJob?.cancel()
@@ -1544,6 +1575,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     val prepared = prepareGuestEnvironment()
                     if (!prepared) {
                         startInProgress = false
+                        hideSplash()
                         updateSessionBar(starting = false, headlessRunning = false)
                         renderModelRows()
                         return@launch
@@ -1716,15 +1748,22 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     private fun showChatReady() {
-        progressCard.visibility = View.GONE
         errorCard.visibility = View.GONE
         pickerContainer.visibility = View.GONE
         chatWebView.visibility = View.VISIBLE
         refreshMastheadModel()
         updateSessionBar(starting = false, headlessRunning = true)
         if (!webViewLoadedForCurrentSession) {
+            // Keep the loading splash above WebView until the chat page commits its first frame,
+            // preventing a flash of either the model picker or an empty WebView underneath.
+            loadingSplash.visibility = View.VISIBLE
+            progressCard.visibility = View.VISIBLE
+            progressMessage.text = getString(R.string.tf_progress_opening_chat)
+            progressLogTail.visibility = View.GONE
             webViewLoadedForCurrentSession = true
             chatWebView.loadUrl(TensorFoldEndpoints.CHAT_UI_URL)
+        } else {
+            hideSplash()
         }
     }
 
@@ -1738,8 +1777,8 @@ class TensorFoldActivity : AppCompatActivity() {
         chatWebView.stopLoading()
         chatWebView.loadUrl("about:blank")
         chatWebView.visibility = View.GONE
+        hideSplash()
         pickerContainer.visibility = View.VISIBLE
-        progressCard.visibility = View.GONE
         clearError(refreshBar = false)
         refreshInstalledModels()
         refreshMastheadModel(useRunningModel = false)
@@ -1959,14 +1998,15 @@ class TensorFoldActivity : AppCompatActivity() {
         detail: String,
         logTail: String = "",
     ) {
-        pickerContainer.visibility = View.VISIBLE
+        pickerContainer.visibility = View.GONE
         chatWebView.visibility = View.GONE
+        loadingSplash.visibility = View.VISIBLE
         progressCard.visibility = View.VISIBLE
         updateSessionBar()
         progressMessage.text = detail
         val trimmed = logTail.trim()
         if (trimmed.isNotEmpty()) {
-            val lastLines = trimmed.lines().takeLast(6).joinToString("\n")
+            val lastLines = trimmed.lines().takeLast(4).joinToString("\n")
             progressLogTail.text = lastLines
             progressLogTail.visibility = View.VISIBLE
         } else {
@@ -1974,14 +2014,19 @@ class TensorFoldActivity : AppCompatActivity() {
         }
     }
 
+    private fun hideSplash() {
+        loadingSplash.visibility = View.GONE
+        progressCard.visibility = View.GONE
+    }
+
     private fun showFailure(
         detail: String,
         starting: Boolean = startInProgress,
         headlessRunning: Boolean = ProotService.isHeadlessRunning(),
     ) {
-        pickerContainer.visibility = View.VISIBLE
+        hideSplash()
         chatWebView.visibility = View.GONE
-        progressCard.visibility = View.GONE
+        pickerContainer.visibility = View.VISIBLE
         errorCard.visibility = View.VISIBLE
         errorText.text = detail
         updateSessionBar(starting = starting, headlessRunning = headlessRunning)
@@ -2046,10 +2091,12 @@ class TensorFoldActivity : AppCompatActivity() {
                 TensorFoldSessionStatus.RUNNING -> getString(R.string.tf_status_running)
                 TensorFoldSessionStatus.ERROR -> getString(R.string.tf_status_error)
             }
+        val dotColor = if (control.status == TensorFoldSessionStatus.STOPPED) colors.onSurfaceVariant else colors.accent
         statusLine.setTextColor(if (control.isError) colors.accentText else colors.onSurfaceVariant)
-        statusDot.setTextColor(
-            if (control.status == TensorFoldSessionStatus.STOPPED) colors.onSurfaceVariant else colors.accent,
-        )
+        statusDot.setTextColor(dotColor)
+        splashStatusWord.text = statusLine.text
+        splashStatusWord.setTextColor(if (control.isError) colors.accentText else colors.onSurfaceVariant)
+        splashStatusDot.setTextColor(dotColor)
 
         startStopButton.text =
             getString(if (control.isStopAction) R.string.tf_glyph_stop else R.string.tf_glyph_start)
@@ -2119,6 +2166,8 @@ class TensorFoldActivity : AppCompatActivity() {
         startStopButton.typeface = monoTypeface
         updateSessionBar()
 
+        loadingSplash.setBackgroundColor(colors.background)
+        matrixSplashView.applyPalette(colors)
         progressCard.background = flatFill(colors.background)
         progressRule.setBackgroundColor(colors.outline)
         progressMessage.setTextColor(colors.onSurface)
