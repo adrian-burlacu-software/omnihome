@@ -463,6 +463,10 @@ class TensorFoldBrandingTest {
                 "headerDivider",
                 "contentFrame",
                 "pickerContainer",
+                "loadingSplash",
+                "matrixSplashView",
+                "splashStatusDot",
+                "splashStatusWord",
                 "openChatButton",
                 "progressCard",
                 "progressRule",
@@ -517,5 +521,57 @@ class TensorFoldBrandingTest {
         for (id in requiredRowIds) {
             assertTrue(findById(rowRoot, id) != null, "Expected @$id in item_tensorfold_model.xml")
         }
+    }
+
+    @Test
+    fun `loading splash is layered above chat without focus, has Loading a11y description, and stays inside palette`() {
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val panelRoot = parseXml("app/src/main/res/layout/activity_tensorfold.xml").documentElement
+        val contentFrame = requireNotNull(findById(panelRoot, "contentFrame"))
+        val directChildren =
+            (0 until contentFrame.childNodes.length)
+                .map { contentFrame.childNodes.item(it) }
+                .filterIsInstance<Element>()
+        assertEquals(
+            listOf("@+id/pickerContainer", "@+id/chatWebView", "@+id/loadingSplash"),
+            directChildren.map { it.getAttributeNS(androidNs, "id") },
+            "loadingSplash must sit above chatWebView inside contentFrame so neither picker nor blank WebView flashes",
+        )
+
+        val splash = requireNotNull(findById(contentFrame, "loadingSplash"))
+        assertEquals("false", splash.getAttributeNS(androidNs, "focusable"))
+        val rainView = requireNotNull(findById(splash, "matrixSplashView"))
+        assertEquals("com.phoshdroid.app.ai.MatrixSplashView", rainView.tagName)
+        assertEquals("@string/tf_splash_loading_cd", rainView.getAttributeNS(androidNs, "contentDescription"))
+        assertEquals("yes", rainView.getAttributeNS(androidNs, "importantForAccessibility"))
+        assertEquals("false", rainView.getAttributeNS(androidNs, "focusable"))
+        assertEquals("false", rainView.getAttributeNS(androidNs, "focusableInTouchMode"))
+        assertEquals("false", rainView.getAttributeNS(androidNs, "clickable"))
+
+        for (id in listOf("progressCard", "progressRule", "splashStatusDot", "splashStatusWord", "progressMessage", "progressBar", "progressLogTail")) {
+            assertTrue(findById(splash, id) != null, "Expected $id beneath matrixSplashView inside loadingSplash")
+        }
+
+        val strings = parseStringsXml("app/src/main/res/values/strings.xml")
+        assertEquals("Loading", strings["tf_splash_loading_cd"])
+
+        val splashSrc = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/ai/MatrixSplashView.kt").readText()
+        assertTrue(splashSrc.contains("Choreographer.getInstance()"))
+        assertTrue(splashSrc.contains("TensorFoldSplashLayout.FRAME_INTERVAL_NS"))
+        assertTrue(splashSrc.contains("TensorFoldSplashLayout.FRAME_INTERVAL_MS"))
+        assertTrue(splashSrc.contains("Settings.Global.ANIMATOR_DURATION_SCALE"))
+        assertTrue(splashSrc.contains("TensorFoldSplashLayout.shouldAnimate("))
+        assertTrue(splashSrc.contains("override fun onDetachedFromWindow()"))
+        assertTrue(splashSrc.contains("keepScreenOn = false"))
+        assertFalse(splashSrc.contains("keepScreenOn = true"), "Splash must never keep the screen awake")
+        assertFalse(splashSrc.contains("UI_MODE_NIGHT_MASK"), "Splash must not read the system night bit")
+        assertFalse(splashSrc.contains("resources.configuration"), "Splash must not read system configuration")
+
+        val activitySrc = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/TensorFoldActivity.kt").readText()
+        assertTrue(activitySrc.contains("matrixSplashView.setActivityResumed(true)"))
+        assertTrue(activitySrc.contains("matrixSplashView.setActivityResumed(false)"))
+        assertTrue(activitySrc.contains("matrixSplashView.applyPalette(colors)"))
+        assertTrue(activitySrc.contains("override fun onPageCommitVisible("))
+        assertTrue(activitySrc.contains("override fun onPageFinished("))
     }
 }
