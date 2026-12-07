@@ -53,8 +53,28 @@ SCRIPTS = {
     "run-stop": ([tool_block("echo never-runs", "stopped while pending")], 0.0),
     "Which kernel is this phone running?": (
         [tool_block("uname -srm", "read the kernel release and architecture")], 0.0),
+    "voice-final-only": (
+        chunks(
+            "<think>Internal reasoning about checking the kernel version.</think>\n"
+            + tool_block("echo kernel-raw-output-42", "check kernel for speech test"),
+            15,
+        ),
+        0.01,
+    ),
 }
 FOLLOW_UP = (["The command ", "finished; ", "its output is above."], 0.02)
+FOLLOW_UPS = {
+    "voice-final-only": (
+        chunks(
+            "<think>The command printed kernel-raw-output-42. Now summarize cleanly.</think>\n"
+            "The **system** is healthy.\n\n"
+            "```bash\necho never-speak-this-code\n```\n\n"
+            "See [status docs](https://example.com/status) or run `uptime`.",
+            11,
+        ),
+        0.01,
+    ),
+}
 
 # The root flag only exists in the v2 JSON tool schema.
 if TOOL_STYLE == "json":
@@ -72,7 +92,9 @@ def pick_reply(messages):
             continue
         key = str(msg.get("content") or "").strip()
         if key in SCRIPTS:
-            return SCRIPTS[key] if pos == len(messages) - 1 else FOLLOW_UP
+            if pos == len(messages) - 1:
+                return SCRIPTS[key]
+            return FOLLOW_UPS.get(key, FOLLOW_UP)
     last = ""
     for msg in reversed(messages):
         if msg.get("role") == "user":

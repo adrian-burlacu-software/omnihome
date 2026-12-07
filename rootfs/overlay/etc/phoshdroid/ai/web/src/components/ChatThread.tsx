@@ -570,6 +570,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
     const api = composerApi(aui);
     const committed = `${voiceBaseRef.current}${final.text}`.trimStart();
     if (sendOnFinal) {
+      api?.setText(committed);
       voiceBaseRef.current = '';
       lastWrittenRef.current = null;
       markVoicePrompt();

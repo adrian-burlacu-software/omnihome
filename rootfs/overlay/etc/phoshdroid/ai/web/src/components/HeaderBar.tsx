@@ -7,6 +7,7 @@ import { detectEmbedded } from '../lib/embed.ts';
 
 interface HeaderBarProps {
   chatTitle: string;
+  sidebarOpen: boolean;
   hasActiveChat: boolean;
   hasCustomSettings: boolean;
   isStreaming: boolean;
@@ -24,12 +25,13 @@ interface HeaderBarProps {
 }
 
 /**
- * The masthead. The title row carries exactly two controls: `chats` on the left and `more` on the
- * right. Everything the row used to show — the model picker, the per-chat settings and the export
- * menu — lives in the `more` sheet, so the page keeps one text control per side and no glyph boxes.
+ * The masthead. The title row carries the three-hairline sidebar icon on the left and `more` on
+ * the right. Everything the row used to show — the model picker, the per-chat settings and the
+ * export menu — lives in the `more` sheet, so the row stays quiet on small screens.
  */
 export const HeaderBar: React.FC<HeaderBarProps> = ({
   chatTitle,
+  sidebarOpen,
   hasActiveChat,
   hasCustomSettings,
   isStreaming,
@@ -116,12 +118,17 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         <div className="topbar__left">
           <button
             type="button"
-            className="chats-btn"
+            className={`chats-btn${sidebarOpen ? ' chats-btn--open' : ''}`}
             onClick={onToggleSidebar}
             aria-label="Toggle conversations sidebar"
+            aria-expanded={sidebarOpen}
             title="Conversations"
           >
-            chats
+            <span className="chats-icon" aria-hidden="true">
+              <span className="chats-icon__bar chats-icon__bar--top" />
+              <span className="chats-icon__bar chats-icon__bar--mid" />
+              <span className="chats-icon__bar chats-icon__bar--bot" />
+            </span>
           </button>
           <div className="topbar__titles">
             <h1 className="topbar__title">{chatTitle || 'Omdroid Agent'}</h1>

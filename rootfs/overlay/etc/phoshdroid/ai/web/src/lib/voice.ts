@@ -11,6 +11,8 @@
  * so a plain browser (no bridge at all) and the Node verify harness both import this cleanly.
  */
 
+import type { UiAssistantPart } from './types.ts';
+
 export const VOICE_BRIDGE_KEY = 'OmdroidVoice';
 export const VOICE_EMIT_KEY = '__omdroidVoiceEmit';
 
@@ -31,6 +33,7 @@ export interface VoiceBridge {
   stop(): void;
   speak(text: string): void;
   stopSpeaking(): void;
+  setWorking?(working: boolean): void;
 }
 
 /** Everything the chat surface needs to draw the voice states. */
@@ -172,6 +175,22 @@ export function stopSpeaking(): void {
 }
 
 /**
+ * Signals the native host that a turn is streaming (drives a subtle working tone on the phone).
+ * Guarded with a typeof check because older native builds do not expose setWorking.
+ */
+export function setVoiceWorking(working: boolean): void {
+  const candidate = globals()?.[VOICE_BRIDGE_KEY];
+  if (!candidate || typeof candidate !== 'object') return;
+  const bridge = candidate as Partial<VoiceBridge>;
+  if (typeof bridge.setWorking !== 'function') return;
+  try {
+    bridge.setWorking(working);
+  } catch {
+    // older build or detached bridge: ignore without breaking the turn
+  }
+}
+
+/**
  * SpeechRecognizer errors are codes; the user gets a sentence. 7/13 are silence and 6/1 are
  * transient, so those read as "try again" rather than as a fault.
  */
@@ -201,19 +220,122 @@ export function consumeVoicePrompt(): boolean {
 const MIN_CHUNK = 12;
 const MAX_CHUNK = 240;
 
-/** Cuts the markdown that reads badly aloud; identifiers, numbers and code words stay. */
-export function cleanForSpeech(text: string): string {
-  return text
-    .replace(/```[a-zA-Z0-9_+-]*/g, ' ')
-    .replace(/`([^`]*)`/g, '$1')
+const THINK_TAG = '(?:think|thinking|thought|reasoning)';
+const THINK_CLOSED_RE = new RegExp(`<${THINK_TAG}\\b[^>]*>[\\s\\S]*?<\\/${THINK_TAG}>`, 'gi');
+const THINK_LEADING_CLOSE_RE = new RegExp(`^[\\s\\S]*?<\\/${THINK_TAG}>`, 'i');
+const THINK_UNCLOSED_RE = new RegExp(`<${THINK_TAG}\\b[^>]*>[\\s\\S]*$`, 'gi');
+
+function stripFencedCodeBlocks(text: string): string {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const out: string[] = [];
+  let fenceChar = '';
+  let fenceLen = 0;
+  for (const line of lines) {
+    if (!fenceChar) {
+      const open = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (open && (open[1][0] === '~' || !open[2].includes('`'))) {
+        fenceChar = open[1][0];
+        fenceLen = open[1].length;
+        continue;
+      }
+      out.push(line);
+    } else {
+      const trimmed = line.trim();
+      if (trimmed.length >= fenceLen && [...trimmed].every((ch) => ch === fenceChar)) {
+        fenceChar = '';
+        fenceLen = 0;
+      }
+    }
+  }
+  return out.join('\n');
+}
+
+/**
+ * Returns only the prose that may be spoken aloud from a settled assistant message:
+ * strips thinking/reasoning blocks, fenced code blocks (saying nothing for code blocks),
+ * markdown syntax, link URLs, images, table delimiters, and inline code backticks.
+ * Returns '' when nothing speakable remains.
+ */
+export function extractSpeakableText(text: string): string {
+  if (!text) return '';
+  let cleaned = text.replace(/\r\n?/g, '\n');
+  cleaned = cleaned.replace(THINK_CLOSED_RE, ' ');
+  cleaned = cleaned.replace(THINK_LEADING_CLOSE_RE, ' ');
+  cleaned = cleaned.replace(THINK_UNCLOSED_RE, ' ');
+  cleaned = stripFencedCodeBlocks(cleaned);
+  return cleaned
+    .replace(/^[ \t]*\[[^\]]+\]:[ \t]+\S+.*$/gm, '')
+    .replace(/^[ \t]*\|?(?:[ \t]*:?-{2,}:?[ \t]*\|)+[ \t]*:?-{2,}:?[ \t]*\|?[ \t]*$/gm, '')
+    .replace(/^[ \t]*(?:[-*_][ \t]*){3,}$/gm, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/!\[[^\]]*\]\[[^\]]*\]/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
+    .replace(/<(?:https?:\/\/|mailto:)[^>]+>/gi, ' ')
+    .replace(/`+([^`]+)`+/g, '$1')
+    .replace(/`/g, '')
     .replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
+    .replace(/^[ \t]*>[ \t]?/gm, '')
     .replace(/^[ \t]*[-*+][ \t]+/gm, '')
+    .replace(/^[ \t]*\d+[.)][ \t]+/gm, '')
+    .replace(/\|/g, ' ')
+    .replace(/\*\*\*([^*]+)\*\*\*/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/(^|[\s([{"'])___([^_\n]+)___(?=$|[\s.,!?;:)\]}"'])/g, '$1$2')
+    .replace(/(^|[\s([{"'])__([^_\n]+)__(?=$|[\s.,!?;:)\]}"'])/g, '$1$2')
+    .replace(/(^|[\s([{"'])_([^_\n]+)_(?=$|[\s.,!?;:)\]}"'])/g, '$1$2')
+    .replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^>]*)?>/g, ' ')
     .replace(/[ \t]+/g, ' ')
     .replace(/\s*\n\s*/g, ' ')
     .trim();
+}
+
+/**
+ * Extracts only the final assistant answer prose from a settled turn's parts.
+ * Tool cards, notices, and any pre-tool narration are excluded; only trailing text parts
+ * after the last tool card are spoken. Returns '' if the turn has only tool cards or code.
+ */
+export function speakableAnswerFromParts(
+  parts: readonly UiAssistantPart[] | undefined,
+): string {
+  if (!parts || parts.length === 0) return '';
+  let lastToolIdx = -1;
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i].kind === 'tool') lastToolIdx = i;
+  }
+  const trailingText = parts
+    .slice(lastToolIdx + 1)
+    .filter((part): part is Extract<UiAssistantPart, { kind: 'text' }> => part.kind === 'text')
+    .map((part) => part.text)
+    .join('\n\n');
+  return extractSpeakableText(trailingText);
+}
+
+/**
+ * Speaks a settled final assistant message once through SpeechChunker so prosody and barge-in
+ * behave as before. Returns the spoken chunks (empty when nothing speakable remains).
+ */
+export function speakFinalAnswer(
+  parts: readonly UiAssistantPart[] | undefined,
+): string[] {
+  const speakable = speakableAnswerFromParts(parts);
+  if (!speakable) return [];
+  const chunker = new SpeechChunker();
+  const chunks = [...chunker.add(speakable), ...chunker.flush()];
+  const spoken: string[] = [];
+  for (const chunk of chunks) {
+    if (speakText(chunk)) {
+      spoken.push(chunk);
+    }
+  }
+  return spoken;
+}
+
+/** Cuts the markdown that reads badly aloud; identifiers, numbers and code words stay. */
+export function cleanForSpeech(text: string): string {
+  return extractSpeakableText(text);
 }
 
 /**

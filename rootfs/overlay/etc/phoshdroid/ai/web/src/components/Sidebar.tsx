@@ -7,6 +7,9 @@ import { filterChats } from '../lib/search.ts';
 interface SidebarProps {
   open: boolean;
   isNarrow: boolean;
+  dragOffsetPx?: number | null;
+  dragScrimOpacity?: number | null;
+  drawerRef?: React.RefObject<HTMLElement | null>;
   chats: ChatSummary[];
   activeChatId: string | null;
   /** A turn is streaming: starting a chat or switching one stops it, never races it. */
@@ -14,6 +17,7 @@ interface SidebarProps {
   query: string;
   onQueryChange: (query: string) => void;
   onClose: () => void;
+  onScrimClick?: () => void;
   onNewChat: () => void;
   onSelectChat: (chatId: string) => void;
   onRenameChat: (chatId: string, newTitle: string) => Promise<void>;
@@ -37,12 +41,16 @@ function formatShortTime(iso: string): string {
 export const Sidebar: React.FC<SidebarProps> = ({
   open,
   isNarrow,
+  dragOffsetPx = null,
+  dragScrimOpacity = null,
+  drawerRef,
   chats,
   activeChatId,
   streaming,
   query,
   onQueryChange,
   onClose,
+  onScrimClick,
   onNewChat,
   onSelectChat,
   onRenameChat,
@@ -102,13 +110,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
+  const isDraggingDrawer = isNarrow && dragOffsetPx !== null;
+  const showScrim = isNarrow && (open || isDraggingDrawer);
+  const drawerStyle: React.CSSProperties | undefined = isDraggingDrawer
+    ? { transform: `translateX(${dragOffsetPx}px)` }
+    : undefined;
+  const scrimStyle: React.CSSProperties | undefined =
+    isDraggingDrawer && dragScrimOpacity !== null ? { opacity: dragScrimOpacity } : undefined;
+
   return (
     <>
-      {isNarrow && open && <div className="scrim" onClick={onClose} aria-hidden="true" />}
+      {showScrim && (
+        <div
+          className="scrim"
+          style={scrimStyle}
+          onClick={onScrimClick ?? onClose}
+          aria-hidden="true"
+        />
+      )}
       <aside
-        className={`sidebar${open ? ' sidebar--open' : ' sidebar--closed'}${isNarrow ? ' sidebar--drawer' : ''}`}
+        ref={drawerRef}
+        className={`sidebar${open ? ' sidebar--open' : ' sidebar--closed'}${isNarrow ? ' sidebar--drawer' : ''}${isDraggingDrawer ? ' sidebar--dragging' : ''}`}
+        style={drawerStyle}
         aria-label="Conversations"
-        aria-hidden={isNarrow ? !open : undefined}
+        aria-hidden={isNarrow ? !open && !isDraggingDrawer : undefined}
       >
         <div className="sidebar__brand">
           <div className="brand-copy">

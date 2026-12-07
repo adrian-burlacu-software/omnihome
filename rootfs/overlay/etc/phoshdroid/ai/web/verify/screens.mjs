@@ -238,8 +238,18 @@ await cdp('Page.addScriptToEvaluateOnNewDocument', {
     available: () => '1',
     start() { window.__voiceStarts = (window.__voiceStarts || 0) + 1; },
     stop() {},
-    speak(text) { window.__spoken = (window.__spoken || []).concat(text); },
-    stopSpeaking() {},
+    speak(text) {
+      window.__spoken = (window.__spoken || []).concat(text);
+      window.__spokenLog = (window.__spokenLog || []).concat({
+        text: String(text),
+        workingActive: Boolean(window.__workingActive),
+      });
+    },
+    stopSpeaking() { window.__stopSpeaks = (window.__stopSpeaks || 0) + 1; },
+    setWorking(working) {
+      window.__workingActive = Boolean(working);
+      window.__workingLog = (window.__workingLog || []).concat(Boolean(working));
+    },
   };`,
 });
 await viewport(412, 892, 'dark');
@@ -339,6 +349,179 @@ await shot('01b-embed-paper');
 await cdp('Page.navigate', { url: `${origin}/?embed=0` });
 await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat (standalone)');
 await js(`window.__themeSentinel = 'alive'; true`);
+
+// ---- r20 sidebar CSS icon & left-edge swipe drawer gestures (411, 384, and open-icon wide) ----
+async function pointerDrag(x0, y0, x1, y1, steps = 8) {
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y: y0, button: 'left', buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= steps; i += 1) {
+    const t = i / steps;
+    await cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: x0 + (x1 - x0) * t,
+      y: y0 + (y1 - y0) * t,
+      button: 'left',
+      buttons: 1,
+    });
+    await sleep(16);
+  }
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x1, y: y1, button: 'left', buttons: 0, clickCount: 1 });
+  await sleep(260);
+}
+
+const inspectSidebarControl = () =>
+  js(`(() => {
+    const btn = document.querySelector('.chats-btn');
+    const aside = document.querySelector('.sidebar');
+    if (!btn || !aside) return null;
+    const br = btn.getBoundingClientRect();
+    const bs = getComputedStyle(btn);
+    const bars = [...btn.querySelectorAll('.chats-icon__bar')].map((b) => {
+      const r = b.getBoundingClientRect();
+      return { w: r.width, h: r.height, top: r.top, bottom: r.bottom };
+    });
+    const as = getComputedStyle(aside);
+    return {
+      text: (btn.textContent || '').trim(),
+      ariaLabel: btn.getAttribute('aria-label'),
+      ariaExpanded: btn.getAttribute('aria-expanded'),
+      openClass: btn.classList.contains('chats-btn--open'),
+      w: br.width,
+      h: br.height,
+      borderWidth: parseFloat(bs.borderTopWidth) || 0,
+      borderStyle: bs.borderTopStyle,
+      borderColor: bs.borderTopColor,
+      bg: bs.backgroundColor,
+      bars,
+      drawerOpen: aside.classList.contains('sidebar--open'),
+      drawerDragging: aside.classList.contains('sidebar--dragging'),
+      drawerInlineTransform: aside.style.transform || '',
+      drawerTransition: as.transitionDuration,
+      drawerLeft: aside.getBoundingClientRect().left,
+    };
+  })()`);
+
+function assertSidebarIconState(snap, expectedOpen, label) {
+  if (!snap) throw new Error(`${label}: sidebar control missing`);
+  if (snap.text !== '') throw new Error(`${label}: sidebar button still carries text "${snap.text}"`);
+  if (snap.ariaLabel !== 'Toggle conversations sidebar') {
+    throw new Error(`${label}: wrong aria-label "${snap.ariaLabel}"`);
+  }
+  if (snap.ariaExpanded !== String(expectedOpen)) {
+    throw new Error(`${label}: expected aria-expanded=${expectedOpen}, got ${snap.ariaExpanded}`);
+  }
+  if (snap.openClass !== expectedOpen) {
+    throw new Error(`${label}: chats-btn--open mismatch (${snap.openClass} vs ${expectedOpen})`);
+  }
+  if (snap.w < 43.5 || snap.h < 43.5) {
+    throw new Error(`${label}: sidebar icon button ${snap.w}x${snap.h}px (< 44x44)`);
+  }
+  if (snap.borderWidth < 1 || snap.borderStyle !== 'solid') {
+    throw new Error(`${label}: sidebar icon lost hairline border (${snap.borderWidth}px ${snap.borderStyle})`);
+  }
+  if (snap.bars.length !== 3) {
+    throw new Error(`${label}: expected 3 CSS bars, got ${snap.bars.length}`);
+  }
+  for (const bar of snap.bars) {
+    if (bar.h < 1 || bar.h > 2) throw new Error(`${label}: bar height out of 1-1.5px range (${bar.h}px)`);
+  }
+  if (!expectedOpen) {
+    if (Math.abs(snap.bars[0].w - snap.bars[1].w) > 0.5 || Math.abs(snap.bars[1].w - snap.bars[2].w) > 0.5) {
+      throw new Error(`${label}: closed icon bars are not equal width (${JSON.stringify(snap.bars)})`);
+    }
+  } else {
+    if (snap.bars[1].w >= snap.bars[0].w - 3) {
+      throw new Error(`${label}: open icon middle bar did not shorten (${JSON.stringify(snap.bars)})`);
+    }
+  }
+  if (snap.drawerOpen !== expectedOpen || snap.drawerDragging || snap.drawerInlineTransform !== '') {
+    throw new Error(`${label}: drawer settled dirty (${JSON.stringify(snap)})`);
+  }
+}
+
+for (const [w, h, tag] of [[411, 892, '411x892'], [384, 896, '384x896']]) {
+  await viewport(w, h, 'dark');
+  const closedSnap = await inspectSidebarControl();
+  assertSidebarIconState(closedSnap, false, `drawer-closed-${tag}`);
+  await shot(`drawer-closed-${tag}-paper`);
+
+  // Mid-screen horizontal drag must NOT open drawer.
+  await pointerDrag(120, 320, 260, 320);
+  assertSidebarIconState(await inspectSidebarControl(), false, `mid-drag-${tag}`);
+
+  // Vertical drag near the left edge must NOT open drawer.
+  await pointerDrag(12, 300, 18, 430);
+  assertSidebarIconState(await inspectSidebarControl(), false, `edge-vertical-${tag}`);
+
+  // Short left-edge drag (<40px) must snap back closed with no half-open state.
+  await pointerDrag(10, 320, 34, 320);
+  assertSidebarIconState(await inspectSidebarControl(), false, `edge-short-${tag}`);
+
+  // Horizontal drag inside a wide code block must NOT open the drawer.
+  const codePoint = await js(`(() => {
+    const pre = document.querySelector('.md-code-pre');
+    if (!pre) return null;
+    pre.scrollIntoView({ block: 'center' });
+    const r = pre.getBoundingClientRect();
+    return { x: Math.round(r.left + 4), y: Math.round(r.top + r.height / 2), sw: pre.scrollWidth, cw: pre.clientWidth };
+  })()`);
+  if (codePoint && codePoint.sw > codePoint.cw + 1) {
+    await pointerDrag(codePoint.x, codePoint.y, codePoint.x + 120, codePoint.y);
+    assertSidebarIconState(await inspectSidebarControl(), false, `code-block-drag-${tag}`);
+  }
+
+  // Valid left-edge swipe (>=40px, ratio >=1.2) opens the drawer cleanly.
+  await pointerDrag(10, 320, 120, 328);
+  const openSnap = await inspectSidebarControl();
+  assertSidebarIconState(openSnap, true, `drawer-open-${tag}`);
+  if (Math.abs(openSnap.drawerLeft) > 1) {
+    throw new Error(`drawer-open-${tag}: open drawer left=${openSnap.drawerLeft}`);
+  }
+  await shot(`drawer-open-${tag}-paper`);
+
+  // Mirror leftward swipe on the open drawer closes it cleanly without firing a row button click.
+  await pointerDrag(240, 320, 110, 328);
+  assertSidebarIconState(await inspectSidebarControl(), false, `drawer-mirror-close-${tag}`);
+  if (await js(`!!document.querySelector('.chat-row__input')`)) {
+    throw new Error(`drawer-mirror-close-${tag}: close swipe accidentally triggered a sidebar button click`);
+  }
+}
+
+// Escape still closes an edge-swiped drawer; reduced motion snaps with zero transition duration.
+await viewport(411, 892, 'dark');
+await pointerDrag(10, 320, 120, 320);
+assertSidebarIconState(await inspectSidebarControl(), true, 'escape-open-411');
+await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await sleep(260);
+assertSidebarIconState(await inspectSidebarControl(), false, 'escape-close-411');
+
+await cdp('Emulation.setEmulatedMedia', {
+  features: [
+    { name: 'prefers-color-scheme', value: 'dark' },
+    { name: 'prefers-reduced-motion', value: 'reduce' },
+  ],
+});
+await sleep(120);
+await pointerDrag(10, 320, 120, 320);
+const reducedOpen = await inspectSidebarControl();
+assertSidebarIconState(reducedOpen, true, 'reduced-motion-open-411');
+if (reducedOpen.drawerTransition !== '0s') {
+  throw new Error(`reduced-motion swipe kept transitionDuration=${reducedOpen.drawerTransition}`);
+}
+await pointerDrag(240, 320, 110, 320);
+assertSidebarIconState(await inspectSidebarControl(), false, 'reduced-motion-close-411');
+await cdp('Emulation.setEmulatedMedia', {
+  features: [
+    { name: 'prefers-color-scheme', value: 'dark' },
+    { name: 'prefers-reduced-motion', value: 'no-preference' },
+  ],
+});
+
+// Open-state icon frame: docked sidebar open at 960x640 puts .chats-btn--open visibly in the header.
+await viewport(960, 640, 'dark');
+const desktopOpenIcon = await inspectSidebarControl();
+assertSidebarIconState(desktopOpenIcon, true, 'drawer-icon-open-desktop');
+await shot('drawer-icon-open-paper');
 
 await viewport(412, 892, 'dark');
 await click('button[aria-label="Toggle conversations sidebar"]');
@@ -1153,6 +1336,53 @@ recordContrast('night', 'mic-listening-text', nLiveMic.style.color, nLiveMic.sty
 recordContrast('night', 'mic-listening-border', nLiveMic.style.borderColor, nightLive.pageBg, 3);
 await shot('21d-composer-night-active');
 await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'end' }))`);
+
+// ---- live end-to-end check: final-only speech + guarded setWorking(true/false) ----
+await viewport(411, 892, 'dark');
+await clearInput();
+await click('button[aria-label="Voice options"]');
+await until(`!!document.querySelector('.voice-panel')`, 'voice panel for final-only check');
+const sendOnFinalChecked = await js(`document.querySelector('.voice-option')?.getAttribute('aria-checked')`);
+if (sendOnFinalChecked !== 'true') {
+  await click('.voice-option');
+  await sleep(120);
+}
+await click('button[aria-label="Voice options"]');
+await sleep(120);
+await js(`window.__workingLog = []; window.__spokenLog = []; window.__spoken = []; true`);
+await click('button[aria-label="Start voice input"]');
+await until(`!!document.querySelector('.voice-strip')`, 'listening for voice-final-only');
+await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'final', text: 'voice-final-only' }))`);
+await until(`!!document.querySelector('.tool-card[data-tool-status="pending"]')`, 'voice-final-only tool approval', 12000);
+const midStreamState = await js(`({ working: window.__workingLog || [], spoken: window.__spokenLog || [] })`);
+if (!midStreamState.working.includes(true)) {
+  throw new Error(`setWorking(true) was not called during stream (${JSON.stringify(midStreamState)})`);
+}
+if (midStreamState.spoken.length !== 0) {
+  throw new Error(`speech fired mid-stream during reasoning/tool step (${JSON.stringify(midStreamState)})`);
+}
+await click('.tool-card[data-tool-status="pending"] .btn--primary');
+await until(`!document.querySelector('.tool-card[data-tool-status="pending"]') && !!document.querySelector('button[aria-label="Send message"]')`, 'voice-final-only settled', 12000);
+await sleep(200);
+const finalSpeechState = await js(`({ working: window.__workingLog || [], spoken: window.__spokenLog || [] })`);
+if (
+  finalSpeechState.working.length < 2 ||
+  finalSpeechState.working[0] !== true ||
+  finalSpeechState.working[finalSpeechState.working.length - 1] !== false
+) {
+  throw new Error(`setWorking did not bracket stream true->false (${JSON.stringify(finalSpeechState.working)})`);
+}
+if (finalSpeechState.spoken.length === 0) {
+  throw new Error('final-only speech spoke nothing after turn settled');
+}
+if (finalSpeechState.spoken.some((entry) => entry.workingActive)) {
+  throw new Error(`speech fired while stream/working was still active (${JSON.stringify(finalSpeechState.spoken)})`);
+}
+const spokenJoined = finalSpeechState.spoken.map((e) => e.text).join(' ');
+if (spokenJoined !== 'The system is healthy. See status docs or run uptime.') {
+  throw new Error(`final-only speech mismatch: "${spokenJoined}"`);
+}
+console.log(`FINAL_SPEECH working=${JSON.stringify(finalSpeechState.working)} spoken=${JSON.stringify(spokenJoined)}`);
 
 console.log(`COMPOSER_CONTRASTS ${JSON.stringify(measuredContrasts)}`);
 
