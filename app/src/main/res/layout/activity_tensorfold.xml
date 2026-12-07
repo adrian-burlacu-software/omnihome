@@ -285,8 +285,8 @@
                         android:textSize="12sp" />
                 </LinearLayout>
 
-                <!-- MODELS section header: folds free RAM and selected model id into the existing
-                     48 dp MODELS + Wi-Fi only row rather than spending two bands above it. -->
+                <!-- MODELS section header: one line with MODELS, free RAM, and the Wi-Fi switch.
+                     The selected model id lives once in the masthead's session summary above. -->
                 <LinearLayout
                     android:id="@+id/modelsHeader"
                     android:layout_width="match_parent"
@@ -295,56 +295,30 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
-                    <LinearLayout
+                    <TextView
+                        android:id="@+id/modelsHeading"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:letterSpacing="0.12"
+                        android:maxLines="1"
+                        android:text="@string/tf_models_heading"
+                        android:textAllCaps="true"
+                        android:textColor="@color/tf_on_surface_variant"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/ramLine"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
                         android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/modelsHeading"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:fontFamily="@font/jetbrains_mono"
-                                android:letterSpacing="0.12"
-                                android:maxLines="1"
-                                android:text="@string/tf_models_heading"
-                                android:textAllCaps="true"
-                                android:textColor="@color/tf_on_surface_variant"
-                                android:textSize="10sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/ramLine"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="8dp"
-                                android:layout_weight="1"
-                                android:ellipsize="end"
-                                android:fontFamily="@font/jetbrains_mono"
-                                android:maxLines="1"
-                                android:textColor="@color/tf_on_surface_variant"
-                                android:textSize="10sp" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/engineLine"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:ellipsize="end"
-                            android:fontFamily="@font/jetbrains_mono"
-                            android:maxLines="1"
-                            android:text="@string/tf_engine_line_none"
-                            android:textColor="@color/tf_on_surface_variant"
-                            android:textSize="10sp" />
-                    </LinearLayout>
+                        android:ellipsize="end"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:maxLines="1"
+                        android:textColor="@color/tf_on_surface_variant"
+                        android:textSize="10sp" />
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/wifiOnlySwitch"

@@ -3,8 +3,9 @@
 The native Omdroid Agent control panel (`TensorFoldActivity` + `activity_tensorfold.xml`) now
 compresses its four former top bands into a single **60 dp** top bar (excluding the OS status-bar
 inset) with a **44 dp** visible square hairline icon button (`▶` / `■`, **48 dp** touch target), and
-folds free RAM plus the selected model id into the existing `MODELS` section header row at **0 dp**
-added row height.
+folds free RAM into the existing single-line `MODELS` section header row at **0 dp** added row
+height. The active/selected model id lives once in the masthead's session summary — not duplicated
+under `MODELS` — and error states read as one accent-coloured word (`ERROR`).
 
 Device installation and visual verification are the parent's step: nothing here was installed or
 rendered on the phone. `rootfs/overlay/etc/phoshdroid/ai/web` was not touched.
@@ -25,7 +26,7 @@ system status-bar inset applied to `#masthead` via `WindowInsetsCompat`.
 | Internal `#mastheadRule` (`10 dp` margin + `1 dp` rule) | 11.0 | removed (0.0) | −11.0 |
 | Band 2: `● SESSION RUNNING · ENGINE WARM` + boxed `STOP` (`10 dp` margin + `48 dp` button) | 58.0 | merged into single bar | — |
 | Band 3: `#ramLine` (`8 dp` margin + `10 sp` line) | ~21.2 | moved into `#modelsHeader` (0.0) | −21.2 |
-| Band 4: `#engineLine` (`2 dp` margin + `10 sp` line) | ~15.2 | moved into `#modelsHeader` (0.0) | −15.2 |
+| Band 4: `#engineLine` (`2 dp` margin + `10 sp` line) | ~15.2 | replaced by `#mastheadModel` in bar (0.0) | −15.2 |
 | Compressed bar content (`max(2 × 10 sp + 4 dp = ~30.4 dp, 48 dp icon button)`) | — | 48.0 | — |
 | `#masthead` bottom padding | 12.0 | 6.0 | −6.0 |
 | **`#masthead` total (excl. status-bar inset)** | **~144.0** | **60.0** | **−84.0 (−58%)** |
@@ -36,7 +37,7 @@ system status-bar inset applied to `#masthead` via `WindowInsetsCompat`.
 | Region above first model row | Before (dp) | After (dp) | Delta |
 | --- | ---: | ---: | ---: |
 | Inner container top padding | 16.0 | 8.0 | −8.0 |
-| `#modelsHeader` (`MODELS` + `#ramLine` + `#engineLine` on left `~28.4 dp`; `wifiOnlySwitch` `minHeight = 48 dp` on right) | 48.0 | 48.0 | 0.0 |
+| `#modelsHeader` (`MODELS` + `#ramLine` on left `~13.2 dp`; `wifiOnlySwitch` `minHeight = 48 dp` on right) | 48.0 | 48.0 | 0.0 |
 | Bottom margin + `#modelsHeaderDivider` (`1 dp`) + bottom margin | 7.0 | 5.0 | −2.0 |
 | **`#pickerContainer` header subtotal** | **71.0** | **61.0** | **−10.0** |
 
@@ -60,8 +61,7 @@ chat WebView gains ~84 dp of vertical space.
 │ ● RUNNING              qwen4-35b-a3b-iq2xxs-gguf   │ ■  │ │    48 dp touch / 44 dp square
 └───────────────────────────────────────────────────────────┘
 ─────────────────────────────────────────────────────────────  ← #headerDivider (1 dp)
-  MODELS  3.14 GiB free                      Wi-Fi only [○]    ← #modelsHeader (48 dp)
-  qwen4-35b-a3b-iq2xxs-gguf
+  MODELS  3.14 GiB free                      Wi-Fi only [○]    ← #modelsHeader (48 dp, single line)
   ───────────────────────────────────────────────────────────  ← #modelsHeaderDivider (1 dp)
   [ first model row ]
 ```
@@ -74,9 +74,10 @@ chat WebView gains ~84 dp of vertical space.
     the left; `#mastheadClock` (`AGENT · HH:MM`, 10 sp JetBrains Mono, tracked caps `0.12`, ink-2,
     `gravity="end"`, `ellipsize="end"`, `maxLines="1"`) right-aligned on the right.
   - **Line 2** (`4 dp` below Line 1): `#statusDot` (`●`, 10 sp, `importantForAccessibility="no"`,
-    vermilion when `STARTING` or `RUNNING`, muted ink-2 when `STOPPED`) + `#statusLine` (10 sp
-    tracked caps, `maxLines="1"`, strictly one of `STOPPED` / `STARTING` / `RUNNING`, never a
-    sentence) on the left; `#mastheadModel` (active or selected `model.id`, 10 sp JetBrains Mono,
+    vermilion when `STARTING`, `RUNNING`, or `ERROR`, muted ink-2 when `STOPPED`) + `#statusLine`
+    (10 sp tracked caps, `maxLines="1"`, strictly one of `STOPPED` / `STARTING` / `RUNNING` /
+    `ERROR`, never a sentence; painted with `colors.accentText` on `ERROR`, `colors.onSurfaceVariant`
+    otherwise) on the left; `#mastheadModel` (active or selected `model.id`, 10 sp JetBrains Mono,
     ink-2, `gravity="end"`, `maxLines="1"`, `ellipsize="end"`) right-aligned directly beneath the
     live clock.
   - **Action (`#startStopButton`)**: single `MaterialButton` (`Widget.Material3.Button.OutlinedButton`),
@@ -93,25 +94,27 @@ chat WebView gains ~84 dp of vertical space.
       `ViewCompat.setStateDescription`.
     - `RUNNING`: `■` (`tf_glyph_stop`, `accentText` on `surface`), enabled,
       `contentDescription = "Stop session"`, `stateDescription = null`.
-- **`MODELS` header (`#modelsHeader`)**: horizontal `LinearLayout` inside `#pickerContainer`
-  - Left vertical column (`layout_weight = 1`): `#modelsHeading` (`MODELS`, 10 sp bold tracked caps)
-    + `#ramLine` (`%1$.2f GiB free`, 10 sp mono, `maxLines="1"`, `ellipsize="end"`) on Line 1;
-    `#engineLine` (active/selected `model.id`, 10 sp mono, `maxLines="1"`, `ellipsize="end"`) on
-    Line 2 (`2 dp` below).
-  - Right: `#wifiOnlySwitch` (`minHeight = 48 dp`, 10 sp mono, `switchPadding = 6 dp`).
-  - Hairline below: `#modelsHeaderDivider` (`1 dp`, `tf_outline`), themed in `applyTheme()`.
+    - `ERROR`: shows `ERROR` in `accentText` with vermilion `●`; the button keeps `■` (enabled) if
+      the headless process is still alive (e.g. WebView error), or `▶` (enabled iff a model is
+      installed) when stopped.
+- **`MODELS` header (`#modelsHeader`)**: single-line horizontal `LinearLayout` inside
+  `#pickerContainer` holding exactly three direct children: `#modelsHeading` (`MODELS`, 10 sp bold
+  tracked caps), `#ramLine` (`%1$.2f GiB free`, 10 sp mono, `layout_weight = 1`, `maxLines = "1"`,
+  `ellipsize = "end"`), and `#wifiOnlySwitch` (`minHeight = 48 dp`, 10 sp mono,
+  `switchPadding = 6 dp`). No duplicate model-id line sits under `MODELS`. Hairline below:
+  `#modelsHeaderDivider` (`1 dp`, `tf_outline`), themed in `applyTheme()`.
 
 ## What moved where
 
 | Item | Before | After |
 | --- | --- | --- |
 | `#mastheadRule` | Internal 1 dp divider between old Bands 1 and 2 | Removed from `activity_tensorfold.xml` and `TensorFoldActivity.kt` |
-| `#ramLine` | Band 3 inside `#masthead` (`Free RAM: %1$.2f GiB / %2$.2f GiB total`) | Folded into `#modelsHeader` beside `MODELS` (`%1$.2f GiB free`) |
-| `#engineLine` | Band 4 inside `#masthead` (`%1$s · chat server %2$s`) | Folded into `#modelsHeader` beneath `MODELS` (active/selected `model.id`); also refreshed on model row click so it never lags the selection |
-| `#mastheadModel` | Did not exist | Added in `#masthead` Line 2 right-aligned beneath `#mastheadClock` so the active/selected `model.id` stays visible when `chatWebView` hides `#pickerContainer` |
-| `#modelsHeader`, `#modelsHeaderDivider` | Anonymous `LinearLayout` and `View` above `#modelListContainer` | Named ids so `#modelsHeaderDivider` is themed in `applyTheme()` and verified by tests |
+| `#ramLine` | Band 3 inside `#masthead` (`Free RAM: %1$.2f GiB / %2$.2f GiB total`) | Folded into the single-line `#modelsHeader` beside `MODELS` (`%1$.2f GiB free`) |
+| `#engineLine` | Band 4 inside `#masthead` (`%1$s · chat server %2$s`) | Removed from layout and Kotlin (`fix/compact-top-dedupe`); replaced by `#mastheadModel` so the model id prints once, not twice |
+| `#mastheadModel` | Did not exist | Added in `#masthead` Line 2 right-aligned beneath `#mastheadClock` (and refreshed on model row click) so the active/selected `model.id` stays visible once across both picker and `chatWebView` |
+| `#modelsHeader`, `#modelsHeaderDivider` | Anonymous `LinearLayout` and `View` above `#modelListContainer` | Named ids so `#modelsHeaderDivider` is themed in `applyTheme()` and single-line structure is verified by tests |
 | `#startStopButton` | Wide `minWidth = 88 dp` filled/stroked word button (`START` / `STOP`) in Band 2 | Single 44 dp visible square (48 dp touch target) hairline icon button (`▶` / `■`) at the right edge of `#masthead` |
-| `#statusLine` strings | 8 sentence strings (`Session running · Engine warm`, `Preparing guest environment…`, `Session stopped (exit %1$d)`, `Engine did not answer in time`, etc.) | Single-word enum `TensorFoldSessionStatus` (`STOPPED` / `STARTING` / `RUNNING`) written in one place (`updateSessionBar()`); detailed progress, exit codes, and timeouts remain in `#progressMessage`, `#progressLogTail`, and `#errorText` |
+| `#statusLine` strings | 8 sentence strings (`Session running · Engine warm`, `Preparing guest environment…`, `Session stopped (exit %1$d)`, `Engine did not answer in time`, etc.) | Single-word enum `TensorFoldSessionStatus` (`STOPPED` / `STARTING` / `RUNNING` / `ERROR`) written in one place (`updateSessionBar()`); `ERROR` paints in `accentText` whenever `#errorCard` is visible, while full progress/exit/timeout details stay in `#progressMessage`, `#progressLogTail`, and `#errorText` |
 | `tf_error_stopped` | Fallback headline reused `tf_status_stopped` when exit code was `Int.MIN_VALUE` | Dedicated error string (`Omdroid Agent session stopped unexpectedly.`) so `#errorText` remains descriptive while `tf_status_stopped` is one word |
 
 All other controls and ids — `#openChatButton`, `#progressCard`/`#progressRule`/`#progressMessage`/
@@ -132,7 +135,8 @@ Relevant WCAG 2.1 ratios from `TensorFoldPalette.kt` (all gated by `uiContrastPa
 | --- | --- | --- | --- |
 | Wordmark on page (`onSurface` on `background`) | `#12100E` on `#F2EFE9` = **16.54:1** | `#EDE7DC` on `#0C0C0D` = **15.89:1** | ≥ 4.5:1 |
 | Clock / status / model id / RAM on page (`onSurfaceVariant` on `background`) | `#5A564E` on `#F2EFE9` = **6.36:1** | `#A8A29A` on `#0C0C0D` = **7.73:1** | ≥ 4.5:1 |
-| Live status dot (graphic, `accent` on `background`) | `#E23D1B` on `#F2EFE9` = **3.72:1** | `#FF5A36` on `#0C0C0D` = **6.30:1** | ≥ 3.0:1 |
+| Error status word on page (`accentText` on `background`) | `#B83410` on `#F2EFE9` = **5.17:1** | `#FF5A36` on `#0C0C0D` = **6.30:1** | ≥ 4.5:1 |
+| Live / error status dot (graphic, `accent` on `background`) | `#E23D1B` on `#F2EFE9` = **3.72:1** | `#FF5A36` on `#0C0C0D` = **6.30:1** | ≥ 3.0:1 |
 | Stopped status dot (`onSurfaceVariant` on `background`) | `#5A564E` on `#F2EFE9` = **6.36:1** | `#A8A29A` on `#0C0C0D` = **7.73:1** | ≥ 3.0:1 |
 | Start glyph `▶` enabled (`onSurface` on `surface`) | `#12100E` on `#F7F4EE` = **17.29:1** | `#EDE7DC` on `#141416` = **14.95:1** | ≥ 4.5:1 |
 | Stop glyph `■` enabled (`accentText` on `surface`) | `#B83410` on `#F7F4EE` = **5.41:1** | `#FF5A36` on `#141416` = **5.93:1** | ≥ 4.5:1 |
@@ -147,17 +151,18 @@ Relevant WCAG 2.1 ratios from `TensorFoldPalette.kt` (all gated by `uiContrastPa
 
 ## Gates
 
+Latest follow-up (`fix/compact-top-dedupe` off `r20/integration`):
+
 ```bash
-rm -f app/build/outputs/apk/tensorfold/debug/app-tensorfold-debug.apk
-./gradlew :app:test :app:lintDebug :app:assembleTensorfoldDebug
+./gradlew :app:test :app:lintDebug
 ```
 
-`BUILD SUCCESSFUL in 1m 34s`:
+`BUILD SUCCESSFUL in 35s`:
 
 - **`:app:test`** (parsed from `app/build/test-results/**/TEST-*.xml`):
-  - `testOmdroidDebugUnitTest`: **83 suites, 700 tests, 0 failures, 0 errors, 2 skipped**
-  - `testTensorfoldDebugUnitTest`: **83 suites, 700 tests, 0 failures, 0 errors, 2 skipped**
-  - **Total**: **166 suites, 1400 tests, 0 failures, 0 errors, 4 skipped**
+  - `testOmdroidDebugUnitTest`: **83 suites, 702 tests, 0 failures, 0 errors, 2 skipped**
+  - `testTensorfoldDebugUnitTest`: **83 suites, 702 tests, 0 failures, 0 errors, 2 skipped**
+  - **Total**: **166 suites, 1404 tests, 0 failures, 0 errors, 4 skipped**
   - The 4 skips are two pre-existing environment assumptions run once per flavour:
     1. `AssetExtractorTest.extracts the real image when OMDROID_IMAGE names it`:
        `Assumption failed: OMDROID_IMAGE not set`
@@ -165,41 +170,32 @@ rm -f app/build/outputs/apk/tensorfold/debug/app-tensorfold-debug.apk
        `Assumption failed: Run rootfs/package-desktop.py to build the pinned payload`
 - **`:app:lintDebug`**: **0 errors** on both `omdroidDebug` and `tensorfoldDebug` (no new
   `UnusedResources`, `RtlSymmetry`, `ContentDescription`, or touch-target warnings on touched files).
-- **`:app:assembleTensorfoldDebug`**: produced
-  `app/build/outputs/apk/tensorfold/debug/app-tensorfold-debug.apk` (**89,298,275 bytes**);
-  `unzip -l` confirmed `res/font/jetbrains_mono.xml`, `jetbrains_mono_regular.ttf`, and
-  `jetbrains_mono_bold.ttf` are packaged inside.
+- Prior `:app:assembleTensorfoldDebug` on `feat/compact-top` verified `res/font/jetbrains_mono*.ttf`
+  packaging (89,298,275 bytes) and produced the folded phone capture (`u2.png`) confirming the
+  masthead layout, crisp mono `▶` rendering, and 16 dp edge alignment.
 
 ## Tests added
 
-No existing test was weakened or removed. New pure-JVM tests:
+No existing test was weakened or removed. Pure-JVM tests:
 
 - `TensorFoldMastheadTest`:
-  - `startStopState maps stopped, starting and running onto single-word statuses and mono glyphs`
+  - `startStopState maps stopped, starting, running and error onto single-word statuses and mono glyphs`
   - `every session status label is a single word, never a sentence`
 - `TensorFoldBrandingTest`:
   - `compressed masthead is one bar with a single 44 dp square icon button and a11y descriptions`
-  - `status row prints one word only and never a sentence`
-  - `MODELS section header folds free RAM and selected model id alongside the Wi-Fi switch`
+  - `status row prints one word only and paints ERROR in the accent text colour`
+  - `MODELS section header is one line with free RAM and Wi-Fi switch and no duplicate model id`
   - `every previously reachable control and status surface keeps its view id`
 
-## Not verified (requires device render)
+## Verified on device vs. not yet verified
 
-- **Visual hierarchy and spacing on hardware**: the 60 dp two-line masthead, alignment of the 44 dp
-  square button against the 16 dp list edge, and visual weight of the folded `MODELS` header are
-  calculated from XML and TTF metrics, not viewed on a screen.
-- **Narrow widths (320–360 dp) and accessibility font scaling (>1.0×)**: truncation/ellipsizing of
-  long model ids (`qwen4-35b-a3b-iq2xxs-gguf`), `#ramLine`, and `#wifiOnlySwitch` under live
-  font scaling was reasoned from advance widths, not photographed.
-- **Glyph rendering and optical centering**: `▶` (`U+25B6`) and `■` (`U+25A0`) are present in
-  JetBrains Mono and `app:emojiCompatEnabled="false"` is set, but actual optical centering inside
-  the 44 dp `MaterialButton` and OEM font-fallback behaviour (ensuring `▶` never renders as an
-  emoji) require a device render.
-- **Live accessibility announcements**: `contentDescription` (`Start session` / `Stop session`),
-  `ViewCompat.setStateDescription` (`Starting`), and the 48 dp touch-target ergonomics were not
-  exercised with TalkBack on a phone.
-- **Real-device window insets and 613 dp first-screenful fit**: actual status-bar/cutout heights,
-  the live minute-aligned clock, dialog chrome, and the native-panel / WebView seam were not
-  rendered on hardware.
-- **Source-guard limits**: XML/source assertions prevent the known palette-split, sentence-status,
-  and dropped-id regressions, but cannot prove runtime pixel colours or measured view bounds.
+- **Confirmed on folded phone render (`u2.png`, 1080×2520, before dedupe)**: the 60 dp two-line
+  masthead renders cleanly in JetBrains Mono with `▶` centered as a monochrome text glyph inside
+  the 44 dp square hairline button and aligned with the right margin; `qwen4-35b-a3b-iq2xxs-gguf`
+  fits cleanly right-aligned on Line 2 without truncating.
+- **Not yet rendered after `fix/compact-top-dedupe`**:
+  - The deduped single-line `MODELS` header (`MODELS 5.15 GiB free` + `Wi-Fi only`) on hardware.
+  - The live `● ERROR` accent-coloured status state and `■` stop / `STARTING` disabled states on
+    device.
+  - Narrower widths (320 dp) and accessibility font scaling (>1.0×), TalkBack announcements of
+    `contentDescription` and `stateDescription`, and the native-panel / WebView seam.

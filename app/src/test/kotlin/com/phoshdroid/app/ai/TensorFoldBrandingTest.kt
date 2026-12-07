@@ -324,7 +324,7 @@ class TensorFoldBrandingTest {
         assertEquals("horizontal", masthead.getAttributeNS(androidNs, "orientation"))
         assertEquals(null, findById(masthead, "mastheadRule"), "Internal masthead hairline rule must be removed")
         assertEquals(null, findById(masthead, "ramLine"), "ramLine must move out of masthead into MODELS")
-        assertEquals(null, findById(masthead, "engineLine"), "engineLine must move out of masthead into MODELS")
+        assertEquals(null, findById(panelRoot, "engineLine"), "Duplicate engineLine must be removed from the layout")
 
         for (id in listOf("mastheadBrand", "mastheadClock", "statusDot", "statusLine", "mastheadModel", "startStopButton")) {
             assertTrue(findById(masthead, id) != null, "Expected $id inside compressed masthead")
@@ -362,14 +362,15 @@ class TensorFoldBrandingTest {
     }
 
     @Test
-    fun `status row prints one word only and never a sentence`() {
+    fun `status row prints one word only and paints ERROR in the accent text colour`() {
         val androidNs = "http://schemas.android.com/apk/res/android"
         val strings = parseStringsXml("app/src/main/res/values/strings.xml")
 
         assertEquals("Stopped", strings["tf_status_stopped"])
         assertEquals("Starting", strings["tf_status_starting"])
         assertEquals("Running", strings["tf_status_running"])
-        for (key in listOf("tf_status_stopped", "tf_status_starting", "tf_status_running")) {
+        assertEquals("Error", strings["tf_status_error"])
+        for (key in listOf("tf_status_stopped", "tf_status_starting", "tf_status_running", "tf_status_error")) {
             val value = requireNotNull(strings[key])
             assertTrue(
                 Regex("^[A-Za-z]+$").matches(value),
@@ -393,31 +394,57 @@ class TensorFoldBrandingTest {
         assertEquals("@string/tf_status_stopped", statusLine.getAttributeNS(androidNs, "text"))
 
         // Architectural guard: statusLine.text is assigned in exactly one place (updateSessionBar),
-        // exclusively from the 3-value TensorFoldSessionStatus enum.
+        // exclusively from the 4-value TensorFoldSessionStatus enum, and paints ERROR with accentText.
         val src = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/TensorFoldActivity.kt").readText()
         val assignments = Regex("""\bstatusLine\.text\s*=""").findAll(src).toList()
         assertEquals(1, assignments.size, "statusLine.text must only be written from updateSessionBar")
         assertTrue(src.contains("TensorFoldSessionStatus.STOPPED -> getString(R.string.tf_status_stopped)"))
         assertTrue(src.contains("TensorFoldSessionStatus.STARTING -> getString(R.string.tf_status_starting)"))
         assertTrue(src.contains("TensorFoldSessionStatus.RUNNING -> getString(R.string.tf_status_running)"))
+        assertTrue(src.contains("TensorFoldSessionStatus.ERROR -> getString(R.string.tf_status_error)"))
+        assertTrue(
+            src.contains("statusLine.setTextColor(if (control.isError) colors.accentText else colors.onSurfaceVariant)"),
+            "ERROR status must paint statusLine with colors.accentText (AA-compliant vermilion cut)",
+        )
     }
 
     @Test
-    fun `MODELS section header folds free RAM and selected model id alongside the Wi-Fi switch`() {
+    fun `MODELS section header is one line with free RAM and Wi-Fi switch and no duplicate model id`() {
+        val androidNs = "http://schemas.android.com/apk/res/android"
         val panelRoot = parseXml("app/src/main/res/layout/activity_tensorfold.xml").documentElement
         val picker = requireNotNull(findById(panelRoot, "pickerContainer"))
         val modelsHeader = requireNotNull(findById(picker, "modelsHeader")) {
             "Expected modelsHeader inside pickerContainer"
         }
 
-        for (id in listOf("modelsHeading", "ramLine", "engineLine", "wifiOnlySwitch")) {
-            assertTrue(findById(modelsHeader, id) != null, "Expected $id inside modelsHeader")
-        }
+        assertEquals("horizontal", modelsHeader.getAttributeNS(androidNs, "orientation"))
+        val directChildren =
+            (0 until modelsHeader.childNodes.length)
+                .map { modelsHeader.childNodes.item(it) }
+                .filterIsInstance<Element>()
+        assertEquals(
+            listOf("@+id/modelsHeading", "@+id/ramLine", "@+id/wifiOnlySwitch"),
+            directChildren.map { it.getAttributeNS(androidNs, "id") },
+            "MODELS header must be a single line holding only modelsHeading, ramLine, and wifiOnlySwitch",
+        )
+        assertEquals(
+            null,
+            findById(modelsHeader, "engineLine"),
+            "MODELS header must not duplicate the masthead's model id",
+        )
+        assertEquals(
+            null,
+            findById(picker, "engineLine"),
+            "pickerContainer must not carry a duplicate model-id view",
+        )
         assertTrue(findById(picker, "modelsHeaderDivider") != null, "Expected modelsHeaderDivider inside pickerContainer")
 
         val strings = parseStringsXml("app/src/main/res/values/strings.xml")
         assertEquals("%1\$.2f GiB free", strings["tf_free_ram"])
         assertFalse(strings.containsKey("tf_engine_line"), "Old verbose tf_engine_line string must be removed")
+
+        val src = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/TensorFoldActivity.kt").readText()
+        assertFalse(src.contains("engineLine"), "TensorFoldActivity must not bind or assign removed engineLine")
     }
 
     @Test
@@ -450,7 +477,6 @@ class TensorFoldBrandingTest {
                 "modelsHeader",
                 "modelsHeading",
                 "ramLine",
-                "engineLine",
                 "wifiOnlySwitch",
                 "modelsHeaderDivider",
                 "modelListContainer",
