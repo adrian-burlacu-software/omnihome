@@ -136,7 +136,6 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var contentFrame: FrameLayout
     private lateinit var statusLine: TextView
     private lateinit var ramLine: TextView
-    private lateinit var engineLine: TextView
     private lateinit var startStopButton: MaterialButton
     private lateinit var openChatButton: MaterialButton
     private lateinit var pickerContainer: ScrollView
@@ -262,7 +261,6 @@ class TensorFoldActivity : AppCompatActivity() {
         contentFrame = findViewById(R.id.contentFrame)
         statusLine = findViewById(R.id.statusLine)
         ramLine = findViewById(R.id.ramLine)
-        engineLine = findViewById(R.id.engineLine)
         startStopButton = findViewById(R.id.startStopButton)
         openChatButton = findViewById(R.id.openChatButton)
         pickerContainer = findViewById(R.id.pickerContainer)
@@ -563,7 +561,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 noModelsMessage = resolved.message
             }
         }
-        refreshEngineLine()
+        refreshMastheadModel()
     }
 
     private fun currentStructureKey(sessionBusy: Boolean): String {
@@ -822,7 +820,7 @@ class TensorFoldActivity : AppCompatActivity() {
                             .putString(KEY_SELECTED_MODEL, entry.id)
                             .apply()
                         clearError()
-                        refreshEngineLine()
+                        refreshMastheadModel()
                         renderModelRows(forceRebuild = true)
                     }
                 }
@@ -1322,6 +1320,7 @@ class TensorFoldActivity : AppCompatActivity() {
     private fun showDownloadError(detail: String) {
         errorCard.visibility = View.VISIBLE
         errorText.text = detail
+        updateSessionBar()
     }
 
     private fun selectedModel(): ModelEntry? =
@@ -1447,7 +1446,7 @@ class TensorFoldActivity : AppCompatActivity() {
             is TensorFoldStartAction.ModelNotInstalled -> {
                 selectedModelId = null
                 noModelsMessage = decision.message
-                refreshEngineLine()
+                refreshMastheadModel()
                 updateSessionBar(starting = false, headlessRunning = false)
                 renderModelRows()
             }
@@ -1458,7 +1457,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     .edit()
                     .putString(KEY_SELECTED_MODEL, decision.model.id)
                     .apply()
-                refreshEngineLine()
+                refreshMastheadModel()
                 showFailure(
                     detail = getString(R.string.tf_fallback_to_installed, decision.model.name),
                     starting = false,
@@ -1520,7 +1519,7 @@ class TensorFoldActivity : AppCompatActivity() {
             )
             return
         }
-        clearError()
+        clearError(refreshBar = false)
         ProotService.clearHeadlessExitEvent()
         requestNotificationPermission()
         startInProgress = true
@@ -1581,7 +1580,7 @@ class TensorFoldActivity : AppCompatActivity() {
                         modelPath = model.path,
                     )
                     startInProgress = false
-                    refreshEngineLine()
+                    refreshMastheadModel()
                     updateSessionBar(starting = false, headlessRunning = true)
                     pollUntilReady()
                 } catch (c: CancellationException) {
@@ -1721,7 +1720,7 @@ class TensorFoldActivity : AppCompatActivity() {
         errorCard.visibility = View.GONE
         pickerContainer.visibility = View.GONE
         chatWebView.visibility = View.VISIBLE
-        refreshEngineLine()
+        refreshMastheadModel()
         updateSessionBar(starting = false, headlessRunning = true)
         if (!webViewLoadedForCurrentSession) {
             webViewLoadedForCurrentSession = true
@@ -1741,9 +1740,9 @@ class TensorFoldActivity : AppCompatActivity() {
         chatWebView.visibility = View.GONE
         pickerContainer.visibility = View.VISIBLE
         progressCard.visibility = View.GONE
-        clearError()
+        clearError(refreshBar = false)
         refreshInstalledModels()
-        refreshEngineLine(useRunningModel = false)
+        refreshMastheadModel(useRunningModel = false)
         updateSessionBar(starting = false, headlessRunning = false)
         refreshRamReadout()
         renderModelRows()
@@ -1988,9 +1987,10 @@ class TensorFoldActivity : AppCompatActivity() {
         updateSessionBar(starting = starting, headlessRunning = headlessRunning)
     }
 
-    private fun clearError() {
+    private fun clearError(refreshBar: Boolean = true) {
         errorCard.visibility = View.GONE
         errorText.text = ""
+        if (refreshBar) updateSessionBar()
     }
 
     /** Masthead right-hand label: the mode and the live time, e.g. `AGENT · 21:04`. */
@@ -2011,14 +2011,12 @@ class TensorFoldActivity : AppCompatActivity() {
         clockHandler.postDelayed(clockTick, 60_000L - now % 60_000L)
     }
 
-    /** Active or selected model id shown in both the compressed top bar and the MODELS header. */
-    private fun refreshEngineLine(useRunningModel: Boolean = true) {
+    /** Active or selected model id shown once in the compressed masthead's session summary. */
+    private fun refreshMastheadModel(useRunningModel: Boolean = true) {
         val model =
             (if (useRunningModel) ProotService.currentHeadlessModelPath?.let { catalogue?.byPath(it) } else null)
                 ?: selectedModel()
-        val label = model?.id ?: getString(R.string.tf_engine_line_none)
-        mastheadModel.text = label
-        engineLine.text = label
+        mastheadModel.text = model?.id ?: getString(R.string.tf_engine_line_none)
     }
 
     private fun updateChatEntry() {
@@ -2028,6 +2026,7 @@ class TensorFoldActivity : AppCompatActivity() {
     private fun updateSessionBar(
         starting: Boolean = startInProgress,
         headlessRunning: Boolean = ProotService.isHeadlessRunning(),
+        hasError: Boolean = errorCard.visibility == View.VISIBLE,
     ) {
         val colors = palette
         val missingMsg = noModelsMessage
@@ -2037,6 +2036,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 startInProgress = starting,
                 headlessRunning = headlessRunning,
                 canStart = canStart,
+                hasError = hasError,
             )
 
         statusLine.text =
@@ -2044,7 +2044,9 @@ class TensorFoldActivity : AppCompatActivity() {
                 TensorFoldSessionStatus.STOPPED -> getString(R.string.tf_status_stopped)
                 TensorFoldSessionStatus.STARTING -> getString(R.string.tf_status_starting)
                 TensorFoldSessionStatus.RUNNING -> getString(R.string.tf_status_running)
+                TensorFoldSessionStatus.ERROR -> getString(R.string.tf_status_error)
             }
+        statusLine.setTextColor(if (control.isError) colors.accentText else colors.onSurfaceVariant)
         statusDot.setTextColor(
             if (control.status == TensorFoldSessionStatus.STOPPED) colors.onSurfaceVariant else colors.accent,
         )
@@ -2076,7 +2078,7 @@ class TensorFoldActivity : AppCompatActivity() {
             }
         }
 
-        if (control.status == TensorFoldSessionStatus.STOPPED && missingMsg != null) {
+        if (!control.busy && !control.isStopAction && missingMsg != null) {
             noModelsText.text = missingMsg
             noModelsCard.visibility = View.VISIBLE
         } else {
@@ -2111,9 +2113,7 @@ class TensorFoldActivity : AppCompatActivity() {
         mastheadClock.setTextColor(colors.onSurfaceVariant)
         mastheadModel.setTextColor(colors.onSurfaceVariant)
         headerDivider.setBackgroundColor(colors.outline)
-        statusLine.setTextColor(colors.onSurfaceVariant)
         ramLine.setTextColor(colors.onSurfaceVariant)
-        engineLine.setTextColor(colors.onSurfaceVariant)
         openChatButton.backgroundTintList = ColorStateList.valueOf(colors.primary)
         openChatButton.setTextColor(colors.onPrimary)
         startStopButton.typeface = monoTypeface
