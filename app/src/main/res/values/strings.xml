@@ -128,6 +128,11 @@
     <!-- Launcher icon label inside the Omdroid APK (overridden to "Omdroid Agent" in the standalone flavour). -->
     <string name="tensorfold_launcher_label">Omdroid Agent</string>
     <string name="tensorfold_label">Omdroid Agent</string>
+    <!-- Masthead: brand left, mode and live clock right (caps applied in the layout). -->
+    <string name="tf_masthead_brand">Omdroid</string>
+    <string name="tf_masthead_agent">Agent</string>
+    <string name="tf_masthead_clock">%1$s · %2$s</string>
+    <string name="tf_status_dot" translatable="false">●</string>
     <string name="tf_notification_title">Omdroid Agent is running</string>
     <string name="tf_notification_text">Local inference session active</string>
     <string name="tf_notification_text_model">Running %1$s</string>
@@ -138,7 +143,7 @@
     <string name="tf_status_starting">Session starting · Starting engine\u2026</string>
     <string name="tf_status_waiting_engine">Session running · Waiting for engine\u2026</string>
     <string name="tf_status_waiting_proxy">Session running · Waiting for chat UI\u2026</string>
-    <string name="tf_status_ready">Session running · Engine answering</string>
+    <string name="tf_status_ready">Session running · Engine warm</string>
     <string name="tf_status_exited">Session stopped (exit %1$d)</string>
     <string name="tf_status_timeout">Engine did not answer in time</string>
     <string name="tf_free_ram">Free RAM: %1$.2f GiB / %2$.2f GiB total</string>

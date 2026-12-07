@@ -56,6 +56,7 @@ class TensorFoldBrandingTest {
             "tf_primary_container" to colors.primaryContainer,
             "tf_on_primary_container" to colors.onPrimaryContainer,
             "tf_accent" to colors.accent,
+            "tf_accent_ink" to colors.accentText,
             "tf_on_surface" to colors.onSurface,
             "tf_on_surface_variant" to colors.onSurfaceVariant,
             "tf_outline" to colors.outline,
@@ -77,9 +78,14 @@ class TensorFoldBrandingTest {
     @Test
     fun `WCAG contrast calculator matches known reference ratios`() {
         assertEquals(21.0, WcagContrast.ratio(0xFFFFFFFF.toInt(), 0xFF000000.toInt()), 0.01)
-        assertEquals(1.0, WcagContrast.ratio(0xFF4C5BF5.toInt(), 0xFF4C5BF5.toInt()), 0.001)
-        assertEquals(5.09, WcagContrast.ratio(TensorFoldPalette.DARK.onPrimary, TensorFoldPalette.DARK.primary), 0.05)
-        assertEquals(3.24, WcagContrast.ratio(TensorFoldPalette.DARK.onPrimary, TensorFoldPalette.DARK.accent), 0.05)
+        assertEquals(1.0, WcagContrast.ratio(0xFFF2EFE9.toInt(), 0xFFF2EFE9.toInt()), 0.001)
+        // Paper and ink: the pair the whole panel is built on
+        assertEquals(16.54, WcagContrast.ratio(TensorFoldPalette.LIGHT.onSurface, TensorFoldPalette.LIGHT.background), 0.05)
+        // The accent as text needs its darker cut on paper; the raw vermilion does not clear AA
+        assertEquals(5.17, WcagContrast.ratio(TensorFoldPalette.LIGHT.accentText, TensorFoldPalette.LIGHT.background), 0.05)
+        assertEquals(3.72, WcagContrast.ratio(TensorFoldPalette.LIGHT.accent, TensorFoldPalette.LIGHT.background), 0.05)
+        // Charcoal and bone
+        assertEquals(15.89, WcagContrast.ratio(TensorFoldPalette.DARK.onSurface, TensorFoldPalette.DARK.background), 0.05)
     }
 
     @Test
@@ -125,29 +131,56 @@ class TensorFoldBrandingTest {
     }
 
     @Test
-    fun `chat page honours prefers-color-scheme with the brand tokens and zero external dependencies`() {
+    fun `chat page stays dependency-free and declares a colour scheme`() {
         val serverPy = File(repoRoot, "rootfs/overlay/etc/phoshdroid/ai/qwen-demo-server.py").readText()
 
         assertTrue(serverPy.contains("""<meta name="color-scheme" content="light dark">"""))
         assertTrue(serverPy.contains("color-scheme: light dark;"))
         assertTrue(serverPy.contains("@media (prefers-color-scheme: dark)"))
-        assertTrue(serverPy.contains("linear-gradient(90deg, var(--primary), var(--accent))"))
-
-        val requiredHexes =
-            (expectedColorMap(TensorFoldPalette.LIGHT).values + expectedColorMap(TensorFoldPalette.DARK).values)
-                .map(::hex)
-                .toSet()
-        for (colorHex in requiredHexes) {
-            assertTrue(
-                serverPy.contains(colorHex, ignoreCase = true),
-                "Expected chat page CSS to include brand token $colorHex",
-            )
-        }
         assertFalse(
             withoutSystemPrompt(serverPy).contains("https://"),
             "Chat page must stay dependency-free with no remote URLs",
         )
         assertFalse(serverPy.contains("@import"), "Chat page must not fetch external CSS or fonts")
+    }
+
+    @Test
+    fun `native palette is the chat page's gallery token set`() {
+        val styles = File(repoRoot, "rootfs/overlay/etc/phoshdroid/ai/web/src/styles.css").readText()
+
+        // Paper, ink and the one signal — light, then night.
+        for (token in listOf("--paper: #f2efe9", "--ink: #12100e", "--accent: #e23d1b")) {
+            assertTrue(styles.contains(token), "Expected the web skin to carry `$token`")
+        }
+        for (token in listOf("--paper: #0c0c0d", "--ink: #ede7dc", "--accent: #ff5a36")) {
+            assertTrue(styles.contains(token), "Expected the web skin's night tokens to carry `$token`")
+        }
+        // The native tokens agree exactly, so the panel and the page it hosts never drift apart.
+        assertEquals(0xFFF2EFE9.toInt(), TensorFoldPalette.LIGHT.background)
+        assertEquals(0xFF12100E.toInt(), TensorFoldPalette.LIGHT.onSurface)
+        assertEquals(0xFFE23D1B.toInt(), TensorFoldPalette.LIGHT.accent)
+        assertEquals(0xFF0C0C0D.toInt(), TensorFoldPalette.DARK.background)
+        assertEquals(0xFFEDE7DC.toInt(), TensorFoldPalette.DARK.onSurface)
+        assertEquals(0xFFFF5A36.toInt(), TensorFoldPalette.DARK.accent)
+    }
+
+    @Test
+    fun `the panel renders no gradient and no card drawable`() {
+        val panel = parseXml("app/src/main/res/layout/activity_tensorfold.xml")
+        assertTrue(panel.getElementsByTagName("gradient").length == 0, "Panel layout must carry no <gradient>")
+        val row = parseXml("app/src/main/res/layout/item_tensorfold_model.xml")
+        assertTrue(row.getElementsByTagName("gradient").length == 0, "Model row must carry no <gradient>")
+
+        for (removed in listOf("bg_tensorfold_gradient", "bg_model_card", "bg_model_card_selected", "bg_status_badge")) {
+            assertFalse(
+                File(repoRoot, "app/src/main/res/drawable/$removed.xml").exists(),
+                "$removed must be gone from res/drawable",
+            )
+        }
+
+        val src = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/TensorFoldActivity.kt").readText()
+        assertFalse(src.contains("GradientDrawable.Orientation"), "No gradient survives in the panel")
+        assertFalse(src.contains("brandGradient"))
     }
 
     @Test

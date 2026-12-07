@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- JetBrains Mono 2.304 (SIL OFL 1.1, docs/omarchy/fonts/OFL-JetBrainsMono.txt).
+     Regular 400 and Bold 700 only: the panel uses no other weight. The chat page in the WebView
+     vendors the same release as woff2 subsets, so the native chrome and the page share one family. -->
+<font-family xmlns:android="http://schemas.android.com/apk/res/android">
+    <font
+        android:font="@font/jetbrains_mono_regular"
+        android:fontStyle="normal"
+        android:fontWeight="400" />
+    <font
+        android:font="@font/jetbrains_mono_bold"
+        android:fontStyle="normal"
+        android:fontWeight="700" />
+</font-family>
