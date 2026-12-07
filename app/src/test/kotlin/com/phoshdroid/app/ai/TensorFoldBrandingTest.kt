@@ -281,4 +281,215 @@ class TensorFoldBrandingTest {
         assertTrue(src.contains("if (isFinishing || isDestroyed) return"))
         assertTrue(src.contains("Looper.myLooper() != Looper.getMainLooper()"))
     }
+
+    private fun findById(
+        root: Element,
+        id: String,
+    ): Element? {
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val target = "@+id/$id"
+        if (root.getAttributeNS(androidNs, "id") == target) return root
+        val children = root.childNodes
+        for (i in 0 until children.length) {
+            val child = children.item(i)
+            if (child is Element) {
+                findById(child, id)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun descendants(root: Element): List<Element> =
+        buildList {
+            fun walk(el: Element) {
+                val children = el.childNodes
+                for (i in 0 until children.length) {
+                    val child = children.item(i)
+                    if (child is Element) {
+                        add(child)
+                        walk(child)
+                    }
+                }
+            }
+            walk(root)
+        }
+
+    @Test
+    fun `compressed masthead is one bar with a single 44 dp square icon button and a11y descriptions`() {
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val appNs = "http://schemas.android.com/apk/res-auto"
+        val panelRoot = parseXml("app/src/main/res/layout/activity_tensorfold.xml").documentElement
+        val masthead = requireNotNull(findById(panelRoot, "masthead")) { "Expected masthead in activity_tensorfold.xml" }
+
+        assertEquals("horizontal", masthead.getAttributeNS(androidNs, "orientation"))
+        assertEquals(null, findById(masthead, "mastheadRule"), "Internal masthead hairline rule must be removed")
+        assertEquals(null, findById(masthead, "ramLine"), "ramLine must move out of masthead into MODELS")
+        assertEquals(null, findById(masthead, "engineLine"), "engineLine must move out of masthead into MODELS")
+
+        for (id in listOf("mastheadBrand", "mastheadClock", "statusDot", "statusLine", "mastheadModel", "startStopButton")) {
+            assertTrue(findById(masthead, id) != null, "Expected $id inside compressed masthead")
+        }
+
+        val buttonsInMasthead = descendants(masthead).filter { it.tagName.endsWith("Button") }
+        assertEquals(1, buttonsInMasthead.size, "Masthead must carry exactly one start/stop icon button")
+        val button = buttonsInMasthead.single()
+        assertEquals("@+id/startStopButton", button.getAttributeNS(androidNs, "id"))
+        // 48 dp touch target with 2 dp insets on all sides -> 44 dp visible square hairline icon button
+        assertEquals("48dp", button.getAttributeNS(androidNs, "layout_width"))
+        assertEquals("48dp", button.getAttributeNS(androidNs, "layout_height"))
+        assertEquals("48dp", button.getAttributeNS(androidNs, "minWidth"))
+        assertEquals("48dp", button.getAttributeNS(androidNs, "minHeight"))
+        assertEquals("2dp", button.getAttributeNS(androidNs, "insetLeft"))
+        assertEquals("2dp", button.getAttributeNS(androidNs, "insetTop"))
+        assertEquals("2dp", button.getAttributeNS(androidNs, "insetRight"))
+        assertEquals("2dp", button.getAttributeNS(androidNs, "insetBottom"))
+        assertEquals("1dp", button.getAttributeNS(appNs, "strokeWidth"))
+        assertEquals("0dp", button.getAttributeNS(appNs, "cornerRadius"))
+        assertEquals("@string/tf_glyph_start", button.getAttributeNS(androidNs, "text"))
+        assertEquals("@string/tf_cd_start_session", button.getAttributeNS(androidNs, "contentDescription"))
+
+        val strings = parseStringsXml("app/src/main/res/values/strings.xml")
+        assertEquals(TensorFoldMasthead.PLAY_GLYPH, strings["tf_glyph_start"])
+        assertEquals(TensorFoldMasthead.STOP_GLYPH, strings["tf_glyph_stop"])
+        assertEquals("Start session", strings["tf_cd_start_session"])
+        assertEquals("Stop session", strings["tf_cd_stop_session"])
+        assertEquals("Starting", strings["tf_state_starting"])
+
+        val src = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/TensorFoldActivity.kt").readText()
+        assertTrue(src.contains("TensorFoldMasthead.startStopState("))
+        assertTrue(src.contains("startStopButton.contentDescription ="))
+        assertTrue(src.contains("ViewCompat.setStateDescription(\n            startStopButton,"))
+    }
+
+    @Test
+    fun `status row prints one word only and never a sentence`() {
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val strings = parseStringsXml("app/src/main/res/values/strings.xml")
+
+        assertEquals("Stopped", strings["tf_status_stopped"])
+        assertEquals("Starting", strings["tf_status_starting"])
+        assertEquals("Running", strings["tf_status_running"])
+        for (key in listOf("tf_status_stopped", "tf_status_starting", "tf_status_running")) {
+            val value = requireNotNull(strings[key])
+            assertTrue(
+                Regex("^[A-Za-z]+$").matches(value),
+                "Status string $key must be a single word, got `$value`",
+            )
+        }
+        for (removed in listOf(
+            "tf_status_extracting",
+            "tf_status_waiting_engine",
+            "tf_status_waiting_proxy",
+            "tf_status_ready",
+            "tf_status_exited",
+            "tf_status_timeout",
+        )) {
+            assertFalse(strings.containsKey(removed), "Old sentence status string $removed must be removed")
+        }
+
+        val panelRoot = parseXml("app/src/main/res/layout/activity_tensorfold.xml").documentElement
+        val statusLine = requireNotNull(findById(panelRoot, "statusLine"))
+        assertEquals("1", statusLine.getAttributeNS(androidNs, "maxLines"))
+        assertEquals("@string/tf_status_stopped", statusLine.getAttributeNS(androidNs, "text"))
+
+        // Architectural guard: statusLine.text is assigned in exactly one place (updateSessionBar),
+        // exclusively from the 3-value TensorFoldSessionStatus enum.
+        val src = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/TensorFoldActivity.kt").readText()
+        val assignments = Regex("""\bstatusLine\.text\s*=""").findAll(src).toList()
+        assertEquals(1, assignments.size, "statusLine.text must only be written from updateSessionBar")
+        assertTrue(src.contains("TensorFoldSessionStatus.STOPPED -> getString(R.string.tf_status_stopped)"))
+        assertTrue(src.contains("TensorFoldSessionStatus.STARTING -> getString(R.string.tf_status_starting)"))
+        assertTrue(src.contains("TensorFoldSessionStatus.RUNNING -> getString(R.string.tf_status_running)"))
+    }
+
+    @Test
+    fun `MODELS section header folds free RAM and selected model id alongside the Wi-Fi switch`() {
+        val panelRoot = parseXml("app/src/main/res/layout/activity_tensorfold.xml").documentElement
+        val picker = requireNotNull(findById(panelRoot, "pickerContainer"))
+        val modelsHeader = requireNotNull(findById(picker, "modelsHeader")) {
+            "Expected modelsHeader inside pickerContainer"
+        }
+
+        for (id in listOf("modelsHeading", "ramLine", "engineLine", "wifiOnlySwitch")) {
+            assertTrue(findById(modelsHeader, id) != null, "Expected $id inside modelsHeader")
+        }
+        assertTrue(findById(picker, "modelsHeaderDivider") != null, "Expected modelsHeaderDivider inside pickerContainer")
+
+        val strings = parseStringsXml("app/src/main/res/values/strings.xml")
+        assertEquals("%1\$.2f GiB free", strings["tf_free_ram"])
+        assertFalse(strings.containsKey("tf_engine_line"), "Old verbose tf_engine_line string must be removed")
+    }
+
+    @Test
+    fun `every previously reachable control and status surface keeps its view id`() {
+        val panelRoot = parseXml("app/src/main/res/layout/activity_tensorfold.xml").documentElement
+        val requiredPanelIds =
+            listOf(
+                "rootContainer",
+                "masthead",
+                "mastheadBrand",
+                "mastheadClock",
+                "mastheadModel",
+                "statusDot",
+                "statusLine",
+                "startStopButton",
+                "headerDivider",
+                "contentFrame",
+                "pickerContainer",
+                "openChatButton",
+                "progressCard",
+                "progressRule",
+                "progressMessage",
+                "progressBar",
+                "progressLogTail",
+                "errorCard",
+                "errorText",
+                "errorCopyHint",
+                "noModelsCard",
+                "noModelsText",
+                "modelsHeader",
+                "modelsHeading",
+                "ramLine",
+                "engineLine",
+                "wifiOnlySwitch",
+                "modelsHeaderDivider",
+                "modelListContainer",
+                "voiceSection",
+                "voiceRow",
+                "voiceHeading",
+                "voiceQualityBadge",
+                "voiceSummary",
+                "voiceChangeHint",
+                "voicePoorQualityNotice",
+                "voiceTtsSettingsButton",
+                "voiceLogLine",
+                "voiceSectionDivider",
+                "thermalNotice",
+                "chatWebView",
+            )
+        for (id in requiredPanelIds) {
+            assertTrue(findById(panelRoot, id) != null, "Expected @$id in activity_tensorfold.xml")
+        }
+
+        val rowRoot = parseXml("app/src/main/res/layout/item_tensorfold_model.xml").documentElement
+        val requiredRowIds =
+            listOf(
+                "modelActiveRule",
+                "modelRadio",
+                "modelName",
+                "modelStatus",
+                "modelWeights",
+                "modelDetails",
+                "modelProgressContainer",
+                "modelProgressBar",
+                "modelProgressText",
+                "modelActionsRow",
+                "modelSecondaryAction",
+                "modelPrimaryAction",
+                "modelRowDivider",
+            )
+        for (id in requiredRowIds) {
+            assertTrue(findById(rowRoot, id) != null, "Expected @$id in item_tensorfold_model.xml")
+        }
+    }
 }

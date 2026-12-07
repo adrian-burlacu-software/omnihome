@@ -136,18 +136,15 @@
     <string name="tf_notification_title">Omdroid Agent is running</string>
     <string name="tf_notification_text">Local inference session active</string>
     <string name="tf_notification_text_model">Running %1$s</string>
-    <string name="tf_action_start">Start</string>
-    <string name="tf_action_stop">Stop</string>
-    <string name="tf_status_stopped">Session stopped · Engine offline</string>
-    <string name="tf_status_extracting">Preparing guest environment\u2026</string>
-    <string name="tf_status_starting">Session starting · Starting engine\u2026</string>
-    <string name="tf_status_waiting_engine">Session running · Waiting for engine\u2026</string>
-    <string name="tf_status_waiting_proxy">Session running · Waiting for chat UI\u2026</string>
-    <string name="tf_status_ready">Session running · Engine warm</string>
-    <string name="tf_status_exited">Session stopped (exit %1$d)</string>
-    <string name="tf_status_timeout">Engine did not answer in time</string>
-    <string name="tf_free_ram">Free RAM: %1$.2f GiB / %2$.2f GiB total</string>
-    <string name="tf_engine_line">%1$s · chat server %2$s</string>
+    <string name="tf_glyph_start" translatable="false">▶</string>
+    <string name="tf_glyph_stop" translatable="false">■</string>
+    <string name="tf_cd_start_session">Start session</string>
+    <string name="tf_cd_stop_session">Stop session</string>
+    <string name="tf_state_starting">Starting</string>
+    <string name="tf_status_stopped">Stopped</string>
+    <string name="tf_status_starting">Starting</string>
+    <string name="tf_status_running">Running</string>
+    <string name="tf_free_ram">%1$.2f GiB free</string>
     <string name="tf_engine_line_none">No model selected</string>
     <string name="tf_action_chat">Open chat</string>
     <string name="tf_status_in_use">In use</string>
@@ -174,6 +171,7 @@
     <string name="tf_error_extract_bootstrap">Failed to extract Termux environment.</string>
     <string name="tf_error_extract_rootfs">Failed to extract guest image.</string>
     <string name="tf_error_exited">Omdroid Agent exited with code %1$d.</string>
+    <string name="tf_error_stopped">Omdroid Agent session stopped unexpectedly.</string>
     <string name="tf_error_timeout">Omdroid Agent did not become ready within 2 minutes. Check that vulkan_tf and the selected model are installed.</string>
     <string name="tf_error_webview">Could not load local chat page: %1$s</string>
     <string name="tf_copy_hint">Tap error details to copy</string>
