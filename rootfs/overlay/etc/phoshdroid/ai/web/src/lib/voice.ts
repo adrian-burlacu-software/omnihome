@@ -534,6 +534,14 @@ export class SpeakableStripper {
     }
     this.label = buf.slice(i, close);
     const next = buf[close + 1];
+    if (next === undefined) {
+      // A delta can land exactly between "]" and "(": wait for the next character before deciding
+      // whether this is a link label or a literal bracket, or the brackets leak into the speech.
+      if (!final) return null;
+      this.mode = 'normal';
+      this.emitText('[' + this.label + ']');
+      return close + 1;
+    }
     if (next === '(') {
       this.targetClose = ')';
       this.mode = 'linkTarget';
@@ -565,6 +573,7 @@ export class SpeakableStripper {
   private stepImageLabel(buf: string, i: number, final: boolean): number | null {
     const close = buf.indexOf(']', i);
     if (close < 0) return final ? buf.length : null;
+    if (buf[close + 1] === undefined && !final) return null;
     this.mode = 'imageTarget';
     this.targetClose = ')';
     return buf[close + 1] === '(' ? close + 2 : close + 1;
