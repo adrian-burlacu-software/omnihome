@@ -8,7 +8,6 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -159,7 +158,12 @@ class TensorFoldActivity : AppCompatActivity() {
     private var activeActionDialog: AlertDialog? = null
     private var activeActionDialogPositiveAccent = false
     private var webViewLoadedForCurrentSession = false
-    private var currentNightMode = false
+    /**
+     * The palette the panel is painted with. It is a constant of the build's preference today
+     * (paper) and is never derived from the system configuration — that was the source of a
+     * dark masthead over a paper page.
+     */
+    private val paletteIsNight: Boolean = TensorFoldPalette.DEFAULT_IS_NIGHT
     private var palette: TensorFoldColors = TensorFoldPalette.LIGHT
     private var voiceBridge: VoiceBridge? = null
 
@@ -199,10 +203,12 @@ class TensorFoldActivity : AppCompatActivity() {
         ) { granted -> voiceBridge?.onMicPermissionResult(granted) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Paper is the panel's default surface whatever the system is set to, because the chat page
-        // it hosts defaults to paper. The night tokens stay wired in values-night for the stored
-        // preference path named in TensorFoldPalette.DEFAULT_IS_NIGHT's TODO.
-        delegate.localNightMode = if (TensorFoldPalette.DEFAULT_IS_NIGHT) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+        // ONE switch decides the appearance: the stored preference (paper today). It sets the
+        // AppCompat night mode — so every resource, theme attribute and dialog resolves the same
+        // way — and the palette that `applyTheme` paints with. Nothing else selects a palette;
+        // in particular the system configuration never does, which is what produced a dark
+        // masthead over a paper page when the activity used to follow `Configuration.uiMode`.
+        delegate.localNightMode = appCompatNightMode(TensorFoldPalette.DEFAULT_IS_NIGHT)
         super.onCreate(savedInstanceState)
         // Draw edge-to-edge consistently on Android 12-16 so the masthead extends behind the
         // status bar and window.decorView's background fills the navigation bar area.
@@ -240,8 +246,7 @@ class TensorFoldActivity : AppCompatActivity() {
         chatWebView = findViewById(R.id.chatWebView)
         monoTypeface = ResourcesCompat.getFont(this, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
 
-        currentNightMode = isNightMode(resources.configuration)
-        palette = TensorFoldPalette.forNightMode(currentNightMode)
+        palette = TensorFoldPalette.default()
 
         val mastheadBaseLeft = masthead.paddingLeft
         val mastheadBaseTop = masthead.paddingTop
@@ -300,7 +305,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 .putBoolean(KEY_WIFI_ONLY, isChecked)
                 .apply()
         }
-        applyTheme(currentNightMode)
+        applyTheme(paletteIsNight)
         loadCatalogue()
         refreshRamReadout()
 
@@ -362,22 +367,6 @@ class TensorFoldActivity : AppCompatActivity() {
         clockHandler.removeCallbacks(clockTick)
         voiceBridge?.onPause()
         super.onPause()
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        val nowNight = isNightMode(newConfig)
-        if (nowNight != currentNightMode) {
-            currentNightMode = nowNight
-            palette = TensorFoldPalette.forNightMode(nowNight)
-            applyTheme(nowNight)
-            renderModelRows(forceRebuild = true)
-            updateStartStopButton(running = startInProgress || ProotService.isHeadlessRunning())
-            ramWarningDialog?.takeIf { it.isShowing }?.let { styleDialog(it, positiveAccent = true) }
-            activeActionDialog?.takeIf { it.isShowing }?.let {
-                styleDialog(it, positiveAccent = activeActionDialogPositiveAccent)
-            }
-        }
     }
 
     override fun onDestroy() {
@@ -527,7 +516,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 .sortedBy { it.key }
                 .joinToString(",") { "${it.key}:${it.value}" }
         val installedKey = installedModelPaths.sorted().joinToString(",")
-        return "$installedKey|$selectedModelId|$sessionBusy|$phaseKey|$stagedKey|$currentNightMode"
+        return "$installedKey|$selectedModelId|$sessionBusy|$phaseKey|$stagedKey"
     }
 
     private fun renderModelRows(forceRebuild: Boolean = false) {
@@ -563,10 +552,9 @@ class TensorFoldActivity : AppCompatActivity() {
             val stagedBytes = if (!installed && !isActiveDownloadThis) stagedBytesByModelId[entry.id] ?: 0L else 0L
             val isResumable = !installed && !isActiveDownloadThis && stagedBytes > 0L
 
-            // Flat rows separated by hairlines: no card, no stroke, no shadow. The selected model
-            // carries a 2 dp vermilion rule at its start edge, the same "one live mark" the chat
-            // page uses for its active row.
-            row.background = if (isSelected) flatFill(colors.surfaceVariant) else flatFill(Color.TRANSPARENT)
+            // Flat rows separated by hairlines: no card, no stroke, no shadow, and no fill even on
+            // the selected row — the 2 dp vermilion rule and the accent radio carry the state.
+            row.background = flatFill(Color.TRANSPARENT)
             row.findViewById<View>(R.id.modelActiveRule).visibility =
                 if (isSelected) View.VISIBLE else View.INVISIBLE
             row.findViewById<View>(R.id.modelRowDivider).setBackgroundColor(colors.outline)
@@ -2058,8 +2046,8 @@ class TensorFoldActivity : AppCompatActivity() {
         chatWebView.setBackgroundColor(colors.background)
     }
 
-    private fun isNightMode(config: Configuration): Boolean =
-        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    private fun appCompatNightMode(isNight: Boolean): Int =
+        if (isNight) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
 
     /** A flat fill with no stroke and no radius: the editorial replacement for the old cards. */
     private fun flatFill(fillColor: Int): GradientDrawable = GradientDrawable().apply { setColor(fillColor) }

@@ -108,9 +108,9 @@ object TensorFoldPalette {
             // Body and meta text on the raised surface
             ContrastPair("body text on surface", colors.onSurface, colors.surface),
             ContrastPair("secondary / meta text on surface", colors.onSurfaceVariant, colors.surface),
-            // Selected model row, disabled fill, progress track
-            ContrastPair("selected row / disabled control text on surfaceVariant", colors.onSurface, colors.surfaceVariant),
-            ContrastPair("selected row meta / disabled label on surfaceVariant", colors.onSurfaceVariant, colors.surfaceVariant),
+            // Disabled control fill (Start when no model is installed), progress track
+            ContrastPair("disabled control text on surfaceVariant", colors.onSurface, colors.surfaceVariant),
+            ContrastPair("disabled control label on surfaceVariant", colors.onSurfaceVariant, colors.surfaceVariant),
             // Delete / stop-as-text: the accent as a glyph needs its darker cut on paper
             ContrastPair("accent text on page", colors.accentText, colors.background),
             ContrastPair("accent text / delete action on surface", colors.accentText, colors.surface),
