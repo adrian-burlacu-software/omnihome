@@ -329,20 +329,25 @@ class TensorFoldBrandingTest {
             )
         }
 
-        // Foreground: the ink disc plus the vermilion accent, both rectilinear, one path per colour.
+        // Foreground: the typeface's O plus the vermilion accent, one path per colour.
         val fg = parseXml("app/src/main/res/drawable/ic_launcher_foreground.xml")
         val fgPaths = fg.getElementsByTagName("path")
-        assertEquals(2, fgPaths.length, "Foreground must be two paths: the ink disc and the accent")
+        assertEquals(2, fgPaths.length, "Foreground must be two paths: the glyph and the accent")
         assertEquals(product["ink"], (fgPaths.item(0) as Element).getAttributeNS(androidNs, "fillColor"))
         assertEquals(product["accent"], (fgPaths.item(1) as Element).getAttributeNS(androidNs, "fillColor"))
+        // The glyph path is the real outline: two contours, curves allowed, no rectilinear demands.
+        val glyphPath = (fgPaths.item(0) as Element).getAttributeNS(androidNs, "pathData")
+        assertEquals(2, Regex("M").findAll(glyphPath).count(), "The O has two contours: outer and counter")
+        assertTrue(glyphPath.contains("Q"), "The glyph carries its real curves")
+        // The accent is a true 10x10-unit square, so it sits at a fractional position in the counter.
         val accentPath = (fgPaths.item(1) as Element).getAttributeNS(androidNs, "pathData")
-        // A 2x2 vermilion block of six-unit cells in the counter's upper-left corner.
+        val n = """-?\d+(?:\.\d+)?"""
         val accentArea =
-            Regex("""M (-?\d+) (-?\d+) H (-?\d+) V (-?\d+) H -?\d+ Z""").findAll(accentPath).sumOf { m ->
+            Regex("""M ($n) ($n) H ($n) V ($n) H $n Z""").findAll(accentPath).sumOf { m ->
                 val (x0, y0, x1, y1) = m.destructured
-                (x1.toInt() - x0.toInt()) * (y1.toInt() - y0.toInt())
+                (x1.toDouble() - x0.toDouble()) * (y1.toDouble() - y0.toDouble())
             }
-        assertEquals(4 * 6 * 6, accentArea, "The accent covers exactly four 6-unit cells")
+        assertEquals(100.0, accentArea, 0.01, "The accent covers a 10x10-unit square")
         val vector = fg.getElementsByTagName("vector").item(0) as Element
         assertEquals("108", vector.getAttributeNS(androidNs, "viewportWidth"))
         assertEquals("108", vector.getAttributeNS(androidNs, "viewportHeight"))

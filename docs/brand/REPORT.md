@@ -621,9 +621,9 @@ judged the sheet and **chose the O**: the orb's highlight is the loudest element
 reads as a crescent moon or a bitten disc, while the O reads as a letter at 48 px and is the
 wordmark's own first letter.
 
-> **Update:** a later DOT round (below) tested a halftone ball as a third direction. It did not
-> survive review at 48 px, so **the O remains what ships** — nothing in `app/src/` changed in that
-> round.
+> **Update:** two later rounds followed. A halftone DOT ball (below) did not survive review at 48 px
+> and was not shipped. The **real glyph** round after it ships: `D_CHOSEN = "glyph"`, the typeface's
+> own O pulled from the app's TTF. The cell-built O below is history.
 
 The shipped form is the revision he asked for:
 
@@ -756,11 +756,79 @@ So the dot candidate is **not shipped**: `D_CHOSEN` stays `d-o`, both dot rows (
 Two consecutive runs, identical: `1552aeeea7acf58835913825375b63868ce75fb6f728692a8121ab53255829ee`
 on both, 88 generated files hashed and identical, plus the 12 staged resources unchanged.
 
+## Concept D — the real glyph: the typeface's own O (shipped)
+
+Stop building letters out of cells. The repo already ships the product's typeface,
+`app/src/main/res/font/jetbrains_mono_bold.ttf`, so the icon uses **that** outline: fontTools 4.69.1
+pulls the `O` glyph, `SVGPathPen`-style commands become one SVG path, and the path goes into the
+adaptive icon's foreground unchanged.
+
+### Geometry
+
+| Quantity | Value |
+| --- | --- |
+| Source | `app/src/main/res/font/jetbrains_mono_bold.ttf`, glyph `O` |
+| Contours | **2** — outer and counter |
+| Cap height | scaled to **64 units** of the 108 viewport (scale 0.087671; upem 1000, cap 730) |
+| Bounding box | x **34.01..73.99**, y **21.12..86.88** — inside the 21..87 safe box on both axes |
+| Stroke at mid-height | **10.96 units = 4.87 px at 48 dp** (floor 3.0; no rescale needed) |
+| Counter | **33.4 %** of the glyph's outer area, 18.06 x 46.47 units (under 25 % reads as a dot) |
+| Accent | **10 x 10-unit true rectangle**, `#B83410`, at (48.97, 40.27) = **4.44 px at 48 dp**, min **4.00 units** paper margin from the counter's walls |
+| Contrast | ink/paper **16.06**, accent/paper **5.17** (raw `#D2451E` is 3.97 and fails AA), accent/ink 3.10 |
+
+The O is 40.0 x 65.8 units, so the 10-unit accent is 55 % of the counter's width and 22 % of its
+height — deliberately not filling it. The square sits 9.50 units below the counter's top because the
+counter's upper-left corner is rounded: at the corner itself the margin falls to 2.34 units, and the
+first placement that keeps the required 4 is where the corner arc ends. There is no placement with a
+larger margin: the counter is 18.06 units wide and 4 + 10 + 4 = 18.
+
+### What the 48 px reads as
+
+A bold **letter O** — a real typeface's letterform, not a grid. The counter is a tall paper slot with
+the vermilion square in its upper third, and the square is still a distinct red block at true 48 px
+(4.4 px, clear of the 2 px floor). It reads as an O rather than a zero because of the glyph's own
+oval proportions, though with nothing beside it a viewer could read a digit — there is no slash or
+crossbar in this face's O to argue with.
+
+No defect found in the 48 px render: the stroke is ~5 px, the mask crops touch only the tile corners,
+and the accent is crisp rather than a smear.
+
+### Check lines (verbatim)
+
+```text
+DG1 glyph source PASS 'O' from src/main/res/font/jetbrains_mono_bold.ttf: 2 contours (outer + counter), path parses, commands LMQZ
+DG2 glyph bbox PASS x 34.01..73.99 y 21.12..86.88 inside 21..87 on both axes (108-unit viewport, scale 0.08767, cap 64 units)
+DG3 glyph stroke PASS horizontal thickness 10.96 units = 4.87 px at 48 dp (floor 3.0); counter wall to outer wall at mid-height, scale 0.08767 kept
+DG4 glyph counter PASS 33.4% of the glyph's outer area, 18.06 x 46.47 units (under 25% reads as a dot)
+DG5 glyph accent PASS 10x10-unit #B83410 square at (48.97, 40.27) = 4.44 px at 48 dp, min margin 4.00 units from the counter's walls (floor 4; 9.50 units below the counter's top, its corner arc); it is 55% of the counter's width, 22% of its height
+DG6 glyph raster PASS in icon-512.png the stroke centre (187, 256) is ink, the counter centre (256, 256) is paper, the accent centre (255, 214) is vermilion
+D4  glyph palette PASS #141413 #B83410 #F2EFE9; contrast ink/paper 16.06, accent/paper 3.97 below AA -> darker cut, accent/ink 5.17 (floor 4.5)
+SUMMARY checks failed: none
+```
+
+Everything else still prints for the rejected rows: the cell candidates keep D1..D7, the dot rows
+keep D6d. `D7` covers all of it: **106 files**, digest
+`ad4a6162ec57887f31b3c2c6c630fb45064796056daff38a3785bd891541b1be`, identical on two consecutive
+runs (93 generated files hashed clean).
+
+### What the app loads
+
+`ic_launcher_foreground` is the glyph path plus the accent rect (two paths), `ic_launcher_monochrome`
+is the glyph alone in white, `ic_launcher_background` is the flat paper shape, and
+`ic_launcher_tile` is paper + glyph + accent. The same triple goes to `ic_tensorfold_*` and to the
+three `app/src/tensorfold/res/mipmap-anydpi-v26/` declarations, because the phone runs the
+`tensorfold` flavour. `activity_launcher.xml` still draws `@drawable/ic_launcher_tile`.
+
+The generator gained: `glyph_units()` (fontTools pull), `glyph_layout()` (scale, centre, bbox, stroke,
+counter ratio, accent placement by measured margin), `glyph_svg`/`svg_doc_paths` (raw path docs),
+`glyph_candidate()` (the DG checks and the candidate tiles) and `glyph_ship()` (concept outputs,
+lockups, Android triple, staging). fontTools is now a build-time dependency of `build_brand.py`.
+
 ### Not verified without a device
 
-- How a real launcher masks it: the glyph is 42 x 48 units inside the 66-unit safe box and the 72-unit
-  masked circle, so no mask should clip it; the 48 px circle/squircle crops is the simulation, not a
-  home screen.
-- The themed-icon tint of the monochrome layer.
-- How the 5.33 px red block reads on an OLED at arm's length; it was inspected at 1:1 and at 4x
-  nearest-neighbour here, not on the phone.
+- How a real launcher masks it: the glyph's bbox is 40.0 x 65.8 units inside the 66-unit safe box and
+  well inside the 72-unit masked circle, so no mask should clip it; the 48 px circle/squircle crops
+  are a simulation, not a home screen.
+- The themed-icon tint of the monochrome layer (the glyph alone in white).
+- How the 4.4 px vermilion square and the 4.87 px stroke read on an OLED at arm's length; inspected at
+  1:1 and at 4x nearest-neighbour here, not on the phone.
