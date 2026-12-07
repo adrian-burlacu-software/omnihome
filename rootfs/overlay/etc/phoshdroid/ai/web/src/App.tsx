@@ -217,6 +217,9 @@ export const App: React.FC = () => {
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [chatQuery, setChatQuery] = useState<string>('');
+  // Per-chat disclosure state for the working mask's `THINKING >` drawer: default collapsed,
+  // kept in memory only (never written to localStorage).
+  const [thinkingOpenByChat, setThinkingOpenByChat] = useState<Record<string, boolean>>({});
 
   // Voice: the bridge is injected by the host before the page loads, so one check at mount is the
   // honest answer for the whole session (a plain browser gets no controls at all).
@@ -1213,6 +1216,15 @@ export const App: React.FC = () => {
     onCancel: handleOnCancel,
   });
 
+  const thinkingChatKey = activeChat?.id ?? '__draft__';
+  const thinkingOpen = Boolean(thinkingOpenByChat[thinkingChatKey]);
+  const handleToggleThinking = useCallback(() => {
+    setThinkingOpenByChat((prev) => ({
+      ...prev,
+      [thinkingChatKey]: !prev[thinkingChatKey],
+    }));
+  }, [thinkingChatKey]);
+
   const threadCallbacksValue = useMemo(() => {
     const toolsById = new Map<string, ToolCardState>();
     const uiMessagesById = new Map<string, UiMessage>();
@@ -1240,10 +1252,12 @@ export const App: React.FC = () => {
       uiMessagesById,
       statsSeries,
       turnIndex,
+      thinkingOpen,
+      onToggleThinking: handleToggleThinking,
       onToolDecision: handleToolDecision,
       onRetryLast: () => void handleOnReload(),
     };
-  }, [handleOnReload, handleToolDecision, timeline]);
+  }, [handleOnReload, handleToggleThinking, handleToolDecision, thinkingOpen, timeline]);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>

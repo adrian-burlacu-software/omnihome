@@ -18,7 +18,13 @@ import { micControlState, voiceMenuControlState } from '../lib/composer.ts';
 import { liveStatsLineParts, statsLineParts, type StatsLineParts } from '../lib/timeline.ts';
 import { normalizeToolApproval, normalizeToolStatus } from '../lib/toolState.ts';
 import { markVoicePrompt, type VoiceUiState } from '../lib/voice.ts';
-import { HalftoneFigure, Sparkline } from './Ascii.tsx';
+import {
+  analyzeWorkMask,
+  formatElapsedSeconds,
+  stripThinkingForDisplay,
+  type WorkMaskAnalysis,
+} from '../lib/workingMask.ts';
+import { HalftoneFigure, Sparkline, WorkingFigure } from './Ascii.tsx';
 import { MarkdownRenderer } from './MarkdownRenderer.tsx';
 import { NoticeNote } from './NoticeNote.tsx';
 import { ToolCard } from './ToolCard.tsx';
@@ -30,6 +36,9 @@ export interface ThreadCallbacksContextValue {
   statsSeries: ReadonlyArray<{ id: string; tokPerSec: number }>;
   /** Position of every message in the timeline, printed as the turn label `01`, `02`, … */
   turnIndex: ReadonlyMap<string, number>;
+  /** Per-chat, non-persisted disclosure state for the streaming working mask. */
+  thinkingOpen: boolean;
+  onToggleThinking: () => void;
   onToolDecision: (toolId: string, decision: ToolDecision) => void;
   /** Regenerates the last answer — the Retry on a failed turn and the header's retry path. */
   onRetryLast: () => void;
@@ -40,6 +49,8 @@ export const ThreadCallbacksContext = createContext<ThreadCallbacksContextValue>
   uiMessagesById: new Map(),
   statsSeries: [],
   turnIndex: new Map(),
+  thinkingOpen: false,
+  onToggleThinking: () => {},
   onToolDecision: () => {},
   onRetryLast: () => {},
 });
@@ -60,7 +71,9 @@ function composerApi(aui: ReturnType<typeof useAui>): ComposerApi | null {
 }
 
 const MarkdownTextPart: React.FC<TextMessagePartProps> = ({ text }) => {
-  return <MarkdownRenderer text={text} />;
+  const display = stripThinkingForDisplay(text);
+  if (!display) return null;
+  return <MarkdownRenderer text={display} />;
 };
 
 const NoticeDataPart: React.FC<DataMessagePartProps> = ({ data }) => {
@@ -223,18 +236,103 @@ const EditComposer: React.FC = () => {
   );
 };
 
+const WorkingPanel: React.FC<{
+  msgId: string;
+  startedAtMs: number;
+  mask: WorkMaskAnalysis;
+  thinkingOpen: boolean;
+  onToggleThinking: () => void;
+  onToolDecision: (toolId: string, decision: ToolDecision) => void;
+}> = ({ msgId, startedAtMs, mask, thinkingOpen, onToggleThinking, onToolDecision }) => {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAtMs]);
+
+  const elapsed = formatElapsedSeconds(startedAtMs, nowMs);
+  const disclosureId = `work-mask-body-${msgId}`;
+  const hiddenToolCount = mask.hiddenParts.filter((p) => p.kind === 'tool').length;
+  const subLabel =
+    mask.pendingToolParts.length > 0
+      ? 'awaiting approval'
+      : mask.hasRunningTool
+        ? 'running command'
+        : hiddenToolCount > 0
+          ? `${hiddenToolCount} ${hiddenToolCount === 1 ? 'step' : 'steps'}`
+          : null;
+
+  return (
+    <section className="work-mask" aria-label="Agent working">
+      <div className="work-mask__bar">
+        <div className="work-mask__lead" role="status" aria-live="polite">
+          <WorkingFigure />
+          <div className="work-mask__status">
+            <span className="work-mask__title-line">
+              <span className="work-mask__dot" aria-hidden="true" />
+              <span className="work-mask__label">working</span>
+              <span className="work-mask__elapsed">{elapsed}</span>
+            </span>
+            {subLabel && <span className="work-mask__sub">{subLabel}</span>}
+          </div>
+        </div>
+        <button
+          type="button"
+          className={`work-mask__toggle${thinkingOpen ? ' work-mask__toggle--open' : ''}`}
+          aria-expanded={thinkingOpen}
+          aria-controls={disclosureId}
+          onClick={onToggleThinking}
+        >
+          <span>thinking</span>
+          <span className="work-mask__chev" aria-hidden="true">
+            {thinkingOpen ? '▾' : '>'}
+          </span>
+        </button>
+      </div>
+
+      {thinkingOpen && (
+        <div id={disclosureId} className="work-mask__body">
+          {mask.hiddenParts.map((part) => {
+            if (part.kind === 'tool') {
+              return <ToolCard key={part.id} card={part.tool} onDecision={onToolDecision} />;
+            }
+            if (part.kind === 'notice') {
+              return <NoticeNote key={part.id} text={part.text} />;
+            }
+            return null;
+          })}
+          {mask.thinkingText && <pre className="work-mask__thinking">{mask.thinkingText}</pre>}
+          {mask.hiddenParts.length === 0 && !mask.thinkingText && (
+            <p className="work-mask__empty">Waiting for the model…</p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};
+
 const AssistantMessage: React.FC = () => {
   const msgId = useAuiState((s) => s.message.id);
   const isLast = useAuiState((s) => s.message.isLast);
-  const { uiMessagesById, statsSeries, turnIndex, onRetryLast } = useContext(
-    ThreadCallbacksContext,
-  );
+  const {
+    uiMessagesById,
+    statsSeries,
+    turnIndex,
+    thinkingOpen,
+    onToggleThinking,
+    onToolDecision,
+    onRetryLast,
+  } = useContext(ThreadCallbacksContext);
   const uiMsg = uiMessagesById.get(msgId);
 
   const isStreaming = Boolean(uiMsg?.isStreaming);
   const truncated = Boolean(uiMsg?.truncated);
   const parts = uiMsg?.parts ?? [];
   const hasAnyParts = parts.length > 0;
+  const mask = analyzeWorkMask(uiMsg);
+  const showWorkMask = mask.shouldMask;
   const hasPendingTool = parts.some((p) => p.kind === 'tool' && p.tool.status === 'pending');
   const hasRunningTool = parts.some((p) => p.kind === 'tool' && p.tool.status === 'running');
   const liveLabel = isStreaming
@@ -247,6 +345,7 @@ const AssistantMessage: React.FC = () => {
 
   const stamp = formatMessageClock(uiMsg?.createdAt);
   const index = turnIndex.get(msgId);
+  const startedAtMs = uiMsg?.liveMetrics?.startedAtMs ?? uiMsg?.createdAt?.getTime() ?? Date.now();
 
   const seriesIndex = statsSeries.findIndex((entry) => entry.id === msgId);
   const series =
@@ -263,22 +362,38 @@ const AssistantMessage: React.FC = () => {
         {stamp && <span className="msg-time">{stamp}</span>}
       </div>
 
-      <div className={`msg-bubble msg-bubble--assistant${isStreaming ? ' msg-bubble--streaming' : ''}`}>
-        <MessagePrimitive.Parts
-          components={{
-            Text: MarkdownTextPart,
-            Empty: EmptyAssistantPart,
-            data: {
-              by_name: {
-                notice: NoticeDataPart,
+      <div className={`msg-bubble msg-bubble--assistant${isStreaming && !showWorkMask ? ' msg-bubble--streaming' : ''}`}>
+        {showWorkMask ? (
+          <>
+            <WorkingPanel
+              msgId={msgId}
+              startedAtMs={startedAtMs}
+              mask={mask}
+              thinkingOpen={thinkingOpen}
+              onToggleThinking={onToggleThinking}
+              onToolDecision={onToolDecision}
+            />
+            {mask.pendingToolParts.map((part) => (
+              <ToolCard key={part.id} card={part.tool} onDecision={onToolDecision} />
+            ))}
+          </>
+        ) : (
+          <MessagePrimitive.Parts
+            components={{
+              Text: MarkdownTextPart,
+              Empty: EmptyAssistantPart,
+              data: {
+                by_name: {
+                  notice: NoticeDataPart,
+                },
+                Fallback: NoticeDataPart,
               },
-              Fallback: NoticeDataPart,
-            },
-            tools: {
-              Override: ShellToolPart,
-            },
-          }}
-        />
+              tools: {
+                Override: ShellToolPart,
+              },
+            }}
+          />
+        )}
         {uiMsg?.errorText && (
           <div className="msg-error" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
@@ -298,7 +413,7 @@ const AssistantMessage: React.FC = () => {
 
       <div className="msg-footer">
         <div className="msg-meta">
-          {isStreaming && hasAnyParts && liveLabel && (
+          {isStreaming && !showWorkMask && hasAnyParts && liveLabel && (
             <span className="meta-live" role="status" aria-live="polite">
               <span>{liveLabel}</span>
             </span>

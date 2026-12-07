@@ -279,6 +279,70 @@ if (userParaMargin !== '0px') {
   throw new Error(`layout: the user question still carries ${userParaMargin} of dead air`);
 }
 await shot('01-chat-paper');
+// ---- r20 human vs agent turn surface check (paper) ----
+const auditTurnSurfaces = async (themeName) => {
+  const s = await js(`(() => {
+    const userRow = document.querySelector('.msg-row--user');
+    const agentRow = document.querySelector('.msg-row--assistant');
+    if (!userRow || !agentRow) return null;
+    const us = getComputedStyle(userRow);
+    const as = getComputedStyle(agentRow);
+    const pageBg = getComputedStyle(document.body).backgroundColor;
+    const userBody = userRow.querySelector('.msg-bubble--user');
+    const userLabel = userRow.querySelector('.msg-label');
+    const userAction = userRow.querySelector('.action-btn');
+    const agentBody = agentRow.querySelector('.msg-bubble--assistant');
+    const agentLabel = agentRow.querySelector('.msg-label');
+    const agentMeta = agentRow.querySelector('.meta-stats') || agentRow.querySelector('.msg-time');
+    return {
+      pageBg,
+      userBg: us.backgroundColor,
+      agentBg: as.backgroundColor,
+      userBorderLeft: parseFloat(us.borderLeftWidth) || 0,
+      userBorderTop: parseFloat(us.borderTopWidth) || 0,
+      userBorderRight: parseFloat(us.borderRightWidth) || 0,
+      userBorderBottom: parseFloat(us.borderBottomWidth) || 0,
+      userRadius: us.borderRadius,
+      userShadow: us.boxShadow,
+      userBodyColor: userBody ? getComputedStyle(userBody).color : null,
+      userLabelColor: userLabel ? getComputedStyle(userLabel).color : null,
+      userActionColor: userAction ? getComputedStyle(userAction).color : null,
+      agentBodyColor: agentBody ? getComputedStyle(agentBody).color : null,
+      agentLabelColor: agentLabel ? getComputedStyle(agentLabel).color : null,
+      agentMetaColor: agentMeta ? getComputedStyle(agentMeta).color : null,
+    };
+  })()`);
+  if (!s) throw new Error(`turns(${themeName}): missing user or agent row`);
+  if (s.userBg === s.pageBg || s.userBg === 'rgba(0, 0, 0, 0)') {
+    throw new Error(`turns(${themeName}): user row does not have a distinct wash (${s.userBg} vs ${s.pageBg})`);
+  }
+  if (s.agentBg !== 'rgba(0, 0, 0, 0)' && s.agentBg !== s.pageBg) {
+    throw new Error(`turns(${themeName}): agent row is not bare paper (${s.agentBg})`);
+  }
+  if (s.userBorderLeft !== 1 || s.userBorderTop !== 0 || s.userBorderRight !== 0 || s.userBorderBottom !== 0) {
+    throw new Error(`turns(${themeName}): user row borders wrong (${JSON.stringify(s)})`);
+  }
+  if (s.userRadius !== '0px' || s.userShadow !== 'none') {
+    throw new Error(`turns(${themeName}): user row has radius or shadow (${s.userRadius} / ${s.userShadow})`);
+  }
+  const checkAA = (name, fg, bg) => {
+    const r = contrastRatio(fg, bg);
+    if (r < 4.5) throw new Error(`turns(${themeName}) ${name}: ${r.toFixed(2)}:1 < 4.5:1 (${fg} on ${bg})`);
+    return Number(r.toFixed(2));
+  };
+  return {
+    userBg: s.userBg,
+    pageBg: s.pageBg,
+    userBody: checkAA('user-body', s.userBodyColor, s.userBg),
+    userLabel: checkAA('user-label', s.userLabelColor, s.userBg),
+    userAction: checkAA('user-action', s.userActionColor, s.userBg),
+    agentBody: checkAA('agent-body', s.agentBodyColor, s.pageBg),
+    agentLabel: checkAA('agent-label', s.agentLabelColor, s.pageBg),
+    agentMeta: checkAA('agent-meta', s.agentMetaColor, s.pageBg),
+  };
+};
+const paperTurnAudit = await auditTurnSurfaces('paper');
+await shot('turns-paper-411x892');
 // the unfolded tablet, chat open: one left margin for the page, and the actions stay on the
 // stats line (a wrapped footer is how `copy regenerate` disappeared at this width)
 await viewport(890, 613, 'dark');
@@ -1281,6 +1345,9 @@ await shot('21b-settings-sheet-night');
 await click('button[aria-label="Close settings"]');
 await sleep(250);
 await shot('21c-chat-night');
+const nightTurnAudit = await auditTurnSurfaces('night');
+await shot('turns-night-411x892');
+console.log(`TURN_SURFACES ${JSON.stringify({ paper: paperTurnAudit, night: nightTurnAudit })}`);
 
 // Night-mode live contrast audit on the composer.
 await clearInput();
@@ -1383,6 +1450,124 @@ if (spokenJoined !== 'The system is healthy. See status docs or run uptime.') {
   throw new Error(`final-only speech mismatch: "${spokenJoined}"`);
 }
 console.log(`FINAL_SPEECH working=${JSON.stringify(finalSpeechState.working)} spoken=${JSON.stringify(spokenJoined)}`);
+
+// ---- r20 working mask: collapsed, animated ASCII, expanded THINKING >, answer replaces mask, reduced-motion hold ----
+// Switch back to paper theme cleanly so working-mask frames read on gallery paper.
+await openMore();
+await click('button[aria-label="Chat settings"]');
+await until(`!!document.querySelector('[data-theme-option="paper"]')`, 'paper theme control');
+await click('[data-theme-option="paper"]');
+await sleep(150);
+await click('button[aria-label="Close settings"]');
+await sleep(150);
+// Start a fresh chat so THINKING > is guaranteed default collapsed on this chat.
+await click('button[aria-label="Toggle conversations sidebar"]');
+await sleep(300);
+await click('.sidebar__new-btn');
+await until(`!!document.querySelector('.welcome-card')`, 'fresh chat for working mask');
+await viewport(411, 892, 'dark');
+
+await type('work-mask-demo');
+await click('button[aria-label="Send message"]');
+await until(`!!document.querySelector('.tool-card[data-tool-status="pending"]')`, 'work-mask-demo pending tool', 12000);
+await click('.tool-card[data-tool-status="pending"] .btn--primary');
+
+// 1) Collapsed working mask during step-2 thinking (completed tool card hidden inside disclosure).
+await until(
+  `!!document.querySelector('.work-mask') && !document.querySelector('.tool-card') && document.querySelector('.work-mask__toggle')?.getAttribute('aria-expanded') === 'false'`,
+  'collapsed working mask hiding completed tool',
+  12000,
+);
+const artT0 = await js(`document.querySelector('.work-mask__art')?.textContent || ''`);
+const maskCollapsed = await js(`(() => {
+  const lbl = document.querySelector('.work-mask__label')?.textContent?.trim() || '';
+  const elapsed = document.querySelector('.work-mask__elapsed')?.textContent?.trim() || '';
+  const btn = document.querySelector('.work-mask__toggle');
+  return {
+    label: lbl,
+    elapsed,
+    expanded: btn?.getAttribute('aria-expanded'),
+    toggleText: btn?.textContent?.trim() || '',
+    toggleH: btn ? btn.getBoundingClientRect().height : 0,
+    hiddenTools: document.querySelectorAll('.tool-card').length,
+  };
+})()`);
+if (
+  maskCollapsed.label.toLowerCase() !== 'working' ||
+  !/^\d+s$/.test(maskCollapsed.elapsed) ||
+  maskCollapsed.expanded !== 'false' ||
+  !maskCollapsed.toggleText.toLowerCase().includes('thinking') ||
+  maskCollapsed.toggleH < 43.5 ||
+  maskCollapsed.hiddenTools !== 0
+) {
+  throw new Error(`work-mask collapsed invalid: ${JSON.stringify(maskCollapsed)}`);
+}
+await shot('work-mask-collapsed-paper');
+const artT1 = await js(`document.querySelector('.work-mask__art')?.textContent || ''`);
+if (!artT0 || !artT1 || artT0 === artT1) {
+  throw new Error(`work-mask ASCII art did not animate (${JSON.stringify({ artT0, artT1 })})`);
+}
+
+// 2) Expand THINKING > disclosure: tool card and live thinking text appear inside .work-mask__body.
+await click('.work-mask__toggle');
+await until(
+  `document.querySelector('.work-mask__toggle')?.getAttribute('aria-expanded') === 'true' && !!document.querySelector('.work-mask__body .tool-card')`,
+  'expanded working mask showing hidden tool card',
+  5000,
+);
+const expandedThinkingLen = await js(`(document.querySelector('.work-mask__thinking')?.textContent || '').trim().length`);
+if (expandedThinkingLen < 5) {
+  throw new Error(`work-mask expanded had no thinking text (len=${expandedThinkingLen})`);
+}
+await shot('work-mask-expanded-paper');
+
+// 3) The moment the final answer starts, the working mask disappears and the answer streams normally.
+await until(
+  `!document.querySelector('.work-mask') && (document.querySelector('.msg-bubble--streaming .md-body')?.textContent || '').includes('The system')`,
+  'final answer replacing working mask',
+  12000,
+);
+await shot('work-mask-answer-paper');
+await until(`!!document.querySelector('button[aria-label="Send message"]')`, 'work-mask-demo settled', 12000);
+if (await js(`!!document.querySelector('.work-mask')`)) {
+  throw new Error('work-mask stayed mounted after turn settled');
+}
+
+// 4) Per-chat state: a new chat starts collapsed again; under prefers-reduced-motion: reduce, art holds byte-identical.
+await click('button[aria-label="Toggle conversations sidebar"]');
+await sleep(300);
+await click('.sidebar__new-btn');
+await until(`!!document.querySelector('.welcome-card')`, 'fresh chat for reduced-motion work-mask hold');
+await cdp('Emulation.setEmulatedMedia', {
+  features: [
+    { name: 'prefers-color-scheme', value: 'dark' },
+    { name: 'prefers-reduced-motion', value: 'reduce' },
+  ],
+});
+await sleep(120);
+await type('work-mask-hold');
+await click('button[aria-label="Send message"]');
+await until(`!!document.querySelector('.work-mask__art')`, 'reduced-motion working mask', 8000);
+const holdState = await js(`({
+  expanded: document.querySelector('.work-mask__toggle')?.getAttribute('aria-expanded'),
+  artA: document.querySelector('.work-mask__art')?.textContent || '',
+})`);
+if (holdState.expanded !== 'false') {
+  throw new Error(`new chat did not default THINKING > collapsed (got ${holdState.expanded})`);
+}
+await sleep(600);
+const holdArtB = await js(`document.querySelector('.work-mask__art')?.textContent || ''`);
+if (!holdState.artA || holdState.artA !== holdArtB) {
+  throw new Error(`work-mask ASCII art moved under prefers-reduced-motion (${JSON.stringify({ a: holdState.artA, b: holdArtB })})`);
+}
+await until(`!document.querySelector('.work-mask') && !!document.querySelector('button[aria-label="Send message"]')`, 'work-mask-hold settled', 12000);
+await cdp('Emulation.setEmulatedMedia', {
+  features: [
+    { name: 'prefers-color-scheme', value: 'dark' },
+    { name: 'prefers-reduced-motion', value: 'no-preference' },
+  ],
+});
+console.log(`WORK_MASK animated=true expanded_thinking_chars=${expandedThinkingLen} reduced_motion_hold=static`);
 
 console.log(`COMPOSER_CONTRASTS ${JSON.stringify(measuredContrasts)}`);
 
