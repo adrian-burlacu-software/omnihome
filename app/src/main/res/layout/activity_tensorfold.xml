@@ -319,6 +319,137 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />
 
+                <!-- Voice output row: shows the active engine/voice and quality tier, opens the
+                     voice picker sheet, and flags poor quality with a system TTS settings link. -->
+                <LinearLayout
+                    android:id="@+id/voiceSection"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:id="@+id/voiceRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:minHeight="48dp"
+                        android:orientation="vertical"
+                        android:paddingVertical="10dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/voiceHeading"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.12"
+                                android:text="@string/tf_voice_heading"
+                                android:textAllCaps="true"
+                                android:textColor="@color/tf_on_surface_variant"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/voiceQualityBadge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.12"
+                                android:text="@string/tf_voice_status_checking"
+                                android:textAllCaps="true"
+                                android:textColor="@color/tf_on_surface_variant"
+                                android:textSize="9sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/voiceSummary"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:maxLines="2"
+                                android:text="@string/tf_voice_checking"
+                                android:textColor="@color/tf_on_surface"
+                                android:textSize="12sp" />
+
+                            <TextView
+                                android:id="@+id/voiceChangeHint"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.12"
+                                android:text="@string/tf_voice_change"
+                                android:textAllCaps="true"
+                                android:textColor="@color/tf_on_surface_variant"
+                                android:textSize="10sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/voicePoorQualityNotice"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:textColor="@color/tf_accent_ink"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/voiceTtsSettingsButton"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:letterSpacing="0.12"
+                        android:minHeight="48dp"
+                        android:text="@string/tf_voice_open_tts_settings"
+                        android:textAllCaps="true"
+                        android:textColor="@color/tf_accent_ink"
+                        android:textSize="11sp"
+                        android:visibility="gone"
+                        app:cornerRadius="0dp"
+                        app:strokeColor="@color/tf_outline"
+                        app:strokeWidth="1dp" />
+
+                    <TextView
+                        android:id="@+id/voiceLogLine"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:textColor="@color/tf_on_surface_variant"
+                        android:textSize="10sp"
+                        android:visibility="gone" />
+
+                    <View
+                        android:id="@+id/voiceSectionDivider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@color/tf_outline" />
+                </LinearLayout>
+
                 <TextView
                     android:id="@+id/thermalNotice"
                     android:layout_width="match_parent"
