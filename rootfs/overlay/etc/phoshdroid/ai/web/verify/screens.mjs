@@ -343,6 +343,66 @@ const auditTurnSurfaces = async (themeName) => {
 };
 const paperTurnAudit = await auditTurnSurfaces('paper');
 await shot('turns-paper-411x892');
+
+// ---- r20 user turn body size: the question reads at body size, like the answer ----
+// A sentence the user types used to fill the screen at 26px (23px on a phone) against the
+// answer's 15px. Both bubbles must now compute the same size at both target widths, in both
+// themes, and the inline edit box that shares the user row must read at body size too.
+const turnBodyType = () =>
+  js(`(() => {
+    const u = document.querySelector('.msg-bubble--user');
+    const a = document.querySelector('.msg-bubble--assistant');
+    if (!u || !a) return null;
+    const us = getComputedStyle(u);
+    const as = getComputedStyle(a);
+    return {
+      user: parseFloat(us.fontSize),
+      agent: parseFloat(as.fontSize),
+      userLine: parseFloat(us.lineHeight),
+      agentLine: parseFloat(as.lineHeight),
+      tracking: us.letterSpacing,
+      theme: document.documentElement.getAttribute('data-theme'),
+    };
+  })()`);
+const turnBodyRows = [];
+for (const [w, h] of [[411, 892], [890, 613]]) {
+  for (const themeName of ['paper', 'night']) {
+    await viewport(w, h, 'dark');
+    await js(`document.documentElement.setAttribute('data-theme', ${JSON.stringify(themeName)}); true`);
+    await sleep(200);
+    const t = await turnBodyType();
+    if (!t) throw new Error(`turn-type ${w}x${h} ${themeName}: a turn bubble is missing`);
+    if (Math.abs(t.user - t.agent) > 0.5) {
+      throw new Error(`turn-type ${w}x${h} ${themeName}: the question reads ${t.user}px against the answer's ${t.agent}px`);
+    }
+    if (t.tracking !== 'normal' && parseFloat(t.tracking) !== 0) {
+      throw new Error(`turn-type ${w}x${h} ${themeName}: the question still tracks ${t.tracking}`);
+    }
+    turnBodyRows.push({ view: `${w}x${h}`, theme: themeName, question: t.user, answer: t.agent, line: t.userLine });
+  }
+}
+await viewport(411, 892, 'dark');
+await js(`document.documentElement.setAttribute('data-theme', 'paper'); true`);
+await sleep(150);
+const editOpened = await js(`(() => {
+  const edit = document.querySelector('.msg-actions--user .action-btn[aria-label="Edit message"]');
+  if (!edit) return false;
+  edit.click();
+  return true;
+})()`);
+if (!editOpened) throw new Error('turn-type: the user row has no edit action to inspect');
+await until(`!!document.querySelector('.edit-composer__input')`, 'inline edit composer');
+const editType = await js(`(() => {
+  const el = document.querySelector('.edit-composer__input');
+  const a = document.querySelector('.msg-bubble--assistant');
+  return { edit: parseFloat(getComputedStyle(el).fontSize), agent: parseFloat(getComputedStyle(a).fontSize) };
+})()`);
+if (Math.abs(editType.edit - editType.agent) > 0.5) {
+  throw new Error(`turn-type: the inline edit reads ${editType.edit}px against the answer's ${editType.agent}px`);
+}
+await js(`(() => { const c = document.querySelector('.edit-composer .btn--ghost'); if (c) c.click(); return true; })()`);
+await until(`!document.querySelector('.edit-composer__input')`, 'inline edit composer closed', 5000);
+console.log(`TURN_TYPE ${JSON.stringify({ rows: turnBodyRows, edit: editType.edit })}`);
 // the unfolded tablet, chat open: one left margin for the page, and the actions stay on the
 // stats line (a wrapped footer is how `copy regenerate` disappeared at this width)
 await viewport(890, 613, 'dark');
@@ -413,6 +473,73 @@ await shot('01b-embed-paper');
 await cdp('Page.navigate', { url: `${origin}/?embed=0` });
 await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat (standalone)');
 await js(`window.__themeSentinel = 'alive'; true`);
+
+// ---- r20 embedded header gap: the host owns the status-bar inset ----
+// The tablet's WebView reports env(safe-area-inset-top) = 41px, and the header used to spend it as
+// padding: a band of empty paper under the native masthead. Headless Chromium cannot emulate
+// env() (no Emulation.setSafeAreaInsets in this build), so the page's own inset input is driven
+// straight, with the device's number. Embedded must reserve none of it; standalone must keep its
+// spacing untouched.
+const HOST_INSET_TOP_PX = 41;
+const measureTopGap = () =>
+  js(`(() => {
+    const bar = document.querySelector('.topbar');
+    const row = document.querySelector('.topbar__row');
+    const mast = document.querySelector('.topbar__mast');
+    if (!bar || !row) return null;
+    return {
+      rowTop: Number(row.getBoundingClientRect().top.toFixed(2)),
+      padTop: parseFloat(getComputedStyle(bar).paddingTop),
+      mast: !!mast,
+      mastTop: mast ? Number(mast.getBoundingClientRect().top.toFixed(2)) : null,
+      marker: document.documentElement.getAttribute('data-embed'),
+      reservedInset: getComputedStyle(document.documentElement).getPropertyValue('--inset-top').trim(),
+    };
+  })()`);
+const simulateHostInset = () =>
+  js(`document.documentElement.style.setProperty('--host-inset-top', '${HOST_INSET_TOP_PX}px'); true`);
+
+await viewport(890, 613, 'dark');
+await cdp('Page.navigate', { url: `${origin}/?embed=1` });
+await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat (embedded, 890)');
+await simulateHostInset();
+await sleep(200);
+const embedGap = await measureTopGap();
+if (!embedGap) throw new Error('embed gap: no .topbar__row at 890x613');
+if (embedGap.marker !== '1') throw new Error(`embed gap: the root carries data-embed=${embedGap.marker}`);
+await shot('01d-embed-890x613-paper');
+if (Math.abs(embedGap.rowTop) > 0.5) {
+  throw new Error(
+    `embed gap: the title row starts ${embedGap.rowTop}px below the page top with a ${HOST_INSET_TOP_PX}px host inset - the page reserves the status bar a second time`,
+  );
+}
+
+await cdp('Page.navigate', { url: `${origin}/?embed=0` });
+await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat (standalone, 890)');
+await simulateHostInset();
+await sleep(200);
+const standaloneGap = await measureTopGap();
+if (!standaloneGap || !standaloneGap.mast) throw new Error('standalone gap: the page masthead is missing');
+await shot('01e-standalone-890x613-paper');
+if (Math.abs(standaloneGap.mastTop - HOST_INSET_TOP_PX) > 0.5) {
+  throw new Error(
+    `standalone gap: the masthead starts at ${standaloneGap.mastTop}px under a ${HOST_INSET_TOP_PX}px host inset (the standalone spacing moved)`,
+  );
+}
+console.log(
+  `TOP_GAP ${JSON.stringify({
+    hostInset: HOST_INSET_TOP_PX,
+    embeddedRowTop: embedGap.rowTop,
+    embeddedReserved: embedGap.reservedInset,
+    standaloneMastTop: standaloneGap.mastTop,
+    standaloneRowTop: standaloneGap.rowTop,
+    standaloneReserved: standaloneGap.reservedInset,
+  })}`,
+);
+await js(`document.documentElement.style.removeProperty('--host-inset-top'); true`);
+// This block navigated, so the sentinel the later theme-switch check reads has to be set again.
+await js(`window.__themeSentinel = 'alive'; true`);
+await viewport(412, 892, 'dark');
 
 // ---- r20 sidebar CSS icon & left-edge swipe drawer gestures (411, 384, and open-icon wide) ----
 async function pointerDrag(x0, y0, x1, y1, steps = 8) {

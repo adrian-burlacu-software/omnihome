@@ -1191,6 +1191,33 @@ async function main() {
     assert(/\.work-mask__toggle/.test(stylesCss.slice(stylesCss.lastIndexOf('@media (prefers-reduced-motion: reduce)'))), 'work-mask toggle missing from reduced-motion rule');
     return `${WORKING_ROWS}x${WORKING_COLS} @ ${WORKING_FPS}fps · ${changed}/${WORKING_ROWS * WORKING_COLS} cells change in 500ms · textContent-only`;
   });
+  await check('F19', 'turns: the question reads at body size, and so does the inline edit box', async () => {
+    const userBody = cssRule('.msg-bubble--user');
+    const agentBody = cssRule('.msg-bubble--assistant');
+    const uSize = pxVal(userBody, 'font-size');
+    const aSize = pxVal(agentBody, 'font-size');
+    assert(uSize !== null && aSize !== null, 'a turn bubble has no font-size');
+    assert(Math.abs(uSize - aSize) <= 0.5, `question ${uSize}px vs answer ${aSize}px`);
+    assert(!/font-size\s*:\s*[23]\dpx/.test(userBody), `a headline size survived for the question: ${userBody}`);
+    assert(!/letter-spacing\s*:\s*-\d/.test(userBody), 'the question still tracks tight');
+    const editSize = pxVal(cssRule('.edit-composer__input'), 'font-size');
+    assert(editSize !== null && Math.abs(editSize - aSize) <= 0.5, `inline edit reads ${editSize}px against ${aSize}px`);
+    return `question ${uSize}px = answer ${aSize}px · inline edit ${editSize}px`;
+  });
+  await check('F20', 'embedded page: reserves no status-bar inset above its header row, standalone untouched', async () => {
+    const topbar = cssRule('.topbar');
+    assert(/padding-top\s*:\s*max\(0px,\s*var\(--inset-top\)\)/.test(topbar), `the header does not read --inset-top: ${topbar}`);
+    assert(!/env\(safe-area-inset-top\)/.test(topbar), 'the header still reserves env(safe-area-inset-top) itself');
+    assert(/--host-inset-top\s*:\s*env\(safe-area-inset-top/.test(stylesCss), 'the page has no --host-inset-top input');
+    assert(/:root\s*\{[^}]*--inset-top\s*:\s*var\(--host-inset-top\)/.test(stylesCss), '--inset-top does not default to the host inset');
+    const embedRule = cssRule(":root[data-embed='1']");
+    assert(/--inset-top\s*:\s*0px/.test(embedRule), `the embedded marker does not zero the top inset: ${embedRule}`);
+    const embedTs = readFileSync(join(webDir, 'src', 'lib', 'embed.ts'), 'utf8');
+    const mainTsx = readFileSync(join(webDir, 'src', 'main.tsx'), 'utf8');
+    assert(/export function markEmbeddedRoot/.test(embedTs), 'lib/embed.ts has no markEmbeddedRoot()');
+    assert(/markEmbeddedRoot\(\)/.test(mainTsx), 'main.tsx does not mark the root at boot');
+    return 'header reads --inset-top · embedded marker zeroes it · root marked at boot';
+  });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');
     assert(startListening() === false, 'startListening() claimed to start');
