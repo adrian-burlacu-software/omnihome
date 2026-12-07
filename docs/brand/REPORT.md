@@ -621,6 +621,10 @@ judged the sheet and **chose the O**: the orb's highlight is the loudest element
 reads as a crescent moon or a bitten disc, while the O reads as a letter at 48 px and is the
 wordmark's own first letter.
 
+> **Update:** a later DOT round (below) tested a halftone ball as a third direction. It did not
+> survive review at 48 px, so **the O remains what ships** — nothing in `app/src/` changed in that
+> round.
+
 The shipped form is the revision he asked for:
 
 - **d-o on a 7 x 8 grid** — the 7 x 9 version's 3 x 5 counter read as a **zero** at 48 px; the 7 x 8
@@ -705,6 +709,52 @@ same triple as `ic_tensorfold_*`, `drawable/ic_launcher_tile.xml`, and the three
 `tensorfold` flavour). The retired indigo-to-magenta `ic_tensorfold_brand_*` pair stays deleted.
 `activity_launcher.xml` draws `@drawable/ic_launcher_tile` — the foreground alone is ink on nothing
 over black. `docs/brand/omdroid-icon-512.png` is d-o's tile.
+
+## Concept D — the DOT round: a real halftone ball, rejected on sight (not shipped)
+
+The last direction tried was a halftone ball, the same dot language as the plate's FIG. A: **9 x 9
+grid, cell 6 units, grid 54 units at offset 27/27**, one centred axis-aligned square dot per lit
+cell, side = `cell * (0.18 + 0.67 * shade)` from the plate's own lamp (upper-left), clamped at
+**>= 2 units** dark and **<= 0.85 of the cell** light, ink dots on paper with the three highest-shade
+rim dots in vermilion. A 13 x 13 version (cell 5, offset 21/21) is drawn alongside it for the record.
+
+Measured (`D6d`):
+
+| Candidate | Dots | Side, units | Side, px at 48 dp | Coverage | Shade range | Lightest:darkest dot |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| dot-9 | 69 | 2..5 | **0.89..2.22 px** | 23.7 % | 0.110..0.941 | 2.50 : 1 |
+| dot-13 | 121 | 2..4 | **0.89..1.78 px** | 22.5 % | 0.111..0.945 | 2.00 : 1 |
+
+The raster check changed for dots as asked: every dot centre in the 512 px render must be its dot
+colour (81 of 81 and 169 of 169 sampled, 0 mismatches), and every cell's outer corner must be paper
+(81 of 81 and 169 of 169 paper — the dots never fill their cell). At 48 px the ball still keeps **4**
+distinct interior paper pockets (dot-9) and 3 (dot-13), i.e. the dots stay separate pixels.
+
+### What it looks like (1:1, 512 px, and through both launcher masks)
+
+**At 512 px it reads as a dot screen, not a sphere.** It is a regular lattice of squares that shrink
+toward the lower-right: the grid and its uniform gaps dominate, the size ramp reads as a linear
+gradient rather than a terminator, and the silhouette is a stepped disc. There is no lit side and
+shadow side, only "big squares up-left, small squares down-right".
+
+**At 48 px it reads as a speckled grey blob with a faintly lighter upper-left** — the halftone texture
+survives as grain, the ball does not. The vermilion limb dots collapse into a warm speck. The 13 x 13
+version is mush: softer, no directional light at all.
+
+### Why (measured, not asserted)
+
+A counterfactual render with the brightest dots filling the cell (6 of 6 units, so the lit region
+merges into a solid) looks **the same** at both sizes: the clamp is not the cause. The cause is
+structural — nine cells of axis-aligned squares can carry a *texture*, not volume, and at 48 dp the
+dots are 0.89–2.22 px, far under the 3 px floor the cell grid was chosen to clear.
+
+So the dot candidate is **not shipped**: `D_CHOSEN` stays `d-o`, both dot rows (DOT-9, DOT-13) are in
+`contact-sheet.png` for the record, and `app/src/**` is unchanged by this round.
+
+### Determinism (this round)
+
+Two consecutive runs, identical: `1552aeeea7acf58835913825375b63868ce75fb6f728692a8121ab53255829ee`
+on both, 88 generated files hashed and identical, plus the 12 staged resources unchanged.
 
 ### Not verified without a device
 

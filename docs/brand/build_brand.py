@@ -329,6 +329,42 @@ D_O_ROWS = [
 # (None when it is a letterform), and the whole-unit geometry each output needs. The Android cell is
 # the largest whole unit count that keeps the mark inside the 66-unit safe box (21..87) with integer
 # offsets; the lockup cell fits it inside the same 512-unit square concepts A-C use.
+# The DOT candidate: a real halftone ball. Every lit cell holds one centred, axis-aligned square dot
+# whose side is modulated by the same lamp the plate uses, so the mark is a shaded sphere in dots at
+# 512 px and a gradient at 48 px rather than a flat blob. Sides are whole units (the path machinery is
+# integer-only), clamped at 2 units dark and 0.85 of the cell light.
+DOT_MIN_UNITS = 2.0
+DOT_MAX_FRACTION = 0.85
+DOT_LOW, DOT_HIGH = 0.18, 0.67
+DOT_ACCENT_DOTS = 3
+
+DOT9_ROWS = [
+    "..#####..",
+    ".#######.",
+    "#########",
+    "#########",
+    "#########",
+    "#########",
+    "#########",
+    ".#######.",
+    "..#####..",
+]
+DOT13_ROWS = [
+    ".....###.....",
+    "...#######...",
+    "..#########..",
+    ".###########.",
+    ".###########.",
+    "#############",
+    "#############",
+    "#############",
+    ".###########.",
+    ".###########.",
+    "..#########..",
+    "...#######...",
+    ".....###.....",
+]
+
 D_CANDIDATES = {
     "d-orb": {"rows": D_ORB_ROWS, "radius": D_ORB_RADIUS, "holes": ">=1",
               "android_cell": 5, "android_offset_x": 21, "android_offset_y": 21,
@@ -336,6 +372,12 @@ D_CANDIDATES = {
     "d-o": {"rows": D_O_ROWS, "radius": None, "holes": "==1",
             "android_cell": 6, "android_offset_x": 33, "android_offset_y": 30,
             "lock_cell": 56, "lock_offset_x": (512 - 7 * 56) // 2, "lock_offset_y": (512 - 8 * 56) // 2},
+    "dot-9": {"rows": DOT9_ROWS, "radius": 4.6, "dots": True, "holes": "n/a",
+              "android_cell": 6, "android_offset_x": 27, "android_offset_y": 27,
+              "lock_cell": 56, "lock_offset_x": (512 - 9 * 56) // 2, "lock_offset_y": (512 - 9 * 56) // 2},
+    "dot-13": {"rows": DOT13_ROWS, "radius": 6.3, "dots": True, "holes": "n/a",
+               "android_cell": 5, "android_offset_x": 21, "android_offset_y": 21,
+               "lock_cell": 38, "lock_offset_x": 9, "lock_offset_y": 9},
 }
 
 # Which candidate the report recommends, the top-level copies and the staged resources use.
@@ -490,6 +532,74 @@ def svg_doc(width, height, groups, bg=None, comment=""):
         body.append('<path fill="%s" d="%s"/>' % (colour, path_data(cells, cell, ox, oy)))
     body.append("</svg>")
     return "\n".join(body) + "\n"
+
+
+def dot_side(cell, shade):
+    """A halftone dot's side in whole units: straight from the shade, clamped at both ends."""
+    side = cell * (DOT_LOW + DOT_HIGH * shade)
+    side = max(DOT_MIN_UNITS, min(DOT_MAX_FRACTION * cell, side))
+    return int(round(side))
+
+
+def rects_path_data(rects):
+    """One path, one subpath per rectangle — the same string shape path_data emits."""
+    return " ".join("M %d %d H %d V %d H %d Z" % (x, y, x + w, y + h, x) for x, y, w, h in rects)
+
+
+def svg_doc_rects(width, height, groups, bg=None, comment=""):
+    """groups: list of (colour, [(x, y, w, h), ...]) drawn in order."""
+    body = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" '
+            'viewBox="0 0 %d %d">' % (width, height, width, height)]
+    if comment:
+        body.insert(0, "<!-- %s -->" % comment)
+    if bg:
+        body.append('<rect x="0" y="0" width="%d" height="%d" fill="%s"/>' % (width, height, bg))
+    for colour, rects in groups:
+        if rects:
+            body.append('<path fill="%s" d="%s"/>' % (colour, rects_path_data(rects)))
+    body.append("</svg>")
+    return "\n".join(body) + "\n"
+
+
+def rects_from_cells(cells, cell, ox, oy):
+    """Cells as maximal merged rectangles, the same grouping path_data uses."""
+    return [(ox + x0 * cell, oy + y0 * cell, (x1 - x0 + 1) * cell, (y1 - y0 + 1) * cell)
+            for x0, y0, x1, y1 in to_rects(cells)]
+
+
+def dot_rects(spec, lit, acc, cell, ox, oy, n):
+    """Each lit cell becomes one centred square dot; the accent cells become vermilion dots."""
+    ink_rects, acc_rects = [], []
+    for i, j in sorted(lit, key=lambda q: (q[1], q[0])):
+        side = dot_side(cell, sphere_shade(n, spec["radius"], (i, j)))
+        x = ox + i * cell + (cell - side) // 2
+        y = oy + j * cell + (cell - side) // 2
+        (acc_rects if (i, j) in acc else ink_rects).append((x, y, side, side))
+    return ink_rects, acc_rects
+
+
+def dot_accent(lit, n, radius, count=DOT_ACCENT_DOTS):
+    """The dots on the lit limb: rim cells with the highest shade, i.e. the upper-left edge."""
+    rim = [c for c in lit
+           if any(nb not in lit for nb in ((c[0] + 1, c[1]), (c[0] - 1, c[1]),
+                                           (c[0], c[1] + 1), (c[0], c[1] - 1)))]
+    return frozenset(sorted(rim, key=lambda c: (-sphere_shade(n, radius, c), c[1], c[0]))[:count])
+
+
+def mark_doc(width, height, spec, lit, acc, cell, ox, oy, colours, bg=None, comment="", extra=()):
+    """The mark as one rect document: halftone dots for a dot candidate, cell blocks otherwise."""
+    if spec.get("dots"):
+        ink_rects, acc_rects = dot_rects(spec, lit, acc, cell, ox, oy, len(spec["rows"][0]))
+    else:
+        ink_rects = rects_from_cells(frozenset(lit - acc), cell, ox, oy)
+        acc_rects = rects_from_cells(acc, cell, ox, oy)
+    groups = []
+    if ink_rects:
+        groups.append((colours[0], ink_rects))
+    if acc_rects:
+        groups.append((colours[1], acc_rects))
+    groups.extend(extra)
+    return svg_doc_rects(width, height, groups, bg=bg, comment=comment)
 
 
 def word_cells():
@@ -906,6 +1016,8 @@ def concept_d(drawable_dir, mipmap_dir):
     for name in D_CANDIDATES:
         spec = D_CANDIDATES[name]
         lit, acc, w, h = candidate_bitmap(name, spec)
+        if spec.get("dots"):
+            acc = dot_accent(lit, w, spec["radius"])
         cell = spec["android_cell"]
         ox, oy = spec["android_offset_x"], spec["android_offset_y"]
         left, right, top, bottom = ox, ox + w * cell, oy, oy + h * cell
@@ -921,7 +1033,16 @@ def concept_d(drawable_dir, mipmap_dir):
               "%d lit cells of %d" % (name, "PASS" if ok3 else "FAIL", hrun, vrun, len(lit), w * h))
         results[(name, "stroke")] = ok3
 
-        if spec["radius"] is not None:
+        if spec.get("dots"):
+            shades = "; ".join("%d,%d shade %.3f side %d" %
+                               (c[0], c[1], sphere_shade(w, spec["radius"], c),
+                                dot_side(cell, sphere_shade(w, spec["radius"], c)))
+                               for c in sorted(acc, key=lambda c: (c[1], c[0])))
+            print("D3b %s accent %s %d dots on the lit limb are vermilion: %s (disc radius %.1f cells)"
+                  % (name, "PASS" if len(acc) == DOT_ACCENT_DOTS else "FAIL", len(acc), shades,
+                     spec["radius"]))
+            results[(name, "accent")] = len(acc) == DOT_ACCENT_DOTS
+        elif spec["radius"] is not None:
             shades = "; ".join("%d,%d %.3f" % (c[0], c[1], sphere_shade(w, spec["radius"], c))
                                for c in sorted(acc, key=lambda c: (c[1], c[0])))
             print("D3b %s accent %s %d cells on the lit edge: %s (disc radius %.1f cells)"
@@ -941,10 +1062,8 @@ def concept_d(drawable_dir, mipmap_dir):
         tile_size = max(w, h) * spec["lock_cell"]
         tx = (TILE * ICON_CELL - w * spec["lock_cell"]) // 2
         ty = (TILE * ICON_CELL - h * spec["lock_cell"]) // 2
-        tile = svg_doc(TILE * ICON_CELL, TILE * ICON_CELL,
-                       [(ink, frozenset(lit - acc), spec["lock_cell"], tx, ty),
-                        (accent, acc, spec["lock_cell"], tx, ty)],
-                       bg=paper, comment="Omdroid %s: the icon tile" % name)
+        tile = mark_doc(TILE * ICON_CELL, TILE * ICON_CELL, spec, lit, acc, spec["lock_cell"], tx, ty,
+                        (ink, accent), bg=paper, comment="Omdroid %s: the icon tile" % name)
         write(os.path.join(cand, "icon-tile.svg"), tile)
         for size in (512, 48):
             sh(RSVG, "-w", str(size), "-h", str(size), os.path.join(cand, "icon-tile.svg"),
@@ -982,6 +1101,7 @@ def concept_d(drawable_dir, mipmap_dir):
                 accent: tuple(int(accent[k:k + 2], 16) for k in (1, 3, 5)),
                 paper: tuple(int(paper[k:k + 2], 16) for k in (1, 3, 5))}
         mismatch = 0
+        corner_bad = 0
         for j in range(h):
             for i in range(w):
                 sx = int((tx + (i + 0.5) * spec["lock_cell"]) * scale)
@@ -990,9 +1110,22 @@ def concept_d(drawable_dir, mipmap_dir):
                 expect = want[accent] if (i, j) in acc else want[ink] if (i, j) in lit else want[paper]
                 if max(abs(got[c] - expect[c]) for c in range(3)) > 8:
                     mismatch += 1
-        print("D5  %s raster %s %d cell centres sampled in icon-512.png, %d mismatches against the "
-              "bitmap (ink, accent, paper)" % (name, "PASS" if mismatch == 0 else "FAIL", w * h, mismatch))
-        results[(name, "raster")] = mismatch == 0
+                if spec.get("dots") and (i, j) in lit:
+                    # a dot never fills its cell: the cell's outer corner must still be paper
+                    cx = int((tx + i * spec["lock_cell"] + 1) * scale)
+                    cy = int((ty + j * spec["lock_cell"] + 1) * scale)
+                    if max(abs(img.getpixel((cx, cy))[c] - want[paper][c]) for c in range(3)) > 8:
+                        corner_bad += 1
+        if spec.get("dots"):
+            print("D5  %s raster %s %d dot centres sampled in icon-512.png, %d mismatches; %d of %d "
+                  "cell outer corners are paper" % (name, "PASS" if mismatch == 0 and corner_bad == 0
+                                                    else "FAIL", w * h, mismatch, w * h - corner_bad, w * h))
+            results[(name, "raster")] = mismatch == 0 and corner_bad == 0
+        else:
+            print("D5  %s raster %s %d cell centres sampled in icon-512.png, %d mismatches against the "
+                  "bitmap (ink, accent, paper)" % (name, "PASS" if mismatch == 0 else "FAIL", w * h,
+                                                   mismatch))
+            results[(name, "raster")] = mismatch == 0
 
         # D6: what it does at 48 px — coverage and distinct interior paper regions
         small = Image.open(os.path.join(cand, "icon-48.png")).convert("RGB")
@@ -1000,7 +1133,8 @@ def concept_d(drawable_dir, mipmap_dir):
         enclosed_cells, open_cells = paper_regions(lit, w, h)
         largest = max((len(c) for c in enclosed_cells), default=0)
         need = spec["holes"]
-        ok6 = (len(enclosed_cells) >= 1) if need == ">=1" else (len(enclosed_cells) == 1)
+        ok6 = True if need == "n/a" else ((len(enclosed_cells) >= 1) if need == ">=1"
+                                          else (len(enclosed_cells) == 1))
         px_per_cell = 48.0 / 108.0 * spec["android_cell"]
         aw = max(c[0] for c in acc) - min(c[0] for c in acc) + 1
         ah = max(c[1] for c in acc) - min(c[1] for c in acc) + 1
@@ -1013,6 +1147,16 @@ def concept_d(drawable_dir, mipmap_dir):
         ok6 = ok6 and block_px >= 2.0
         if name == "d-o":
             ok6 = ok6 and region_bbox[0] >= 3 and region_bbox[1] >= 4
+        if spec.get("dots"):
+            sides = [dot_side(spec["android_cell"], sphere_shade(w, spec["radius"], c)) for c in lit]
+            shades = [sphere_shade(w, spec["radius"], c) for c in lit]
+            unit_px = 48.0 / 108.0
+            ok6 = ok6 and min(sides) >= DOT_MIN_UNITS and max(sides) <= DOT_MAX_FRACTION * spec["android_cell"]
+            print("D6d %s dots %s %d dots, side %d..%d units (%.2f..%.2f px at 48 dp), coverage "
+                  "%.1f%%, shade %.3f..%.3f -> lightest:darkest dot %.2f:1"
+                  % (name, "PASS" if ok6 else "FAIL", len(sides), min(sides), max(sides),
+                     min(sides) * unit_px, max(sides) * unit_px, coverage, min(shades), max(shades),
+                     max(sides) / float(min(sides))))
         print("D6  %s 48 px %s coverage %.1f%% of the tile, %d distinct interior holes at 48 px, "
               "%d interior paper region(s) in the bitmap (largest %d cells, %dx%d cells); accent "
               "%dx%d cells = %.2f px at 48; requirement %s"
@@ -1028,16 +1172,15 @@ def concept_d(drawable_dir, mipmap_dir):
     lock_cell = spec["lock_cell"]
     lox, loy = spec["lock_offset_x"], spec["lock_offset_y"]
     mark_box = MARK * ICON_CELL
-    mark = svg_doc(mark_box, mark_box,
-                   [(ink, ink_cells, lock_cell, lox, loy), (accent, acc, lock_cell, lox, loy)],
-                   comment="Omdroid concept d (%s) mark" % chosen)
+    if spec.get("dots"):
+        acc = dot_accent(lit, w, spec["radius"])
+    ink_cells = frozenset(lit - acc)
+    mark = mark_doc(mark_box, mark_box, spec, lit, acc, lock_cell, lox, loy, (ink, accent),
+                    comment="Omdroid concept d (%s) mark" % chosen)
     write(os.path.join(out, "icon.svg"), mark)
-    tile = svg_doc(TILE * ICON_CELL, TILE * ICON_CELL,
-                   [(ink, ink_cells, lock_cell,
-                     (TILE * ICON_CELL - w * lock_cell) // 2, (TILE * ICON_CELL - h * lock_cell) // 2),
-                    (accent, acc, lock_cell,
-                     (TILE * ICON_CELL - w * lock_cell) // 2, (TILE * ICON_CELL - h * lock_cell) // 2)],
-                   bg=paper, comment="Omdroid concept d (%s) icon tile" % chosen)
+    tile = mark_doc(TILE * ICON_CELL, TILE * ICON_CELL, spec, lit, acc, lock_cell,
+                    (TILE * ICON_CELL - w * lock_cell) // 2, (TILE * ICON_CELL - h * lock_cell) // 2,
+                    (ink, accent), bg=paper, comment="Omdroid concept d (%s) icon tile" % chosen)
     write(os.path.join(out, "icon-tile.svg"), tile)
     for size in (512, 48):
         sh(RSVG, "-w", str(size), "-h", str(size), os.path.join(out, "icon-tile.svg"),
@@ -1050,12 +1193,11 @@ def concept_d(drawable_dir, mipmap_dir):
     wy = (lock_h - CAP_CELLS * WORD_CELL) // 2
     for name, ground, disc_ink, word_ink in (("lockup-dark", GROUND, paper, DARK_WORD),
                                              ("lockup-light", WHITE, ink, ink)):
-        lock = svg_doc(lock_w, lock_h,
-                       [(disc_ink, ink_cells, lock_cell, lox, loy),
-                        (accent if ground == WHITE else raw_accent, acc, lock_cell, lox, loy),
-                        (word_ink, word, WORD_CELL, mark_box + LOCK_GAP, wy)],
-                       comment="Omdroid concept d (%s) lockup, %s pages"
-                               % (chosen, "dark" if ground == GROUND else "light"))
+        lock = mark_doc(lock_w, lock_h, spec, lit, acc, lock_cell, lox, loy,
+                        (disc_ink, accent if ground == WHITE else raw_accent),
+                        comment="Omdroid concept d (%s) lockup, %s pages"
+                                % (chosen, "dark" if ground == GROUND else "light"),
+                        extra=[(word_ink, rects_from_cells(word, WORD_CELL, mark_box + LOCK_GAP, wy))])
         write(os.path.join(out, name + ".svg"), lock)
         sh(RSVG, "-h", "512", os.path.join(out, name + ".svg"), "-o", os.path.join(out, name + ".png"))
     write(os.path.join(out, "ascii.txt"),
@@ -1065,13 +1207,13 @@ def concept_d(drawable_dir, mipmap_dir):
     # ---- Android vector drawables: paper ground, ink mark, accent cells, mono silhouette
     ax, ay = spec["android_offset_x"], spec["android_offset_y"]
     fg = svg_to_vector(
-        svg_doc(108, 108, [(ink, ink_cells, spec["android_cell"], ax, ay),
-                           (accent, acc, spec["android_cell"], ax, ay)],
-                comment="Omdroid concept d (%s) foreground: %dx%d cells of %d units at %d,%d"
-                        % (chosen, w, h, spec["android_cell"], ax, ay)))
+        mark_doc(108, 108, spec, lit, acc, spec["android_cell"], ax, ay, (ink, accent),
+                 comment="Omdroid concept d (%s) foreground: %dx%d cells of %d units at %d,%d"
+                         % (chosen, w, h, spec["android_cell"], ax, ay)))
     mono = svg_to_vector(
-        svg_doc(108, 108, [(WHITE, lit, spec["android_cell"], ax, ay)],
-                comment="Omdroid concept d (%s) monochrome: one silhouette, no accent, no ground" % chosen))
+        mark_doc(108, 108, spec, lit, frozenset(), spec["android_cell"], ax, ay, (WHITE, WHITE),
+                 comment="Omdroid concept d (%s) monochrome: one silhouette, no accent, no ground"
+                         % chosen))
     background = (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!-- Omdroid concept d: flat paper ground. -->\n'
@@ -1530,7 +1672,7 @@ def contact_sheet(icons, chosen="d-orb"):
             cells.append(ground_block(lock, ground))
         sheet.add_row(name.upper(), cells)
 
-    for name in ("d-orb", "d-o"):
+    for name in ("d-orb", "d-o", "dot-9", "dot-13"):
         cand = os.path.join(CONCEPTS, "d", "candidates", name)
         cells = [Image.open(os.path.join(cand, "icon-512.png")).convert("RGB")]
         for suffix in ("icon-48", "masked-circle-48", "masked-squircle-48"):
