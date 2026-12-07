@@ -242,27 +242,59 @@ class TensorFoldBrandingTest {
     }
 
     @Test
-    fun `standalone tensorfold adaptive icon uses indigo-to-magenta gradient and white monochrome-safe mark`() {
+    fun `standalone tensorfold adaptive icon is the same disc triple, and no gradient survives`() {
         val androidNs = "http://schemas.android.com/apk/res/android"
-        val bgDoc = parseXml("app/src/tensorfold/res/drawable/ic_tensorfold_brand_background.xml")
-        val gradient = bgDoc.getElementsByTagName("gradient").item(0) as Element
-        assertEquals("#4C5BF5", gradient.getAttributeNS(androidNs, "startColor").uppercase(Locale.US))
-        assertEquals("#E85D9E", gradient.getAttributeNS(androidNs, "endColor").uppercase(Locale.US))
 
-        val fgDoc = parseXml("app/src/tensorfold/res/drawable/ic_tensorfold_brand_foreground.xml")
-        val path = fgDoc.getElementsByTagName("path").item(0) as Element
-        assertEquals("#FFFFFF", path.getAttributeNS(androidNs, "fillColor").uppercase(Locale.US))
-        assertTrue(path.getAttributeNS(androidNs, "pathData").isNotBlank())
-
+        // The flavour source set wins over main for these names, so this is what the standalone APK
+        // on the phone loads. Every declaration must name the disc triple from main/res.
+        val stagedDisc = File(repoRoot, "docs/brand/concepts/d/android/ic_launcher_tensorfold.xml").readText()
         for (mipmap in listOf("ic_launcher.xml", "ic_launcher_round.xml", "ic_launcher_tensorfold.xml")) {
-            val iconDoc = parseXml("app/src/tensorfold/res/mipmap-anydpi-v26/$mipmap")
+            val path = "app/src/tensorfold/res/mipmap-anydpi-v26/$mipmap"
+            val iconDoc = parseXml(path)
             val bg = iconDoc.getElementsByTagName("background").item(0) as Element
             val fg = iconDoc.getElementsByTagName("foreground").item(0) as Element
             val mono = iconDoc.getElementsByTagName("monochrome").item(0) as Element
-            assertEquals("@drawable/ic_tensorfold_brand_background", bg.getAttributeNS(androidNs, "drawable"))
-            assertEquals("@drawable/ic_tensorfold_brand_foreground", fg.getAttributeNS(androidNs, "drawable"))
-            assertEquals("@drawable/ic_tensorfold_brand_foreground", mono.getAttributeNS(androidNs, "drawable"))
+            assertEquals("@drawable/ic_tensorfold_background", bg.getAttributeNS(androidNs, "drawable"))
+            assertEquals("@drawable/ic_tensorfold_foreground", fg.getAttributeNS(androidNs, "drawable"))
+            assertEquals("@drawable/ic_tensorfold_monochrome", mono.getAttributeNS(androidNs, "drawable"))
+            // The flavour mipmaps are the generator's output verbatim, so they cannot drift from it.
+            assertEquals(
+                stagedDisc,
+                File(repoRoot, path).readText(),
+                "$mipmap must be staged by docs/brand/build_brand.py",
+            )
         }
+
+        // The disc itself is the product palette: paper ground, ink + vermilion paths, no gradient.
+        val bg = parseXml("app/src/main/res/drawable/ic_tensorfold_background.xml")
+        val solid = bg.getElementsByTagName("solid").item(0) as Element
+        assertEquals("#F2EFE9", solid.getAttributeNS(androidNs, "color"))
+        assertEquals(0, bg.getElementsByTagName("gradient").length)
+        val fg = parseXml("app/src/main/res/drawable/ic_tensorfold_foreground.xml")
+        val paths = fg.getElementsByTagName("path")
+        assertEquals(2, paths.length, "The disc is ink plus the accent, one path per colour")
+        assertEquals("#141413", (paths.item(0) as Element).getAttributeNS(androidNs, "fillColor"))
+        assertEquals("#B83410", (paths.item(1) as Element).getAttributeNS(androidNs, "fillColor"))
+        val mono = parseXml("app/src/main/res/drawable/ic_tensorfold_monochrome.xml")
+        assertEquals(1, mono.getElementsByTagName("path").length)
+
+        // The retired indigo-to-magenta brand must be gone, not merely unreferenced.
+        for (retired in listOf("ic_tensorfold_brand_background.xml", "ic_tensorfold_brand_foreground.xml")) {
+            assertFalse(
+                File(repoRoot, "app/src/tensorfold/res/drawable/$retired").exists(),
+                "$retired was retired with concept d; nothing may reintroduce it",
+            )
+        }
+        val flavourColours =
+            File(repoRoot, "app/src/tensorfold/res").walkTopDown()
+                .filter { it.isFile && it.name.endsWith(".xml") }
+                .flatMap { file ->
+                    Regex("""#[0-9a-fA-F]{6}""").findAll(file.readText()).map { it.value.uppercase(Locale.US) }
+                }.toSet()
+        assertTrue(
+            flavourColours.none { it == "#4C5BF5" || it == "#E85D9E" },
+            "The old TensorFold gradient colours must not survive in the flavour resources: $flavourColours",
+        )
     }
 
     @Test

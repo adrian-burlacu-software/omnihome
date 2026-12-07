@@ -29,6 +29,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONCEPTS = os.path.join(ROOT, "concepts")
 APP_RES = os.path.normpath(os.path.join(ROOT, "..", "..", "app", "src", "main", "res"))
+APP_RES_TF = os.path.normpath(os.path.join(ROOT, "..", "..", "app", "src", "tensorfold", "res"))
 RSVG = "/usr/sbin/rsvg-convert"
 FONT_BOLD = "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"
 
@@ -974,7 +975,7 @@ def concept_d(drawable_dir, mipmap_dir):
     for name, text in (("ic_launcher_foreground", fg), ("ic_launcher_monochrome", mono),
                        ("ic_launcher_background", background), ("ic_launcher", adaptive),
                        ("ic_tensorfold_foreground", fg), ("ic_tensorfold_monochrome", mono),
-                       ("ic_tensorfold_background", background),
+                       ("ic_tensorfold_background", background), ("ic_launcher_tensorfold", tf_adaptive),
                        ("ic_launcher_tile", tile_vector)):
         write(os.path.join(out, "android", name + ".xml"), text)
 
@@ -1069,7 +1070,15 @@ def concept_d(drawable_dir, mipmap_dir):
     before = open(tf_dest, "rb").read() if os.path.exists(tf_dest) else None
     write(tf_dest, tf_adaptive)
     staged.append((tf_dest, "unchanged" if before == tf_adaptive.encode() else "staged"))
-    print("STAGE d %s" % ", ".join("%s %s" % (os.path.relpath(d, os.path.dirname(os.path.dirname(d)))
+    # The standalone tensorfold product loads its launcher icon from the flavour source set, so the
+    # same triple is written there: the APK on the phone must show the disc, not the retired brand.
+    tf_mipmap_dir = os.path.join(APP_RES_TF, "mipmap-anydpi-v26")
+    for name in ("ic_launcher.xml", "ic_launcher_round.xml", "ic_launcher_tensorfold.xml"):
+        dest = os.path.join(tf_mipmap_dir, name)
+        before = open(dest, "rb").read() if os.path.exists(dest) else None
+        write(dest, tf_adaptive)
+        staged.append((dest, "unchanged" if before == tf_adaptive.encode() else "staged"))
+    print("STAGE d %s" % ", ".join("%s %s" % (os.path.relpath(d, os.path.dirname(os.path.dirname(APP_RES)))
                                               .replace(os.sep, "/"), state) for d, state in staged))
     results[("d", "staged")] = True
 
@@ -1410,6 +1419,9 @@ def main():
     ] + [
         os.path.join(APP_RES, "mipmap-anydpi-v26", name)
         for name in ("ic_launcher.xml", "ic_launcher_tensorfold.xml")
+    ] + [
+        os.path.join(APP_RES_TF, "mipmap-anydpi-v26", name)
+        for name in ("ic_launcher.xml", "ic_launcher_round.xml", "ic_launcher_tensorfold.xml")
     ]
     digest, n_files = outputs_digest(staged_paths)
     print("D7  determinism digest %d files (generated tree + %d staged resources, sources excluded), "

@@ -660,16 +660,16 @@ D2  integer geometry d PASS cell 7/56 units, offsets 22 and 4, xml parses
 D4a palette d PASS only the product block, no call-site hexes: #141413 #b83410 #c0caf5 #d2451e #f2efe9 #ffffff
 D4b contrast d PASS ink/paper 16.06, vermilion/paper 3.97 = below AA, moved to the darker cut, accent cut #B83410/paper 5.17, ink-2/paper 6.44 (floor 4.5)
 D5  raster d PASS 81 cell centres sampled in icon-512.png, 0 mismatches against the bitmap (ink, accent, paper)
-D7  determinism digest 81 files (generated tree + 9 staged resources, sources excluded), aggregate sha256 1568310f34b45d57d80fe50caabd418acb2606f85c865dafb622ba4833054fa3
+D7  determinism digest 85 files (generated tree + 12 staged resources, sources excluded), aggregate sha256 e2ba2965010eef941694f2de4996c599decf184d90d683c16c8d86313ad38eb1
 SUMMARY checks failed: none
 ```
 
 The 13-cell disc's D6 `FAIL` is the measurement that chooses the 9-cell disc, not a defect: the
 summary records the chosen disc (`results[("d", "legible")]`), and the 13-cell FAIL stays printed.
 
-**Determinism.** Two consecutive runs, each hashing every generated file: `1568310f34b45d57d80fe50
-caabd418acb2606f85c865dafb622ba4833054fa3` on both, and `sha256sum` over all 80 `docs/brand` outputs
-plus the 9 staged resources is byte-identical between the two runs (`diff` clean, 80/80). The
+**Determinism.** Two consecutive runs, each hashing every generated file: `e2ba2965010eef941694f2de
+4996c599decf184d90d683c16c8d86313ad38eb1` on both, and `sha256sum` over all 84 `docs/brand` outputs
+plus the 12 staged resources is byte-identical between the two runs (`diff` clean, 84/84). The
 generator writes no timestamps; the only per-run difference in its log is the STAGE line's
 `staged`/`unchanged` wording for files it had just written.
 
@@ -713,6 +713,7 @@ monochrome silhouette and the dark page's wordmark colour).
 | `app/src/main/res/drawable/ic_tensorfold_{background,foreground,monochrome}.xml` | the same triple for the AGENT entry |
 | `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` | unchanged refs; comment now names concept d |
 | `app/src/main/res/mipmap-anydpi-v26/ic_launcher_tensorfold.xml` | monochrome now `@drawable/ic_tensorfold_monochrome` |
+| `app/src/tensorfold/res/mipmap-anydpi-v26/{ic_launcher,ic_launcher_round,ic_launcher_tensorfold}.xml` | the standalone flavour's three declarations, now the same disc triple |
 | `docs/brand/omdroid-icon-512.png` | 512 × 512 store icon |
 
 `minSdk` is 31, so `mipmap-anydpi-v26` stays the only density set; no PNG mipmaps were added.
@@ -723,11 +724,16 @@ been invisible there; the ImageView now draws `@drawable/ic_launcher_tile` (pape
 is the icon as the launcher screen should show it. A test pins both the `src` and the tile's identity
 with the generator's output.
 
-**TensorFold flavour, left as it was.** The standalone TensorFold APK's launch icon still comes from
-`app/src/tensorfold/res/mipmap-anydpi-v26/` → `ic_tensorfold_brand_*` (the indigo-to-magenta gradient,
-pinned by its own test). The new `ic_tensorfold_*` triple is what the AGENT entry inside the Omdroid
-APK loads. If the standalone APK should also carry the disc, that is a follow-up: swap those three
-flavour mipmaps and retire the brand trio with its test.
+**TensorFold flavour, now on the disc.** The APK on the phone is the `tensorfold` flavour
+(`com.phoshdroid.tensorfold`), so the redesign would not have reached Phil's launcher if the flavour
+had kept its own icon. Its three declarations in `app/src/tensorfold/res/mipmap-anydpi-v26/` now name
+the same `ic_tensorfold_{background,foreground,monochrome}` triple, which the generator writes into
+that source set as well as into `app/src/main/res/`, and the retired indigo-to-magenta pair
+(`ic_tensorfold_brand_{background,foreground}.xml`) is deleted — no gradient resource survives in the
+flavour. The test that pinned the gradient is rewritten rather than dropped: it now requires the disc
+triple, requires each flavour mipmap to be byte-identical to the generator's
+`concepts/d/android/ic_launcher_tensorfold.xml`, and fails if either retired file or either old
+gradient colour (`#4C5BF5`, `#E85D9E`) reappears anywhere in `app/src/tensorfold/res/`.
 
 ### Tests
 
@@ -735,8 +741,9 @@ flavour mipmaps and retire the brand trio with its test.
 monochrome layer` asserts the seven staged drawables are byte-identical to
 `concepts/d/android/*.xml`, the foreground is exactly two paths (ink + a four-cell accent), the
 monochrome layer is a single white path, the background is flat paper with no gradient, both adaptive
-declarations name their own triple, and the launcher screen draws the tile. All previous tests stay
-as they were, including the standalone TensorFold brand-icon test.
+declarations name their own triple, and the launcher screen draws the tile. The standalone flavour's
+test is rewritten to pin the same disc triple in `app/src/tensorfold/res/` (see above), so both
+products cannot drift apart. All other tests stay as they were.
 
 ### Not verified without a device
 
