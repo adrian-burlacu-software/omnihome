@@ -1364,10 +1364,10 @@ textarea:focus-visible,
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--ink-2);
+  color: var(--ink);
   font-size: 9.5px;
   letter-spacing: 0.14em;
-  text-transform: uppercase;
+  text-transform: none;
   text-decoration: underline;
   text-underline-offset: 4px;
   cursor: pointer;
@@ -1647,10 +1647,10 @@ textarea:focus-visible,
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--ink-2);
+  color: var(--ink);
   font-size: 9.5px;
   letter-spacing: 0.14em;
-  text-transform: uppercase;
+  text-transform: none;
   text-decoration: underline;
   text-underline-offset: 4px;
   cursor: pointer;
@@ -1863,27 +1863,14 @@ textarea:focus-visible,
   cursor: not-allowed;
 }
 
-.agent-switch__track {
-  position: relative;
-  width: 26px;
-  height: 14px;
-  flex: 0 0 auto;
-  border: 1px solid var(--hair-strong);
+.agent-switch__dot {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--ink-3);
 }
 
-.agent-switch__knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 8px;
-  height: 8px;
-  background: var(--ink-2);
-  transition: transform 0.12s ease, background-color 0.12s ease;
-}
-
-.agent-switch--on .agent-switch__knob {
-  transform: translateX(12px);
-  background: var(--ink);
+.agent-switch--on .agent-switch__dot {
+  color: var(--accent);
 }
 
 .agent-switch--on {
@@ -1974,8 +1961,17 @@ textarea:focus-visible,
 }
 
 .voice-btn {
+  width: auto;
+  padding: 0 8px;
+  gap: 6px;
   border-color: transparent;
   color: var(--ink-2);
+}
+
+.voice-btn__label {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 
 .voice-btn--live {

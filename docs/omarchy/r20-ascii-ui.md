@@ -523,3 +523,9 @@ above the composer and the drawer — keeping their own labels (`Select model`, 
 `Export chat`). No square glyph box, no chevron beside a chip, no second icon shape; there are no
 model download/delete actions in the web app to move, so nothing was orphaned. Frames `01`, `03`,
 `03b`, `03c` (the sheet itself) and `21c` confirm the row is quiet in both palettes.
+
+The composer's agent control is a word again — `AGENT ○` off, `AGENT ●` on in vermilion — and the mic
+reads `MIC ◉` at rest, `MIC ■` while listening, so neither state depends on colour or a lone glyph;
+every inline copy affordance (tool card, code block) is lowercase `copy` with the same underline,
+while `BASH`, `USAGE CHART`, `PENDING APPROVAL` and the stats stay tracked caps. Gates: 36 PASS,
+25 frames; `01` and `07` re-viewed.
