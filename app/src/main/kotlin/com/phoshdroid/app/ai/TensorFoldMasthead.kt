@@ -7,6 +7,7 @@ enum class TensorFoldSessionStatus(val label: String) {
     STOPPED("STOPPED"),
     STARTING("STARTING"),
     RUNNING("RUNNING"),
+    ERROR("ERROR"),
 }
 
 /**
@@ -14,7 +15,8 @@ enum class TensorFoldSessionStatus(val label: String) {
  *
  * The button uses JetBrains Mono geometric glyphs (`▶` to start, `■` to stop — no icon font, no
  * word). While [TensorFoldSessionStatus.STARTING], the control stays disabled and exposes a busy
- * state description for accessibility.
+ * state description for accessibility. When [isError] is true, the status row reads `ERROR` in the
+ * accent text colour while the button still reflects whether the session can be started or stopped.
  */
 data class StartStopControlState(
     val status: TensorFoldSessionStatus,
@@ -22,6 +24,7 @@ data class StartStopControlState(
     val enabled: Boolean,
     val busy: Boolean,
     val isStopAction: Boolean,
+    val isError: Boolean = false,
 )
 
 /**
@@ -43,16 +46,19 @@ object TensorFoldMasthead {
     }
 
     /**
-     * Maps the live launch flags onto the compressed bar's single-word status and icon-button state.
+     * Maps the live launch and error flags onto the compressed bar's single-word status and
+     * icon-button state.
      *
      * - [startInProgress]: `STARTING`, disabled, busy (`stateDescription` set).
-     * - [headlessRunning]: `RUNNING`, enabled `■` stop action.
+     * - [headlessRunning]: `ERROR` (accent) if [hasError], else `RUNNING`; enabled `■` stop action.
+     * - [hasError] while stopped: `ERROR` (accent), `▶` start action enabled when [canStart].
      * - Otherwise: `STOPPED`, `▶` start action enabled only when [canStart] (an installed model is selected).
      */
     fun startStopState(
         startInProgress: Boolean,
         headlessRunning: Boolean,
         canStart: Boolean,
+        hasError: Boolean = false,
     ): StartStopControlState =
         when {
             startInProgress ->
@@ -62,14 +68,25 @@ object TensorFoldMasthead {
                     enabled = false,
                     busy = true,
                     isStopAction = false,
+                    isError = false,
                 )
             headlessRunning ->
                 StartStopControlState(
-                    status = TensorFoldSessionStatus.RUNNING,
+                    status = if (hasError) TensorFoldSessionStatus.ERROR else TensorFoldSessionStatus.RUNNING,
                     glyph = STOP_GLYPH,
                     enabled = true,
                     busy = false,
                     isStopAction = true,
+                    isError = hasError,
+                )
+            hasError ->
+                StartStopControlState(
+                    status = TensorFoldSessionStatus.ERROR,
+                    glyph = PLAY_GLYPH,
+                    enabled = canStart,
+                    busy = false,
+                    isStopAction = false,
+                    isError = true,
                 )
             else ->
                 StartStopControlState(
@@ -78,6 +95,7 @@ object TensorFoldMasthead {
                     enabled = canStart,
                     busy = false,
                     isStopAction = false,
+                    isError = false,
                 )
         }
 }

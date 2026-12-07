@@ -144,6 +144,7 @@
     <string name="tf_status_stopped">Stopped</string>
     <string name="tf_status_starting">Starting</string>
     <string name="tf_status_running">Running</string>
+    <string name="tf_status_error">Error</string>
     <string name="tf_free_ram">%1$.2f GiB free</string>
     <string name="tf_engine_line_none">No model selected</string>
     <string name="tf_action_chat">Open chat</string>

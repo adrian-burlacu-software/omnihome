@@ -23,7 +23,7 @@ class TensorFoldMastheadTest {
     }
 
     @Test
-    fun `startStopState maps stopped, starting and running onto single-word statuses and mono glyphs`() {
+    fun `startStopState maps stopped, starting, running and error onto single-word statuses and mono glyphs`() {
         val stoppedReady =
             TensorFoldMasthead.startStopState(startInProgress = false, headlessRunning = false, canStart = true)
         assertEquals(TensorFoldSessionStatus.STOPPED, stoppedReady.status)
@@ -31,6 +31,7 @@ class TensorFoldMastheadTest {
         assertTrue(stoppedReady.enabled)
         assertFalse(stoppedReady.busy)
         assertFalse(stoppedReady.isStopAction)
+        assertFalse(stoppedReady.isError)
 
         val stoppedNoModel =
             TensorFoldMasthead.startStopState(startInProgress = false, headlessRunning = false, canStart = false)
@@ -39,14 +40,21 @@ class TensorFoldMastheadTest {
         assertFalse(stoppedNoModel.enabled)
         assertFalse(stoppedNoModel.busy)
         assertFalse(stoppedNoModel.isStopAction)
+        assertFalse(stoppedNoModel.isError)
 
         val starting =
-            TensorFoldMasthead.startStopState(startInProgress = true, headlessRunning = false, canStart = true)
+            TensorFoldMasthead.startStopState(
+                startInProgress = true,
+                headlessRunning = false,
+                canStart = true,
+                hasError = true,
+            )
         assertEquals(TensorFoldSessionStatus.STARTING, starting.status)
         assertEquals("▶", starting.glyph)
         assertFalse(starting.enabled)
         assertTrue(starting.busy)
         assertFalse(starting.isStopAction)
+        assertFalse(starting.isError)
 
         val running =
             TensorFoldMasthead.startStopState(startInProgress = false, headlessRunning = true, canStart = false)
@@ -55,12 +63,41 @@ class TensorFoldMastheadTest {
         assertTrue(running.enabled)
         assertFalse(running.busy)
         assertTrue(running.isStopAction)
+        assertFalse(running.isError)
+
+        val stoppedWithError =
+            TensorFoldMasthead.startStopState(
+                startInProgress = false,
+                headlessRunning = false,
+                canStart = true,
+                hasError = true,
+            )
+        assertEquals(TensorFoldSessionStatus.ERROR, stoppedWithError.status)
+        assertEquals("▶", stoppedWithError.glyph)
+        assertTrue(stoppedWithError.enabled)
+        assertFalse(stoppedWithError.busy)
+        assertFalse(stoppedWithError.isStopAction)
+        assertTrue(stoppedWithError.isError)
+
+        val runningWithError =
+            TensorFoldMasthead.startStopState(
+                startInProgress = false,
+                headlessRunning = true,
+                canStart = false,
+                hasError = true,
+            )
+        assertEquals(TensorFoldSessionStatus.ERROR, runningWithError.status)
+        assertEquals("■", runningWithError.glyph)
+        assertTrue(runningWithError.enabled)
+        assertFalse(runningWithError.busy)
+        assertTrue(runningWithError.isStopAction)
+        assertTrue(runningWithError.isError)
     }
 
     @Test
     fun `every session status label is a single word, never a sentence`() {
         assertEquals(
-            setOf("STOPPED", "STARTING", "RUNNING"),
+            setOf("STOPPED", "STARTING", "RUNNING", "ERROR"),
             TensorFoldSessionStatus.entries.map { it.label }.toSet(),
         )
         for (status in TensorFoldSessionStatus.entries) {
