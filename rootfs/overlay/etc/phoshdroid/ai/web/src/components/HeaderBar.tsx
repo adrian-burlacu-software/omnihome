@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Copy, FileJson, FileText } from 'lucide-react';
 import type { EngineState, ModelsResponse } from '../lib/types.ts';
 import { formatClock } from '../lib/ascii.ts';
+import { detectEmbedded } from '../lib/embed.ts';
 
 interface HeaderBarProps {
   chatTitle: string;
@@ -44,6 +45,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onCopyMarkdown,
   onCopyJson,
 }) => {
+  // One masthead on the device: the native panel owns the brand and the clock.
+  const embedded = detectEmbedded();
   const [moreOpen, setMoreOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [copiedKind, setCopiedKind] = useState<'md' | 'json' | null>(null);
@@ -101,11 +104,13 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         : 'status-dot--off';
 
   return (
-    <header className="topbar">
-      <div className="topbar__mast">
-        <span className="topbar__brand">OMDROID</span>
-        <span className="topbar__clock">{clock}</span>
-      </div>
+    <header className={`topbar${embedded ? ' topbar--embedded' : ''}`}>
+      {!embedded && (
+        <div className="topbar__mast">
+          <span className="topbar__brand">OMDROID</span>
+          <span className="topbar__clock">{clock}</span>
+        </div>
+      )}
 
       <div className="topbar__row">
         <div className="topbar__left">

@@ -225,7 +225,9 @@ await cdp('Page.addScriptToEvaluateOnNewDocument', {
   };`,
 });
 await viewport(412, 892, 'dark');
-await cdp('Page.navigate', { url: `${origin}/` });
+// `?embed=0` keeps the page masthead while the harness's voice bridge is up, which is the
+// standalone case; the embedded frame asks for `?embed=1` explicitly.
+await cdp('Page.navigate', { url: `${origin}/?embed=0` });
 await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat');
 const bootTheme = await js(`document.documentElement.getAttribute('data-theme')`);
 const bootBg = await js(`getComputedStyle(document.body).backgroundColor`);
@@ -249,6 +251,76 @@ if (userParaMargin !== '0px') {
   throw new Error(`layout: the user question still carries ${userParaMargin} of dead air`);
 }
 await shot('01-chat-paper');
+// the unfolded tablet, chat open: one left margin for the page, and the actions stay on the
+// stats line (a wrapped footer is how `copy regenerate` disappeared at this width)
+await viewport(890, 613, 'dark');
+const wideAlign = await js(`(() => {
+  const box = (sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { left: Math.round(b.left), right: Math.round(b.right), w: Math.round(b.width) };
+  };
+  const acts = [...document.querySelectorAll('.msg-actions')].map((el) => {
+    const b = el.getBoundingClientRect();
+    return {
+      w: Math.round(b.width),
+      right: Math.round(b.right),
+      btns: [...el.querySelectorAll('.action-btn')].map((x) => Math.round(x.getBoundingClientRect().width)),
+    };
+  });
+  return {
+    row: box('.topbar__row'),
+    col: box('.thread-column'),
+    composer: box('.composer-box'),
+    fig: box('.figure'),
+    acts,
+  };
+})()`);
+for (const key of ['row', 'col', 'composer']) {
+  if (!wideAlign[key]) throw new Error(`wide: ${key} is missing (${JSON.stringify(wideAlign)})`);
+  if (Math.abs(wideAlign[key].left - wideAlign.col.left) > 1) {
+    throw new Error(`wide: ${key} starts at ${wideAlign[key].left}, the thread at ${wideAlign.col.left}`);
+  }
+  if (Math.abs(wideAlign[key].right - wideAlign.col.right) > 1) {
+    throw new Error(`wide: ${key} ends at ${wideAlign[key].right}, the thread at ${wideAlign.col.right}`);
+  }
+}
+if (wideAlign.acts.length === 0) throw new Error('wide: no message action bar rendered');
+for (const a of wideAlign.acts) {
+  if (a.w === 0 || a.btns.length === 0 || a.btns.some((w) => w === 0)) {
+    throw new Error(`wide: a message action bar collapsed (${JSON.stringify(a)})`);
+  }
+  if (a.right > wideAlign.col.right + 1) {
+    throw new Error(`wide: an action bar overflows the column (${JSON.stringify(a)})`);
+  }
+}
+await shot('01c-chat-890x613-paper');
+await viewport(412, 892, 'dark');
+if (!(await js(`!!document.querySelector('.topbar__mast .topbar__brand')`))) {
+  throw new Error('embed: a plain tab lost the masthead');
+}
+
+// the host's chrome: ?embed=1 hides the page masthead and keeps the title row
+await cdp('Page.navigate', { url: `${origin}/?embed=1` });
+await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat (embedded)');
+const embedState = await js(`(() => ({
+  mast: !!document.querySelector('.topbar__mast'),
+  chats: !!document.querySelector('.chats-btn'),
+  more: !!document.querySelector('.more-btn'),
+  status: !!document.querySelector('.topbar__status .status-dot'),
+  title: (document.querySelector('.topbar__title') || {}).textContent || '',
+}))()`);
+if (embedState.mast) {
+  throw new Error('embed: the page masthead is still printed under the host chrome');
+}
+if (!embedState.chats || !embedState.more || !embedState.status || !embedState.title) {
+  throw new Error(`embed: the title row lost a control (${JSON.stringify(embedState)})`);
+}
+await shot('01b-embed-paper');
+await cdp('Page.navigate', { url: `${origin}/?embed=0` });
+await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat (standalone)');
+await js(`window.__themeSentinel = 'alive'; true`);
 
 await viewport(412, 892, 'dark');
 await click('button[aria-label="Toggle conversations sidebar"]');
@@ -338,6 +410,62 @@ await sleep(200);
 
 await viewport(360, 640, 'dark');
 await shot('02c-empty-360x640-paper');
+
+// The signature plate must never be switched off. Four viewports: the shipped phone, a small
+// phone, his folded phone and the unfolded tablet (613 CSS px tall), each with the empty state live.
+const emptyViews = [
+  [411, 892, null],
+  [360, 640, null],
+  [384, 896, '02e-empty-384x896-paper'],
+  [890, 613, '02d-empty-890x613-paper'],
+];
+for (const [w, h, name] of emptyViews) {
+  await viewport(w, h, 'dark');
+  const fig = await js(`(() => {
+    const el = document.querySelector('.figure');
+    const half = document.querySelector('.halftone');
+    const starters = document.querySelector('.welcome-suggestions');
+    const dock = document.querySelector('.composer-dock');
+    if (!el) return { missing: true };
+    const b = el.getBoundingClientRect();
+    const hb = half ? half.getBoundingClientRect() : null;
+    const sb = starters ? starters.getBoundingClientRect() : null;
+    const db = dock ? dock.getBoundingClientRect() : null;
+    const head = document.querySelector('.display');
+    const hd = head ? head.getBoundingClientRect() : null;
+    const vp = document.querySelector('.thread-viewport');
+    const vb = vp ? vp.getBoundingClientRect() : null;
+    return {
+      display: getComputedStyle(el).display,
+      headlineVisible: hd && vb ? hd.top >= vb.top - 0.5 : null,
+      headTop: hd ? Math.round(hd.top) : null,
+      vpTop: vb ? Math.round(vb.top) : null,
+      startersBottom: sb ? Math.round(sb.bottom) : null,
+      dockTop: db ? Math.round(db.top) : null,
+      scrollH: vp ? vp.scrollHeight : null,
+      clientH: vp ? vp.clientHeight : null,
+      w: Math.round(b.width),
+      h: Math.round(b.height),
+      sphere: hb ? { w: Math.round(hb.width), h: Math.round(hb.height), glyphs: (half.textContent || '').length } : null,
+      startersAbove: sb && db ? sb.bottom <= db.top + 0.5 : null,
+    };
+  })()`);
+  if (fig.missing) throw new Error(`figure: the empty state has no plate at ${w}x${h}`);
+  if (fig.display === 'none' || fig.h < 20) {
+    throw new Error(`figure: hidden at ${w}x${h} (${JSON.stringify(fig)})`);
+  }
+  if (!fig.sphere || fig.sphere.h < 40 || fig.sphere.glyphs < 300) {
+    throw new Error(`figure: the halftone collapsed at ${w}x${h} (${JSON.stringify(fig)})`);
+  }
+  if (!fig.startersAbove) {
+    throw new Error(`figure: the starters fell below the fold at ${w}x${h} (${JSON.stringify(fig)})`);
+  }
+  if (!fig.headlineVisible) {
+    throw new Error(`figure: the empty state opened scrolled at ${w}x${h} (${JSON.stringify(fig)})`);
+  }
+  if (name) await shot(name);
+}
+await viewport(412, 892, 'dark');
 await viewport(412, 892, 'dark');
 
 await type('long-stream');
@@ -456,6 +584,54 @@ await cdp('Network.emulateNetworkConditions', {
 // r20: a sent turn at the 360x640 minimum, where every glyph frame has the least room.
 await viewport(360, 640, 'dark');
 await shot('18-chat-360x640-paper');
+
+// wide viewport, the tablet's CSS size at dpr 2: the composer must be one row
+await viewport(1252, 1128, 'light');
+const wide = await js(`(() => {
+  const box = document.querySelector('.composer-box');
+  const line = document.querySelector('.composer-line');
+  const input = document.querySelector('.composer-input');
+  const bar = document.querySelector('.composer-bar');
+  const send = document.querySelector('.send-btn');
+  const mic = document.querySelector('button[aria-label="Start voice input"]');
+  if (!box || !line || !input || !bar || !send || !mic) {
+    return { missing: [!!box, !!line, !!input, !!bar, !!send, !!mic] };
+  }
+  const cb = box.getBoundingClientRect();
+  const ib = input.getBoundingClientRect();
+  const bb = bar.getBoundingClientRect();
+  const sb = send.getBoundingClientRect();
+  const mb = mic.getBoundingClientRect();
+  const mid = (r) => r.top + r.height / 2;
+  return {
+    missing: null,
+    dySend: Math.round(mid(sb) - mid(ib)),
+    dyMic: Math.round(mid(mb) - mid(ib)),
+    inputRight: Math.round(ib.right),
+    barLeft: Math.round(bb.left),
+    sendInside: sb.right <= cb.right + 0.5 && sb.bottom <= innerHeight + 0.5,
+    micInside: mb.right <= cb.right + 0.5 && mb.bottom <= innerHeight + 0.5,
+    boxInView: cb.bottom <= innerHeight + 0.5,
+    overlaps: sb.left < ib.right - 0.5 || mb.left < ib.right - 0.5,
+  };
+})()`);
+if (wide.missing) {
+  throw new Error(`wide: the composer row is missing a part (${JSON.stringify(wide.missing)})`);
+}
+if (Math.abs(wide.dySend) > 8 || Math.abs(wide.dyMic) > 8) {
+  throw new Error(`wide: SEND or the mic left the input's row (${wide.dySend}px, ${wide.dyMic}px)`);
+}
+if (!wide.sendInside || !wide.micInside || !wide.boxInView) {
+  throw new Error(`wide: a composer control is clipped (${JSON.stringify(wide)})`);
+}
+if (wide.overlaps) {
+  throw new Error(`wide: the Message field runs under the controls (${JSON.stringify(wide)})`);
+}
+if (wide.barLeft < wide.inputRight - 1) {
+  throw new Error(`wide: the input column overlaps the control column (${JSON.stringify(wide)})`);
+}
+await shot('18b-wide-composer-paper');
+
 
 // ---- the alternative palette, chosen in the sheet: no reload, one attribute write ----
 await viewport(412, 892, 'dark');

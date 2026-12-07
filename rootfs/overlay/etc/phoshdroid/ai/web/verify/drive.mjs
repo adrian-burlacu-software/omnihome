@@ -50,6 +50,7 @@ import {
 } from '../src/lib/ascii.ts';
 import { sphereMotionAllowed } from '../src/lib/motion.ts';
 import { DEFAULT_THEME_CHOICE, resolveTheme } from '../src/lib/theme.ts';
+import { isEmbedded } from '../src/lib/embed.ts';
 import {
   applyToolDecisionAccepted,
   applyToolDecisionFailed,
@@ -719,6 +720,17 @@ async function main() {
     );
     assert(resolveTheme('garbage', true) === 'paper', 'an unknown value is not paper');
     return 'paper default · night stored · auto follows the system';
+  });
+  await check('F7', 'embed: the native bridge or ?embed=1 hides the page masthead', async () => {
+    assert(isEmbedded('', false) === false, 'a plain tab is treated as embedded');
+    assert(isEmbedded('?embed=1', false) === true, '?embed=1 was ignored');
+    assert(isEmbedded('?x=1&embed=1', false) === true, '?embed=1 later in the string was ignored');
+    assert(isEmbedded('?embed=true', false) === true, '?embed=true was ignored');
+    assert(isEmbedded('?embed=0', true) === false, '?embed=0 did not override the bridge');
+    assert(isEmbedded('?embed=false', true) === false, '?embed=false did not override the bridge');
+    assert(isEmbedded('?embedded=1', false) === false, 'a longer flag was treated as embed');
+    assert(isEmbedded('', true) === true, 'the bridge did not mark the page embedded');
+    return 'flag wins (1/0) · else the bridge · a plain tab keeps the masthead';
   });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');
