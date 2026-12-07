@@ -44,10 +44,21 @@ import {
   HALFTONE_LIGHT,
   HALFTONE_RAMP,
   HALFTONE_STEP,
+  WORKING_COLS,
+  WORKING_FPS,
+  WORKING_PERIOD_FRAMES,
+  WORKING_ROWS,
   halftoneFigure,
   rowLabel,
   sparklineGlyphs,
+  workingFigure,
 } from '../src/lib/ascii.ts';
+import {
+  analyzeWorkMask,
+  formatElapsedSeconds,
+  splitStreamingText,
+  stripThinkingForDisplay,
+} from '../src/lib/workingMask.ts';
 import { sphereMotionAllowed } from '../src/lib/motion.ts';
 import { DEFAULT_THEME_CHOICE, resolveTheme } from '../src/lib/theme.ts';
 import { isEmbedded } from '../src/lib/embed.ts';
@@ -767,6 +778,7 @@ async function main() {
   const typesTs = readFileSync(join(webDir, 'src', 'lib', 'types.ts'), 'utf8');
   const storageTs = readFileSync(join(webDir, 'src', 'lib', 'storage.ts'), 'utf8');
   const headerBarTsx = readFileSync(join(webDir, 'src', 'components', 'HeaderBar.tsx'), 'utf8');
+  const asciiTsx = readFileSync(join(webDir, 'src', 'components', 'Ascii.tsx'), 'utf8');
   const parseCssVars = (block) => {
     const out = {};
     for (const m of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
@@ -827,7 +839,7 @@ async function main() {
     const streamMic = micControlState(false, true);
     assert(idleMic.state === 'idle' && idleMic.label === 'mic' && idleMic.glyph === '', JSON.stringify(idleMic));
     assert(liveMic.state === 'listening' && liveMic.label === 'mic' && liveMic.glyph === '■', JSON.stringify(liveMic));
-    assert(streamMic.state === 'streaming' && streamMic.label === '…' && streamMic.glyph === '', JSON.stringify(streamMic));
+    assert(streamMic.state === 'streaming' && streamMic.label === 'mic' && streamMic.glyph === '', JSON.stringify(streamMic));
     assert(
       primaryActionState(false, false, false) === 'disabled' &&
         primaryActionState(true, false, false) === 'ready' &&
@@ -859,7 +871,7 @@ async function main() {
     assert(/border\s*:\s*2px\s+solid/.test(sendSent) && /background\s*:\s*var\(--field-on\)/.test(sendSent), 'send sent non-colour state');
     const bar = cssRule('.composer-bar');
     assert(/border-top\s*:\s*1px\s+solid\s+var\(--hair\)/.test(bar), 'hairline separating field from controls missing');
-    return 'mic/voice/send/stop >=44x44 · bordered · mic=MIC/MIC ■/… · hairline present · no agent switch';
+    return 'mic/voice/send/stop >=44x44 · bordered · mic=MIC/MIC ■/MIC(disabled) · hairline present · no agent switch';
   });
 
   await check('F10', 'composer contrast: text >=4.5:1, boundaries >=3:1, disabled send >=3:1 (both themes)', async () => {
@@ -1076,6 +1088,108 @@ async function main() {
     assert(abortClose.nextOpen === true && abortClose.committed === true, 'short close did not snap open');
 
     return `edge=${DRAWER_EDGE_ZONE_PX}px commit=${DRAWER_COMMIT_DISTANCE_PX}px travel=${DRAWER_TRAVEL_THRESHOLD_PX}px ratio=${DRAWER_HORIZONTAL_RATIO}`;
+  });
+  await check('F16', 'human vs agent turns: subtle wash + 1px ink-3 left rule, bare agent, AA >=4.5:1 both themes', async () => {
+    assert(paperVars['--user-turn-bg'] && paperVars['--user-turn-bg'] !== paperVars['--paper'], 'paper --user-turn-bg missing or identical to paper');
+    assert(nightVars['--user-turn-bg'] && nightVars['--user-turn-bg'] !== nightVars['--paper'], 'night --user-turn-bg missing or identical to paper');
+
+    const userRow = cssRule('.msg-row--user');
+    const agentRow = cssRule('.msg-row--assistant');
+    assert(/background\s*:\s*var\(--user-turn-bg\)/.test(userRow), `user row wash missing: ${userRow}`);
+    assert(/border-left\s*:\s*1px\s+solid\s+var\(--ink-3\)/.test(userRow), `user row 1px ink-3 left rule missing: ${userRow}`);
+    assert(/border-top\s*:\s*0\b/.test(userRow) && /border-right\s*:\s*0\b/.test(userRow) && /border-bottom\s*:\s*0\b/.test(userRow), 'user row must not be a bordered box');
+    assert(/border-radius\s*:\s*0\b/.test(userRow) && /box-shadow\s*:\s*none\b/.test(userRow), 'user row must have no radius or shadow');
+    assert(/background\s*:\s*transparent\b/.test(agentRow), `agent row must stay bare paper: ${agentRow}`);
+
+    const summary = [];
+    for (const [name, v] of [['paper', paperVars], ['night', nightVars]]) {
+      const surfaces = [
+        ['user', v['--user-turn-bg']],
+        ['agent', v['--paper']],
+      ];
+      const mins = [];
+      for (const [surf, bg] of surfaces) {
+        for (const [role, fg] of [['ink', v['--ink']], ['ink2', v['--ink-2']], ['ink3', v['--ink-3']]]) {
+          const r = contrastRatio(fg, bg);
+          assert(r >= MIN_TEXT_CONTRAST, `${name} ${surf} ${role} on ${bg}: ${r.toFixed(2)}:1 < ${MIN_TEXT_CONTRAST}:1`);
+          if (role === 'ink' || role === 'ink2') mins.push(`${surf}-${role}=${r.toFixed(2)}`);
+        }
+      }
+      summary.push(`${name}(${v['--user-turn-bg']} vs ${v['--paper']}): ${mins.join(' ')}`);
+    }
+    return summary.join(' | ');
+  });
+  await check('F17', 'working mask: hides pre-answer thinking/tools, clears on first answer char, per-chat state', async () => {
+    const baseMsg = { id: 'm1', role: 'assistant', createdAt: new Date(), parts: [], isStreaming: true };
+    // Empty streaming turn -> masked.
+    assert(analyzeWorkMask(baseMsg).shouldMask === true, 'empty streaming turn was not masked');
+    // Unclosed <think> / closed <think> with only whitespace / partial `<th` prefix -> masked.
+    const thinkOnly = analyzeWorkMask({ ...baseMsg, parts: [{ kind: 'text', id: 't1', text: '<think>planning steps' }] });
+    assert(thinkOnly.shouldMask === true && thinkOnly.thinkingText === 'planning steps', JSON.stringify(thinkOnly));
+    const thinkClosed = analyzeWorkMask({ ...baseMsg, parts: [{ kind: 'text', id: 't1', text: '<think>done</think>\n  ' }] });
+    assert(thinkClosed.shouldMask === true && thinkClosed.thinkingText === 'done', JSON.stringify(thinkClosed));
+    assert(splitStreamingText('<th').answer === '' && splitStreamingText('<think').answer === '', 'partial think tag leaked');
+    // Protocol tool fence streaming -> masked.
+    assert(splitStreamingText('```json\n{"tool":"shell","command":"uname"}').isToolFenceOnly === true, 'json tool fence not masked');
+    assert(splitStreamingText('```sh\nuname -a').isToolFenceOnly === true, 'sh tool fence not masked');
+    // Non-tool python code block -> NOT masked.
+    assert(splitStreamingText('```python\nprint(1)\n```').answer.includes('print(1)'), 'python code answer delayed');
+    // Running & completed tool cards with no trailing answer -> masked & hidden inside disclosure.
+    const okTool = { kind: 'tool', id: 'c1', tool: { id: 'c1', command: 'uname', status: 'ok', exitCode: 0, output: 'Linux', approval: 'approve', autoRun: false } };
+    const pendingTool = { kind: 'tool', id: 'c2', tool: { id: 'c2', command: 'uname', status: 'pending', exitCode: null, output: '', approval: 'pending', autoRun: false } };
+    const afterTool = analyzeWorkMask({ ...baseMsg, parts: [okTool] });
+    assert(afterTool.shouldMask === true && afterTool.hiddenParts.length === 1, JSON.stringify(afterTool));
+    // Pending tool card stays visible outside collapsed disclosure so approvals are never blocked.
+    const withPending = analyzeWorkMask({ ...baseMsg, parts: [pendingTool] });
+    assert(withPending.shouldMask === true && withPending.pendingToolParts.length === 1, JSON.stringify(withPending));
+    // First token of final answer drops the animated mask while keeping tools/thinking under THINKING >.
+    const answerAfterThink = analyzeWorkMask({ ...baseMsg, parts: [okTool, { kind: 'text', id: 't2', text: '<think>ok</think>\nThe kernel is Linux.' }] });
+    assert(
+      answerAfterThink.shouldMask === false &&
+        answerAfterThink.hasFinalAnswer === true &&
+        answerAfterThink.hasWork === true &&
+        answerAfterThink.hiddenParts.length === 1 &&
+        answerAfterThink.thinkingText === 'ok',
+      JSON.stringify(answerAfterThink),
+    );
+    assert(stripThinkingForDisplay('<think>secret</think>\nVisible.') === 'Visible.', 'display leaked <think>');
+    // Plain streaming prose drops mask on token 1 (zero delay) and needs no THINKING > row.
+    const plainStream = analyzeWorkMask({ ...baseMsg, parts: [{ kind: 'text', id: 't1', text: 'Hello' }] });
+    assert(plainStream.shouldMask === false && plainStream.hasWork === false, JSON.stringify(plainStream));
+    // Settled turn with tool/thinking keeps them collapsed under THINKING > (never re-expands bare); plain settled turn has no work row.
+    const settledWithTool = analyzeWorkMask({ ...baseMsg, isStreaming: false, parts: [okTool, { kind: 'text', id: 't2', text: '<think>done</think>\nSummary.' }] });
+    assert(
+      settledWithTool.shouldMask === false &&
+        settledWithTool.hasWork === true &&
+        settledWithTool.hiddenParts.length === 1 &&
+        settledWithTool.thinkingText === 'done',
+      JSON.stringify(settledWithTool),
+    );
+    const settledPlain = analyzeWorkMask({ ...baseMsg, isStreaming: false, parts: [{ kind: 'text', id: 't1', text: 'Plain answer.' }] });
+    assert(settledPlain.shouldMask === false && settledPlain.hasWork === false, JSON.stringify(settledPlain));
+    assert(formatElapsedSeconds(1000, 4200) === '3s' && formatElapsedSeconds(5000, 4000) === '0s', 'elapsed formatting');
+    // Per-chat in-memory state only (never persisted to localStorage); bare tool parts suppressed in MessagePrimitive.Parts.
+    assert(appTsx.includes('thinkingOpenByChat') && !storageTs.toLowerCase().includes('thinking'), 'thinking disclosure state must be per-chat and non-persisted');
+    assert(chatThreadTsx.includes('aria-expanded={thinkingOpen}') && chatThreadTsx.includes('work-mask__toggle') && chatThreadTsx.includes('HiddenToolPart'), 'THINKING disclosure / HiddenToolPart missing');
+    return 'masks pre-answer · stays collapsed post-answer & settled · pending approval visible · per-chat non-persisted';
+  });
+  await check('F18', 'working ASCII figure: 8 fps, 3x13 pure ASCII, deterministic, textContent-only, reduced-motion hold', async () => {
+    assert(WORKING_FPS === 8 && WORKING_ROWS === 3 && WORKING_COLS === 13, 'working figure dimensions/fps mismatch');
+    const f0 = workingFigure(0);
+    const f0Again = workingFigure(0);
+    const f4 = workingFigure(4);
+    const fWrap = workingFigure(WORKING_PERIOD_FRAMES);
+    assert(f0 === f0Again && f0 === fWrap, 'workingFigure not deterministic or periodic');
+    const rows = f0.split('\n');
+    const allowed = new Set([...HALFTONE_RAMP]);
+    assert(rows.length === WORKING_ROWS && rows.every((r) => r.length === WORKING_COLS), `grid shape: ${rows.length}x${rows[0]?.length}`);
+    assert(rows.every((r) => [...r].every((ch) => allowed.has(ch))), 'workingFigure used non-ASCII / off-ramp glyph');
+    const changed = [...f0].filter((ch, i) => ch !== '\n' && ch !== f4[i]).length;
+    assert(changed >= 12, `too few cells changed over 500ms: ${changed}`);
+    assert(asciiTsx.includes('export const WorkingFigure') && asciiTsx.includes('preRef.current.textContent = workingFigure('), 'WorkingFigure must update via textContent');
+    assert(!/requestAnimationFrame\s*\(|getContext\s*\(\s*['"]webgl/i.test(asciiTsx), 'Ascii.tsx violated motion budget');
+    assert(/\.work-mask__toggle/.test(stylesCss.slice(stylesCss.lastIndexOf('@media (prefers-reduced-motion: reduce)'))), 'work-mask toggle missing from reduced-motion rule');
+    return `${WORKING_ROWS}x${WORKING_COLS} @ ${WORKING_FPS}fps · ${changed}/${WORKING_ROWS * WORKING_COLS} cells change in 500ms · textContent-only`;
   });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');

@@ -5,8 +5,10 @@ import {
   HALFTONE_FPS,
   HALFTONE_LIGHT,
   HALFTONE_STEP,
+  WORKING_FPS,
   halftoneFigure,
   sparklineGlyphs,
+  workingFigure,
 } from '../lib/ascii.ts';
 import { sphereMotionAllowed } from '../lib/motion.ts';
 
@@ -112,6 +114,61 @@ export const HalftoneFigure: React.FC = () => {
   return (
     <pre className="halftone" aria-hidden="true">
       {text}
+    </pre>
+  );
+};
+
+/**
+ * Miniature 3×13 ASCII working ribbon shown while the agent is working before final answer text
+ * starts. Same motion budget as HalftoneFigure: 8 fps, direct textContent writes only (no layout,
+ * no rAF, no WebGL/filters), pauses when document.hidden, and freezes byte-identically on frame 0
+ * under prefers-reduced-motion: reduce.
+ */
+export const WorkingFigure: React.FC = () => {
+  const preRef = React.useRef<HTMLPreElement | null>(null);
+  const frameRef = React.useRef(0);
+  const [reduced, setReduced] = React.useState(false);
+  const [hidden, setHidden] = React.useState(false);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReduced(query.matches);
+    update();
+    query.addEventListener?.('change', update);
+    return () => query.removeEventListener?.('change', update);
+  }, []);
+
+  React.useEffect(() => {
+    const update = () => setHidden(document.hidden);
+    update();
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
+
+  React.useEffect(() => {
+    if (reduced) {
+      frameRef.current = 0;
+      if (preRef.current) {
+        preRef.current.textContent = workingFigure(0);
+      }
+    }
+  }, [reduced]);
+
+  React.useEffect(() => {
+    if (!sphereMotionAllowed(reduced, hidden)) return;
+    const timer = window.setInterval(() => {
+      frameRef.current += 1;
+      if (preRef.current) {
+        preRef.current.textContent = workingFigure(frameRef.current);
+      }
+    }, 1000 / WORKING_FPS);
+    return () => window.clearInterval(timer);
+  }, [reduced, hidden]);
+
+  return (
+    <pre ref={preRef} className="work-mask__art" aria-hidden="true">
+      {workingFigure(0)}
     </pre>
   );
 };

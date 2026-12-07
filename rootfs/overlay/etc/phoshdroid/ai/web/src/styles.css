@@ -35,6 +35,8 @@
   --hair: rgba(18, 16, 14, 0.14);
   --hair-strong: rgba(18, 16, 14, 0.9);
   --field: rgba(18, 16, 14, 0.045);
+  /* Subtle ~4% ink-over-paper field wash distinguishing human turns from bare-paper agent turns. */
+  --user-turn-bg: #ece8e2;
 
   /* Composer control tokens: warm neutral ink stops on paper, all >=3:1 for boundaries. */
   --control-border: #5f5a52;
@@ -68,6 +70,7 @@
     --hair: rgba(237, 231, 220, 0.17);
     --hair-strong: rgba(237, 231, 220, 0.9);
     --field: rgba(237, 231, 220, 0.05);
+    --user-turn-bg: #161514;
 
     --control-border: #9a958c;
     --control-disabled-border: #76726a;
@@ -1060,6 +1063,23 @@ textarea:focus-visible,
   gap: 10px;
 }
 
+/* Human turns carry a subtle ~4% field wash and a 1px ink-3 left rule; agent turns stay bare
+   paper. No box border, no radius, no shadow — a surface distinction, not a card. */
+.msg-row--user {
+  background: var(--user-turn-bg);
+  border-left: 1px solid var(--ink-3);
+  border-top: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 10px 12px 2px 12px;
+}
+
+.msg-row--assistant {
+  background: transparent;
+}
+
 .msg-head {
   display: flex;
   align-items: baseline;
@@ -1248,6 +1268,170 @@ textarea:focus-visible,
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
+}
+
+/* ---- working mask: hides pre-answer thinking/tools behind animated ASCII ---- */
+.work-mask {
+  width: 100%;
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+  background: transparent;
+}
+
+.work-mask__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 0;
+}
+
+.work-mask__lead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.work-mask__art {
+  margin: 0;
+  padding: 0;
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.05;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  white-space: pre;
+  user-select: none;
+}
+
+.work-mask__status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.work-mask__title-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.work-mask__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 auto;
+}
+
+.work-mask__label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.work-mask__elapsed {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.work-mask__sub {
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.work-mask--settled .work-mask__bar {
+  padding: 4px 0;
+}
+
+.work-mask__summary {
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.work-mask__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 10px;
+  flex: 0 0 auto;
+  border: 1px solid var(--control-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.work-mask__toggle:hover {
+  border-color: var(--ink);
+}
+
+.work-mask__toggle--open {
+  border-color: var(--ink);
+  background: var(--field-on);
+  font-weight: 700;
+}
+
+.work-mask__chev {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.work-mask__body {
+  border-top: 1px solid var(--hair);
+  padding: 10px 0 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.work-mask__thinking {
+  margin: 0;
+  padding: 6px 0 6px 10px;
+  border-left: 1px solid var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.work-mask__empty {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-2);
 }
 
 .spin {
@@ -2751,6 +2935,7 @@ textarea:focus-visible,
   .sidebar--drawer,
   .chats-btn,
   .chats-icon__bar,
+  .work-mask__toggle,
   .msg-row,
   .msg-bubble,
   .tool-card,

@@ -9,16 +9,20 @@ import {
   useAuiState,
   type DataMessagePartProps,
   type TextMessagePartProps,
-  type ToolCallMessagePartProps,
 } from '@assistant-ui/react';
 import { AlertTriangle, VolumeX } from 'lucide-react';
 import type { EngineState, ToolCardState, ToolDecision, UiMessage } from '../lib/types.ts';
 import { formatMessageClock, rowLabel } from '../lib/ascii.ts';
 import { micControlState, voiceMenuControlState } from '../lib/composer.ts';
 import { liveStatsLineParts, statsLineParts, type StatsLineParts } from '../lib/timeline.ts';
-import { normalizeToolApproval, normalizeToolStatus } from '../lib/toolState.ts';
 import { markVoicePrompt, type VoiceUiState } from '../lib/voice.ts';
-import { HalftoneFigure, Sparkline } from './Ascii.tsx';
+import {
+  analyzeWorkMask,
+  formatElapsedSeconds,
+  stripThinkingForDisplay,
+  type WorkMaskAnalysis,
+} from '../lib/workingMask.ts';
+import { HalftoneFigure, Sparkline, WorkingFigure } from './Ascii.tsx';
 import { MarkdownRenderer } from './MarkdownRenderer.tsx';
 import { NoticeNote } from './NoticeNote.tsx';
 import { ToolCard } from './ToolCard.tsx';
@@ -30,6 +34,9 @@ export interface ThreadCallbacksContextValue {
   statsSeries: ReadonlyArray<{ id: string; tokPerSec: number }>;
   /** Position of every message in the timeline, printed as the turn label `01`, `02`, … */
   turnIndex: ReadonlyMap<string, number>;
+  /** Per-chat, non-persisted disclosure state for the streaming working mask. */
+  thinkingOpen: boolean;
+  onToggleThinking: () => void;
   onToolDecision: (toolId: string, decision: ToolDecision) => void;
   /** Regenerates the last answer — the Retry on a failed turn and the header's retry path. */
   onRetryLast: () => void;
@@ -40,6 +47,8 @@ export const ThreadCallbacksContext = createContext<ThreadCallbacksContextValue>
   uiMessagesById: new Map(),
   statsSeries: [],
   turnIndex: new Map(),
+  thinkingOpen: false,
+  onToggleThinking: () => {},
   onToolDecision: () => {},
   onRetryLast: () => {},
 });
@@ -60,7 +69,9 @@ function composerApi(aui: ReturnType<typeof useAui>): ComposerApi | null {
 }
 
 const MarkdownTextPart: React.FC<TextMessagePartProps> = ({ text }) => {
-  return <MarkdownRenderer text={text} />;
+  const display = stripThinkingForDisplay(text);
+  if (!display) return null;
+  return <MarkdownRenderer text={display} />;
 };
 
 const NoticeDataPart: React.FC<DataMessagePartProps> = ({ data }) => {
@@ -69,34 +80,12 @@ const NoticeDataPart: React.FC<DataMessagePartProps> = ({ data }) => {
   return <NoticeNote text={text} />;
 };
 
-const ShellToolPart: React.FC<ToolCallMessagePartProps> = ({ toolCallId, args, result }) => {
-  const { toolsById, onToolDecision } = useContext(ThreadCallbacksContext);
-  const liveCard = toolsById.get(toolCallId);
-
-  const fallbackArgs = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
-  const fallbackResult = (result && typeof result === 'object' ? result : {}) as Record<
-    string,
-    unknown
-  >;
-
-  const card: ToolCardState = liveCard ?? {
-    id: toolCallId,
-    command: String(fallbackArgs.command ?? ''),
-    cwd: typeof fallbackArgs.cwd === 'string' ? fallbackArgs.cwd : undefined,
-    why:
-      typeof fallbackArgs.why === 'string'
-        ? fallbackArgs.why
-        : typeof fallbackArgs.reason === 'string'
-          ? fallbackArgs.reason
-          : undefined,
-    status: normalizeToolStatus(fallbackResult.status ?? 'pending'),
-    exitCode: typeof fallbackResult.exitCode === 'number' ? fallbackResult.exitCode : null,
-    output: typeof fallbackResult.output === 'string' ? fallbackResult.output : '',
-    approval: normalizeToolApproval(fallbackResult.approval),
-  };
-
-  return <ToolCard card={card} onDecision={onToolDecision} />;
-};
+/**
+ * Tool parts never render bare in the thread: pending approvals mount directly below the work
+ * row so decisions are never blocked, and running/completed tool cards live collapsed inside the
+ * `THINKING >` disclosure both while working and after the answer arrives.
+ */
+const HiddenToolPart: React.FC = () => null;
 
 const EmptyAssistantPart: React.FC = () => {
   const msgId = useAuiState((s) => s.message.id);
@@ -223,20 +212,121 @@ const EditComposer: React.FC = () => {
   );
 };
 
+const WorkDisclosure: React.FC<{
+  msgId: string;
+  active: boolean;
+  startedAtMs: number;
+  mask: WorkMaskAnalysis;
+  thinkingOpen: boolean;
+  onToggleThinking: () => void;
+  onToolDecision: (toolId: string, decision: ToolDecision) => void;
+}> = ({ msgId, active, startedAtMs, mask, thinkingOpen, onToggleThinking, onToolDecision }) => {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!active) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active, startedAtMs]);
+
+  const elapsed = formatElapsedSeconds(startedAtMs, nowMs);
+  const disclosureId = `work-mask-body-${msgId}`;
+  const hiddenToolCount = mask.hiddenParts.filter((p) => p.kind === 'tool').length;
+  const stepSummary =
+    hiddenToolCount > 0
+      ? `${hiddenToolCount} ${hiddenToolCount === 1 ? 'step' : 'steps'}`
+      : mask.thinkingText
+        ? 'thought'
+        : null;
+  const activeSubLabel =
+    mask.pendingToolParts.length > 0
+      ? 'awaiting approval'
+      : mask.hasRunningTool
+        ? 'running command'
+        : stepSummary;
+
+  return (
+    <section
+      className={`work-mask${active ? ' work-mask--active' : ' work-mask--settled'}`}
+      aria-label={active ? 'Agent working' : 'Agent work steps'}
+    >
+      <div className="work-mask__bar">
+        {active ? (
+          <div className="work-mask__lead" role="status" aria-live="polite">
+            <WorkingFigure />
+            <div className="work-mask__status">
+              <span className="work-mask__title-line">
+                <span className="work-mask__dot" aria-hidden="true" />
+                <span className="work-mask__label">working</span>
+                <span className="work-mask__elapsed">{elapsed}</span>
+              </span>
+              {activeSubLabel && <span className="work-mask__sub">{activeSubLabel}</span>}
+            </div>
+          </div>
+        ) : (
+          <div className="work-mask__lead">
+            <span className="work-mask__summary">{stepSummary ?? 'steps'}</span>
+          </div>
+        )}
+        <button
+          type="button"
+          className={`work-mask__toggle${thinkingOpen ? ' work-mask__toggle--open' : ''}`}
+          aria-expanded={thinkingOpen}
+          aria-controls={disclosureId}
+          onClick={onToggleThinking}
+        >
+          <span>thinking</span>
+          <span className="work-mask__chev" aria-hidden="true">
+            {thinkingOpen ? '▾' : '>'}
+          </span>
+        </button>
+      </div>
+
+      {thinkingOpen && (
+        <div id={disclosureId} className="work-mask__body">
+          {mask.hiddenParts.map((part) => {
+            if (part.kind === 'tool') {
+              return <ToolCard key={part.id} card={part.tool} onDecision={onToolDecision} />;
+            }
+            if (part.kind === 'notice') {
+              return <NoticeNote key={part.id} text={part.text} />;
+            }
+            return null;
+          })}
+          {mask.thinkingText && <pre className="work-mask__thinking">{mask.thinkingText}</pre>}
+          {mask.hiddenParts.length === 0 && !mask.thinkingText && (
+            <p className="work-mask__empty">Waiting for the model…</p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};
+
 const AssistantMessage: React.FC = () => {
   const msgId = useAuiState((s) => s.message.id);
   const isLast = useAuiState((s) => s.message.isLast);
-  const { uiMessagesById, statsSeries, turnIndex, onRetryLast } = useContext(
-    ThreadCallbacksContext,
-  );
+  const {
+    uiMessagesById,
+    statsSeries,
+    turnIndex,
+    thinkingOpen,
+    onToggleThinking,
+    onToolDecision,
+    onRetryLast,
+  } = useContext(ThreadCallbacksContext);
   const uiMsg = uiMessagesById.get(msgId);
 
   const isStreaming = Boolean(uiMsg?.isStreaming);
   const truncated = Boolean(uiMsg?.truncated);
   const parts = uiMsg?.parts ?? [];
   const hasAnyParts = parts.length > 0;
-  const hasPendingTool = parts.some((p) => p.kind === 'tool' && p.tool.status === 'pending');
-  const hasRunningTool = parts.some((p) => p.kind === 'tool' && p.tool.status === 'running');
+  const mask = analyzeWorkMask(uiMsg);
+  const showWorkMask = mask.shouldMask;
+  const showWorkRow = showWorkMask || mask.hasWork;
+  const hasPendingTool = mask.pendingToolParts.length > 0;
+  const hasRunningTool = mask.hasRunningTool;
   const liveLabel = isStreaming
     ? hasPendingTool
       ? 'Awaiting tool approval…'
@@ -247,6 +337,7 @@ const AssistantMessage: React.FC = () => {
 
   const stamp = formatMessageClock(uiMsg?.createdAt);
   const index = turnIndex.get(msgId);
+  const startedAtMs = uiMsg?.liveMetrics?.startedAtMs ?? uiMsg?.createdAt?.getTime() ?? Date.now();
 
   const seriesIndex = statsSeries.findIndex((entry) => entry.id === msgId);
   const series =
@@ -263,22 +354,38 @@ const AssistantMessage: React.FC = () => {
         {stamp && <span className="msg-time">{stamp}</span>}
       </div>
 
-      <div className={`msg-bubble msg-bubble--assistant${isStreaming ? ' msg-bubble--streaming' : ''}`}>
-        <MessagePrimitive.Parts
-          components={{
-            Text: MarkdownTextPart,
-            Empty: EmptyAssistantPart,
-            data: {
-              by_name: {
-                notice: NoticeDataPart,
+      <div className={`msg-bubble msg-bubble--assistant${isStreaming && !showWorkMask ? ' msg-bubble--streaming' : ''}`}>
+        {showWorkRow && (
+          <WorkDisclosure
+            msgId={msgId}
+            active={showWorkMask}
+            startedAtMs={startedAtMs}
+            mask={mask}
+            thinkingOpen={thinkingOpen}
+            onToggleThinking={onToggleThinking}
+            onToolDecision={onToolDecision}
+          />
+        )}
+        {mask.pendingToolParts.map((part) => (
+          <ToolCard key={part.id} card={part.tool} onDecision={onToolDecision} />
+        ))}
+        {!showWorkMask && (
+          <MessagePrimitive.Parts
+            components={{
+              Text: MarkdownTextPart,
+              Empty: EmptyAssistantPart,
+              data: {
+                by_name: {
+                  notice: NoticeDataPart,
+                },
+                Fallback: NoticeDataPart,
               },
-              Fallback: NoticeDataPart,
-            },
-            tools: {
-              Override: ShellToolPart,
-            },
-          }}
-        />
+              tools: {
+                Override: HiddenToolPart,
+              },
+            }}
+          />
+        )}
         {uiMsg?.errorText && (
           <div className="msg-error" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
@@ -298,7 +405,7 @@ const AssistantMessage: React.FC = () => {
 
       <div className="msg-footer">
         <div className="msg-meta">
-          {isStreaming && hasAnyParts && liveLabel && (
+          {isStreaming && !showWorkMask && hasAnyParts && liveLabel && (
             <span className="meta-live" role="status" aria-live="polite">
               <span>{liveLabel}</span>
             </span>

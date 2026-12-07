@@ -41,6 +41,43 @@ export const HALFTONE_FPS = 8;
 export const HALFTONE_TURN_SECONDS = 18;
 export const HALFTONE_STEP = (Math.PI * 2) / (HALFTONE_FPS * HALFTONE_TURN_SECONDS);
 
+/** Working-mask miniature ASCII ribbon: same 8 fps budget, 3×13 pure-ASCII grid, 4 s loop. */
+export const WORKING_FPS = HALFTONE_FPS;
+export const WORKING_ROWS = 3;
+export const WORKING_COLS = 13;
+export const WORKING_PERIOD_FRAMES = 32;
+
+/**
+ * Small deterministic ASCII interference ribbon for the streaming working mask.
+ * Pure function of integer `frame`: uses only HALFTONE_RAMP ASCII glyphs, no Math.random,
+ * no clock reads. Frame 0 is the reduced-motion rest figure.
+ */
+export function workingFigure(
+  frame = 0,
+  rows = WORKING_ROWS,
+  cols = WORKING_COLS,
+): string {
+  const step = ((Math.trunc(frame) % WORKING_PERIOD_FRAMES) + WORKING_PERIOD_FRAMES) % WORKING_PERIOD_FRAMES;
+  const phase = (step / WORKING_PERIOD_FRAMES) * Math.PI * 2;
+  const out: string[] = [];
+  for (let r = 0; r < rows; r += 1) {
+    let line = '';
+    const ry = rows > 1 ? (r - (rows - 1) / 2) / ((rows - 1) / 2) : 0;
+    for (let c = 0; c < cols; c += 1) {
+      const u = cols > 1 ? c / (cols - 1) : 0.5;
+      const cx = u * Math.PI * 2;
+      const w1 = 0.5 + 0.5 * Math.sin(cx - phase + ry * 0.9);
+      const w2 = 0.5 + 0.5 * Math.cos(cx * 2 + phase - ry * 1.1);
+      const env = 0.65 + 0.35 * Math.sin(u * Math.PI);
+      const level = Math.max(0.08, Math.min(0.99, (w1 * 0.62 + w2 * 0.38) * env));
+      const idx = Math.min(HALFTONE_RAMP.length - 1, Math.floor(level * HALFTONE_RAMP.length));
+      line += HALFTONE_RAMP[idx];
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 /** The globe's graticule: one line every 30° of longitude and latitude. */
 const GRATICULE = Math.PI / 6;
 
