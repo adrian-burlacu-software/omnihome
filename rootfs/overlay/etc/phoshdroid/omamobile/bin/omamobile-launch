@@ -40,6 +40,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 HYPRCTL = os.environ.get("OMAMOBILE_HYPRCTL", "hyprctl")
 # The launch rule: windows of the started process open on a new empty workspace.
@@ -56,6 +57,17 @@ GENERIC = {"desktop", "app", "application", "client", "gui", "main", "launcher"}
 
 def warn(message):
     print("omamobile-launch: " + message, file=sys.stderr)
+    log(message)
+
+
+def log(message):
+    """A line in /tmp/omamobile-launch.log: the shell swallows stderr, so a
+    launch that fails leaves no trace anywhere else."""
+    try:
+        with open("/tmp/omamobile-launch.log", "a") as handle:
+            handle.write(message + "\n")
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------- Hyprland
@@ -175,13 +187,41 @@ def shell_command(argv):
     return " ".join(parts)
 
 
+def hyprland_exec_works():
+    """Whether Hyprland's Lua exec actually starts a command here.
+
+    hyprctl eval answers "ok" for a request it accepted, not for one that
+    ran, and this Hyprland (0.56 under proot) accepts the exec and starts
+    nothing. Prove it with a marker before trusting it with a launch."""
+    marker = "/tmp/omamobile-hypr-exec-probe"
+    try:
+        os.unlink(marker)
+    except OSError:
+        pass
+    hyprctl("eval", exec_lua(shell_command(["touch", marker])))
+    deadline = time.time() + 1.0
+    while time.time() < deadline:
+        if os.path.exists(marker):
+            try:
+                os.unlink(marker)
+            except OSError:
+                pass
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def launch(argv):
     """argv on a new empty workspace, through Hyprland's exec with the rule."""
     ensure_empty_screen()
-    ok, out = hyprctl("eval", exec_lua(shell_command(argv)))
-    if ok:
-        return True
-    warn("Hyprland exec failed (%s); starting %s directly" % (out, argv[0]))
+    if hyprland_exec_works():
+        ok, out = hyprctl("eval", exec_lua(shell_command(argv)))
+        log("launch %r ok=%r out=%r" % (argv, ok, out))
+        if ok:
+            return True
+        warn("Hyprland exec failed (%s); starting %s directly" % (out, argv[0]))
+    else:
+        log("launch %r: Hyprland exec starts nothing here, spawning directly" % (argv,))
     return spawn(argv)
 
 
@@ -351,11 +391,14 @@ def cmd_app(args):
         if window and norm_address(window.get("address")):
             if focus_window(norm_address(window["address"])):
                 return 0
-    # Omarchy's own launch path (AppLibrary.launch): gtk-launch resolves the
-    # entry, in a scope under app-graphical.slice. The suffix keeps ids such
-    # as org.telegram.desktop resolving.
-    # Without systemd (the Android guest) there is no uwsm-app, so the scope
-    # is skipped and gtk-launch runs directly.
+    # gtk-launch is a GIO helper: it needs a session bus and an installed app
+    # registration, neither of which the Android guest has, so it exits
+    # cleanly having started nothing. Start the entry's own Exec instead,
+    # and keep gtk-launch for an id whose entry cannot be read.
+    entry_file = find_desktop_file(app_id)
+    words = exec_words(read_entry(entry_file).get("Exec")) if entry_file else []
+    if words:
+        return 0 if launch(scoped(words)) else 1
     return 0 if launch(scoped(["gtk-launch", app_id + ".desktop"])) else 1
 
 
@@ -371,8 +414,14 @@ def scoped(argv):
     nothing can account for what it uses, limit it or pause it by itself,
     and it shares the compositor's fate. uwsm-app gives it a scope under the
     user's app-graphical.slice. Left as it is where the command already
-    brings its own unit, or uwsm-app isn't installed."""
+    brings its own unit, or uwsm-app isn't installed.
+
+    The Android guest ships uwsm-app without systemd, where it dispatches to
+    a manager that is not there and starts nothing, so the scope is offered
+    only when systemd is actually the init."""
     if os.path.basename(argv[0]) in SCOPED:
+        return argv
+    if not os.path.isdir("/run/systemd/system"):
         return argv
     for directory in (os.environ.get("PATH") or os.defpath).split(os.pathsep):
         if directory and os.access(os.path.join(directory, "uwsm-app"), os.X_OK):
