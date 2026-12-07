@@ -182,6 +182,15 @@ async function until(expr, what, ms = 15000) {
   throw new Error(`timed out waiting for ${what}`);
 }
 const click = (sel) => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('no ${sel}'); el.click(); return true; })()`);
+// The title row keeps one overflow control; settings and export live inside its sheet.
+async function openMore() {
+  await click('button[aria-label="More actions"]');
+  await until(`!!document.querySelector('.more-sheet')`, 'more sheet');
+}
+async function closeMore() {
+  await click('button[aria-label="Close more"]');
+  await sleep(250);
+}
 async function type(text) {
   await js(`document.querySelector('textarea[aria-label="Message input"]').focus()`);
   await cdp('Input.insertText', { text });
@@ -247,10 +256,15 @@ await sleep(400);
 await shot('03-sidebar-open-paper');
 await click('button[aria-label="Close sidebar"]');
 await sleep(300);
+await openMore();
 await click('button[aria-label="Chat settings"]');
 await until(`!!document.querySelector('[aria-labelledby="settings-dialog-title"]')`, 'settings sheet');
 await shot('03b-settings-sheet-paper');
 await click('button[aria-label="Close settings"]');
+await sleep(250);
+await openMore();
+await shot('03c-more-sheet-paper');
+await closeMore();
 await sleep(300);
 await click('button[aria-label="Toggle conversations sidebar"]');
 await sleep(400);
@@ -353,11 +367,13 @@ await shot('09-keyboard-open-paper');
 await click('.tool-card[data-tool-status="pending"] .btn--primary');
 await until(`!!document.querySelector('.tool-card[data-tool-status="ok"]') && !!document.querySelector('button[aria-label="Send message"]')`, 'approved command result');
 await viewport(1280, 800, 'light');
+await openMore();
 await click('button[aria-label="Export chat"]');
 await until(`!!document.querySelector('.export-popover')`, 'export menu');
 await click('.export-popover__item:nth-of-type(3)');
 await until(`/copied markdown/i.test(document.querySelector('.export-popover')?.textContent ?? '')`, 'copy feedback', 4000);
 await shot('10b-export-menu-copied-paper');
+await closeMore();
 await sleep(1200);
 await viewport(1280, 800, 'dark');
 await shot('11-desktop-docked-paper');
@@ -443,6 +459,7 @@ await shot('18-chat-360x640-paper');
 
 // ---- the alternative palette, chosen in the sheet: no reload, one attribute write ----
 await viewport(412, 892, 'dark');
+await openMore();
 await click('button[aria-label="Chat settings"]');
 await until(`!!document.querySelector('[data-theme-option="night"]')`, 'theme control');
 await shot('21-settings-sheet-paper-control');

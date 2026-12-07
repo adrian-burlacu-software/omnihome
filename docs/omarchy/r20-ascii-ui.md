@@ -512,3 +512,14 @@ are gone, replaced by a paper set plus a night cover.
    the voice menu and the speaking strip, since those features exist.
 7. **Stats size.** Plate 9px; app 11px tabular with the sparkline from the third measured turn.
 8. **Night.** The plate is paper only; night exists only in the app.
+
+## Header row
+
+The title row is now two text controls and nothing else: `CHATS` on the left (tracked caps, 44px,
+still `aria-label="Toggle conversations sidebar"`) and `MORE` on the right (`aria-label="More
+actions"`); the title is mono at 12px with the `● WARM · <model>` line under it. The model picker,
+per-chat settings and the export menu moved into the `more` sheet — portalled to the body so it stacks
+above the composer and the drawer — keeping their own labels (`Select model`, `Chat settings`,
+`Export chat`). No square glyph box, no chevron beside a chip, no second icon shape; there are no
+model download/delete actions in the web app to move, so nothing was orphaned. Frames `01`, `03`,
+`03b`, `03c` (the sheet itself) and `21c` confirm the row is quiet in both palettes.
