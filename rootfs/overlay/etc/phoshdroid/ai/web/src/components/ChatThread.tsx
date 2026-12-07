@@ -14,6 +14,7 @@ import {
 import { AlertTriangle, VolumeX } from 'lucide-react';
 import type { EngineState, ToolCardState, ToolDecision, UiMessage } from '../lib/types.ts';
 import { formatMessageClock, rowLabel } from '../lib/ascii.ts';
+import { agentControlState, micControlState, voiceMenuControlState } from '../lib/composer.ts';
 import { liveStatsLineParts, statsLineParts, type StatsLineParts } from '../lib/timeline.ts';
 import { normalizeToolApproval, normalizeToolStatus } from '../lib/toolState.ts';
 import { markVoicePrompt, type VoiceUiState } from '../lib/voice.ts';
@@ -486,6 +487,41 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
     if (isStreaming) setVoiceMenuOpen(false);
   }, [isStreaming]);
 
+  // Brief non-colour confirmation when a message is dispatched (cleared on stream end or timer).
+  const [justSent, setJustSent] = useState(false);
+  const sentTimerRef = useRef<number | null>(null);
+  const prevStreamingRef = useRef(isStreaming);
+
+  const flashSent = () => {
+    setJustSent(true);
+    if (sentTimerRef.current !== null) window.clearTimeout(sentTimerRef.current);
+    sentTimerRef.current = window.setTimeout(() => {
+      sentTimerRef.current = null;
+      setJustSent(false);
+    }, 350);
+  };
+
+  useEffect(() => {
+    const wasStreaming = prevStreamingRef.current;
+    prevStreamingRef.current = isStreaming;
+    if (!wasStreaming && isStreaming) {
+      flashSent();
+    } else if (wasStreaming && !isStreaming) {
+      if (sentTimerRef.current !== null) {
+        window.clearTimeout(sentTimerRef.current);
+        sentTimerRef.current = null;
+      }
+      setJustSent(false);
+    }
+  }, [isStreaming]);
+
+  useEffect(
+    () => () => {
+      if (sentTimerRef.current !== null) window.clearTimeout(sentTimerRef.current);
+    },
+    [],
+  );
+
   // The welcome card is a page, not a conversation: it opens at the top even when it is taller
   // than a short screen. Without this the viewport's bottom anchor shows it already scrolled.
   useEffect(() => {
@@ -571,6 +607,9 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
 
   const modelLabel = engineModel || selectedModel || 'no model';
   const stateLabel = engineState;
+  const micState = micControlState(voice.listening, isStreaming);
+  const agentState = agentControlState(agentMode);
+  const voiceMenuState = voiceMenuControlState(voiceMenuOpen);
 
   return (
     <ThreadPrimitive.Root className="thread-root">
@@ -683,7 +722,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
       </div>
 
       <div className="composer-dock">
-        <ComposerPrimitive.Root className="composer-box">
+        <ComposerPrimitive.Root className="composer-box" data-sent={justSent ? 'true' : undefined}>
           {voiceStrip && (
             <div
               className={`voice-strip${voiceStrip.kind === 'error' ? ' voice-strip--error' : ''}${
@@ -714,6 +753,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
             <ComposerPrimitive.Input
               className="composer-input"
               placeholder={voice.listening ? 'Speak now…' : 'Message'}
+              minRows={1}
               rows={1}
               maxRows={6}
               submitMode="enter"
@@ -728,16 +768,16 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                 type="button"
                 id="agent-mode-toggle"
                 role="switch"
-                aria-checked={agentMode}
-                aria-pressed={agentMode}
-                className={`agent-switch${agentMode ? ' agent-switch--on' : ''}`}
+                aria-checked={agentState.checked}
+                aria-pressed={agentState.checked}
+                className={`agent-switch${agentState.checked ? ' agent-switch--on' : ''}`}
                 onClick={onToggleAgentMode}
                 disabled={isStreaming}
                 title="Toggle shell tool execution mode"
               >
-                <span>agent</span>
+                <span>{agentState.label}</span>
                 <span className="agent-switch__dot" aria-hidden="true">
-                  {agentMode ? '●' : '○'}
+                  {agentState.glyph}
                 </span>
               </button>
             </div>
@@ -758,43 +798,66 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                   )}
                   <button
                     type="button"
-                    className={`icon-btn voice-btn${voice.listening ? ' voice-btn--live' : ''}`}
+                    className={`icon-btn voice-btn${
+                      micState.state === 'listening'
+                        ? ' voice-btn--live'
+                        : micState.state === 'streaming'
+                          ? ' voice-btn--streaming'
+                          : ''
+                    }`}
+                    data-mic-state={micState.state}
                     onClick={onToggleListening}
                     disabled={isStreaming}
                     aria-pressed={voice.listening}
                     aria-label={voice.listening ? 'Stop voice input' : 'Start voice input'}
                     title={
-                      voice.listening
-                        ? 'Stop listening'
-                        : voicePrefs.handsFree
-                          ? 'Speak to Omdroid Agent · hands-free on'
-                          : 'Speak to Omdroid Agent'
+                      isStreaming
+                        ? 'Voice input paused while replying'
+                        : voice.listening
+                          ? 'Stop listening'
+                          : voicePrefs.handsFree
+                            ? 'Speak to Omdroid Agent · hands-free on'
+                            : 'Speak to Omdroid Agent'
                     }
                   >
                     <span className="voice-btn__label" aria-hidden="true">
-                      mic
+                      {micState.label}
                     </span>
-                    <span aria-hidden="true">{voice.listening ? '■' : '◉'}</span>
+                    {micState.glyph && (
+                      <span className="voice-btn__glyph" aria-hidden="true">
+                        {micState.glyph}
+                      </span>
+                    )}
                   </button>
                   <button
                     type="button"
                     ref={voiceBtnRef}
-                    className="icon-btn voice-menu-btn"
-                    aria-expanded={voiceMenuOpen}
+                    className={`icon-btn voice-menu-btn${voiceMenuState.expanded ? ' voice-menu-btn--open' : ''}`}
+                    aria-expanded={voiceMenuState.expanded}
                     aria-label="Voice options"
                     title="Voice options"
                     onClick={() => setVoiceMenuOpen((prev) => !prev)}
                   >
-                    <span aria-hidden="true">▴</span>
+                    <span className="voice-menu-btn__label" aria-hidden="true">
+                      {voiceMenuState.label}
+                    </span>
+                    <span className="voice-menu-btn__glyph" aria-hidden="true">
+                      {voiceMenuState.glyph}
+                    </span>
                   </button>
                 </>
               )}
 
               <AuiIf condition={(s) => !s.thread.isRunning}>
-                <ComposerPrimitive.Send className="send-btn" aria-label="Send message">
-                  <span>send</span>
+                <ComposerPrimitive.Send
+                  className="send-btn"
+                  aria-label="Send message"
+                  data-sent={justSent ? 'true' : undefined}
+                  onClick={() => flashSent()}
+                >
+                  <span>{justSent ? 'sent' : 'send'}</span>
                   <span className="send-btn__key" aria-hidden="true">
-                    →
+                    {justSent ? '·' : '→'}
                   </span>
                 </ComposerPrimitive.Send>
               </AuiIf>
@@ -803,10 +866,13 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                   type="button"
                   className="stop-btn"
                   aria-label="Stop generation"
+                  data-sent={justSent ? 'true' : undefined}
                   onClick={onStop}
                 >
                   <span>stop</span>
-                  <span aria-hidden="true">■</span>
+                  <span className="stop-btn__glyph" aria-hidden="true">
+                    ■
+                  </span>
                 </button>
               </AuiIf>
             </div>
