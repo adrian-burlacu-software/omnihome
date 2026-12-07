@@ -93,6 +93,7 @@ import com.phoshdroid.app.ai.TensorFoldLaunchDecision
 import com.phoshdroid.app.ai.TensorFoldMasthead
 import com.phoshdroid.app.ai.TensorFoldPalette
 import com.phoshdroid.app.ai.TensorFoldReadinessDecision
+import com.phoshdroid.app.ai.TensorFoldSessionStatus
 import com.phoshdroid.app.ai.TensorFoldStartAction
 import com.phoshdroid.app.ai.TensorFoldWaitPhase
 import com.phoshdroid.app.extraction.AssetExtractor
@@ -129,7 +130,7 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var masthead: LinearLayout
     private lateinit var mastheadBrand: TextView
     private lateinit var mastheadClock: TextView
-    private lateinit var mastheadRule: View
+    private lateinit var mastheadModel: TextView
     private lateinit var statusDot: TextView
     private lateinit var headerDivider: View
     private lateinit var contentFrame: FrameLayout
@@ -150,6 +151,7 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var noModelsCard: LinearLayout
     private lateinit var noModelsText: TextView
     private lateinit var modelsHeading: TextView
+    private lateinit var modelsHeaderDivider: View
     private lateinit var wifiOnlySwitch: SwitchMaterial
     private lateinit var modelListContainer: LinearLayout
     private lateinit var voiceRow: LinearLayout
@@ -254,7 +256,7 @@ class TensorFoldActivity : AppCompatActivity() {
         masthead = findViewById(R.id.masthead)
         mastheadBrand = findViewById(R.id.mastheadBrand)
         mastheadClock = findViewById(R.id.mastheadClock)
-        mastheadRule = findViewById(R.id.mastheadRule)
+        mastheadModel = findViewById(R.id.mastheadModel)
         statusDot = findViewById(R.id.statusDot)
         headerDivider = findViewById(R.id.headerDivider)
         contentFrame = findViewById(R.id.contentFrame)
@@ -275,6 +277,7 @@ class TensorFoldActivity : AppCompatActivity() {
         noModelsCard = findViewById(R.id.noModelsCard)
         noModelsText = findViewById(R.id.noModelsText)
         modelsHeading = findViewById(R.id.modelsHeading)
+        modelsHeaderDivider = findViewById(R.id.modelsHeaderDivider)
         wifiOnlySwitch = findViewById(R.id.wifiOnlySwitch)
         modelListContainer = findViewById(R.id.modelListContainer)
         voiceRow = findViewById(R.id.voiceRow)
@@ -362,7 +365,8 @@ class TensorFoldActivity : AppCompatActivity() {
         refreshRamReadout()
 
         startStopButton.setOnClickListener {
-            if (startInProgress || ProotService.isHeadlessRunning()) {
+            if (startInProgress) return@setOnClickListener
+            if (ProotService.isHeadlessRunning()) {
                 stopSession()
             } else {
                 startSelectedModel()
@@ -485,7 +489,6 @@ class TensorFoldActivity : AppCompatActivity() {
                         webViewLoadedForCurrentSession = false
                         val description = error?.description?.toString() ?: "connection error"
                         showFailure(
-                            status = getString(R.string.tf_status_stopped),
                             detail = getString(R.string.tf_error_webview, description),
                         )
                     }
@@ -510,8 +513,9 @@ class TensorFoldActivity : AppCompatActivity() {
         } catch (e: Exception) {
             android.util.Log.e(TAG, "Failed to parse ${ModelCatalogue.ASSET_NAME}", e)
             showFailure(
-                status = getString(R.string.tf_status_stopped),
                 detail = getString(R.string.tf_error_catalogue, e.message ?: e.javaClass.simpleName),
+                starting = false,
+                headlessRunning = false,
             )
         }
     }
@@ -807,6 +811,7 @@ class TensorFoldActivity : AppCompatActivity() {
                             .putString(KEY_SELECTED_MODEL, entry.id)
                             .apply()
                         clearError()
+                        refreshEngineLine()
                         renderModelRows(forceRebuild = true)
                     }
                 }
@@ -905,7 +910,7 @@ class TensorFoldActivity : AppCompatActivity() {
                             lastHandledDownloadTerminalAtMs = state.atMs
                             refreshInstalledModels()
                             clearError()
-                            updateStartStopButton(running = startInProgress || ProotService.isHeadlessRunning())
+                            updateSessionBar()
                             renderModelRows(forceRebuild = true)
                             Toast.makeText(
                                 this@TensorFoldActivity,
@@ -1133,7 +1138,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 Toast.makeText(this@TensorFoldActivity, getString(toastRes, entry.name), Toast.LENGTH_SHORT).show()
             }
             refreshInstalledModels()
-            updateStartStopButton(running = startInProgress || ProotService.isHeadlessRunning())
+            updateSessionBar()
             renderModelRows(forceRebuild = true)
         }
     }
@@ -1319,10 +1324,9 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     private fun refreshRamReadout() {
-        val (availBytes, totalBytes) = readMemoryInfo()
+        val (availBytes, _) = readMemoryInfo()
         val availGib = availBytes.toDouble() / RamGate.BYTES_PER_GIB
-        val totalGib = totalBytes.toDouble() / RamGate.BYTES_PER_GIB
-        ramLine.text = getString(R.string.tf_free_ram, availGib, totalGib)
+        ramLine.text = getString(R.string.tf_free_ram, availGib)
     }
 
     private fun observeHeadlessExits() {
@@ -1350,10 +1354,10 @@ class TensorFoldActivity : AppCompatActivity() {
         val tail = event.outputTail.trim().ifEmpty { readAiLogTail() }
         val detail = if (tail.isEmpty()) headline else "$headline\n\n$tail"
         showFailure(
-            status = getString(R.string.tf_status_exited, event.exitCode),
             detail = detail,
+            starting = false,
+            headlessRunning = false,
         )
-        updateStartStopButton(running = false)
         renderModelRows()
     }
 
@@ -1366,10 +1370,9 @@ class TensorFoldActivity : AppCompatActivity() {
             )
         when (action) {
             TensorFoldEntryAction.WAIT_STARTING -> {
-                updateStartStopButton(running = true)
+                updateSessionBar(starting = true, headlessRunning = false)
                 renderModelRows()
                 showProgress(
-                    status = getString(R.string.tf_status_starting),
                     detail = getString(R.string.tf_progress_starting_session),
                 )
                 if (activeJob?.isActive != true && ProotService.isHeadlessRunning()) {
@@ -1377,15 +1380,14 @@ class TensorFoldActivity : AppCompatActivity() {
                 }
             }
             TensorFoldEntryAction.SHOW_READY -> {
-                updateStartStopButton(running = true)
+                updateSessionBar(starting = false, headlessRunning = true)
                 renderModelRows()
                 showChatReady()
             }
             TensorFoldEntryAction.ATTACH_WAITING -> {
-                updateStartStopButton(running = true)
+                updateSessionBar(starting = false, headlessRunning = true)
                 renderModelRows()
                 showProgress(
-                    status = getString(R.string.tf_status_waiting_engine),
                     detail = getString(R.string.tf_progress_waiting_engine),
                 )
                 if (activeJob?.isActive != true) {
@@ -1398,10 +1400,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 chatWebView.visibility = View.GONE
                 pickerContainer.visibility = View.VISIBLE
                 progressCard.visibility = View.GONE
-                if (errorCard.visibility != View.VISIBLE) {
-                    statusLine.text = getString(R.string.tf_status_stopped)
-                }
-                updateStartStopButton(running = false)
+                updateSessionBar(starting = false, headlessRunning = false)
                 renderModelRows()
             }
         }
@@ -1429,14 +1428,16 @@ class TensorFoldActivity : AppCompatActivity() {
         when (decision) {
             TensorFoldStartAction.NoModelSelected -> {
                 showFailure(
-                    status = getString(R.string.tf_status_stopped),
                     detail = getString(R.string.tf_error_no_model),
+                    starting = false,
+                    headlessRunning = false,
                 )
             }
             is TensorFoldStartAction.ModelNotInstalled -> {
                 selectedModelId = null
                 noModelsMessage = decision.message
-                updateStartStopButton(running = false)
+                refreshEngineLine()
+                updateSessionBar(starting = false, headlessRunning = false)
                 renderModelRows()
             }
             is TensorFoldStartAction.FallbackToInstalled -> {
@@ -1446,19 +1447,21 @@ class TensorFoldActivity : AppCompatActivity() {
                     .edit()
                     .putString(KEY_SELECTED_MODEL, decision.model.id)
                     .apply()
+                refreshEngineLine()
                 showFailure(
-                    status = getString(R.string.tf_status_stopped),
                     detail = getString(R.string.tf_fallback_to_installed, decision.model.name),
+                    starting = false,
+                    headlessRunning = false,
                 )
-                updateStartStopButton(running = false)
                 renderModelRows()
             }
             TensorFoldStartAction.AlreadyRunning -> Unit
             is TensorFoldStartAction.BlockedByRam -> {
                 android.util.Log.i(TAG, "tensorfold: start blocked by RAM gate: ${decision.check.message}")
                 showFailure(
-                    status = getString(R.string.tf_status_stopped),
                     detail = decision.check.message,
+                    starting = false,
+                    headlessRunning = false,
                 )
             }
             is TensorFoldStartAction.ConfirmLowRam -> {
@@ -1499,7 +1502,11 @@ class TensorFoldActivity : AppCompatActivity() {
         val pageCheck = PageSizeGuard.decide(model.backend, pageSizeBytes(), model.name)
         if (pageCheck is PageSizeDecision.Refused) {
             android.util.Log.i(TAG, "tensorfold: start refused by the page-size guard: ${pageCheck.message}")
-            showFailure(status = getString(R.string.tf_status_stopped), detail = pageCheck.message)
+            showFailure(
+                detail = pageCheck.message,
+                starting = false,
+                headlessRunning = false,
+            )
             return
         }
         clearError()
@@ -1508,7 +1515,7 @@ class TensorFoldActivity : AppCompatActivity() {
         startInProgress = true
         engineReady = false
         webViewLoadedForCurrentSession = false
-        updateStartStopButton(running = true)
+        updateSessionBar(starting = true, headlessRunning = false)
         renderModelRows()
 
         activeJob?.cancel()
@@ -1517,7 +1524,6 @@ class TensorFoldActivity : AppCompatActivity() {
                 try {
                     if (stopDesktopFirst || ProotService.hasLiveProcesses()) {
                         showProgress(
-                            status = getString(R.string.tf_status_starting),
                             detail = getString(R.string.tf_progress_stopping_desktop),
                         )
                         withContext(Dispatchers.IO) {
@@ -1528,7 +1534,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     val prepared = prepareGuestEnvironment()
                     if (!prepared) {
                         startInProgress = false
-                        updateStartStopButton(running = false)
+                        updateSessionBar(starting = false, headlessRunning = false)
                         renderModelRows()
                         return@launch
                     }
@@ -1556,7 +1562,6 @@ class TensorFoldActivity : AppCompatActivity() {
                     android.util.Log.i(TAG, "tensorfold: wrote ai-model=${model.path}, starting headless service")
 
                     showProgress(
-                        status = getString(R.string.tf_status_starting),
                         detail = getString(R.string.tf_progress_starting_session),
                     )
                     ProotService.startHeadless(
@@ -1565,6 +1570,8 @@ class TensorFoldActivity : AppCompatActivity() {
                         modelPath = model.path,
                     )
                     startInProgress = false
+                    refreshEngineLine()
+                    updateSessionBar(starting = false, headlessRunning = true)
                     pollUntilReady()
                 } catch (c: CancellationException) {
                     startInProgress = false
@@ -1575,10 +1582,10 @@ class TensorFoldActivity : AppCompatActivity() {
                     engineReady = false
                     ProotService.stop(applicationContext)
                     showFailure(
-                        status = getString(R.string.tf_status_stopped),
                         detail = "Startup failed: ${e.message ?: e.javaClass.simpleName}",
+                        starting = false,
+                        headlessRunning = false,
                     )
-                    updateStartStopButton(running = false)
                     renderModelRows()
                 }
             }
@@ -1656,17 +1663,15 @@ class TensorFoldActivity : AppCompatActivity() {
                                 if (code != Int.MIN_VALUE) {
                                     getString(R.string.tf_error_exited, code)
                                 } else {
-                                    getString(R.string.tf_status_stopped)
+                                    getString(R.string.tf_error_stopped)
                                 }
                             val tail = ProotService.lastHeadlessOutput.trim().ifEmpty { readAiLogTail() }
                             val detail = if (tail.isEmpty()) headline else "$headline\n\n$tail"
-                            val status =
-                                if (code != Int.MIN_VALUE) {
-                                    getString(R.string.tf_status_exited, code)
-                                } else {
-                                    getString(R.string.tf_status_stopped)
-                                }
-                            showFailure(status = status, detail = detail)
+                            showFailure(
+                                detail = detail,
+                                starting = false,
+                                headlessRunning = false,
+                            )
                         }
                         TensorFoldFailureReason.TIMED_OUT -> {
                             ProotService.stop(applicationContext)
@@ -1674,12 +1679,12 @@ class TensorFoldActivity : AppCompatActivity() {
                             val base = getString(R.string.tf_error_timeout)
                             val detail = if (tail.isEmpty()) base else "$base\n\n$tail"
                             showFailure(
-                                status = getString(R.string.tf_status_timeout),
                                 detail = detail,
+                                starting = false,
+                                headlessRunning = false,
                             )
                         }
                     }
-                    updateStartStopButton(running = false)
                     renderModelRows()
                     return
                 }
@@ -1688,30 +1693,25 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     private fun updateWaitingPhase(phase: TensorFoldWaitPhase) {
-        val (statusRes, progressRes) =
+        val progressRes =
             when (phase) {
-                TensorFoldWaitPhase.STARTING_SESSION ->
-                    R.string.tf_status_starting to R.string.tf_progress_starting_session
-                TensorFoldWaitPhase.WAITING_FOR_ENGINE ->
-                    R.string.tf_status_waiting_engine to R.string.tf_progress_waiting_engine
-                TensorFoldWaitPhase.WAITING_FOR_PROXY ->
-                    R.string.tf_status_waiting_proxy to R.string.tf_progress_waiting_proxy
+                TensorFoldWaitPhase.STARTING_SESSION -> R.string.tf_progress_starting_session
+                TensorFoldWaitPhase.WAITING_FOR_ENGINE -> R.string.tf_progress_waiting_engine
+                TensorFoldWaitPhase.WAITING_FOR_PROXY -> R.string.tf_progress_waiting_proxy
             }
         showProgress(
-            status = getString(statusRes),
             detail = getString(progressRes),
             logTail = ProotService.lastHeadlessOutput,
         )
     }
 
     private fun showChatReady() {
-        statusLine.text = getString(R.string.tf_status_ready)
         progressCard.visibility = View.GONE
         errorCard.visibility = View.GONE
         pickerContainer.visibility = View.GONE
         chatWebView.visibility = View.VISIBLE
         refreshEngineLine()
-        updateChatEntry()
+        updateSessionBar(starting = false, headlessRunning = true)
         if (!webViewLoadedForCurrentSession) {
             webViewLoadedForCurrentSession = true
             chatWebView.loadUrl(TensorFoldEndpoints.CHAT_UI_URL)
@@ -1731,9 +1731,9 @@ class TensorFoldActivity : AppCompatActivity() {
         pickerContainer.visibility = View.VISIBLE
         progressCard.visibility = View.GONE
         clearError()
-        statusLine.text = getString(R.string.tf_status_stopped)
         refreshInstalledModels()
-        updateStartStopButton(running = false)
+        refreshEngineLine(useRunningModel = false)
+        updateSessionBar(starting = false, headlessRunning = false)
         refreshRamReadout()
         renderModelRows()
     }
@@ -1750,7 +1750,6 @@ class TensorFoldActivity : AppCompatActivity() {
 
         if (!File(bootstrapDir, ".extraction_complete").exists()) {
             showProgress(
-                status = getString(R.string.tf_status_extracting),
                 detail = getString(R.string.tf_progress_extracting_termux),
             )
             val extracted =
@@ -1762,8 +1761,9 @@ class TensorFoldActivity : AppCompatActivity() {
                 }
             if (!extracted) {
                 showFailure(
-                    status = getString(R.string.tf_status_stopped),
                     detail = getString(R.string.tf_error_extract_bootstrap),
+                    starting = false,
+                    headlessRunning = false,
                 )
                 return false
             }
@@ -1789,24 +1789,28 @@ class TensorFoldActivity : AppCompatActivity() {
         // runtime. Migration remains owned by the explicit desktop update flow.
         if (File(rootfsDir, ".extraction_complete").exists() &&
             (!GuestRuntimeAccess.matchesTarget(this) || GuestRuntimeAccess.pending(this))) {
-            showFailure(getString(R.string.tf_status_stopped), getString(R.string.tf_error_runtime_update))
+            showFailure(
+                detail = getString(R.string.tf_error_runtime_update),
+                starting = false,
+                headlessRunning = false,
+            )
             return false
         }
         if (!File(rootfsDir, ".extraction_complete").exists()) {
             showProgress(
-                status = getString(R.string.tf_status_extracting),
                 detail = getString(R.string.tf_progress_extracting_rootfs),
             )
             val availableBytes = StatFs(filesDir.absolutePath).availableBytes
             if (availableBytes < BuildConfig.GUEST_IMAGE_REQUIRED_BYTES) {
                 showFailure(
-                    status = getString(R.string.tf_status_stopped),
                     detail =
                         getString(
                             R.string.error_no_space,
                             formatSize(BuildConfig.GUEST_IMAGE_REQUIRED_BYTES),
                             formatSize(availableBytes),
                         ),
+                    starting = false,
+                    headlessRunning = false,
                 )
                 return false
             }
@@ -1820,8 +1824,9 @@ class TensorFoldActivity : AppCompatActivity() {
                 }
             if (!extracted) {
                 showFailure(
-                    status = getString(R.string.tf_status_stopped),
                     detail = getString(R.string.tf_error_extract_rootfs),
+                    starting = false,
+                    headlessRunning = false,
                 )
                 return false
             }
@@ -1831,17 +1836,24 @@ class TensorFoldActivity : AppCompatActivity() {
             withContext(Dispatchers.IO) { GuestRuntimeAccess.prepareImageOverlays(this@TensorFoldActivity, rootfsDir) }
         } catch (error: Exception) {
             if (error is CancellationException) throw error
-            showFailure(getString(R.string.tf_status_stopped), getString(R.string.tf_error_runtime_update))
+            showFailure(
+                detail = getString(R.string.tf_error_runtime_update),
+                starting = false,
+                headlessRunning = false,
+            )
             return false
         }
 
         if (GuestRuntimeAccess.availableRoot(this) == null) {
-            showFailure(getString(R.string.tf_status_stopped), getString(R.string.tf_error_runtime_update))
+            showFailure(
+                detail = getString(R.string.tf_error_runtime_update),
+                starting = false,
+                headlessRunning = false,
+            )
             return false
         }
         if (File(rootfsDir, ".extraction_complete").exists()) {
             showProgress(
-                status = getString(R.string.tf_status_extracting),
                 detail = getString(R.string.tf_progress_syncing_overlay),
             )
             try {
@@ -1866,7 +1878,11 @@ class TensorFoldActivity : AppCompatActivity() {
                 }
             } catch (e: Exception) {
                 android.util.Log.w(TAG, "tensorfold: guest preparation failed: ${e.message}", e)
-                showFailure(getString(R.string.tf_status_stopped), getString(R.string.error_host_runtime_update))
+                showFailure(
+                    detail = getString(R.string.error_host_runtime_update),
+                    starting = false,
+                    headlessRunning = false,
+                )
                 return false
             }
         }
@@ -1930,15 +1946,13 @@ class TensorFoldActivity : AppCompatActivity() {
         }
 
     private fun showProgress(
-        status: String,
         detail: String,
         logTail: String = "",
     ) {
-        statusLine.text = status
         pickerContainer.visibility = View.VISIBLE
         chatWebView.visibility = View.GONE
         progressCard.visibility = View.VISIBLE
-        updateChatEntry()
+        updateSessionBar()
         progressMessage.text = detail
         val trimmed = logTail.trim()
         if (trimmed.isNotEmpty()) {
@@ -1951,16 +1965,16 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     private fun showFailure(
-        status: String,
         detail: String,
+        starting: Boolean = startInProgress,
+        headlessRunning: Boolean = ProotService.isHeadlessRunning(),
     ) {
-        statusLine.text = status
         pickerContainer.visibility = View.VISIBLE
         chatWebView.visibility = View.GONE
         progressCard.visibility = View.GONE
         errorCard.visibility = View.VISIBLE
         errorText.text = detail
-        updateChatEntry()
+        updateSessionBar(starting = starting, headlessRunning = headlessRunning)
     }
 
     private fun clearError() {
@@ -1986,58 +2000,76 @@ class TensorFoldActivity : AppCompatActivity() {
         clockHandler.postDelayed(clockTick, 60_000L - now % 60_000L)
     }
 
-    /** Header line: which model the session would run and where the chat page is served. */
-    private fun refreshEngineLine() {
-        val model = selectedModel()
-        engineLine.text =
-            if (model == null) {
-                getString(R.string.tf_engine_line_none)
-            } else {
-                getString(
-                    R.string.tf_engine_line,
-                    model.name,
-                    TensorFoldEndpoints.CHAT_UI_URL.removePrefix("http://"),
-                )
-            }
+    /** Active or selected model id shown in both the compressed top bar and the MODELS header. */
+    private fun refreshEngineLine(useRunningModel: Boolean = true) {
+        val model =
+            (if (useRunningModel) ProotService.currentHeadlessModelPath?.let { catalogue?.byPath(it) } else null)
+                ?: selectedModel()
+        val label = model?.id ?: getString(R.string.tf_engine_line_none)
+        mastheadModel.text = label
+        engineLine.text = label
     }
 
     private fun updateChatEntry() {
         openChatButton.visibility = if (engineReady) View.VISIBLE else View.GONE
     }
 
-    private fun updateStartStopButton(running: Boolean) {
+    private fun updateSessionBar(
+        starting: Boolean = startInProgress,
+        headlessRunning: Boolean = ProotService.isHeadlessRunning(),
+    ) {
         val colors = palette
-        if (running) {
-            startStopButton.text = getString(R.string.tf_action_stop)
-            startStopButton.isEnabled = true
-            startStopButton.alpha = 1.0f
-            startStopButton.backgroundTintList = ColorStateList.valueOf(colors.surfaceVariant)
-            startStopButton.setTextColor(colors.onSurface)
-            startStopButton.strokeColor = ColorStateList.valueOf(colors.accent)
-            startStopButton.strokeWidth = dpToPx(1.5f)
-            noModelsCard.visibility = View.GONE
-        } else {
-            startStopButton.text = getString(R.string.tf_action_start)
-            val missingMsg = noModelsMessage
-            val canStart = missingMsg == null && selectedModelId != null
-            startStopButton.isEnabled = canStart
-            startStopButton.alpha = 1.0f
-            if (canStart) {
-                startStopButton.backgroundTintList = ColorStateList.valueOf(colors.primary)
-                startStopButton.setTextColor(colors.onPrimary)
-                startStopButton.strokeWidth = 0
-            } else {
+        val missingMsg = noModelsMessage
+        val canStart = missingMsg == null && selectedModelId != null
+        val control =
+            TensorFoldMasthead.startStopState(
+                startInProgress = starting,
+                headlessRunning = headlessRunning,
+                canStart = canStart,
+            )
+
+        statusLine.text =
+            when (control.status) {
+                TensorFoldSessionStatus.STOPPED -> getString(R.string.tf_status_stopped)
+                TensorFoldSessionStatus.STARTING -> getString(R.string.tf_status_starting)
+                TensorFoldSessionStatus.RUNNING -> getString(R.string.tf_status_running)
+            }
+        statusDot.setTextColor(
+            if (control.status == TensorFoldSessionStatus.STOPPED) colors.onSurfaceVariant else colors.accent,
+        )
+
+        startStopButton.text =
+            getString(if (control.isStopAction) R.string.tf_glyph_stop else R.string.tf_glyph_start)
+        startStopButton.contentDescription =
+            getString(if (control.isStopAction) R.string.tf_cd_stop_session else R.string.tf_cd_start_session)
+        ViewCompat.setStateDescription(
+            startStopButton,
+            if (control.busy) getString(R.string.tf_state_starting) else null,
+        )
+        startStopButton.isEnabled = control.enabled
+        startStopButton.alpha = 1.0f
+        startStopButton.strokeColor = ColorStateList.valueOf(colors.outline)
+        startStopButton.strokeWidth = dpToPx(1f)
+        when {
+            !control.enabled -> {
                 startStopButton.backgroundTintList = ColorStateList.valueOf(colors.surfaceVariant)
                 startStopButton.setTextColor(colors.onSurfaceVariant)
-                startStopButton.strokeColor = ColorStateList.valueOf(colors.outline)
-                startStopButton.strokeWidth = dpToPx(1f)
             }
-            if (missingMsg != null) {
-                noModelsText.text = missingMsg
-                noModelsCard.visibility = View.VISIBLE
-            } else {
-                noModelsCard.visibility = View.GONE
+            control.isStopAction -> {
+                startStopButton.backgroundTintList = ColorStateList.valueOf(colors.surface)
+                startStopButton.setTextColor(colors.accentText)
             }
+            else -> {
+                startStopButton.backgroundTintList = ColorStateList.valueOf(colors.surface)
+                startStopButton.setTextColor(colors.onSurface)
+            }
+        }
+
+        if (control.status == TensorFoldSessionStatus.STOPPED && missingMsg != null) {
+            noModelsText.text = missingMsg
+            noModelsCard.visibility = View.VISIBLE
+        } else {
+            noModelsCard.visibility = View.GONE
         }
         updateChatEntry()
     }
@@ -2066,8 +2098,7 @@ class TensorFoldActivity : AppCompatActivity() {
         masthead.setBackgroundColor(colors.background)
         mastheadBrand.setTextColor(colors.onSurface)
         mastheadClock.setTextColor(colors.onSurfaceVariant)
-        mastheadRule.setBackgroundColor(colors.outline)
-        statusDot.setTextColor(colors.accent)
+        mastheadModel.setTextColor(colors.onSurfaceVariant)
         headerDivider.setBackgroundColor(colors.outline)
         statusLine.setTextColor(colors.onSurfaceVariant)
         ramLine.setTextColor(colors.onSurfaceVariant)
@@ -2075,6 +2106,7 @@ class TensorFoldActivity : AppCompatActivity() {
         openChatButton.backgroundTintList = ColorStateList.valueOf(colors.primary)
         openChatButton.setTextColor(colors.onPrimary)
         startStopButton.typeface = monoTypeface
+        updateSessionBar()
 
         progressCard.background = flatFill(colors.background)
         progressRule.setBackgroundColor(colors.outline)
@@ -2091,6 +2123,7 @@ class TensorFoldActivity : AppCompatActivity() {
         noModelsText.setTextColor(colors.onPrimaryContainer)
 
         modelsHeading.setTextColor(colors.onSurfaceVariant)
+        modelsHeaderDivider.setBackgroundColor(colors.outline)
         wifiOnlySwitch.setTextColor(colors.onSurfaceVariant)
         val switchStates =
             arrayOf(
