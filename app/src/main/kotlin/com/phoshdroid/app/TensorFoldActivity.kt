@@ -3,6 +3,7 @@ package com.phoshdroid.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -19,9 +20,12 @@ import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import android.os.SystemClock
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -43,11 +47,19 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.switchmaterial.SwitchMaterial
+import com.phoshdroid.app.agent.EngineProbeStatus
+import com.phoshdroid.app.agent.VoiceBridge
+import com.phoshdroid.app.agent.VoiceChoice
+import com.phoshdroid.app.agent.VoiceRanking
+import com.phoshdroid.app.agent.VoiceSnapshot
 import com.phoshdroid.app.ai.AiModelFile
 import com.phoshdroid.app.ai.DownloadNetworkDecision
 import com.phoshdroid.app.ai.DownloadSpacePlan
@@ -83,7 +95,6 @@ import com.phoshdroid.app.ai.TensorFoldPalette
 import com.phoshdroid.app.ai.TensorFoldReadinessDecision
 import com.phoshdroid.app.ai.TensorFoldStartAction
 import com.phoshdroid.app.ai.TensorFoldWaitPhase
-import com.phoshdroid.app.agent.VoiceBridge
 import com.phoshdroid.app.extraction.AssetExtractor
 import com.phoshdroid.app.extraction.GuestImage
 import com.phoshdroid.app.extraction.GuestImageInstaller
@@ -141,6 +152,15 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var modelsHeading: TextView
     private lateinit var wifiOnlySwitch: SwitchMaterial
     private lateinit var modelListContainer: LinearLayout
+    private lateinit var voiceRow: LinearLayout
+    private lateinit var voiceHeading: TextView
+    private lateinit var voiceQualityBadge: TextView
+    private lateinit var voiceSummary: TextView
+    private lateinit var voiceChangeHint: TextView
+    private lateinit var voicePoorQualityNotice: TextView
+    private lateinit var voiceTtsSettingsButton: MaterialButton
+    private lateinit var voiceLogLine: TextView
+    private lateinit var voiceSectionDivider: View
     private lateinit var thermalNotice: TextView
     private lateinit var chatWebView: WebView
     private lateinit var monoTypeface: Typeface
@@ -166,6 +186,11 @@ class TensorFoldActivity : AppCompatActivity() {
     private val paletteIsNight: Boolean = TensorFoldPalette.DEFAULT_IS_NIGHT
     private var palette: TensorFoldColors = TensorFoldPalette.LIGHT
     private var voiceBridge: VoiceBridge? = null
+    private var voiceSnapshot: VoiceSnapshot = VoiceSnapshot()
+    private var voiceSheetDialog: BottomSheetDialog? = null
+    private var voiceSheetBinding: VoiceSheetBinding? = null
+    private var voiceSheetShowAllLanguages = false
+    private var openedSystemTtsSettings = false
 
     /**
      * The masthead clock ticks on the next minute boundary, not every second: it prints `HH:MM`,
@@ -186,6 +211,16 @@ class TensorFoldActivity : AppCompatActivity() {
         val progressContainer: LinearLayout,
         val progressBar: LinearProgressIndicator,
         val progressText: TextView,
+    )
+
+    private data class VoiceSheetBinding(
+        val allowNetworkSwitch: SwitchMaterial,
+        val listContainer: LinearLayout,
+        val languagesButton: MaterialButton,
+        val logContainer: LinearLayout,
+        val logBody: TextView,
+        val sampleButton: MaterialButton,
+        var updatingToggle: Boolean = false,
     )
 
     private val notificationPermissionLauncher =
@@ -242,6 +277,15 @@ class TensorFoldActivity : AppCompatActivity() {
         modelsHeading = findViewById(R.id.modelsHeading)
         wifiOnlySwitch = findViewById(R.id.wifiOnlySwitch)
         modelListContainer = findViewById(R.id.modelListContainer)
+        voiceRow = findViewById(R.id.voiceRow)
+        voiceHeading = findViewById(R.id.voiceHeading)
+        voiceQualityBadge = findViewById(R.id.voiceQualityBadge)
+        voiceSummary = findViewById(R.id.voiceSummary)
+        voiceChangeHint = findViewById(R.id.voiceChangeHint)
+        voicePoorQualityNotice = findViewById(R.id.voicePoorQualityNotice)
+        voiceTtsSettingsButton = findViewById(R.id.voiceTtsSettingsButton)
+        voiceLogLine = findViewById(R.id.voiceLogLine)
+        voiceSectionDivider = findViewById(R.id.voiceSectionDivider)
         thermalNotice = findViewById(R.id.thermalNotice)
         chatWebView = findViewById(R.id.chatWebView)
         monoTypeface = ResourcesCompat.getFont(this, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
@@ -293,7 +337,15 @@ class TensorFoldActivity : AppCompatActivity() {
                 activity = this,
                 webView = chatWebView,
                 requestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                isNetworkOnline = { readNetworkStatus().first },
+                onVoiceStateChanged = { snapshot ->
+                    voiceSnapshot = snapshot
+                    renderVoiceRow(snapshot)
+                    renderVoiceSheet(snapshot)
+                },
             )
+        voiceRow.setOnClickListener { openVoiceSheet() }
+        voiceTtsSettingsButton.setOnClickListener { openSystemTtsSettings() }
         configureWebView()
         openChatButton.setOnClickListener {
             if (engineReady) showChatReady()
@@ -355,6 +407,10 @@ class TensorFoldActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         voiceBridge?.onResume()
+        if (openedSystemTtsSettings) {
+            openedSystemTtsSettings = false
+            voiceBridge?.refreshEnginesAndRebind()
+        }
         startMastheadClock()
         refreshInstalledModels()
         refreshRamReadout()
@@ -375,6 +431,9 @@ class TensorFoldActivity : AppCompatActivity() {
         ramWarningDialog = null
         activeActionDialog?.dismiss()
         activeActionDialog = null
+        voiceSheetDialog?.dismiss()
+        voiceSheetDialog = null
+        voiceSheetBinding = null
         activeJob?.cancel()
         activeJob = null
         // Never stop ProotService here: the foreground service + wake lock keep inference alive
@@ -2042,8 +2101,431 @@ class TensorFoldActivity : AppCompatActivity() {
             ColorStateList(switchStates, intArrayOf(colors.accent, colors.onSurfaceVariant))
         wifiOnlySwitch.trackTintList =
             ColorStateList(switchStates, intArrayOf(colors.surfaceVariant, colors.surfaceVariant))
+
+        voiceHeading.setTextColor(colors.onSurfaceVariant)
+        voiceChangeHint.setTextColor(colors.onSurfaceVariant)
+        voicePoorQualityNotice.setTextColor(colors.accentText)
+        voiceTtsSettingsButton.setTextColor(colors.accentText)
+        voiceTtsSettingsButton.strokeColor = ColorStateList.valueOf(colors.outline)
+        voiceLogLine.setTextColor(colors.onSurfaceVariant)
+        voiceSectionDivider.setBackgroundColor(colors.outline)
+        renderVoiceRow(voiceSnapshot)
+
         thermalNotice.setTextColor(colors.onSurfaceVariant)
         chatWebView.setBackgroundColor(colors.background)
+    }
+
+    private fun renderVoiceRow(snapshot: VoiceSnapshot) {
+        val colors = palette
+        when {
+            snapshot.ttsFailed -> {
+                voiceQualityBadge.text = getString(R.string.tf_voice_status_unavailable)
+                voiceQualityBadge.setTextColor(colors.accentText)
+                voiceSummary.text = getString(R.string.tf_voice_summary_unavailable)
+                voiceSummary.setTextColor(colors.accentText)
+            }
+            !snapshot.ttsReady -> {
+                voiceQualityBadge.text = getString(R.string.tf_voice_status_checking)
+                voiceQualityBadge.setTextColor(colors.onSurfaceVariant)
+                voiceSummary.text = getString(R.string.tf_voice_checking)
+                voiceSummary.setTextColor(colors.onSurfaceVariant)
+            }
+            else -> {
+                val tier = snapshot.activeQualityTier
+                voiceQualityBadge.text =
+                    if (snapshot.choice is VoiceChoice.Auto) {
+                        getString(R.string.tf_voice_badge_auto, tier.label)
+                    } else {
+                        tier.label
+                    }
+                voiceQualityBadge.setTextColor(
+                    if (snapshot.isPoorQuality || tier.isPoor) colors.accentText else colors.onSurface,
+                )
+                val engineLabel = snapshot.activeEngine?.displayLabel ?: "System TTS"
+                val voiceName = snapshot.activeVoice?.name
+                voiceSummary.text =
+                    when {
+                        snapshot.choice is VoiceChoice.Auto && voiceName != null ->
+                            getString(R.string.tf_voice_summary_auto, engineLabel, voiceName)
+                        snapshot.choice is VoiceChoice.Auto ->
+                            getString(R.string.tf_voice_summary_auto_engine_only, engineLabel)
+                        else ->
+                            getString(R.string.tf_voice_summary_manual, engineLabel, voiceName ?: "default")
+                    }
+                voiceSummary.setTextColor(colors.onSurface)
+            }
+        }
+
+        if (snapshot.isPoorQuality) {
+            voicePoorQualityNotice.visibility = View.VISIBLE
+            voicePoorQualityNotice.text =
+                if (snapshot.ttsFailed) {
+                    getString(R.string.tf_voice_unavailable_notice)
+                } else {
+                    getString(
+                        R.string.tf_voice_poor_quality_notice,
+                        snapshot.bestQualityTier.label.lowercase(Locale.US),
+                    )
+                }
+            voiceTtsSettingsButton.visibility = View.VISIBLE
+        } else {
+            voicePoorQualityNotice.visibility = View.GONE
+            voiceTtsSettingsButton.visibility = View.GONE
+        }
+
+        val lastNote = snapshot.lastDegradation
+        if (!lastNote.isNullOrBlank()) {
+            voiceLogLine.visibility = View.VISIBLE
+            voiceLogLine.text = lastNote
+        } else {
+            voiceLogLine.visibility = View.GONE
+        }
+    }
+
+    private fun openVoiceSheet() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread { openVoiceSheet() }
+            return
+        }
+        if (isFinishing || isDestroyed) return
+        voiceSheetDialog?.dismiss()
+        voiceSheetDialog = null
+        voiceSheetBinding = null
+
+        val colors = palette
+        val sheetView = LayoutInflater.from(this).inflate(R.layout.sheet_tensorfold_voice, rootContainer, false)
+        sheetView.background = flatFill(colors.surface)
+        sheetView.findViewById<View>(R.id.voiceSheetTopRule).setBackgroundColor(colors.outline)
+        sheetView.findViewById<View>(R.id.voiceSheetHeaderRule).setBackgroundColor(colors.outline)
+        sheetView.findViewById<View>(R.id.voiceSheetToggleRule).setBackgroundColor(colors.outline)
+        sheetView.findViewById<View>(R.id.voiceSheetFooterRule).setBackgroundColor(colors.outline)
+        sheetView.findViewById<TextView>(R.id.voiceSheetTitle).setTextColor(colors.onSurface)
+        sheetView.findViewById<TextView>(R.id.voiceAllowNetworkLabel).setTextColor(colors.onSurface)
+        sheetView.findViewById<TextView>(R.id.voiceAllowNetworkHint).setTextColor(colors.onSurfaceVariant)
+        sheetView.findViewById<TextView>(R.id.voiceSheetLogHeading).setTextColor(colors.onSurfaceVariant)
+
+        val settingsButton = sheetView.findViewById<MaterialButton>(R.id.voiceSheetSettingsButton)
+        settingsButton.setTextColor(colors.onSurfaceVariant)
+        settingsButton.setOnClickListener { openSystemTtsSettings() }
+
+        val allowNetworkSwitch = sheetView.findViewById<SwitchMaterial>(R.id.voiceAllowNetworkSwitch)
+        val switchStates =
+            arrayOf(
+                intArrayOf(android.R.attr.state_checked),
+                intArrayOf(-android.R.attr.state_checked),
+            )
+        allowNetworkSwitch.thumbTintList =
+            ColorStateList(switchStates, intArrayOf(colors.accent, colors.onSurfaceVariant))
+        allowNetworkSwitch.trackTintList =
+            ColorStateList(switchStates, intArrayOf(colors.surfaceVariant, colors.surfaceVariant))
+
+        val scrollView = sheetView.findViewById<NestedScrollView>(R.id.voiceSheetScroll)
+        val maxListHeight = (resources.displayMetrics.heightPixels * 0.52f).toInt().coerceAtLeast(dpToPx(200f))
+        scrollView.layoutParams =
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxListHeight)
+
+        val listContainer = sheetView.findViewById<LinearLayout>(R.id.voiceSheetListContainer)
+        val languagesButton = sheetView.findViewById<MaterialButton>(R.id.voiceSheetLanguagesButton)
+        languagesButton.setTextColor(colors.onSurfaceVariant)
+        val logContainer = sheetView.findViewById<LinearLayout>(R.id.voiceSheetLogContainer)
+        val logBody = sheetView.findViewById<TextView>(R.id.voiceSheetLogBody)
+        logBody.setTextColor(colors.onSurfaceVariant)
+
+        val sampleButton = sheetView.findViewById<MaterialButton>(R.id.voiceSampleButton)
+        sampleButton.backgroundTintList = ColorStateList.valueOf(colors.primary)
+        sampleButton.setTextColor(colors.onPrimary)
+        sampleButton.typeface = monoTypeface
+
+        val doneButton = sheetView.findViewById<MaterialButton>(R.id.voiceSheetDoneButton)
+        doneButton.setTextColor(colors.onSurface)
+        doneButton.strokeColor = ColorStateList.valueOf(colors.outline)
+        doneButton.typeface = monoTypeface
+
+        val footer = sheetView.findViewById<LinearLayout>(R.id.voiceSheetFooter)
+        val footerBaseBottom = footer.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(sheetView) { _, insets ->
+            val navBottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            footer.setPadding(footer.paddingLeft, footer.paddingTop, footer.paddingRight, footerBaseBottom + navBottom)
+            insets
+        }
+
+        val binding =
+            VoiceSheetBinding(
+                allowNetworkSwitch = allowNetworkSwitch,
+                listContainer = listContainer,
+                languagesButton = languagesButton,
+                logContainer = logContainer,
+                logBody = logBody,
+                sampleButton = sampleButton,
+            )
+
+        allowNetworkSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (!binding.updatingToggle) {
+                voiceBridge?.setAllowNetworkVoices(isChecked)
+            }
+        }
+        languagesButton.setOnClickListener {
+            voiceSheetShowAllLanguages = !voiceSheetShowAllLanguages
+            renderVoiceSheet(voiceSnapshot)
+        }
+        sampleButton.setOnClickListener {
+            voiceBridge?.speakSample()
+        }
+
+        val dialog = BottomSheetDialog(this)
+        dialog.setContentView(sheetView)
+        doneButton.setOnClickListener { dialog.dismiss() }
+        dialog.setOnDismissListener {
+            voiceBridge?.stopSample()
+            if (voiceSheetDialog === dialog) {
+                voiceSheetDialog = null
+                voiceSheetBinding = null
+            }
+        }
+
+        voiceSheetDialog = dialog
+        voiceSheetBinding = binding
+        voiceSnapshot = voiceBridge?.currentSnapshot() ?: voiceSnapshot
+        renderVoiceSheet(voiceSnapshot)
+        voiceBridge?.probeAllEnginesForSheet()
+
+        dialog.show()
+        dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.let { sheet ->
+            sheet.background = flatFill(colors.surface)
+            val behavior = BottomSheetBehavior.from(sheet)
+            behavior.skipCollapsed = true
+            behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        }
+    }
+
+    private fun renderVoiceSheet(snapshot: VoiceSnapshot) {
+        val binding = voiceSheetBinding ?: return
+        val colors = palette
+        val inflater = LayoutInflater.from(this)
+
+        binding.updatingToggle = true
+        binding.allowNetworkSwitch.isChecked = snapshot.allowNetworkVoices
+        binding.updatingToggle = false
+
+        binding.sampleButton.isEnabled = !snapshot.ttsFailed
+        binding.listContainer.removeAllViews()
+
+        // 1. AUTO row at top of sheet.
+        val autoRow = inflater.inflate(R.layout.item_tensorfold_voice, binding.listContainer, false)
+        val isAutoSelected = snapshot.choice is VoiceChoice.Auto
+        bindVoiceRowView(
+            row = autoRow,
+            title = getString(R.string.tf_voice_auto_title),
+            qualityLabel =
+                when {
+                    snapshot.ttsFailed -> getString(R.string.tf_voice_status_unavailable)
+                    !snapshot.ttsReady -> getString(R.string.tf_voice_status_checking)
+                    else -> snapshot.activeQualityTier.label
+                },
+            qualityIsPoor = snapshot.ttsFailed || (snapshot.ttsReady && snapshot.activeQualityTier.isPoor),
+            meta =
+                when {
+                    snapshot.ttsReady && snapshot.activeEngine != null && snapshot.activeVoice != null ->
+                        getString(
+                            R.string.tf_voice_auto_subtitle,
+                            snapshot.activeEngine.displayLabel,
+                            snapshot.activeVoice.name,
+                            if (snapshot.activeVoice.requiresNetwork) "Network" else "Local",
+                        )
+                    snapshot.ttsReady && snapshot.activeEngine != null ->
+                        getString(R.string.tf_voice_auto_subtitle_engine, snapshot.activeEngine.displayLabel)
+                    else -> getString(R.string.tf_voice_auto_subtitle_pending)
+                },
+            radioChecked = isAutoSelected,
+            highlighted = isAutoSelected,
+            colors = colors,
+            onClick = { voiceBridge?.selectVoice(VoiceChoice.Auto) },
+        )
+        binding.listContainer.addView(autoRow)
+
+        // 2. Installed engines and their voices.
+        val policy = voiceBridge?.currentRankingPolicy()
+            ?: com.phoshdroid.app.agent.VoiceRankingPolicy(
+                targetLocale = Locale.getDefault(),
+                isOnline = readNetworkStatus().first,
+                allowNetworkVoices = snapshot.allowNetworkVoices,
+            )
+        var totalHiddenOtherLanguages = 0
+
+        for (entry in snapshot.engines) {
+            val engineHeader =
+                TextView(this).apply {
+                    text =
+                        if (entry.engine.isSystemDefault) {
+                            getString(R.string.tf_voice_engine_header_default, entry.engine.displayLabel)
+                        } else {
+                            entry.engine.displayLabel
+                        }
+                    typeface = monoTypeface
+                    setTypeface(monoTypeface, Typeface.BOLD)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                    letterSpacing = 0.10f
+                    isAllCaps = true
+                    setTextColor(colors.onSurfaceVariant)
+                    setPadding(0, dpToPx(14f), 0, dpToPx(2f))
+                }
+            binding.listContainer.addView(engineHeader)
+
+            val packageLine =
+                TextView(this).apply {
+                    text = entry.engine.packageName
+                    typeface = monoTypeface
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                    setTextColor(colors.onSurfaceVariant)
+                    setPadding(0, 0, 0, dpToPx(6f))
+                }
+            binding.listContainer.addView(packageLine)
+
+            when (entry.status) {
+                EngineProbeStatus.LOADING -> {
+                    binding.listContainer.addView(
+                        quietVoiceNote(getString(R.string.tf_voice_engine_loading), colors.onSurfaceVariant),
+                    )
+                }
+                EngineProbeStatus.FAILED -> {
+                    binding.listContainer.addView(
+                        quietVoiceNote(getString(R.string.tf_voice_engine_failed), colors.accentText),
+                    )
+                }
+                EngineProbeStatus.READY -> {
+                    val installedCount = entry.voices.count { !it.notInstalled && it.name.isNotBlank() }
+                    val displayed =
+                        VoiceRanking.selectVoicesForDisplay(
+                            voices = entry.voices,
+                            policy = policy,
+                            showAllLanguages = voiceSheetShowAllLanguages,
+                        )
+                    if (!voiceSheetShowAllLanguages && installedCount > displayed.size) {
+                        totalHiddenOtherLanguages += installedCount - displayed.size
+                    }
+                    if (displayed.isEmpty()) {
+                        binding.listContainer.addView(
+                            quietVoiceNote(getString(R.string.tf_voice_engine_no_voices), colors.onSurfaceVariant),
+                        )
+                    } else {
+                        for (candidate in displayed) {
+                            val row = inflater.inflate(R.layout.item_tensorfold_voice, binding.listContainer, false)
+                            val manualChoice = VoiceChoice.Manual(entry.engine.packageName, candidate.name)
+                            val isSelectedManual = snapshot.choice == manualChoice
+                            val isActiveVoice =
+                                snapshot.activeEngine?.packageName == entry.engine.packageName &&
+                                    snapshot.activeVoice?.name == candidate.name
+                            val baseMeta = VoiceRanking.formatVoiceMeta(candidate)
+                            bindVoiceRowView(
+                                row = row,
+                                title = candidate.name,
+                                qualityLabel = candidate.qualityTier.label,
+                                qualityIsPoor = candidate.qualityTier.isPoor,
+                                meta =
+                                    if (isActiveVoice) {
+                                        getString(R.string.tf_voice_active_meta, baseMeta)
+                                    } else {
+                                        baseMeta
+                                    },
+                                radioChecked = isSelectedManual,
+                                highlighted = isSelectedManual || isActiveVoice,
+                                colors = colors,
+                                onClick = { voiceBridge?.selectVoice(manualChoice) },
+                            )
+                            binding.listContainer.addView(row)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (voiceSheetShowAllLanguages || totalHiddenOtherLanguages > 0) {
+            binding.languagesButton.visibility = View.VISIBLE
+            binding.languagesButton.text =
+                if (voiceSheetShowAllLanguages) {
+                    getString(R.string.tf_voice_show_device_language)
+                } else {
+                    getString(R.string.tf_voice_show_all_languages, totalHiddenOtherLanguages)
+                }
+        } else {
+            binding.languagesButton.visibility = View.GONE
+        }
+
+        if (snapshot.degradationLog.isNotEmpty()) {
+            binding.logContainer.visibility = View.VISIBLE
+            binding.logBody.text = snapshot.degradationLog.takeLast(6).joinToString("\n")
+        } else {
+            binding.logContainer.visibility = View.GONE
+        }
+    }
+
+    private fun bindVoiceRowView(
+        row: View,
+        title: String,
+        qualityLabel: String,
+        qualityIsPoor: Boolean,
+        meta: String,
+        radioChecked: Boolean,
+        highlighted: Boolean,
+        colors: TensorFoldColors,
+        onClick: () -> Unit,
+    ) {
+        row.background = flatFill(Color.TRANSPARENT)
+        row.findViewById<View>(R.id.voiceActiveRule).apply {
+            setBackgroundColor(colors.accent)
+            visibility = if (highlighted) View.VISIBLE else View.INVISIBLE
+        }
+        row.findViewById<View>(R.id.voiceItemDivider).setBackgroundColor(colors.outline)
+        row.findViewById<RadioButton>(R.id.voiceRadio).apply {
+            isChecked = radioChecked
+            buttonTintList =
+                ColorStateList.valueOf(if (highlighted) colors.accent else colors.onSurfaceVariant)
+        }
+        row.findViewById<TextView>(R.id.voiceItemName).apply {
+            text = title
+            setTextColor(colors.onSurface)
+            setTypeface(monoTypeface, if (highlighted) Typeface.BOLD else Typeface.NORMAL)
+        }
+        row.findViewById<TextView>(R.id.voiceItemQuality).apply {
+            text = qualityLabel
+            setTextColor(if (qualityIsPoor) colors.accentText else colors.onSurface)
+        }
+        row.findViewById<TextView>(R.id.voiceItemMeta).apply {
+            text = meta
+            setTextColor(colors.onSurfaceVariant)
+        }
+        row.setOnClickListener { onClick() }
+    }
+
+    private fun quietVoiceNote(
+        message: String,
+        textColor: Int,
+    ): TextView =
+        TextView(this).apply {
+            text = message
+            typeface = monoTypeface
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(textColor)
+            setPadding(0, dpToPx(4f), 0, dpToPx(8f))
+        }
+
+    private fun openSystemTtsSettings() {
+        val intents =
+            listOf(
+                Intent("com.android.settings.TTS_SETTINGS"),
+                Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA),
+                Intent(Settings.ACTION_SETTINGS),
+            )
+        for (intent in intents) {
+            try {
+                openedSystemTtsSettings = true
+                startActivity(intent)
+                return
+            } catch (_: ActivityNotFoundException) {
+                openedSystemTtsSettings = false
+            }
+        }
+        Toast.makeText(this, getString(R.string.android_settings_unavailable), Toast.LENGTH_SHORT).show()
     }
 
     private fun appCompatNightMode(isNight: Boolean): Int =

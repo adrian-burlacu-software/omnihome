@@ -2,6 +2,7 @@ package com.phoshdroid.app.agent
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 
 /**
  * Pure codec for serialising [VoiceChoice] into the existing `tensorfold_prefs` store.
@@ -59,31 +60,28 @@ class VoicePreferences(
                 voiceName = prefs.getString(VoicePreferencesCodec.KEY_VOICE_NAME, null),
             )
         set(value) {
-            val editor = prefs.edit()
-            when (value) {
-                VoiceChoice.Auto -> {
-                    editor
-                        .putString(VoicePreferencesCodec.KEY_VOICE_MODE, VoicePreferencesCodec.MODE_AUTO)
-                        .remove(VoicePreferencesCodec.KEY_VOICE_ENGINE)
-                        .remove(VoicePreferencesCodec.KEY_VOICE_NAME)
-                }
-                is VoiceChoice.Manual -> {
-                    val pkg = value.enginePackage.trim()
-                    val voice = value.voiceName.trim()
-                    if (pkg.isEmpty() || voice.isEmpty()) {
-                        editor
-                            .putString(VoicePreferencesCodec.KEY_VOICE_MODE, VoicePreferencesCodec.MODE_AUTO)
-                            .remove(VoicePreferencesCodec.KEY_VOICE_ENGINE)
-                            .remove(VoicePreferencesCodec.KEY_VOICE_NAME)
-                    } else {
-                        editor
-                            .putString(VoicePreferencesCodec.KEY_VOICE_MODE, VoicePreferencesCodec.MODE_MANUAL)
-                            .putString(VoicePreferencesCodec.KEY_VOICE_ENGINE, pkg)
-                            .putString(VoicePreferencesCodec.KEY_VOICE_NAME, voice)
+            prefs.edit {
+                when (value) {
+                    VoiceChoice.Auto -> {
+                        putString(VoicePreferencesCodec.KEY_VOICE_MODE, VoicePreferencesCodec.MODE_AUTO)
+                        remove(VoicePreferencesCodec.KEY_VOICE_ENGINE)
+                        remove(VoicePreferencesCodec.KEY_VOICE_NAME)
+                    }
+                    is VoiceChoice.Manual -> {
+                        val pkg = value.enginePackage.trim()
+                        val voice = value.voiceName.trim()
+                        if (pkg.isEmpty() || voice.isEmpty()) {
+                            putString(VoicePreferencesCodec.KEY_VOICE_MODE, VoicePreferencesCodec.MODE_AUTO)
+                            remove(VoicePreferencesCodec.KEY_VOICE_ENGINE)
+                            remove(VoicePreferencesCodec.KEY_VOICE_NAME)
+                        } else {
+                            putString(VoicePreferencesCodec.KEY_VOICE_MODE, VoicePreferencesCodec.MODE_MANUAL)
+                            putString(VoicePreferencesCodec.KEY_VOICE_ENGINE, pkg)
+                            putString(VoicePreferencesCodec.KEY_VOICE_NAME, voice)
+                        }
                     }
                 }
             }
-            editor.apply()
         }
 
     /**
@@ -93,6 +91,8 @@ class VoicePreferences(
     var allowNetworkVoices: Boolean
         get() = prefs.getBoolean(VoicePreferencesCodec.KEY_ALLOW_NETWORK_VOICES, false)
         set(value) {
-            prefs.edit().putBoolean(VoicePreferencesCodec.KEY_ALLOW_NETWORK_VOICES, value).apply()
+            prefs.edit {
+                putBoolean(VoicePreferencesCodec.KEY_ALLOW_NETWORK_VOICES, value)
+            }
         }
 }

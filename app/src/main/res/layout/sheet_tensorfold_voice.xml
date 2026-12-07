@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Voice picker sheet — gallery / Swiss editorial: flat paper surface, 1 dp hairlines,
+     JetBrains Mono, squared 48 dp actions. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/voiceSheetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/tf_surface"
+    android:orientation="vertical">
+
+    <View
+        android:id="@+id/voiceSheetTopRule"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/tf_outline" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="8dp">
+
+        <TextView
+            android:id="@+id/voiceSheetTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="@font/jetbrains_mono"
+            android:letterSpacing="0.12"
+            android:text="@string/tf_voice_sheet_title"
+            android:textAllCaps="true"
+            android:textColor="@color/tf_on_surface"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/voiceSheetSettingsButton"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/jetbrains_mono"
+            android:letterSpacing="0.12"
+            android:minHeight="48dp"
+            android:text="@string/tf_voice_open_tts_settings"
+            android:textAllCaps="true"
+            android:textColor="@color/tf_on_surface_variant"
+            android:textSize="10sp"
+            app:cornerRadius="0dp" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/voiceSheetHeaderRule"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/tf_outline" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="4dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/voiceAllowNetworkLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/jetbrains_mono"
+                android:text="@string/tf_voice_allow_network"
+                android:textColor="@color/tf_on_surface"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/voiceAllowNetworkHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/jetbrains_mono"
+                android:text="@string/tf_voice_allow_network_hint"
+                android:textColor="@color/tf_on_surface_variant"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/voiceAllowNetworkSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/tf_voice_allow_network"
+            android:minHeight="48dp" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/voiceSheetToggleRule"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/tf_outline" />
+
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/voiceSheetScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="16dp"
+            android:paddingBottom="12dp">
+
+            <LinearLayout
+                android:id="@+id/voiceSheetListContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/voiceSheetLanguagesButton"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="@font/jetbrains_mono"
+                android:letterSpacing="0.12"
+                android:minHeight="48dp"
+                android:textAllCaps="true"
+                android:textColor="@color/tf_on_surface_variant"
+                android:textSize="10sp"
+                android:visibility="gone"
+                app:cornerRadius="0dp" />
+
+            <LinearLayout
+                android:id="@+id/voiceSheetLogContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/voiceSheetLogHeading"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:letterSpacing="0.12"
+                    android:text="@string/tf_voice_log_heading"
+                    android:textAllCaps="true"
+                    android:textColor="@color/tf_on_surface_variant"
+                    android:textSize="9sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/voiceSheetLogBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:textColor="@color/tf_on_surface_variant"
+                    android:textSize="10sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
+
+    <View
+        android:id="@+id/voiceSheetFooterRule"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/tf_outline" />
+
+    <LinearLayout
+        android:id="@+id/voiceSheetFooter"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="16dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/voiceSampleButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="@font/jetbrains_mono"
+            android:letterSpacing="0.12"
+            android:minHeight="48dp"
+            android:text="@string/tf_voice_speak_sample"
+            android:textAllCaps="true"
+            android:textColor="@color/tf_on_primary"
+            android:textSize="11sp"
+            app:backgroundTint="@color/tf_primary"
+            app:cornerRadius="0dp"
+            app:strokeWidth="0dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/voiceSheetDoneButton"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:fontFamily="@font/jetbrains_mono"
+            android:letterSpacing="0.12"
+            android:minHeight="48dp"
+            android:text="@string/tf_voice_done"
+            android:textAllCaps="true"
+            android:textColor="@color/tf_on_surface"
+            android:textSize="11sp"
+            app:cornerRadius="0dp"
+            app:strokeColor="@color/tf_outline"
+            app:strokeWidth="1dp" />
+    </LinearLayout>
+
+</LinearLayout>
