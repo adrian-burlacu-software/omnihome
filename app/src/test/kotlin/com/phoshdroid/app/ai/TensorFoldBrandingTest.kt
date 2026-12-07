@@ -165,6 +165,49 @@ class TensorFoldBrandingTest {
     }
 
     @Test
+    fun `only the stored preference selects the palette, never the system configuration`() {
+        val src = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/TensorFoldActivity.kt").readText()
+
+        assertTrue(
+            src.contains("TensorFoldPalette.DEFAULT_IS_NIGHT"),
+            "The palette must be selected by the preference constant",
+        )
+        assertTrue(src.contains("MODE_NIGHT_NO"), "Paper must pin AppCompat's night mode")
+
+        // The exact regression this guards: reading the system night bit and repainting from it
+        // left the masthead night-dark over a paper page, because resources had already resolved
+        // light. Nothing but the preference may choose a palette.
+        assertFalse(src.contains("UI_MODE_NIGHT_MASK"), "The panel must not read the system night bit")
+        assertFalse(
+            src.contains("resources.configuration"),
+            "The panel must not derive colours from the live configuration",
+        )
+        assertFalse(
+            src.contains("onConfigurationChanged"),
+            "A configuration change must not repaint the panel",
+        )
+
+        // And the theme itself is fixed to light, so no theme attribute can resolve a night value.
+        val theme = File(repoRoot, "app/src/main/res/values/themes_tensorfold.xml").readText()
+        assertTrue(theme.contains("Theme.Material3.Light.NoActionBar"))
+        assertFalse(
+            Regex("""parent="Theme\.Material3\.DayNight""").containsMatchIn(theme),
+            "Canvas theme must not inherit a DayNight parent while paper is pinned",
+        )
+    }
+
+    @Test
+    fun `paper is the resolved default and night is only reachable through the preference`() {
+        assertFalse(TensorFoldPalette.DEFAULT_IS_NIGHT)
+        assertEquals(TensorFoldPalette.LIGHT, TensorFoldPalette.default())
+        assertEquals(TensorFoldPalette.DARK, TensorFoldPalette.forNightMode(true))
+        assertTrue(
+            TensorFoldPalette.LIGHT.background != TensorFoldPalette.DARK.background,
+            "The two palettes must stay distinguishable so a split is visible in a screenshot",
+        )
+    }
+
+    @Test
     fun `the panel renders no gradient and no card drawable`() {
         val panel = parseXml("app/src/main/res/layout/activity_tensorfold.xml")
         assertTrue(panel.getElementsByTagName("gradient").length == 0, "Panel layout must carry no <gradient>")

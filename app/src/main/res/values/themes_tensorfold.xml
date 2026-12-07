@@ -2,9 +2,11 @@
 <resources>
     <!-- Material3 theme scoped to TensorFoldActivity and the standalone tensorfold flavour.
          Omdroid's desktop Theme.Phoshdroid in themes.xml stays untouched.
-         The DayNight parent stays so the night tokens remain wired, but the activity pins paper
-         (AppCompatDelegate.MODE_NIGHT_NO) — the chat page it hosts defaults to paper. -->
-    <style name="Theme.TensorFold" parent="Theme.Material3.DayNight.NoActionBar">
+         A LIGHT parent, not DayNight: paper is the resolved default, so no theme attribute may
+         ever fall back to a night value. The night tokens live in values-night for the stored
+         preference path, which must switch AppCompat's night mode before inflating (see
+         TensorFoldActivity.onCreate) so resources and palette flip together. -->
+    <style name="Theme.TensorFold" parent="Theme.Material3.Light.NoActionBar">
         <item name="colorPrimary">@color/tf_primary</item>
         <item name="colorOnPrimary">@color/tf_on_primary</item>
         <item name="colorPrimaryContainer">@color/tf_primary_container</item>
