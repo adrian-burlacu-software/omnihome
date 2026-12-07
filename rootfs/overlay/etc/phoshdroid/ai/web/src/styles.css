@@ -2609,3 +2609,32 @@ textarea:focus-visible,
   border: 0;
   border-top: 1px solid var(--hair);
 }
+
+/* ---- wide viewports: the composer is one row ----
+   At tablet width the stacked composer put the input on its own line and pushed the microphone and
+   SEND under the fold; here the input takes the free column and the controls sit on its baseline. */
+@media (min-width: 820px) {
+  .composer-box {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 18px;
+  }
+
+  .composer-line {
+    flex: 1 1 320px;
+    min-width: 0;
+  }
+
+  .composer-bar {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    gap: 10px;
+  }
+
+  .voice-strip,
+  .voice-panel,
+  .composer__foot {
+    flex: 1 1 100%;
+  }
+}

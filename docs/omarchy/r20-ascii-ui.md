@@ -529,3 +529,23 @@ reads `MIC ◉` at rest, `MIC ■` while listening, so neither state depends on 
 every inline copy affordance (tool card, code block) is lowercase `copy` with the same underline,
 while `BASH`, `USAGE CHART`, `PENDING APPROVAL` and the stats stay tracked caps. Gates: 36 PASS,
 25 frames; `01` and `07` re-viewed.
+
+## Embedded chrome and the wide composer
+
+On the device the native panel and the page were each printing a masthead: `OMDROID · AGENT · 06:22`
+from the app, then the page's own `OMDROID` + clock. `src/lib/embed.ts` now decides from one place —
+an explicit `embed` flag wins (`embed=1` hides the page masthead, `embed=0` keeps it), and with no
+flag the `window.OmdroidVoice` bridge means embedded. That precedence is deliberate: the bridge is a
+voice capability, and the harness stands one up for its voice frames, so the flag is what lets a
+standalone frame exist; it also gives a host that wants the page's own chrome a way to say so. The
+real app passes no flag and is detected by the bridge the mic already uses. Embedded, the page keeps
+`CHATS`, the title, `● WARM · <model>` and `MORE`; a browser tab with neither signal keeps the full
+masthead (`F7` pins the matrix; `01b-embed-paper` is the embedded frame).
+
+At tablet width the stacked composer put the input on its own line and pushed the mic and `SEND →`
+below the fold. `@media (min-width: 820px)` makes `.composer-box` a wrapping row: the input takes the
+free column (`flex: 1 1 320px`), `.composer-bar` sits beside it, and the voice strip, voice panel and
+the `LOOPBACK ONLY / ENTER SENDS` foot span the full width beneath. `verify:screens` now shoots the
+tablet's CSS size at dpr 2 (`18b-wide-composer-paper`, 1252×1128 → 2504×2256) and asserts that
+`SEND →` and the mic are within 8 px of the input's centre line, fully inside the composer and the
+viewport, and that the input's right edge stops before the control column.

@@ -225,7 +225,9 @@ await cdp('Page.addScriptToEvaluateOnNewDocument', {
   };`,
 });
 await viewport(412, 892, 'dark');
-await cdp('Page.navigate', { url: `${origin}/` });
+// `?embed=0` keeps the page masthead while the harness's voice bridge is up, which is the
+// standalone case; the embedded frame asks for `?embed=1` explicitly.
+await cdp('Page.navigate', { url: `${origin}/?embed=0` });
 await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat');
 const bootTheme = await js(`document.documentElement.getAttribute('data-theme')`);
 const bootBg = await js(`getComputedStyle(document.body).backgroundColor`);
@@ -249,6 +251,30 @@ if (userParaMargin !== '0px') {
   throw new Error(`layout: the user question still carries ${userParaMargin} of dead air`);
 }
 await shot('01-chat-paper');
+if (!(await js(`!!document.querySelector('.topbar__mast .topbar__brand')`))) {
+  throw new Error('embed: a plain tab lost the masthead');
+}
+
+// the host's chrome: ?embed=1 hides the page masthead and keeps the title row
+await cdp('Page.navigate', { url: `${origin}/?embed=1` });
+await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat (embedded)');
+const embedState = await js(`(() => ({
+  mast: !!document.querySelector('.topbar__mast'),
+  chats: !!document.querySelector('.chats-btn'),
+  more: !!document.querySelector('.more-btn'),
+  status: !!document.querySelector('.topbar__status .status-dot'),
+  title: (document.querySelector('.topbar__title') || {}).textContent || '',
+}))()`);
+if (embedState.mast) {
+  throw new Error('embed: the page masthead is still printed under the host chrome');
+}
+if (!embedState.chats || !embedState.more || !embedState.status || !embedState.title) {
+  throw new Error(`embed: the title row lost a control (${JSON.stringify(embedState)})`);
+}
+await shot('01b-embed-paper');
+await cdp('Page.navigate', { url: `${origin}/?embed=0` });
+await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat (standalone)');
+await js(`window.__themeSentinel = 'alive'; true`);
 
 await viewport(412, 892, 'dark');
 await click('button[aria-label="Toggle conversations sidebar"]');
@@ -456,6 +482,53 @@ await cdp('Network.emulateNetworkConditions', {
 // r20: a sent turn at the 360x640 minimum, where every glyph frame has the least room.
 await viewport(360, 640, 'dark');
 await shot('18-chat-360x640-paper');
+
+// wide viewport, the tablet's CSS size at dpr 2: the composer must be one row
+await viewport(1252, 1128, 'light');
+const wide = await js(`(() => {
+  const box = document.querySelector('.composer-box');
+  const line = document.querySelector('.composer-line');
+  const input = document.querySelector('.composer-input');
+  const bar = document.querySelector('.composer-bar');
+  const send = document.querySelector('.send-btn');
+  const mic = document.querySelector('button[aria-label="Start voice input"]');
+  if (!box || !line || !input || !bar || !send || !mic) {
+    return { missing: [!!box, !!line, !!input, !!bar, !!send, !!mic] };
+  }
+  const cb = box.getBoundingClientRect();
+  const ib = input.getBoundingClientRect();
+  const bb = bar.getBoundingClientRect();
+  const sb = send.getBoundingClientRect();
+  const mb = mic.getBoundingClientRect();
+  const mid = (r) => r.top + r.height / 2;
+  return {
+    missing: null,
+    dySend: Math.round(mid(sb) - mid(ib)),
+    dyMic: Math.round(mid(mb) - mid(ib)),
+    inputRight: Math.round(ib.right),
+    barLeft: Math.round(bb.left),
+    sendInside: sb.right <= cb.right + 0.5 && sb.bottom <= innerHeight + 0.5,
+    micInside: mb.right <= cb.right + 0.5 && mb.bottom <= innerHeight + 0.5,
+    boxInView: cb.bottom <= innerHeight + 0.5,
+    overlaps: sb.left < ib.right - 0.5 || mb.left < ib.right - 0.5,
+  };
+})()`);
+if (wide.missing) {
+  throw new Error(`wide: the composer row is missing a part (${JSON.stringify(wide.missing)})`);
+}
+if (Math.abs(wide.dySend) > 8 || Math.abs(wide.dyMic) > 8) {
+  throw new Error(`wide: SEND or the mic left the input's row (${wide.dySend}px, ${wide.dyMic}px)`);
+}
+if (!wide.sendInside || !wide.micInside || !wide.boxInView) {
+  throw new Error(`wide: a composer control is clipped (${JSON.stringify(wide)})`);
+}
+if (wide.overlaps) {
+  throw new Error(`wide: the Message field runs under the controls (${JSON.stringify(wide)})`);
+}
+if (wide.barLeft < wide.inputRight - 1) {
+  throw new Error(`wide: the input column overlaps the control column (${JSON.stringify(wide)})`);
+}
+await shot('18b-wide-composer-paper');
 
 // ---- the alternative palette, chosen in the sheet: no reload, one attribute write ----
 await viewport(412, 892, 'dark');
