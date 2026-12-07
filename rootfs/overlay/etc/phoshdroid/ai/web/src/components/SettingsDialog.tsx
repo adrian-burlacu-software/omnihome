@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { DEFAULT_CHAT_SETTINGS, type ChatSettings } from '../lib/types.ts';
+import type { Theme } from '../lib/theme.ts';
 
 interface SettingsDialogProps {
   open: boolean;
+  theme: Theme;
+  onThemeChange: (theme: Theme) => void;
   settings: ChatSettings;
   contextLength: number | null;
   saving: boolean;
@@ -12,6 +15,8 @@ interface SettingsDialogProps {
 
 export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   open,
+  theme,
+  onThemeChange,
   settings,
   contextLength,
   saving,
@@ -112,6 +117,36 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         </div>
 
         <form className="dialog-body" onSubmit={(e) => void handleSubmit(e)}>
+          <div className="field">
+            <span className="field__label" id="theme-field-label">
+              theme
+            </span>
+            <div className="theme-switch" role="group" aria-labelledby="theme-field-label">
+              <button
+                type="button"
+                className="theme-option"
+                data-theme-option="paper"
+                aria-pressed={theme === 'paper'}
+                onClick={() => onThemeChange('paper')}
+              >
+                <span className="theme-option__dot" aria-hidden="true" />
+                <span>paper</span>
+              </button>
+              <button
+                type="button"
+                className="theme-option"
+                data-theme-option="night"
+                aria-pressed={theme === 'night'}
+                onClick={() => onThemeChange('night')}
+              >
+                <span className="theme-option__dot" aria-hidden="true" />
+                <span>night</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="dlg-sep" aria-hidden="true" />
+
           <div className="field">
             <label htmlFor="chat-system-prompt">system prompt</label>
             <textarea

@@ -218,6 +218,15 @@ await cdp('Page.addScriptToEvaluateOnNewDocument', {
 await viewport(412, 892, 'dark');
 await cdp('Page.navigate', { url: `${origin}/` });
 await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat');
+const bootTheme = await js(`document.documentElement.getAttribute('data-theme')`);
+const bootBg = await js(`getComputedStyle(document.body).backgroundColor`);
+if (bootTheme !== 'paper') {
+  throw new Error(`theme: no stored preference rendered "${bootTheme}" under a dark system`);
+}
+if (bootBg !== 'rgb(242, 239, 233)') {
+  throw new Error(`theme: the paper page is ${bootBg}`);
+}
+await js(`window.__themeSentinel = 'alive'; true`);
 if (await js(`!!document.querySelector('.halftone')`)) {
   throw new Error('motion: the empty-state figure is still mounted over an open chat');
 }
@@ -230,19 +239,17 @@ const userParaMargin = await js(
 if (userParaMargin !== '0px') {
   throw new Error(`layout: the user question still carries ${userParaMargin} of dead air`);
 }
-await shot('01-chat-dark');
-await viewport(412, 892, 'light');
-await shot('02-chat-light');
+await shot('01-chat-paper');
 
 await viewport(412, 892, 'dark');
 await click('button[aria-label="Toggle conversations sidebar"]');
 await sleep(400);
-await shot('03-sidebar-open-dark');
+await shot('03-sidebar-open-paper');
 await click('button[aria-label="Close sidebar"]');
 await sleep(300);
 await click('button[aria-label="Chat settings"]');
 await until(`!!document.querySelector('[aria-labelledby="settings-dialog-title"]')`, 'settings sheet');
-await shot('03b-settings-sheet-dark');
+await shot('03b-settings-sheet-paper');
 await click('button[aria-label="Close settings"]');
 await sleep(300);
 await click('button[aria-label="Toggle conversations sidebar"]');
@@ -280,16 +287,16 @@ if (stillA !== stillB) throw new Error('motion: the sphere turned under prefers-
 if (durations.split(',').some((d) => d !== '0s' && d !== 'absent')) {
   throw new Error(`motion: a transition still runs under reduce (${durations})`);
 }
-await shot('02b-empty-dark');
+await shot('02b-empty-paper');
 
 // (b) the live sphere at two phases, 600ms apart, with the character diff printed.
 await media(false);
 await sleep(250);
 const phase0 = await js(`document.querySelector('.halftone')?.textContent ?? ''`);
-await shot('19-sphere-t0-dark');
+await shot('19-sphere-t0-paper');
 await sleep(600);
 const phase1 = await js(`document.querySelector('.halftone')?.textContent ?? ''`);
-await shot('20-sphere-t600-dark');
+await shot('20-sphere-t600-paper');
 const padRows = (text) => text.split('\n').map((row) => row.padEnd(50, ' ')).join('\n');
 const grid0 = padRows(phase0);
 const grid1 = padRows(phase1);
@@ -316,47 +323,44 @@ await js(
 await sleep(200);
 
 await viewport(360, 640, 'dark');
-await shot('02c-empty-360x640-dark');
+await shot('02c-empty-360x640-paper');
 await viewport(412, 892, 'dark');
 
 await type('long-stream');
 await click('button[aria-label="Send message"]');
 await until(`!!document.querySelector('.meta-live') && /tok\\/s/.test(document.querySelector('.meta-live').textContent)`, 'live tok/s');
 await sleep(800);
-await shot('04-streaming-dark');
+await shot('04-streaming-paper');
 await click('button[aria-label="Stop generation"]');
 await until(`!!document.querySelector('.badge-truncated') && !!document.querySelector('button[aria-label="Send message"]')`, 'truncated badge', 8000);
-await shot('05-stopped-truncated-dark');
+await shot('05-stopped-truncated-paper');
 
 await click('#agent-mode-toggle');
 await until(`!!document.querySelector('[aria-labelledby="agent-intro-title"]')`, 'agent intro card');
-await shot('06-agent-intro-dark');
+await shot('06-agent-intro-paper');
 await click('[aria-labelledby="agent-intro-title"] .btn--primary');
 await until(`document.querySelector('#agent-mode-toggle').getAttribute('aria-checked') === 'true'`, 'agent on');
 await type('Which kernel is this phone running?');
 await click('button[aria-label="Send message"]');
 await until(`!!document.querySelector('.tool-card[data-tool-status="pending"]')`, 'pending approval card');
-await shot('07-agent-approval-pending-dark');
-await viewport(412, 892, 'light');
-await shot('08-agent-approval-pending-light');
+await shot('07-agent-approval-pending-paper');
 
 // Soft keyboard open: the layout viewport shrinks; the composer must stay on screen.
 await viewport(412, 470, 'dark');
 const composer = await js(`(() => { const r = document.querySelector('.composer-box').getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom), innerHeight]; })()`);
-await shot('09-keyboard-open-dark');
+await shot('09-keyboard-open-paper');
 
 await click('.tool-card[data-tool-status="pending"] .btn--primary');
 await until(`!!document.querySelector('.tool-card[data-tool-status="ok"]') && !!document.querySelector('button[aria-label="Send message"]')`, 'approved command result');
 await viewport(1280, 800, 'light');
-await shot('10-desktop-docked-light');
 await click('button[aria-label="Export chat"]');
 await until(`!!document.querySelector('.export-popover')`, 'export menu');
 await click('.export-popover__item:nth-of-type(3)');
 await until(`/copied markdown/i.test(document.querySelector('.export-popover')?.textContent ?? '')`, 'copy feedback', 4000);
-await shot('10b-export-menu-copied-light');
+await shot('10b-export-menu-copied-paper');
 await sleep(1200);
 await viewport(1280, 800, 'dark');
-await shot('11-desktop-docked-dark');
+await shot('11-desktop-docked-paper');
 
 // ---- r20: hover actions, conversation search, the voice surface
 await viewport(1280, 800, 'dark');
@@ -374,7 +378,7 @@ if (rowBox) {
 await sleep(300);
 const opacityAfter = await js(`(() => { const el = document.querySelector('.msg-row--assistant .msg-actions'); return el ? getComputedStyle(el).opacity : 'missing'; })()`);
 const hoverMedia = await js(`matchMedia('(hover: hover) and (pointer: fine)').matches`);
-await shot('12-message-actions-hover-dark');
+await shot('12-message-actions-hover-paper');
 
 await viewport(412, 892, 'dark');
 await click('button[aria-label="Toggle conversations sidebar"]');
@@ -383,7 +387,7 @@ await js(`document.getElementById('chat-search').focus()`);
 await cdp('Input.insertText', { text: 'python' });
 await sleep(350);
 const searchRows = await js(`document.querySelectorAll('.chat-row').length`);
-await shot('13-sidebar-search-dark');
+await shot('13-sidebar-search-paper');
 await click('button[aria-label="Clear search"]');
 await sleep(250);
 const clearedRows = await js(`document.querySelectorAll('.chat-row').length`);
@@ -394,11 +398,11 @@ await click('button[aria-label="Start voice input"]');
 await until(`!!document.querySelector('.voice-strip')`, 'listening strip');
 await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'partial', text: 'which kernel is this phone running' }))`);
 await until(`document.querySelector('.composer-input').value.length > 10`, 'partial transcript in the input');
-await shot('14-voice-listening-dark');
+await shot('14-voice-listening-paper');
 
 await click('button[aria-label="Voice options"]');
 await until(`!!document.querySelector('.voice-panel')`, 'voice menu');
-await shot('15-voice-menu-dark');
+await shot('15-voice-menu-paper');
 await click('.voice-option');
 await sleep(200);
 await click('button[aria-label="Voice options"]');
@@ -409,7 +413,7 @@ await sleep(250);
 const committed = await js(`document.querySelector('.composer-input').value`);
 await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'speakStart' }))`);
 await until(`!!document.querySelector('.voice-strip--speaking')`, 'speaking strip');
-await shot('16-voice-speaking-dark');
+await shot('16-voice-speaking-paper');
 await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'speakDone' }))`);
 const voiceStarts = await js(`window.__voiceStarts || 0`);
 
@@ -425,7 +429,7 @@ await cdp('Network.emulateNetworkConditions', {
 await type(' offline ping');
 await click('button[aria-label="Send message"]');
 await until(`!!document.querySelector('.msg-error')`, 'error state with retry', 15000);
-await shot('17-error-retry-dark');
+await shot('17-error-retry-paper');
 await cdp('Network.emulateNetworkConditions', {
   offline: false,
   latency: 0,
@@ -435,7 +439,24 @@ await cdp('Network.emulateNetworkConditions', {
 
 // r20: a sent turn at the 360x640 minimum, where every glyph frame has the least room.
 await viewport(360, 640, 'dark');
-await shot('18-chat-360x640-dark');
+await shot('18-chat-360x640-paper');
+
+// ---- the alternative palette, chosen in the sheet: no reload, one attribute write ----
+await viewport(412, 892, 'dark');
+await click('button[aria-label="Chat settings"]');
+await until(`!!document.querySelector('[data-theme-option="night"]')`, 'theme control');
+await shot('21-settings-sheet-paper-control');
+await click('[data-theme-option="night"]');
+await sleep(250);
+const nightTheme = await js(`document.documentElement.getAttribute('data-theme')`);
+const nightBg = await js(`getComputedStyle(document.body).backgroundColor`);
+if (nightTheme !== 'night') throw new Error(`theme: choosing night rendered "${nightTheme}"`);
+if (nightBg !== 'rgb(12, 12, 13)') throw new Error(`theme: the night page is ${nightBg}`);
+if ((await js(`window.__themeSentinel`)) !== 'alive') throw new Error('theme: the switch reloaded the page');
+await shot('21b-settings-sheet-night');
+await click('button[aria-label="Close settings"]');
+await sleep(250);
+await shot('21c-chat-night');
 
 const offBox = requests.filter((u) => !u.startsWith(origin) && !u.startsWith('data:') && !u.startsWith('about:'));
 console.log(`page requests: ${requests.length}, outside ${origin}: ${offBox.length ? offBox.join(' ') : 'none'}`);

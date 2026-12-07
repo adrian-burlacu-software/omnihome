@@ -713,13 +713,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
           <div className="composer-line">
             <ComposerPrimitive.Input
               className="composer-input"
-              placeholder={
-                voice.listening
-                  ? 'Speak now…'
-                  : agentMode
-                    ? 'Ask the agent…'
-                    : 'Message'
-              }
+              placeholder={voice.listening ? 'Speak now…' : 'Message'}
               rows={1}
               maxRows={6}
               submitMode="enter"

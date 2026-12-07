@@ -48,11 +48,12 @@
     'Noto Sans Mono', 'Droid Sans Mono', monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
+/* The palette is an explicit choice on <html>: paper ships, night is the alternative. The system
+   preference is only consulted for the `auto` value the boot script may set. */
+:root[data-theme='night'] {
+  color-scheme: dark;
 
-    --paper: #0c0c0d;
+  --paper: #0c0c0d;
     --ink: #ede7dc;
     --ink-2: #9a958c;
     --ink-3: #8a857c;
@@ -65,21 +66,18 @@
     --accent-ink: #ff5a36;
     --on-accent: #0c0c0d;
 
-    --scrim: rgba(0, 0, 0, 0.55);
-  }
+  --scrim: rgba(0, 0, 0, 0.55);
 }
 
 /* The live signal as TEXT (a row index, a stop label) needs AA on paper; the raw vermilion is
-   3.72:1 there, so light mode uses its darker cut. On charcoal the accent already clears 6.3:1. */
-@media (prefers-color-scheme: light) {
-  .chat-row--active .chat-row__index,
-  .send-btn:hover:not(:disabled),
-  .stop-btn,
-  .btn--danger:hover:not(:disabled),
-  .icon-btn--danger:hover:not(:disabled),
-  .voice-btn--live {
-    color: var(--accent-ink);
-  }
+   3.72:1 there, so paper uses its darker cut. On charcoal the accent already clears 6.3:1. */
+:root[data-theme='paper'] .chat-row--active .chat-row__index,
+:root[data-theme='paper'] .send-btn:hover:not(:disabled),
+:root[data-theme='paper'] .stop-btn,
+:root[data-theme='paper'] .btn--danger:hover:not(:disabled),
+:root[data-theme='paper'] .icon-btn--danger:hover:not(:disabled),
+:root[data-theme='paper'] .voice-btn--live {
+  color: var(--accent-ink);
 }
 
 *,
@@ -1179,10 +1177,10 @@ textarea:focus-visible,
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--ink-2);
+  color: var(--ink);
   font-size: 9.5px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  text-transform: none;
   text-decoration: underline;
   text-underline-offset: 4px;
   text-decoration-thickness: 1px;
@@ -1937,7 +1935,7 @@ textarea:focus-visible,
   justify-content: space-between;
   gap: 12px;
   padding-bottom: 10px;
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--ink-2);
@@ -2154,11 +2152,56 @@ textarea:focus-visible,
   gap: 4px;
 }
 
-.field label {
+.field label,
+.field__label {
   font-size: 9.5px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--ink-2);
+}
+
+.field__label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+/* theme: two tracked-caps choices, the vermilion dot marking the active one */
+.theme-switch {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.theme-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.theme-option__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--ink-3);
+}
+
+.theme-option[aria-pressed='true'] {
+  color: var(--ink);
+}
+
+.theme-option[aria-pressed='true'] .theme-option__dot {
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .field__label-row {

@@ -52,6 +52,15 @@ import {
   triggerFileDownload,
 } from './lib/export.ts';
 import {
+  applyTheme,
+  prefersDarkScheme,
+  readThemeChoice,
+  resolveTheme,
+  writeThemeChoice,
+  type Theme,
+  type ThemeChoice,
+} from './lib/theme.ts';
+import {
   readSidebarPref,
   readVoicePrefs,
   writeSidebarPref,
@@ -210,6 +219,23 @@ export const App: React.FC = () => {
   const [voiceAvailable] = useState<boolean>(() => isVoiceAvailable());
   const [voice, setVoice] = useState<VoiceUiState>(IDLE_VOICE_STATE);
   const [voicePrefs, setVoicePrefs] = useState<VoicePrefs>(readVoicePrefs);
+  const [themeChoice, setThemeChoice] = useState<ThemeChoice>(readThemeChoice);
+  const [systemDark, setSystemDark] = useState<boolean>(prefersDarkScheme);
+  const theme = resolveTheme(themeChoice, systemDark);
+
+  // The system preference only matters for `auto`; `<html data-theme>` is the single source the
+  // CSS reads, so switching palettes is one attribute write and never a reload.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setSystemDark(query.matches);
+    query.addEventListener?.('change', update);
+    return () => query.removeEventListener?.('change', update);
+  }, []);
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeRunIdRef = useRef<string | undefined>(undefined);
@@ -317,6 +343,11 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibility);
       silence();
     };
+  }, []);
+
+  const handleThemeChange = useCallback((next: Theme) => {
+    setThemeChoice(next);
+    writeThemeChoice(next);
   }, []);
 
   const handleToggleSidebar = useCallback(() => {
@@ -1160,6 +1191,8 @@ export const App: React.FC = () => {
 
           <SettingsDialog
             open={settingsOpen}
+            theme={theme}
+            onThemeChange={handleThemeChange}
             settings={currentSettings}
             contextLength={modelsData?.context_length ?? null}
             saving={savingSettings}
