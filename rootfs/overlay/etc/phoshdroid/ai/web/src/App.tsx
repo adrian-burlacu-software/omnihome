@@ -67,10 +67,10 @@ import {
 } from './lib/storage.ts';
 import {
   IDLE_VOICE_STATE,
-  SpeechChunker,
   consumeVoicePrompt,
   isVoiceAvailable,
-  speakText,
+  setVoiceWorking,
+  speakFinalAnswer,
   startListening,
   stopListening,
   stopSpeaking,
@@ -79,6 +79,17 @@ import {
   type VoiceEvent,
   type VoiceUiState,
 } from './lib/voice.ts';
+import {
+  beginDrawerGesture,
+  drawerDragOffsetPx,
+  drawerDragProgress,
+  finishDrawerGesture,
+  isInsideEditableTarget,
+  isInsideHorizontalScroller,
+  updateDrawerGesture,
+  type DrawerGestureState,
+} from './lib/drawerGesture.ts';
+import { prefersReducedMotion } from './lib/motion.ts';
 import { Sidebar } from './components/Sidebar.tsx';
 import { HeaderBar } from './components/HeaderBar.tsx';
 import { AutoRunBanner } from './components/AutoRunBanner.tsx';
@@ -242,6 +253,13 @@ export const App: React.FC = () => {
   const voicePrefsRef = useRef<VoicePrefs>(voicePrefs);
   const isStreamingRef = useRef<boolean>(false);
   const lastPromptFromVoiceRef = useRef<boolean>(false);
+  const sidebarOpenRef = useRef<boolean>(sidebarOpen);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const drawerGestureRef = useRef<DrawerGestureState | null>(null);
+  const suppressNextClickRef = useRef<boolean>(false);
+  const [drawerDrag, setDrawerDrag] = useState<{ offsetPx: number; scrimOpacity: number } | null>(
+    null,
+  );
 
   // Track narrow vs desktop viewport cleanly at 900px.
   useEffect(() => {
@@ -265,6 +283,123 @@ export const App: React.FC = () => {
   useEffect(() => {
     isStreamingRef.current = isStreaming;
   }, [isStreaming]);
+
+  useEffect(() => {
+    sidebarOpenRef.current = sidebarOpen;
+  }, [sidebarOpen]);
+
+  // Left-edge swipe opens the narrow drawer; the mirror leftward swipe closes it.
+  // Pointer events work for both touch and the headless harness without stealing code/table
+  // horizontal scroll or vertical scroll.
+  useEffect(() => {
+    if (!isNarrow) {
+      drawerGestureRef.current = null;
+      setDrawerDrag(null);
+      return;
+    }
+
+    const drawerWidth = () =>
+      drawerRef.current?.offsetWidth || Math.min(window.innerWidth * 0.88, 300);
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (!e.isPrimary) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const targetEl = e.target instanceof Element ? e.target : null;
+      const inDrawerOrScrim = Boolean(
+        targetEl && (targetEl.closest('.sidebar--drawer') || targetEl.closest('.scrim')),
+      );
+      const modalOpen = Boolean(document.querySelector('.dialog-backdrop'));
+      const gesture = beginDrawerGesture({
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        isNarrow: true,
+        drawerOpen: sidebarOpenRef.current,
+        modalOpen,
+        inHorizontalScroller: isInsideHorizontalScroller(e.target),
+        inEditableTarget: isInsideEditableTarget(e.target),
+        inDrawerOrScrim,
+      });
+      drawerGestureRef.current = gesture;
+      setDrawerDrag(null);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const cur = drawerGestureRef.current;
+      if (!cur || cur.pointerId !== e.pointerId) return;
+      const next = updateDrawerGesture(cur, e.clientX, e.clientY);
+      drawerGestureRef.current = next;
+      if (next.phase === 'cancelled') {
+        drawerGestureRef.current = null;
+        setDrawerDrag(null);
+        return;
+      }
+      if (next.phase === 'dragging') {
+        if (e.cancelable) e.preventDefault();
+        if (cur.phase === 'armed') {
+          window.getSelection?.()?.removeAllRanges();
+        }
+        if (!prefersReducedMotion()) {
+          const w = drawerWidth();
+          const offsetPx = drawerDragOffsetPx(next, w);
+          if (offsetPx !== null) {
+            setDrawerDrag({ offsetPx, scrimOpacity: drawerDragProgress(offsetPx, w) });
+          }
+        }
+      }
+    };
+
+    const onDragStart = (e: DragEvent) => {
+      if (drawerGestureRef.current) {
+        e.preventDefault();
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const cur = drawerGestureRef.current;
+      if (!cur || cur.pointerId !== e.pointerId) return;
+      drawerGestureRef.current = null;
+      setDrawerDrag(null);
+      const outcome = finishDrawerGesture(cur, e.clientX, e.clientY);
+      if (outcome.committed) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 120);
+        setSidebarOpen(outcome.nextOpen);
+      }
+    };
+
+    const onClickCapture = (e: MouseEvent) => {
+      if (!suppressNextClickRef.current) return;
+      suppressNextClickRef.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    const onCancel = () => {
+      if (!drawerGestureRef.current) return;
+      drawerGestureRef.current = null;
+      setDrawerDrag(null);
+    };
+
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', onCancel, { passive: true });
+    window.addEventListener('click', onClickCapture, true);
+    window.addEventListener('dragstart', onDragStart);
+    window.addEventListener('blur', onCancel);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('click', onClickCapture, true);
+      window.removeEventListener('dragstart', onDragStart);
+      window.removeEventListener('blur', onCancel);
+    };
+  }, [isNarrow]);
 
   // One listener for the whole channel; voice.ts keeps the single window.__omdroidVoiceEmit.
   useEffect(
@@ -319,11 +454,12 @@ export const App: React.FC = () => {
     }
   }, [voice.speaking, voice.error, voicePrefs.handsFree, voiceAvailable, isStreaming]);
 
-  // Leaving the screen ends recognition and stops speech; a backgrounded page must go quiet.
+  // Leaving the screen ends recognition, working tone, and speech; a backgrounded page goes quiet.
   useEffect(() => {
     const silence = () => {
       stopListening();
       stopSpeaking();
+      setVoiceWorking(false);
       setVoice((prev) => ({ ...prev, listening: false, partial: '', speaking: false }));
     };
     const onVisibility = () => {
@@ -443,6 +579,7 @@ export const App: React.FC = () => {
     abortedByUserRef.current = true;
     stopListening();
     stopSpeaking();
+    setVoiceWorking(false);
     setVoice((prev) =>
       prev.listening || prev.speaking ? { ...prev, listening: false, partial: '', speaking: false } : prev,
     );
@@ -459,6 +596,9 @@ export const App: React.FC = () => {
 
   const handleNewChat = useCallback(async () => {
     turnEpochRef.current += 1;
+    wasSpeakingRef.current = false;
+    stopSpeaking();
+    setVoice((prev) => (prev.speaking ? { ...prev, speaking: false } : prev));
     if (isStreaming) {
       await stopOngoingStream();
     }
@@ -483,6 +623,9 @@ export const App: React.FC = () => {
     async (chatId: string) => {
       if (chatId === activeChat?.id) return;
       turnEpochRef.current += 1;
+      wasSpeakingRef.current = false;
+      stopSpeaking();
+      setVoice((prev) => (prev.speaking ? { ...prev, speaking: false } : prev));
       if (isStreaming) {
         await stopOngoingStream();
       }
@@ -505,6 +648,11 @@ export const App: React.FC = () => {
   const handleDeleteChat = useCallback(
     async (chatId: string) => {
       turnEpochRef.current += 1;
+      if (activeChat?.id === chatId) {
+        wasSpeakingRef.current = false;
+        stopSpeaking();
+        setVoice((prev) => (prev.speaking ? { ...prev, speaking: false } : prev));
+      }
       if (isStreaming && activeChat?.id === chatId) {
         await stopOngoingStream();
       }
@@ -694,7 +842,6 @@ export const App: React.FC = () => {
       const epoch = turnEpochRef.current;
       const speakTurn =
         voiceAvailable && (voicePrefsRef.current.handsFree || lastPromptFromVoiceRef.current);
-      const chunker = speakTurn ? new SpeechChunker() : null;
       let turnOk = true;
 
       const liveId = `live-${Date.now()}`;
@@ -707,6 +854,7 @@ export const App: React.FC = () => {
       const controller = new AbortController();
       abortControllerRef.current = controller;
       setIsStreaming(true);
+      setVoiceWorking(true);
 
       const nextBase: UiMessage[] = [...opts.baseTimeline];
       if (!opts.regenerate && opts.prompt) {
@@ -773,9 +921,6 @@ export const App: React.FC = () => {
             if (!cur) return;
             const next = reduceLiveTurn(cur, ev, Date.now());
             syncLiveMessage(next);
-            if (chunker && ev.kind === 'token') {
-              for (const chunk of chunker.add(ev.text)) speakText(chunk);
-            }
           },
         });
         setEngineOnline(true);
@@ -817,13 +962,22 @@ export const App: React.FC = () => {
       } finally {
         abortControllerRef.current = null;
         setIsStreaming(false);
+        setVoiceWorking(false);
 
         const sameChat = turnEpochRef.current === epoch;
-        if (chunker) {
-          // Speech obeys the same rule as the timeline: an answer from a chat the user left is
-          // never read out.
-          if (turnOk && sameChat) {
-            for (const chunk of chunker.flush()) speakText(chunk);
+        const settledTurn = liveTurnRef.current;
+        const settledOk =
+          turnOk &&
+          !abortedByUserRef.current &&
+          !settledTurn?.message.errorText &&
+          !settledTurn?.message.truncated &&
+          settledTurn?.doneReason !== 'error' &&
+          settledTurn?.doneReason !== 'aborted';
+        if (speakTurn) {
+          // Speech waits for the settled final answer and obeys the same chat-ownership rule as
+          // the timeline: nothing is read out mid-stream or from a chat the user left.
+          if (settledOk && sameChat) {
+            speakFinalAnswer(settledTurn?.message.parts);
           } else {
             stopSpeaking();
           }
@@ -837,7 +991,6 @@ export const App: React.FC = () => {
           return;
         }
 
-        const settledTurn = liveTurnRef.current;
         if (settledTurn && settledTurn.message.isStreaming) {
           syncLiveMessage({
             ...settledTurn,
@@ -1095,16 +1248,22 @@ export const App: React.FC = () => {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadCallbacksContext.Provider value={threadCallbacksValue}>
-        <div className="app-shell">
+        <div className={`app-shell${drawerDrag !== null ? ' app-shell--drawer-dragging' : ''}`}>
           <Sidebar
             open={sidebarOpen}
             isNarrow={isNarrow}
+            dragOffsetPx={drawerDrag?.offsetPx ?? null}
+            dragScrimOpacity={drawerDrag?.scrimOpacity ?? null}
+            drawerRef={drawerRef}
             chats={chats}
             activeChatId={activeChat?.id ?? null}
             streaming={isStreaming}
             query={chatQuery}
             onQueryChange={setChatQuery}
             onClose={() => setSidebarOpen(false)}
+            onScrimClick={() => {
+              if (!suppressNextClickRef.current) setSidebarOpen(false);
+            }}
             onNewChat={() => void handleNewChat()}
             onSelectChat={(id) => void handleSelectChat(id)}
             onRenameChat={handleRenameChat}
@@ -1114,6 +1273,7 @@ export const App: React.FC = () => {
           <main className="main-stage">
             <HeaderBar
               chatTitle={activeChat?.title ?? 'New chat'}
+              sidebarOpen={sidebarOpen}
               hasActiveChat={Boolean(activeChat)}
               hasCustomSettings={hasCustomSettings}
               isStreaming={isStreaming}

@@ -136,6 +136,11 @@ body,
   position: relative;
 }
 
+.app-shell--drawer-dragging {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .main-stage {
   flex: 1 1 auto;
   min-width: 0;
@@ -294,6 +299,7 @@ textarea:focus-visible,
   inset: 0;
   background: var(--scrim);
   z-index: 35;
+  touch-action: pan-y;
 }
 
 .sidebar {
@@ -324,11 +330,17 @@ textarea:focus-visible,
   margin-left: 0;
   border-right: 1px solid var(--hair-strong);
   transform: translateX(0);
+  touch-action: pan-y;
 }
 
 .sidebar--drawer.sidebar--closed {
   transform: translateX(-101%);
   pointer-events: none;
+}
+
+.sidebar--drawer.sidebar--dragging {
+  transition: none !important;
+  pointer-events: auto;
 }
 
 .sidebar__brand {
@@ -887,8 +899,10 @@ textarea:focus-visible,
 .thread-viewport {
   flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   padding: 12px var(--margin) 0;
 }
 
@@ -1495,6 +1509,7 @@ textarea:focus-visible,
   padding: 8px 0 12px;
   max-height: 240px;
   overflow: auto;
+  touch-action: pan-x pan-y;
   border-top: 1px solid var(--hair);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -1678,6 +1693,7 @@ textarea:focus-visible,
   margin: 0;
   padding: 8px 0;
   overflow-x: auto;
+  touch-action: pan-x pan-y;
   font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 1.55;
@@ -1688,6 +1704,7 @@ textarea:focus-visible,
 .md-table-wrap {
   margin: 10px 0;
   overflow-x: auto;
+  touch-action: pan-x pan-y;
 }
 
 .md-body table {
@@ -2732,6 +2749,8 @@ textarea:focus-visible,
 @media (prefers-reduced-motion: reduce) {
   .sidebar,
   .sidebar--drawer,
+  .chats-btn,
+  .chats-icon__bar,
   .msg-row,
   .msg-bubble,
   .tool-card,
@@ -2748,16 +2767,72 @@ textarea:focus-visible,
   }
 }
 
-/* ---- the title row: two text controls, nothing else ----
-   `chats` on the left, `more` on the right; the model picker, the per-chat settings and the export
-   menu live in the `more` sheet (portal). No icon boxes, no chevron, no second glyph shape. */
-.chats-btn,
+/* ---- the title row: three-hairline drawer icon left, `more` right ----
+   The drawer button uses three CSS rules instead of a font glyph (JetBrains Mono has no U+2630).
+   Model picker, per-chat settings and export live inside the `more` sheet (portal). */
+.chats-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 1px solid var(--control-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.chats-btn:hover {
+  border-color: var(--ink);
+}
+
+.chats-btn--open {
+  border-color: var(--ink);
+  background: var(--field-on);
+}
+
+.chats-icon {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  width: 14px;
+}
+
+.chats-icon__bar {
+  display: block;
+  width: 14px;
+  height: 1.5px;
+  background: currentColor;
+  transition: width 0.14s ease;
+}
+
+.chats-btn--open .chats-icon__bar--top {
+  width: 14px;
+}
+
+.chats-btn--open .chats-icon__bar--mid {
+  width: 8px;
+}
+
+.chats-btn--open .chats-icon__bar--bot {
+  width: 11px;
+}
+
 .more-btn {
   min-height: 44px;
   padding: 0;
+  padding-left: 14px;
   border: 0;
   background: transparent;
-  color: var(--ink-2);
+  color: var(--ink);
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: 0.16em;
@@ -2766,13 +2841,7 @@ textarea:focus-visible,
   cursor: pointer;
 }
 
-.chats-btn:hover,
 .more-btn:hover {
-  color: var(--ink);
-}
-
-.more-btn {
-  padding-left: 14px;
   color: var(--ink);
 }
 
@@ -2853,8 +2922,8 @@ textarea:focus-visible,
   }
 
   .thread-viewport {
-    padding-left: 0;
-    padding-right: 0;
+    padding-left: var(--margin);
+    padding-right: var(--margin);
   }
 
   .thread-column {

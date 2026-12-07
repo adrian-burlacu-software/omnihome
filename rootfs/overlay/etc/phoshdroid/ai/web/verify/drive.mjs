@@ -72,14 +72,30 @@ import { DEFAULT_CHAT_SETTINGS } from '../src/lib/types.ts';
 import { filterChats } from '../src/lib/search.ts';
 import {
   SpeechChunker,
+  extractSpeakableText,
   isVoiceAvailable,
+  setVoiceWorking,
+  speakFinalAnswer,
   speakText,
+  speakableAnswerFromParts,
   startListening,
   stopListening,
   stopSpeaking,
   subscribeVoice,
   voiceErrorMessage,
 } from '../src/lib/voice.ts';
+import {
+  DRAWER_COMMIT_DISTANCE_PX,
+  DRAWER_EDGE_ZONE_PX,
+  DRAWER_HORIZONTAL_RATIO,
+  DRAWER_TRAVEL_THRESHOLD_PX,
+  beginDrawerGesture,
+  drawerDragOffsetPx,
+  drawerDragProgress,
+  finishDrawerGesture,
+  isHorizontalRatioMet,
+  updateDrawerGesture,
+} from '../src/lib/drawerGesture.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, '..');
@@ -750,6 +766,7 @@ async function main() {
   const apiTs = readFileSync(join(webDir, 'src', 'lib', 'api.ts'), 'utf8');
   const typesTs = readFileSync(join(webDir, 'src', 'lib', 'types.ts'), 'utf8');
   const storageTs = readFileSync(join(webDir, 'src', 'lib', 'storage.ts'), 'utf8');
+  const headerBarTsx = readFileSync(join(webDir, 'src', 'components', 'HeaderBar.tsx'), 'utf8');
   const parseCssVars = (block) => {
     const out = {};
     for (const m of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
@@ -958,6 +975,108 @@ async function main() {
     assert(!/\.agent-switch|\.intro-lead|\.intro-list|\.suggestion-chip--agent/.test(stylesCss), 'dead agent/intro CSS remains');
     return 'no AGENT control · agent:true + warmAgentPrefix on boot · 3 starters · intro dialog & prefs gone';
   });
+  await check('F14', 'sidebar icon: 3 CSS hairlines (no CHATS text or U+2630), aria-expanded, open bar shift', async () => {
+    const chatsBtnSlice = headerBarTsx.slice(
+      headerBarTsx.indexOf('className={`chats-btn'),
+      headerBarTsx.indexOf('</button>', headerBarTsx.indexOf('className={`chats-btn')) + 9,
+    );
+    assert(chatsBtnSlice.includes('aria-label="Toggle conversations sidebar"'), 'sidebar aria-label lost');
+    assert(chatsBtnSlice.includes('aria-expanded={sidebarOpen}'), 'aria-expanded missing on sidebar toggle');
+    assert((chatsBtnSlice.match(/chats-icon__bar--/g) ?? []).length === 3, 'sidebar icon does not render 3 CSS bars');
+    assert(!/>\s*chats\s*</i.test(chatsBtnSlice), 'CHATS word still rendered inside sidebar toggle');
+    assert(!headerBarTsx.includes('\u2630') && !stylesCss.includes('\u2630'), 'U+2630 trigram glyph must not be used');
+
+    const btnRule = cssRule('.chats-btn');
+    const openBtnRule = cssRule('.chats-btn--open');
+    const iconRule = cssRule('.chats-icon');
+    const barRule = cssRule('.chats-icon__bar');
+    const midOpenRule = cssRule('.chats-btn--open .chats-icon__bar--mid');
+    assert((pxVal(btnRule, 'width') ?? 0) >= MIN_CONTROL_PX && (pxVal(btnRule, 'height') ?? 0) >= MIN_CONTROL_PX, `chats-btn size: ${btnRule}`);
+    assert(/border\s*:\s*1px\s+solid\s+var\(--control-border\)/.test(btnRule), 'chats-btn missing hairline border');
+    assert(/border-radius\s*:\s*0\b/.test(btnRule), 'chats-btn border-radius not 0');
+    assert((pxVal(iconRule, 'gap') ?? 0) === 3 && (pxVal(iconRule, 'width') ?? 0) === 14, `chats-icon geometry: ${iconRule}`);
+    const barH = pxVal(barRule, 'height');
+    const barW = pxVal(barRule, 'width');
+    const midOpenW = pxVal(midOpenRule, 'width');
+    assert(barH !== null && barH >= 1 && barH <= 1.5 && barW === 14, `bar geometry: ${barRule}`);
+    assert(midOpenW !== null && midOpenW < barW, `open state must shorten middle bar (${midOpenW} vs ${barW})`);
+    assert(/border-color\s*:\s*var\(--ink\)/.test(openBtnRule) && /background\s*:\s*var\(--field-on\)/.test(openBtnRule), 'open state hairline/fill missing');
+    assert(/\.chats-btn,\s*\.chats-icon__bar/m.test(stylesCss), 'chats icon missing from reduced-motion block');
+
+    const pBorder = contrastRatio(paperVars['--control-border'], paperVars['--paper']);
+    const nBorder = contrastRatio(nightVars['--control-border'], nightVars['--paper']);
+    const pOpenBar = contrastRatio(paperVars['--ink'], paperVars['--field-on']);
+    const nOpenBar = contrastRatio(nightVars['--ink'], nightVars['--field-on']);
+    assert(pBorder >= MIN_UI_CONTRAST && nBorder >= MIN_UI_CONTRAST, `chats-btn border contrast ${pBorder}/${nBorder}`);
+    assert(pOpenBar >= MIN_TEXT_CONTRAST && nOpenBar >= MIN_TEXT_CONTRAST, `chats-btn open bar contrast ${pOpenBar}/${nOpenBar}`);
+    return `44x44 · 3x(14x${barH}px, 3px gap) · open mid=${midOpenW}px · border ${pBorder.toFixed(2)}/${nBorder.toFixed(2)}:1`;
+  });
+  await check('F15', 'drawer edge swipe: 24px edge, 8px commit, 40px travel, 1.2 ratio, scroll guards & snap', async () => {
+    assert(DRAWER_EDGE_ZONE_PX === 24 && DRAWER_COMMIT_DISTANCE_PX === 8, 'unexpected edge/deadzone constants');
+    assert(DRAWER_TRAVEL_THRESHOLD_PX === 40 && DRAWER_HORIZONTAL_RATIO === 1.2, 'unexpected travel/ratio constants');
+    assert(isHorizontalRatioMet(12, 10) && !isHorizontalRatioMet(11, 10), 'ratio boundary check');
+
+    const baseOpen = {
+      pointerId: 1,
+      startX: 12,
+      startY: 200,
+      isNarrow: true,
+      drawerOpen: false,
+      modalOpen: false,
+      inHorizontalScroller: false,
+      inEditableTarget: false,
+      inDrawerOrScrim: false,
+    };
+    assert(beginDrawerGesture({ ...baseOpen, startX: 30 }) === null, 'armed outside 24px edge zone');
+    assert(beginDrawerGesture({ ...baseOpen, isNarrow: false }) === null, 'armed on desktop docked layout');
+    assert(beginDrawerGesture({ ...baseOpen, modalOpen: true }) === null, 'armed while modal open');
+    assert(beginDrawerGesture({ ...baseOpen, inHorizontalScroller: true }) === null, 'stole horizontal code/table scroller');
+    assert(beginDrawerGesture({ ...baseOpen, inEditableTarget: true }) === null, 'stole editable input drag');
+
+    // Tap / jitter under 8px stays armed and never commits.
+    let g = beginDrawerGesture(baseOpen);
+    assert(g !== null && g.phase === 'armed', 'failed to arm in edge zone');
+    g = updateDrawerGesture(g, 17, 201);
+    assert(g.phase === 'armed' && drawerDragOffsetPx(g, 300) === null, 'committed under 8px deadzone');
+    const tapOut = finishDrawerGesture(g, 17, 201);
+    assert(tapOut.nextOpen === false && tapOut.committed === false, JSON.stringify(tapOut));
+
+    // Vertical scroll cancels at >=8px.
+    const vert = updateDrawerGesture(beginDrawerGesture(baseOpen), 15, 212);
+    assert(vert.phase === 'cancelled', `vertical scroll did not cancel: ${vert.phase}`);
+    assert(finishDrawerGesture(vert, 80, 220).nextOpen === false, 'cancelled vertical scroll still opened drawer');
+
+    // Valid edge swipe tracks finger and commits open when >=40px and ratio >=1.2.
+    let openSwipe = beginDrawerGesture(baseOpen);
+    openSwipe = updateDrawerGesture(openSwipe, 24, 202);
+    assert(openSwipe.phase === 'dragging', 'valid horizontal move did not commit');
+    const off = drawerDragOffsetPx(openSwipe, 300);
+    assert(off === -288 && Math.abs(drawerDragProgress(off, 300) - 0.04) < 0.001, `drag offset ${off}`);
+    const opened = finishDrawerGesture(openSwipe, 68, 210);
+    assert(opened.nextOpen === true && opened.committed === true, JSON.stringify(opened));
+
+    // Ratio failure at release (<1.2) snaps back closed.
+    const steep = finishDrawerGesture(openSwipe, 56, 240);
+    assert(steep.nextOpen === false && steep.committed === true, `steep drag opened: ${JSON.stringify(steep)}`);
+
+    // Short committed drag (<40px) snaps back closed (never half-open).
+    const shortDrag = finishDrawerGesture(openSwipe, 40, 200);
+    assert(shortDrag.nextOpen === false && shortDrag.committed === true, `short drag opened: ${JSON.stringify(shortDrag)}`);
+
+    // Mirror leftward swipe closes an open drawer; vertical swipe cancels for list scroll.
+    const baseClose = { ...baseOpen, startX: 220, drawerOpen: true, inDrawerOrScrim: true };
+    assert(beginDrawerGesture({ ...baseClose, inDrawerOrScrim: false }) === null, 'close armed outside drawer/scrim');
+    const closeVert = updateDrawerGesture(beginDrawerGesture(baseClose), 218, 214);
+    assert(closeVert.phase === 'cancelled', 'vertical scroll in open drawer did not cancel');
+    let closeSwipe = updateDrawerGesture(beginDrawerGesture(baseClose), 205, 201);
+    assert(closeSwipe.phase === 'dragging' && drawerDragOffsetPx(closeSwipe, 300) === -15, 'close drag offset');
+    const closed = finishDrawerGesture(closeSwipe, 160, 205);
+    assert(closed.nextOpen === false && closed.committed === true, JSON.stringify(closed));
+    const abortClose = finishDrawerGesture(closeSwipe, 195, 200);
+    assert(abortClose.nextOpen === true && abortClose.committed === true, 'short close did not snap open');
+
+    return `edge=${DRAWER_EDGE_ZONE_PX}px commit=${DRAWER_COMMIT_DISTANCE_PX}px travel=${DRAWER_TRAVEL_THRESHOLD_PX}px ratio=${DRAWER_HORIZONTAL_RATIO}`;
+  });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');
     assert(startListening() === false, 'startListening() claimed to start');
@@ -1025,6 +1144,106 @@ async function main() {
     const parts = long.add(`${'word '.repeat(120)}.`);
     assert(parts.length >= 2 && parts.every((p) => p.length <= 300), `long sentence -> ${parts.map((p) => p.length)}`);
     return `${spoken.length} sentence chunks + tail "${tail[0]}"; 600 B sentence -> ${parts.length} chunks`;
+  });
+  await check('V4', 'speakable text: strips thinking, fenced code, markdown & links; code/tool-only -> empty', async () => {
+    const complex = [
+      '<think>Secret chain of thought about uname.</think>',
+      '## Disk Status',
+      'The **root** volume is healthy.',
+      '',
+      '```bash',
+      'df -h / /sdcard',
+      'echo "never read code"',
+      '```',
+      '',
+      '~~~python',
+      'print("tilde fence neither")',
+      '~~~',
+      '',
+      '| Mount | Used |',
+      '| --- | --- |',
+      '| / | 41% |',
+      '',
+      'Check [the docs](https://example.com/guide) or run `df -h` for `disk_usage_mb` details and _clean_ prose.',
+      '![chart](https://example.com/chart.png)',
+    ].join('\n');
+    const cleaned = extractSpeakableText(complex);
+    assert(cleaned.includes('Disk Status') && cleaned.includes('The root volume is healthy.'), cleaned);
+    assert(cleaned.includes('Check the docs or run df -h for disk_usage_mb details and clean prose.'), cleaned);
+    for (const forbidden of ['Secret chain', 'df -h / /sdcard', 'never read code', 'tilde fence', 'https://', '```', '~~~', '**', '|']) {
+      assert(!cleaned.includes(forbidden), `speakable text leaked "${forbidden}": ${cleaned}`);
+    }
+    assert(extractSpeakableText('leading template reasoning\n</think>\nFinal answer.') === 'Final answer.', 'leading </think> leaked');
+    assert(extractSpeakableText('Hello.<think>unclosed thinking') === 'Hello.', 'unclosed <think> leaked');
+    assert(extractSpeakableText('```sh\necho only-code\n```') === '', 'code-only message spoke text');
+    assert(extractSpeakableText('<think>only thinking</think>') === '', 'thinking-only message spoke text');
+
+    const toolOnly = [{ kind: 'tool', id: 't1', tool: { id: 't1', command: 'uname', status: 'ok', exitCode: 0, output: 'Linux', approval: 'approve', autoRun: false } }];
+    assert(speakableAnswerFromParts(toolOnly) === '', 'tool-only turn spoke text');
+    const multiStep = [
+      { kind: 'text', id: 'p0', text: 'Pre-tool narration that must not be read.' },
+      toolOnly[0],
+      { kind: 'notice', id: 'n1', text: 'Quiet notice that must not be read.' },
+      { kind: 'text', id: 'p1', text: '<think>More thinking</think>\nOnly the **final** answer.\n```sh\nrm -rf /nope\n```' },
+    ];
+    assert(speakableAnswerFromParts(multiStep) === 'Only the final answer.', speakableAnswerFromParts(multiStep));
+    return 'thinking/fences/urls/tools stripped · snake_case preserved · code-only & tool-only silent';
+  });
+  await check('V5', 'final-only speech & guarded setWorking: reasoning + tool stream speaks only final answer', async () => {
+    // Structural check: App.tsx must not speak per token and must wrap streaming in setVoiceWorking.
+    const onEventSlice = appTsx.slice(appTsx.indexOf('onEvent: (ev) => {'), appTsx.indexOf('setEngineOnline(true)'));
+    assert(!/speakText|chunker|speakFinalAnswer/.test(onEventSlice), 'App.tsx still speaks inside onEvent token loop');
+    assert(appTsx.includes('setVoiceWorking(true)') && appTsx.includes('setVoiceWorking(false)'), 'App.tsx missing setVoiceWorking(true/false)');
+    assert(appTsx.includes('speakFinalAnswer('), 'App.tsx does not call speakFinalAnswer on settle');
+
+    // Absent bridge & older bridge without setWorking must never throw.
+    delete globalThis.OmdroidVoice;
+    setVoiceWorking(true);
+    setVoiceWorking(false);
+    globalThis.OmdroidVoice = { available: () => '1', start() {}, stop() {}, speak() {}, stopSpeaking() {} };
+    setVoiceWorking(true);
+    setVoiceWorking(false);
+
+    // Full bridge: run a real proxy+stub stream with reasoning + tool result + code block + link.
+    const workingLog = [];
+    const spokenLog = [];
+    let spokenDuringStream = 0;
+    let streaming = false;
+    globalThis.OmdroidVoice = {
+      available: () => '1',
+      start() {},
+      stop() {},
+      speak(text) {
+        if (streaming) spokenDuringStream += 1;
+        spokenLog.push(text);
+      },
+      stopSpeaking() {},
+      setWorking(v) {
+        workingLog.push(Boolean(v));
+      },
+    };
+    try {
+      streaming = true;
+      setVoiceWorking(true);
+      const ctx = await turn(
+        { prompt: 'voice-final-only', agent: true },
+        { onRequest: (ev, c) => decide(c, ev.id, 'approve') },
+      );
+      streaming = false;
+      setVoiceWorking(false);
+      assert(spokenDuringStream === 0 && spokenLog.length === 0, `spoke mid-stream: ${JSON.stringify(spokenLog)}`);
+      const chunks = speakFinalAnswer(ctx.live.message.parts);
+      const joined = spokenLog.join(' ');
+      assert(workingLog.length === 2 && workingLog[0] === true && workingLog[1] === false, `workingLog=${JSON.stringify(workingLog)}`);
+      assert(chunks.length >= 2 && spokenLog.length === chunks.length, `chunks=${JSON.stringify(chunks)}`);
+      assert(joined === 'The system is healthy. See status docs or run uptime.', `spoken="${joined}"`);
+      for (const bad of ['Internal reasoning', 'summarize cleanly', 'kernel-raw-output-42', 'never-speak-this-code', 'https://']) {
+        assert(!joined.includes(bad), `final speech leaked "${bad}": ${joined}`);
+      }
+      return `working=[true,false] · mid-stream=0 · final="${joined}"`;
+    } finally {
+      delete globalThis.OmdroidVoice;
+    }
   });
   await check('E1', 'Markdown and JSON exports carry the prompt, the command and its output', async () => {
     const chat = await getChat(approveRun.chatId);
