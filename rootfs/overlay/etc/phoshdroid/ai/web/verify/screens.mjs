@@ -375,7 +375,7 @@ for (const [w, h] of [[411, 892], [890, 613]]) {
     if (Math.abs(t.user - t.agent) > 0.5) {
       throw new Error(`turn-type ${w}x${h} ${themeName}: the question reads ${t.user}px against the answer's ${t.agent}px`);
     }
-    if (parseFloat(t.tracking) !== 0) {
+    if (t.tracking !== 'normal' && parseFloat(t.tracking) !== 0) {
       throw new Error(`turn-type ${w}x${h} ${themeName}: the question still tracks ${t.tracking}`);
     }
     turnBodyRows.push({ view: `${w}x${h}`, theme: themeName, question: t.user, answer: t.agent, line: t.userLine });
@@ -537,6 +537,8 @@ console.log(
   })}`,
 );
 await js(`document.documentElement.style.removeProperty('--host-inset-top'); true`);
+// This block navigated, so the sentinel the later theme-switch check reads has to be set again.
+await js(`window.__themeSentinel = 'alive'; true`);
 await viewport(412, 892, 'dark');
 
 // ---- r20 sidebar CSS icon & left-edge swipe drawer gestures (411, 384, and open-icon wide) ----
