@@ -49,6 +49,7 @@ import {
   sparklineGlyphs,
 } from '../src/lib/ascii.ts';
 import { sphereMotionAllowed } from '../src/lib/motion.ts';
+import { DEFAULT_THEME_CHOICE, resolveTheme } from '../src/lib/theme.ts';
 import {
   applyToolDecisionAccepted,
   applyToolDecisionFailed,
@@ -704,6 +705,20 @@ async function main() {
     const perFrame = (performance.now() - started) / 120;
     assert(perFrame < 2, `${perFrame.toFixed(3)} ms per frame is over the 2 ms budget`);
     return `${ink} glyphs, ${changed} changed per 600ms, ${perFrame.toFixed(3)} ms/frame`;
+  });
+  await check('F6', 'theme: paper by default, night on request, system only for auto', async () => {
+    assert(DEFAULT_THEME_CHOICE === 'paper', `default choice is ${DEFAULT_THEME_CHOICE}`);
+    assert(resolveTheme(undefined, true) === 'paper', 'a dark system overrode the default');
+    assert(resolveTheme(null, true) === 'paper', 'a dark system overrode the missing value');
+    assert(resolveTheme('', true) === 'paper', 'an empty value is not paper');
+    assert(resolveTheme('paper', true) === 'paper', 'stored paper was lost');
+    assert(resolveTheme('night', false) === 'night', 'stored night was lost');
+    assert(
+      resolveTheme('auto', true) === 'night' && resolveTheme('auto', false) === 'paper',
+      'auto does not follow the system',
+    );
+    assert(resolveTheme('garbage', true) === 'paper', 'an unknown value is not paper');
+    return 'paper default · night stored · auto follows the system';
   });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');
