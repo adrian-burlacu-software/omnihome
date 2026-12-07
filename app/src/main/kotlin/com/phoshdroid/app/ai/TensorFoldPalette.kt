@@ -3,7 +3,11 @@ package com.phoshdroid.app.ai
 import kotlin.math.pow
 
 /**
- * Brand colour tokens for TensorFold mode and the standalone TensorFold flavour.
+ * Colour tokens for the native Omdroid Agent panel and the standalone TensorFold flavour.
+ *
+ * One art direction, two modes: gallery / Swiss editorial, the same system the chat WebView
+ * renders (`rootfs/overlay/etc/phoshdroid/ai/web/src/styles.css`). Structure is carried by
+ * hairlines and whitespace; there are no gradients, no filled pills and no card shadows.
  *
  * Defined once here (matching `values/colors_tensorfold.xml` and `values-night/colors_tensorfold.xml`)
  * so both live DayNight re-theming in `TensorFoldActivity` and pure JVM WCAG contrast tests read
@@ -18,6 +22,8 @@ data class TensorFoldColors(
     val primaryContainer: Int,
     val onPrimaryContainer: Int,
     val accent: Int,
+    /** The accent where it is a glyph rather than a dot: light mode needs a darker cut for AA. */
+    val accentText: Int,
     val onSurface: Int,
     val onSurfaceVariant: Int,
     val outline: Int,
@@ -36,71 +42,97 @@ data class ContrastPair(
 }
 
 object TensorFoldPalette {
-    val DARK =
-        TensorFoldColors(
-            background = 0xFF05071F.toInt(),
-            surface = 0xFF10142F.toInt(),
-            surfaceVariant = 0xFF1B2145.toInt(),
-            primary = 0xFF4C5BF5.toInt(),
-            onPrimary = 0xFFFFFFFF.toInt(),
-            primaryContainer = 0xFF232B7A.toInt(),
-            onPrimaryContainer = 0xFFE8EAF6.toInt(),
-            accent = 0xFFE85D9E.toInt(),
-            onSurface = 0xFFE8EAF6.toInt(),
-            onSurfaceVariant = 0xFFA9B0D0.toInt(),
-            outline = 0xFF2B3260.toInt(),
-            errorSurface = 0xFF2A1226.toInt(),
-            onErrorSurface = 0xFFFFD6E5.toInt(),
-        )
+    /**
+     * Paper is the panel's default surface, independent of the system dark-mode setting, because the
+     * chat page it hosts renders paper by default. `TensorFoldActivity` pins
+     * `AppCompatDelegate.MODE_NIGHT_NO` to that effect.
+     *
+     * TODO(r20+): when the app grows a stored appearance preference, feed it into
+     * `forNightMode()` here and drop the pinned mode — the night palette below is already colour-
+     * checked, it is simply unreachable while the mode is pinned.
+     */
+    const val DEFAULT_IS_NIGHT: Boolean = false
 
+    /** Paper and ink: `#f2efe9` page, `#12100e` ink, one vermilion signal `#e23d1b`. */
     val LIGHT =
         TensorFoldColors(
-            background = 0xFFF6F7FC.toInt(),
-            surface = 0xFFFFFFFF.toInt(),
-            surfaceVariant = 0xFFEDEFFA.toInt(),
-            primary = 0xFF2336B8.toInt(),
-            onPrimary = 0xFFFFFFFF.toInt(),
-            primaryContainer = 0xFFDFE4FF.toInt(),
-            onPrimaryContainer = 0xFF101A6B.toInt(),
-            accent = 0xFFB02E6E.toInt(),
-            onSurface = 0xFF0B1030.toInt(),
-            onSurfaceVariant = 0xFF4A5170.toInt(),
-            outline = 0xFFC9CFE8.toInt(),
-            errorSurface = 0xFFFDECF2.toInt(),
-            onErrorSurface = 0xFF7A103D.toInt(),
+            background = 0xFFF2EFE9.toInt(), // paper
+            surface = 0xFFF7F4EE.toInt(),
+            surfaceVariant = 0xFFE8E5DF.toInt(), // ink at 4.5% over paper
+            primary = 0xFF12100E.toInt(), // ink: the filled action
+            onPrimary = 0xFFF2EFE9.toInt(), // paper on ink
+            primaryContainer = 0xFFF7F4EE.toInt(), // quiet notice panel
+            onPrimaryContainer = 0xFF5A564E.toInt(),
+            accent = 0xFFE23D1B.toInt(),
+            accentText = 0xFFB83410.toInt(), // 5.17:1 on paper, where the raw vermilion is 3.72:1
+            onSurface = 0xFF12100E.toInt(),
+            onSurfaceVariant = 0xFF5A564E.toInt(), // ink-2
+            outline = 0xFFD3D0CA.toInt(), // ink at 14% over paper
+            errorSurface = 0xFFF0E0D8.toInt(), // accent at 8% over paper
+            onErrorSurface = 0xFF9C2B0C.toInt(),
+        )
+
+    /** Charcoal and bone with the signal lifted for contrast: `#0c0c0d`, `#ede7dc`, `#ff5a36`. */
+    val DARK =
+        TensorFoldColors(
+            background = 0xFF0C0C0D.toInt(),
+            surface = 0xFF141416.toInt(),
+            surfaceVariant = 0xFF1A1A1C.toInt(), // bone at 5% over charcoal
+            primary = 0xFFEDE7DC.toInt(), // bone: the filled action
+            onPrimary = 0xFF0C0C0D.toInt(),
+            primaryContainer = 0xFF141416.toInt(),
+            onPrimaryContainer = 0xFFA8A29A.toInt(),
+            accent = 0xFFFF5A36.toInt(),
+            accentText = 0xFFFF5A36.toInt(), // already 6.30:1 on charcoal
+            onSurface = 0xFFEDE7DC.toInt(),
+            onSurfaceVariant = 0xFFA8A29A.toInt(),
+            outline = 0xFF2C2B2A.toInt(), // bone at 14% over charcoal
+            errorSurface = 0xFF2B1B19.toInt(), // accent at 10% over charcoal
+            onErrorSurface = 0xFFFF5A36.toInt(),
         )
 
     fun forNightMode(isNight: Boolean): TensorFoldColors = if (isNight) DARK else LIGHT
 
-    /** Every text/background pair rendered by `TensorFoldActivity` and the chat page. */
+    /** The palette the panel starts in. */
+    fun default(): TensorFoldColors = forNightMode(DEFAULT_IS_NIGHT)
+
+    /** Every text/background pair the native panel and its dialogs render. */
     fun uiContrastPairs(colors: TensorFoldColors): List<ContrastPair> =
         listOf(
-            // Brand header banner (20sp bold large title on primary -> accent gradient)
-            ContrastPair("header title on gradient start (primary)", colors.onPrimary, colors.primary, isLargeText = true),
-            ContrastPair("header title on gradient midpoint", colors.onPrimary, WcagContrast.midpoint(colors.primary, colors.accent), isLargeText = true),
-            ContrastPair("header title on gradient end (accent)", colors.onPrimary, colors.accent, isLargeText = true),
-            // Control bar & cards on surface
-            ContrastPair("status / primary text on surface", colors.onSurface, colors.surface),
-            ContrastPair("secondary / metadata text on surface", colors.onSurfaceVariant, colors.surface),
-            ContrastPair("dialog positive action (accent) on surface", colors.accent, colors.surface),
-            // Selected model row, Stop button, disabled Start button, expected badge on surfaceVariant
-            ContrastPair("selected row / Stop button text on surfaceVariant", colors.onSurface, colors.surfaceVariant),
-            ContrastPair("secondary / disabled Start / expected badge on surfaceVariant", colors.onSurfaceVariant, colors.surfaceVariant),
-            ContrastPair("Not installed badge (accent) on surfaceVariant", colors.accent, colors.surfaceVariant),
-            // Primary Start button & chat Send / user bubble
-            ContrastPair("Start / Send / user bubble text on primary", colors.onPrimary, colors.primary),
-            // Verified badge & no-models notice banner
-            ContrastPair("verified badge / notice banner on primaryContainer", colors.onPrimaryContainer, colors.primaryContainer),
-            // Page background & recessed Not installed row
-            ContrastPair("body text on background", colors.onSurface, colors.background),
-            ContrastPair("headings / Not installed row text on background", colors.onSurfaceVariant, colors.background),
-            // Error card & chat error bubble
-            ContrastPair("error text on errorSurface", colors.onErrorSurface, colors.errorSurface),
-            ContrastPair("error copy hint on errorSurface", colors.onSurfaceVariant, colors.errorSurface),
+            // Masthead: wordmark left, clock right, status line beneath
+            ContrastPair("masthead wordmark on page", colors.onSurface, colors.background),
+            ContrastPair("masthead clock on page", colors.onSurfaceVariant, colors.background),
+            ContrastPair("status line on page", colors.onSurfaceVariant, colors.background),
+            // The live dot is a graphic, not text: 3:1 non-text contrast applies
+            ContrastPair("status dot (accent) on page", colors.accent, colors.background, isLargeText = true),
+            // Body and meta text on the raised surface
+            ContrastPair("body text on surface", colors.onSurface, colors.surface),
+            ContrastPair("secondary / meta text on surface", colors.onSurfaceVariant, colors.surface),
+            // Selected model row, disabled fill, progress track
+            ContrastPair("selected row / disabled control text on surfaceVariant", colors.onSurface, colors.surfaceVariant),
+            ContrastPair("selected row meta / disabled label on surfaceVariant", colors.onSurfaceVariant, colors.surfaceVariant),
+            // Delete / stop-as-text: the accent as a glyph needs its darker cut on paper
+            ContrastPair("accent text on page", colors.accentText, colors.background),
+            ContrastPair("accent text / delete action on surface", colors.accentText, colors.surface),
+            // Filled primary action (Start, Open chat)
+            ContrastPair("primary action label on primary", colors.onPrimary, colors.primary),
+            // No-models notice
+            ContrastPair("notice text on notice panel", colors.onPrimaryContainer, colors.primaryContainer),
+            // Error panel
+            ContrastPair("error text on error surface", colors.onErrorSurface, colors.errorSurface),
+            ContrastPair("error copy hint on error surface", colors.onSurfaceVariant, colors.errorSurface),
+            // Dialogs are drawn on the surface token
+            ContrastPair("dialog title on surface", colors.onSurface, colors.surface),
+            ContrastPair("dialog message on surface", colors.onSurfaceVariant, colors.surface),
         )
 }
 
-/** Pure WCAG 2.1 relative-luminance and contrast-ratio calculator for JVM tests. */
+/**
+ * Pure WCAG 2.1 relative-luminance and contrast-ratio calculator for JVM tests.
+ *
+ * A hairline is structure, not text: `outline` is composited (ink at 14% over the page) and is not
+ * covered by the text-contrast gate.
+ */
 object WcagContrast {
     const val MIN_BODY_TEXT: Double = 4.5
     const val MIN_LARGE_TEXT: Double = 3.0
@@ -118,13 +150,6 @@ object WcagContrast {
         val hi = maxOf(l1, l2)
         val lo = minOf(l1, l2)
         return (hi + 0.05) / (lo + 0.05)
-    }
-
-    fun midpoint(aArgb: Int, bArgb: Int): Int {
-        val r = (((aArgb ushr 16) and 0xFF) + ((bArgb ushr 16) and 0xFF)) / 2
-        val g = (((aArgb ushr 8) and 0xFF) + ((bArgb ushr 8) and 0xFF)) / 2
-        val b = ((aArgb and 0xFF) + (bArgb and 0xFF)) / 2
-        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     private fun linearise(channel8Bit: Int): Double {

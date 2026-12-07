@@ -10,11 +10,13 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import android.os.SystemClock
@@ -37,6 +39,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -76,6 +79,7 @@ import com.phoshdroid.app.ai.TensorFoldEntryAction
 import com.phoshdroid.app.ai.TensorFoldFailureReason
 import com.phoshdroid.app.ai.TensorFoldHttpProbe
 import com.phoshdroid.app.ai.TensorFoldLaunchDecision
+import com.phoshdroid.app.ai.TensorFoldMasthead
 import com.phoshdroid.app.ai.TensorFoldPalette
 import com.phoshdroid.app.ai.TensorFoldReadinessDecision
 import com.phoshdroid.app.ai.TensorFoldStartAction
@@ -101,6 +105,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.LocalTime
 import java.util.Locale
 
 /**
@@ -111,9 +116,11 @@ import java.util.Locale
  */
 class TensorFoldActivity : AppCompatActivity() {
     private lateinit var rootContainer: LinearLayout
-    private lateinit var brandBanner: LinearLayout
-    private lateinit var headerTitle: TextView
-    private lateinit var headerBar: LinearLayout
+    private lateinit var masthead: LinearLayout
+    private lateinit var mastheadBrand: TextView
+    private lateinit var mastheadClock: TextView
+    private lateinit var mastheadRule: View
+    private lateinit var statusDot: TextView
     private lateinit var headerDivider: View
     private lateinit var contentFrame: FrameLayout
     private lateinit var statusLine: TextView
@@ -123,7 +130,7 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var openChatButton: MaterialButton
     private lateinit var pickerContainer: ScrollView
     private lateinit var progressCard: LinearLayout
-    private lateinit var progressGradientBar: View
+    private lateinit var progressRule: View
     private lateinit var progressMessage: TextView
     private lateinit var progressBar: LinearProgressIndicator
     private lateinit var progressLogTail: TextView
@@ -137,6 +144,7 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var modelListContainer: LinearLayout
     private lateinit var thermalNotice: TextView
     private lateinit var chatWebView: WebView
+    private lateinit var monoTypeface: Typeface
 
     private var catalogue: ModelCatalogue? = null
     private var selectedModelId: String? = null
@@ -154,6 +162,20 @@ class TensorFoldActivity : AppCompatActivity() {
     private var currentNightMode = false
     private var palette: TensorFoldColors = TensorFoldPalette.LIGHT
     private var voiceBridge: VoiceBridge? = null
+
+    /**
+     * The masthead clock ticks on the next minute boundary, not every second: it prints `HH:MM`,
+     * so a per-second handler would burn wakeups for no visible change.
+     */
+    private val clockHandler = Handler(Looper.getMainLooper())
+    private val clockTick =
+        object : Runnable {
+            override fun run() {
+                refreshMastheadClock()
+                val now = System.currentTimeMillis()
+                clockHandler.postDelayed(this, 60_000L - now % 60_000L)
+            }
+        }
 
     private data class ModelRowBinding(
         val statusView: TextView,
@@ -177,17 +199,22 @@ class TensorFoldActivity : AppCompatActivity() {
         ) { granted -> voiceBridge?.onMicPermissionResult(granted) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        delegate.localNightMode = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        // Paper is the panel's default surface whatever the system is set to, because the chat page
+        // it hosts defaults to paper. The night tokens stay wired in values-night for the stored
+        // preference path named in TensorFoldPalette.DEFAULT_IS_NIGHT's TODO.
+        delegate.localNightMode = if (TensorFoldPalette.DEFAULT_IS_NIGHT) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
         super.onCreate(savedInstanceState)
-        // Draw edge-to-edge consistently on Android 12-16 so brandBanner extends behind the
+        // Draw edge-to-edge consistently on Android 12-16 so the masthead extends behind the
         // status bar and window.decorView's background fills the navigation bar area.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_tensorfold)
 
         rootContainer = findViewById(R.id.rootContainer)
-        brandBanner = findViewById(R.id.brandBanner)
-        headerTitle = findViewById(R.id.headerTitle)
-        headerBar = findViewById(R.id.headerBar)
+        masthead = findViewById(R.id.masthead)
+        mastheadBrand = findViewById(R.id.mastheadBrand)
+        mastheadClock = findViewById(R.id.mastheadClock)
+        mastheadRule = findViewById(R.id.mastheadRule)
+        statusDot = findViewById(R.id.statusDot)
         headerDivider = findViewById(R.id.headerDivider)
         contentFrame = findViewById(R.id.contentFrame)
         statusLine = findViewById(R.id.statusLine)
@@ -197,7 +224,7 @@ class TensorFoldActivity : AppCompatActivity() {
         openChatButton = findViewById(R.id.openChatButton)
         pickerContainer = findViewById(R.id.pickerContainer)
         progressCard = findViewById(R.id.progressCard)
-        progressGradientBar = findViewById(R.id.progressGradientBar)
+        progressRule = findViewById(R.id.progressRule)
         progressMessage = findViewById(R.id.progressMessage)
         progressBar = findViewById(R.id.progressBar)
         progressLogTail = findViewById(R.id.progressLogTail)
@@ -211,18 +238,15 @@ class TensorFoldActivity : AppCompatActivity() {
         modelListContainer = findViewById(R.id.modelListContainer)
         thermalNotice = findViewById(R.id.thermalNotice)
         chatWebView = findViewById(R.id.chatWebView)
+        monoTypeface = ResourcesCompat.getFont(this, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
 
         currentNightMode = isNightMode(resources.configuration)
         palette = TensorFoldPalette.forNightMode(currentNightMode)
 
-        val bannerBaseLeft = brandBanner.paddingLeft
-        val bannerBaseTop = brandBanner.paddingTop
-        val bannerBaseRight = brandBanner.paddingRight
-        val bannerBaseBottom = brandBanner.paddingBottom
-        val headerBaseLeft = headerBar.paddingLeft
-        val headerBaseTop = headerBar.paddingTop
-        val headerBaseRight = headerBar.paddingRight
-        val headerBaseBottom = headerBar.paddingBottom
+        val mastheadBaseLeft = masthead.paddingLeft
+        val mastheadBaseTop = masthead.paddingTop
+        val mastheadBaseRight = masthead.paddingRight
+        val mastheadBaseBottom = masthead.paddingBottom
         val contentBaseLeft = contentFrame.paddingLeft
         val contentBaseTop = contentFrame.paddingTop
         val contentBaseRight = contentFrame.paddingRight
@@ -237,19 +261,13 @@ class TensorFoldActivity : AppCompatActivity() {
                 insets.getInsets(
                     WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime(),
                 )
-            // Extend the brand gradient behind the status bar (and side cutouts) while keeping
-            // the title's own XML padding below the status-bar inset.
-            brandBanner.setPadding(
-                bannerBaseLeft + edgeBars.left,
-                bannerBaseTop + edgeBars.top,
-                bannerBaseRight + edgeBars.right,
-                bannerBaseBottom,
-            )
-            headerBar.setPadding(
-                headerBaseLeft + edgeBars.left,
-                headerBaseTop,
-                headerBaseRight + edgeBars.right,
-                headerBaseBottom,
+            // Extend the paper masthead behind the status bar (and side cutouts) while keeping
+            // its own XML padding below the status-bar inset.
+            masthead.setPadding(
+                mastheadBaseLeft + edgeBars.left,
+                mastheadBaseTop + edgeBars.top,
+                mastheadBaseRight + edgeBars.right,
+                mastheadBaseBottom,
             )
             // Keep scrollable content and chat WebView clear of the navigation/gesture area and
             // IME while window.decorView fills the navigation-bar strip with `colors.background`.
@@ -332,6 +350,7 @@ class TensorFoldActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         voiceBridge?.onResume()
+        startMastheadClock()
         refreshInstalledModels()
         refreshRamReadout()
         syncEntryState()
@@ -339,7 +358,8 @@ class TensorFoldActivity : AppCompatActivity() {
 
     override fun onPause() {
         // No microphone and no speech once the screen leaves the foreground; a resume re-enables
-        // both without recreating the recogniser.
+        // both without recreating the recogniser. The masthead clock stops with the screen.
+        clockHandler.removeCallbacks(clockTick)
         voiceBridge?.onPause()
         super.onPause()
     }
@@ -361,6 +381,7 @@ class TensorFoldActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        clockHandler.removeCallbacks(clockTick)
         ramWarningDialog?.dismiss()
         ramWarningDialog = null
         activeActionDialog?.dismiss()
@@ -542,17 +563,13 @@ class TensorFoldActivity : AppCompatActivity() {
             val stagedBytes = if (!installed && !isActiveDownloadThis) stagedBytesByModelId[entry.id] ?: 0L else 0L
             val isResumable = !installed && !isActiveDownloadThis && stagedBytes > 0L
 
-            // Visually distinct card states without alpha-washing text contrast below 4.5:1:
-            // - Selected installed: surfaceVariant + 2dp primary stroke
-            // - Unselected installed / active download: surface + 1dp outline (or primary) stroke
-            // - Not installed: recessed background + 1dp outline stroke + secondary text + accent badge
-            row.background =
-                when {
-                    isActiveDownloadThis -> roundedCard(colors.surface, colors.primary, strokeWidthDp = 1.5f)
-                    !installed -> roundedCard(colors.background, colors.outline, strokeWidthDp = 1f)
-                    isSelected -> roundedCard(colors.surfaceVariant, colors.primary, strokeWidthDp = 2f)
-                    else -> roundedCard(colors.surface, colors.outline, strokeWidthDp = 1f)
-                }
+            // Flat rows separated by hairlines: no card, no stroke, no shadow. The selected model
+            // carries a 2 dp vermilion rule at its start edge, the same "one live mark" the chat
+            // page uses for its active row.
+            row.background = if (isSelected) flatFill(colors.surfaceVariant) else flatFill(Color.TRANSPARENT)
+            row.findViewById<View>(R.id.modelActiveRule).visibility =
+                if (isSelected) View.VISIBLE else View.INVISIBLE
+            row.findViewById<View>(R.id.modelRowDivider).setBackgroundColor(colors.outline)
 
             val radio = row.findViewById<RadioButton>(R.id.modelRadio)
             radio.isChecked = isSelected
@@ -561,7 +578,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 ColorStateList.valueOf(
                     when {
                         !installed -> colors.outline
-                        isSelected -> colors.primary
+                        isSelected -> colors.accent
                         else -> colors.onSurfaceVariant
                     },
                 )
@@ -573,41 +590,39 @@ class TensorFoldActivity : AppCompatActivity() {
             )
 
             val statusView = row.findViewById<TextView>(R.id.modelStatus)
+            // Status is type, not a pill: tracked small caps, accent only where the state is a
+            // live signal (downloading/verifying/in use) or an absence (not installed).
+            statusView.background = null
             when {
                 isDownloadingThis -> {
                     statusView.text = getString(R.string.tf_status_downloading)
-                    statusView.background = roundedCard(colors.primaryContainer, colors.primary, strokeWidthDp = 0f, radiusDp = 8f)
-                    statusView.setTextColor(colors.onPrimaryContainer)
+                    statusView.setTextColor(colors.accentText)
                 }
                 isVerifyingThis -> {
                     statusView.text = getString(R.string.tf_status_verifying)
-                    statusView.background = roundedCard(colors.primaryContainer, colors.primary, strokeWidthDp = 0f, radiusDp = 8f)
-                    statusView.setTextColor(colors.onPrimaryContainer)
+                    statusView.setTextColor(colors.accentText)
                 }
                 isResumable -> {
                     statusView.text = getString(R.string.tf_status_resumable)
-                    statusView.background = roundedCard(colors.primaryContainer, colors.primary, strokeWidthDp = 0f, radiusDp = 8f)
-                    statusView.setTextColor(colors.onPrimaryContainer)
+                    statusView.setTextColor(colors.accentText)
                 }
                 !installed -> {
                     statusView.text = getString(R.string.tf_status_not_installed)
-                    statusView.background = roundedCard(colors.surfaceVariant, colors.outline, strokeWidthDp = 0f, radiusDp = 8f)
-                    statusView.setTextColor(colors.accent)
+                    statusView.setTextColor(colors.accentText)
                 }
                 isRunningModel -> {
                     statusView.text = getString(R.string.tf_status_in_use)
-                    statusView.background = roundedCard(colors.primaryContainer, colors.primary, strokeWidthDp = 0f, radiusDp = 8f)
-                    statusView.setTextColor(colors.onPrimaryContainer)
+                    statusView.setTextColor(colors.accentText)
                 }
                 else -> {
                     statusView.text = entry.statusLabel()
-                    if (entry.status == ModelEntry.STATUS_VERIFIED_ADRENO_840) {
-                        statusView.background = roundedCard(colors.primaryContainer, colors.primary, strokeWidthDp = 0f, radiusDp = 8f)
-                        statusView.setTextColor(colors.onPrimaryContainer)
-                    } else {
-                        statusView.background = roundedCard(colors.surfaceVariant, colors.outline, strokeWidthDp = 0f, radiusDp = 8f)
-                        statusView.setTextColor(colors.onSurfaceVariant)
-                    }
+                    statusView.setTextColor(
+                        if (entry.status == ModelEntry.STATUS_VERIFIED_ADRENO_840) {
+                            colors.onSurface
+                        } else {
+                            colors.onSurfaceVariant
+                        },
+                    )
                 }
             }
 
@@ -686,7 +701,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     } else {
                         val deleteFill = if (isSelected) colors.surface else colors.surfaceVariant
                         primaryAction.backgroundTintList = ColorStateList.valueOf(deleteFill)
-                        primaryAction.setTextColor(colors.accent)
+                        primaryAction.setTextColor(colors.accentText)
                         primaryAction.strokeColor = ColorStateList.valueOf(colors.outline)
                         primaryAction.strokeWidth = dpToPx(1f)
                     }
@@ -1193,15 +1208,27 @@ class TensorFoldActivity : AppCompatActivity() {
         positiveAccent: Boolean,
     ) {
         val colors = palette
+        // A squared sheet with one hairline: dialogs carry the same editorial chrome as the panel,
+        // in the same mono face, and never a gradient.
         dialog.window?.setBackgroundDrawable(
-            roundedCard(colors.surface, colors.outline, strokeWidthDp = 1f, radiusDp = 20f),
+            roundedCard(colors.surface, colors.outline, strokeWidthDp = 1f, radiusDp = 0f),
         )
-        dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.setTextColor(colors.onSurface)
-        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(colors.onSurfaceVariant)
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(
-            if (positiveAccent) colors.accent else colors.onSurface,
-        )
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(colors.onSurfaceVariant)
+        dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.apply {
+            setTextColor(colors.onSurface)
+            typeface = monoTypeface
+        }
+        dialog.findViewById<TextView>(android.R.id.message)?.apply {
+            setTextColor(colors.onSurfaceVariant)
+            typeface = monoTypeface
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+            setTextColor(if (positiveAccent) colors.accentText else colors.onSurface)
+            typeface = monoTypeface
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
+            setTextColor(colors.onSurfaceVariant)
+            typeface = monoTypeface
+        }
     }
 
     private fun readNetworkStatus(): Pair<Boolean, Boolean> {
@@ -1894,6 +1921,24 @@ class TensorFoldActivity : AppCompatActivity() {
         errorText.text = ""
     }
 
+    /** Masthead right-hand label: the mode and the live time, e.g. `AGENT · 21:04`. */
+    private fun refreshMastheadClock() {
+        val time = LocalTime.now()
+        mastheadClock.text =
+            getString(
+                R.string.tf_masthead_clock,
+                getString(R.string.tf_masthead_agent),
+                TensorFoldMasthead.clock(time.hour, time.minute),
+            )
+    }
+
+    private fun startMastheadClock() {
+        clockHandler.removeCallbacks(clockTick)
+        refreshMastheadClock()
+        val now = System.currentTimeMillis()
+        clockHandler.postDelayed(clockTick, 60_000L - now % 60_000L)
+    }
+
     /** Header line: which model the session would run and where the chat page is served. */
     private fun refreshEngineLine() {
         val model = selectedModel()
@@ -1954,8 +1999,8 @@ class TensorFoldActivity : AppCompatActivity() {
         val colors = TensorFoldPalette.forNightMode(isNight)
         palette = colors
         // Edge-to-edge (forced on targetSdk 35 and enabled via WindowCompat on API 31-34):
-        // decorView fills the bottom navigation/gesture bar with `colors.background`, while
-        // `brandBanner` draws the indigo -> magenta gradient behind the transparent status bar.
+        // decorView fills the bottom navigation/gesture bar with `colors.background`, and the
+        // paper masthead reaches behind the transparent status bar.
         window.decorView.setBackgroundColor(colors.background)
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.TRANSPARENT
@@ -1964,39 +2009,38 @@ class TensorFoldActivity : AppCompatActivity() {
         @Suppress("DEPRECATION")
         window.isStatusBarContrastEnforced = false
         WindowInsetsControllerCompat(window, window.decorView).apply {
-            // White status-bar icons are intentional in BOTH light and dark themes because the
-            // indigo -> magenta brand gradient extends behind the status bar in both themes
-            // (#FFFFFF has 5.09:1..3.24:1 dark and 9.17:1..6.07:1 light contrast). Do not flip
-            // this to `!isNight`.
-            isAppearanceLightStatusBars = false
-            // Navigation bar is backed by `colors.background`, so dark icons in light mode and
-            // light icons in dark mode.
+            // Both bars sit on the page token now, so their icons follow the theme: ink on paper,
+            // bone on charcoal. (The old white icons existed for the indigo -> magenta gradient,
+            // which no longer exists.)
+            isAppearanceLightStatusBars = !isNight
             isAppearanceLightNavigationBars = !isNight
         }
 
-        brandBanner.background = brandGradient(colors)
-        headerTitle.setTextColor(colors.onPrimary)
-
-        headerBar.setBackgroundColor(colors.surface)
+        masthead.setBackgroundColor(colors.background)
+        mastheadBrand.setTextColor(colors.onSurface)
+        mastheadClock.setTextColor(colors.onSurfaceVariant)
+        mastheadRule.setBackgroundColor(colors.outline)
+        statusDot.setTextColor(colors.accent)
         headerDivider.setBackgroundColor(colors.outline)
-        statusLine.setTextColor(colors.onSurface)
+        statusLine.setTextColor(colors.onSurfaceVariant)
         ramLine.setTextColor(colors.onSurfaceVariant)
         engineLine.setTextColor(colors.onSurfaceVariant)
         openChatButton.backgroundTintList = ColorStateList.valueOf(colors.primary)
         openChatButton.setTextColor(colors.onPrimary)
+        startStopButton.typeface = monoTypeface
 
-        progressCard.background = roundedCard(colors.surface, colors.outline, strokeWidthDp = 1f)
-        progressGradientBar.background = brandGradient(colors)
+        progressCard.background = flatFill(colors.background)
+        progressRule.setBackgroundColor(colors.outline)
         progressMessage.setTextColor(colors.onSurface)
         progressBar.setIndicatorColor(colors.primary)
         progressBar.trackColor = colors.surfaceVariant
         progressLogTail.setTextColor(colors.onSurfaceVariant)
 
-        errorCard.background = roundedCard(colors.errorSurface, colors.accent, strokeWidthDp = 1f)
+        errorCard.background = flatFill(colors.errorSurface)
         errorText.setTextColor(colors.onErrorSurface)
         errorCopyHint.setTextColor(colors.onSurfaceVariant)
 
-        noModelsCard.background = roundedCard(colors.primaryContainer, colors.outline, strokeWidthDp = 1f)
+        noModelsCard.background = flatFill(colors.surface)
         noModelsText.setTextColor(colors.onPrimaryContainer)
 
         modelsHeading.setTextColor(colors.onSurfaceVariant)
@@ -2007,9 +2051,9 @@ class TensorFoldActivity : AppCompatActivity() {
                 intArrayOf(-android.R.attr.state_checked),
             )
         wifiOnlySwitch.thumbTintList =
-            ColorStateList(switchStates, intArrayOf(colors.primary, colors.onSurfaceVariant))
+            ColorStateList(switchStates, intArrayOf(colors.accent, colors.onSurfaceVariant))
         wifiOnlySwitch.trackTintList =
-            ColorStateList(switchStates, intArrayOf(colors.primaryContainer, colors.surfaceVariant))
+            ColorStateList(switchStates, intArrayOf(colors.surfaceVariant, colors.surfaceVariant))
         thermalNotice.setTextColor(colors.onSurfaceVariant)
         chatWebView.setBackgroundColor(colors.background)
     }
@@ -2017,11 +2061,8 @@ class TensorFoldActivity : AppCompatActivity() {
     private fun isNightMode(config: Configuration): Boolean =
         (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-    private fun brandGradient(colors: TensorFoldColors): GradientDrawable =
-        GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(colors.primary, colors.accent),
-        )
+    /** A flat fill with no stroke and no radius: the editorial replacement for the old cards. */
+    private fun flatFill(fillColor: Int): GradientDrawable = GradientDrawable().apply { setColor(fillColor) }
 
     private fun roundedCard(
         fillColor: Int,
