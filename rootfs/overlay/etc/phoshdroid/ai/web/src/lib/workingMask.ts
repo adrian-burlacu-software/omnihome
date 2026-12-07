@@ -119,25 +119,28 @@ export function stripThinkingForDisplay(raw: string): string {
 }
 
 export interface WorkMaskAnalysis {
-  /** True while streaming and before final answer text exists. */
+  /** True while streaming and before final answer text exists (shows animated WORKING panel). */
   shouldMask: boolean;
+  /** True when the turn has non-pending tools or thinking that live under THINKING >. */
+  hasWork: boolean;
   /** True once visible final answer text has started arriving. */
   hasFinalAnswer: boolean;
   /** Extracted reasoning text (from <think> blocks or raw in-progress tool fence) for disclosure. */
   thinkingText: string;
-  /** Non-pending tool cards & notices hidden inside the disclosure. */
+  /** Non-pending tool cards hidden inside the THINKING > disclosure (both during and after stream). */
   hiddenParts: UiAssistantPart[];
-  /** Pending-approval tool cards kept visible below the mask so approval is never blocked. */
+  /** Pending-approval tool cards kept visible outside the collapsed disclosure. */
   pendingToolParts: Extract<UiAssistantPart, { kind: 'tool' }>[];
   /** True when a shell command is actively running. */
   hasRunningTool: boolean;
 }
 
 export function analyzeWorkMask(msg: UiMessage | undefined): WorkMaskAnalysis {
-  if (!msg || !msg.isStreaming || msg.errorText) {
+  if (!msg) {
     return {
       shouldMask: false,
-      hasFinalAnswer: Boolean(msg && (msg.parts ?? []).some((p) => p.kind === 'text')),
+      hasWork: false,
+      hasFinalAnswer: false,
       thinkingText: '',
       hiddenParts: [],
       pendingToolParts: [],
@@ -145,6 +148,7 @@ export function analyzeWorkMask(msg: UiMessage | undefined): WorkMaskAnalysis {
     };
   }
 
+  const isStreaming = Boolean(msg.isStreaming);
   const parts = msg.parts ?? [];
   let lastToolIdx = -1;
   const pendingToolParts: Extract<UiAssistantPart, { kind: 'tool' }>[] = [];
@@ -162,8 +166,6 @@ export function analyzeWorkMask(msg: UiMessage | undefined): WorkMaskAnalysis {
         if (part.tool.status === 'running') hasRunningTool = true;
         hiddenParts.push(part);
       }
-    } else if (part.kind === 'notice') {
-      hiddenParts.push(part);
     }
   }
 
@@ -186,15 +188,22 @@ export function analyzeWorkMask(msg: UiMessage | undefined): WorkMaskAnalysis {
   const trailingSplit = splitStreamingText(trailingRaw);
   if (trailingSplit.thinking) {
     thinkingChunks.push(trailingSplit.thinking);
-  } else if (trailingSplit.isToolFenceOnly && trailingRaw.trim()) {
+  } else if (isStreaming && trailingSplit.isToolFenceOnly && trailingRaw.trim()) {
     thinkingChunks.push(trailingRaw.trim());
   }
 
-  const hasFinalAnswer = trailingSplit.answer.length > 0;
+  const hasFinalAnswer = isStreaming
+    ? trailingSplit.answer.length > 0
+    : stripThinkingForDisplay(trailingRaw).length > 0;
+  const thinkingText = thinkingChunks.join('\n\n');
+  const hasWork = hiddenParts.length > 0 || thinkingText.length > 0;
+  const shouldMask = isStreaming && !msg.errorText && !hasFinalAnswer;
+
   return {
-    shouldMask: !hasFinalAnswer,
+    shouldMask,
+    hasWork,
     hasFinalAnswer,
-    thinkingText: thinkingChunks.join('\n\n'),
+    thinkingText,
     hiddenParts,
     pendingToolParts,
     hasRunningTool,

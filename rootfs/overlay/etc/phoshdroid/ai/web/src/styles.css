@@ -1357,6 +1357,18 @@ textarea:focus-visible,
   text-overflow: ellipsis;
 }
 
+.work-mask--settled .work-mask__bar {
+  padding: 4px 0;
+}
+
+.work-mask__summary {
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
 .work-mask__toggle {
   display: inline-flex;
   align-items: center;

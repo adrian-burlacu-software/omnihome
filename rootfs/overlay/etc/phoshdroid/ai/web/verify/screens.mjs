@@ -762,7 +762,10 @@ const composer = await js(`(() => { const r = document.querySelector('.composer-
 await shot('09-keyboard-open-paper');
 
 await click('.tool-card[data-tool-status="pending"] .btn--primary');
-await until(`!!document.querySelector('.tool-card[data-tool-status="ok"]') && !!document.querySelector('button[aria-label="Send message"]')`, 'approved command result');
+await until(`!document.querySelector('.tool-card[data-tool-status="pending"]') && !!document.querySelector('button[aria-label="Send message"]') && (document.body.textContent || '').includes('The command finished')`, 'approved command result');
+if (await js(`!!document.querySelector('.tool-card')`)) {
+  throw new Error('settled turn re-expanded bare tool card into thread while THINKING > was collapsed');
+}
 await viewport(1280, 800, 'light');
 await openMore();
 await click('button[aria-label="Export chat"]');
@@ -1273,7 +1276,7 @@ for (const [w, h, kbH] of composerSizes) {
   await sleep(120);
   await clearInput();
 
-  // 6. streaming: STOP ■ bordered 2px block + MIC … disabled >=3:1
+  // 6. streaming: STOP ■ bordered 2px block + MIC disabled ghost >=3:1 (keeps real MIC label)
   await type('long-stream');
   await click('button[aria-label="Send message"]');
   await until(`!!document.querySelector('.stop-btn') && !!document.querySelector('.meta-live')`, `${tag} streaming`);
@@ -1282,7 +1285,7 @@ for (const [w, h, kbH] of composerSizes) {
   assertControls44(streaming, `${tag} streaming`);
   const streamMic = streaming.controls.find((c) => c.name === 'mic');
   const stopBtn = streaming.controls.find((c) => c.name === 'stop');
-  if (!streamMic || streamMic.micState !== 'streaming' || streamMic.text !== '…' || !streamMic.disabled || streamMic.style.opacity !== 1) {
+  if (!streamMic || streamMic.micState !== 'streaming' || streamMic.text.toLowerCase() !== 'mic' || !streamMic.disabled || streamMic.style.opacity !== 1) {
     throw new Error(`${tag} streaming: mic state wrong (${JSON.stringify(streamMic)})`);
   }
   if (!stopBtn || !stopBtn.text.includes('■') || stopBtn.style.borderWidth < 2) {
@@ -1474,7 +1477,7 @@ await click('.tool-card[data-tool-status="pending"] .btn--primary');
 
 // 1) Collapsed working mask during step-2 thinking (completed tool card hidden inside disclosure).
 await until(
-  `!!document.querySelector('.work-mask') && !document.querySelector('.tool-card') && document.querySelector('.work-mask__toggle')?.getAttribute('aria-expanded') === 'false'`,
+  `!!document.querySelector('.work-mask--active') && !document.querySelector('.tool-card') && document.querySelector('.work-mask__toggle')?.getAttribute('aria-expanded') === 'false'`,
   'collapsed working mask hiding completed tool',
   12000,
 );
@@ -1521,19 +1524,66 @@ if (expandedThinkingLen < 5) {
 }
 await shot('work-mask-expanded-paper');
 
-// 3) The moment the final answer starts, the working mask disappears and the answer streams normally.
+// Collapse back before the answer arrives so we verify the work stays collapsed on its own.
+await click('.work-mask__toggle');
 await until(
-  `!document.querySelector('.work-mask') && (document.querySelector('.msg-bubble--streaming .md-body')?.textContent || '').includes('The system')`,
-  'final answer replacing working mask',
+  `document.querySelector('.work-mask__toggle')?.getAttribute('aria-expanded') === 'false' && !document.querySelector('.tool-card')`,
+  'collapsed working mask before answer',
+  4000,
+);
+
+// 3) The moment the final answer starts, the animated WORKING panel ends, THINKING > stays
+//    collapsed in place (no bare tool card in the thread), and the answer streams below it.
+await until(
+  `!document.querySelector('.work-mask--active') && !document.querySelector('.work-mask__art') && !!document.querySelector('.work-mask--settled') && (document.querySelector('.msg-bubble--streaming .md-body')?.textContent || '').includes('The system')`,
+  'final answer replacing animated mask while THINKING > stays collapsed',
   12000,
 );
-await shot('work-mask-answer-paper');
-await until(`!!document.querySelector('button[aria-label="Send message"]')`, 'work-mask-demo settled', 12000);
-if (await js(`!!document.querySelector('.work-mask')`)) {
-  throw new Error('work-mask stayed mounted after turn settled');
+const answerState = await js(`({
+  activeMask: !!document.querySelector('.work-mask--active'),
+  settledRow: !!document.querySelector('.work-mask--settled'),
+  expanded: document.querySelector('.work-mask__toggle')?.getAttribute('aria-expanded'),
+  bareTools: document.querySelectorAll('.tool-card').length,
+})`);
+if (answerState.activeMask || !answerState.settledRow || answerState.expanded !== 'false' || answerState.bareTools !== 0) {
+  throw new Error(`work-mask answer transition invalid: ${JSON.stringify(answerState)}`);
 }
+await shot('work-mask-answer-paper');
 
-// 4) Per-chat state: a new chat starts collapsed again; under prefers-reduced-motion: reduce, art holds byte-identical.
+// 4) After the turn settles, tools/thinking stay collapsed under THINKING > until opened explicitly.
+await until(`!!document.querySelector('button[aria-label="Send message"]')`, 'work-mask-demo settled', 12000);
+const settledState = await js(`({
+  activeMask: !!document.querySelector('.work-mask--active'),
+  settledRow: !!document.querySelector('.work-mask--settled'),
+  expanded: document.querySelector('.work-mask__toggle')?.getAttribute('aria-expanded'),
+  bareTools: document.querySelectorAll('.tool-card').length,
+  answerText: (document.querySelector('.msg-bubble--assistant .md-body')?.textContent || '').trim(),
+})`);
+if (
+  settledState.activeMask ||
+  !settledState.settledRow ||
+  settledState.expanded !== 'false' ||
+  settledState.bareTools !== 0 ||
+  !settledState.answerText.includes('The system check succeeded.')
+) {
+  throw new Error(`work-mask settled state invalid: ${JSON.stringify(settledState)}`);
+}
+await shot('work-mask-settled-paper');
+
+// Opening THINKING > on the settled turn reveals the completed tool card and thinking block on demand.
+await click('.work-mask__toggle');
+await until(
+  `document.querySelector('.work-mask__toggle')?.getAttribute('aria-expanded') === 'true' && !!document.querySelector('.work-mask__body .tool-card[data-tool-status="ok"]') && (document.querySelector('.work-mask__thinking')?.textContent || '').trim().length > 5`,
+  'settled THINKING > expands tool card and thinking on demand',
+  4000,
+);
+await click('.work-mask__toggle');
+await until(`document.querySelector('.work-mask__toggle')?.getAttribute('aria-expanded') === 'false' && !document.querySelector('.tool-card')`, 'settled THINKING > re-collapses', 4000);
+// Leave chat A expanded so switching to a fresh chat below proves per-chat default-collapsed state.
+await click('.work-mask__toggle');
+await until(`document.querySelector('.work-mask__toggle')?.getAttribute('aria-expanded') === 'true'`, 'chat A expanded before switch', 4000);
+
+// 5) Per-chat state: a new chat starts collapsed again; under prefers-reduced-motion: reduce, art holds byte-identical.
 await click('button[aria-label="Toggle conversations sidebar"]');
 await sleep(300);
 await click('.sidebar__new-btn');
@@ -1560,7 +1610,7 @@ const holdArtB = await js(`document.querySelector('.work-mask__art')?.textConten
 if (!holdState.artA || holdState.artA !== holdArtB) {
   throw new Error(`work-mask ASCII art moved under prefers-reduced-motion (${JSON.stringify({ a: holdState.artA, b: holdArtB })})`);
 }
-await until(`!document.querySelector('.work-mask') && !!document.querySelector('button[aria-label="Send message"]')`, 'work-mask-hold settled', 12000);
+await until(`!document.querySelector('.work-mask--active') && !!document.querySelector('button[aria-label="Send message"]')`, 'work-mask-hold settled', 12000);
 await cdp('Emulation.setEmulatedMedia', {
   features: [
     { name: 'prefers-color-scheme', value: 'dark' },

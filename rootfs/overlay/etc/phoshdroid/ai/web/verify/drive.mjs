@@ -839,7 +839,7 @@ async function main() {
     const streamMic = micControlState(false, true);
     assert(idleMic.state === 'idle' && idleMic.label === 'mic' && idleMic.glyph === '', JSON.stringify(idleMic));
     assert(liveMic.state === 'listening' && liveMic.label === 'mic' && liveMic.glyph === '■', JSON.stringify(liveMic));
-    assert(streamMic.state === 'streaming' && streamMic.label === '…' && streamMic.glyph === '', JSON.stringify(streamMic));
+    assert(streamMic.state === 'streaming' && streamMic.label === 'mic' && streamMic.glyph === '', JSON.stringify(streamMic));
     assert(
       primaryActionState(false, false, false) === 'disabled' &&
         primaryActionState(true, false, false) === 'ready' &&
@@ -871,7 +871,7 @@ async function main() {
     assert(/border\s*:\s*2px\s+solid/.test(sendSent) && /background\s*:\s*var\(--field-on\)/.test(sendSent), 'send sent non-colour state');
     const bar = cssRule('.composer-bar');
     assert(/border-top\s*:\s*1px\s+solid\s+var\(--hair\)/.test(bar), 'hairline separating field from controls missing');
-    return 'mic/voice/send/stop >=44x44 · bordered · mic=MIC/MIC ■/… · hairline present · no agent switch';
+    return 'mic/voice/send/stop >=44x44 · bordered · mic=MIC/MIC ■/MIC(disabled) · hairline present · no agent switch';
   });
 
   await check('F10', 'composer contrast: text >=4.5:1, boundaries >=3:1, disabled send >=3:1 (both themes)', async () => {
@@ -1142,19 +1142,36 @@ async function main() {
     // Pending tool card stays visible outside collapsed disclosure so approvals are never blocked.
     const withPending = analyzeWorkMask({ ...baseMsg, parts: [pendingTool] });
     assert(withPending.shouldMask === true && withPending.pendingToolParts.length === 1, JSON.stringify(withPending));
-    // First token of final answer immediately drops the mask!
+    // First token of final answer drops the animated mask while keeping tools/thinking under THINKING >.
     const answerAfterThink = analyzeWorkMask({ ...baseMsg, parts: [okTool, { kind: 'text', id: 't2', text: '<think>ok</think>\nThe kernel is Linux.' }] });
-    assert(answerAfterThink.shouldMask === false && answerAfterThink.hasFinalAnswer === true, JSON.stringify(answerAfterThink));
+    assert(
+      answerAfterThink.shouldMask === false &&
+        answerAfterThink.hasFinalAnswer === true &&
+        answerAfterThink.hasWork === true &&
+        answerAfterThink.hiddenParts.length === 1 &&
+        answerAfterThink.thinkingText === 'ok',
+      JSON.stringify(answerAfterThink),
+    );
     assert(stripThinkingForDisplay('<think>secret</think>\nVisible.') === 'Visible.', 'display leaked <think>');
-    // Plain streaming prose drops mask on token 1 (zero delay).
-    assert(analyzeWorkMask({ ...baseMsg, parts: [{ kind: 'text', id: 't1', text: 'Hello' }] }).shouldMask === false, 'plain answer was masked');
-    // Settled message never masks.
-    assert(analyzeWorkMask({ ...baseMsg, isStreaming: false, parts: [okTool] }).shouldMask === false, 'settled message showed mask');
+    // Plain streaming prose drops mask on token 1 (zero delay) and needs no THINKING > row.
+    const plainStream = analyzeWorkMask({ ...baseMsg, parts: [{ kind: 'text', id: 't1', text: 'Hello' }] });
+    assert(plainStream.shouldMask === false && plainStream.hasWork === false, JSON.stringify(plainStream));
+    // Settled turn with tool/thinking keeps them collapsed under THINKING > (never re-expands bare); plain settled turn has no work row.
+    const settledWithTool = analyzeWorkMask({ ...baseMsg, isStreaming: false, parts: [okTool, { kind: 'text', id: 't2', text: '<think>done</think>\nSummary.' }] });
+    assert(
+      settledWithTool.shouldMask === false &&
+        settledWithTool.hasWork === true &&
+        settledWithTool.hiddenParts.length === 1 &&
+        settledWithTool.thinkingText === 'done',
+      JSON.stringify(settledWithTool),
+    );
+    const settledPlain = analyzeWorkMask({ ...baseMsg, isStreaming: false, parts: [{ kind: 'text', id: 't1', text: 'Plain answer.' }] });
+    assert(settledPlain.shouldMask === false && settledPlain.hasWork === false, JSON.stringify(settledPlain));
     assert(formatElapsedSeconds(1000, 4200) === '3s' && formatElapsedSeconds(5000, 4000) === '0s', 'elapsed formatting');
-    // Per-chat in-memory state only (never persisted to localStorage).
+    // Per-chat in-memory state only (never persisted to localStorage); bare tool parts suppressed in MessagePrimitive.Parts.
     assert(appTsx.includes('thinkingOpenByChat') && !storageTs.toLowerCase().includes('thinking'), 'thinking disclosure state must be per-chat and non-persisted');
-    assert(chatThreadTsx.includes('aria-expanded={thinkingOpen}') && chatThreadTsx.includes('work-mask__toggle'), 'THINKING disclosure markup missing');
-    return 'masks pre-answer/thinking/tools · pending approval visible · instant reveal on answer · per-chat non-persisted';
+    assert(chatThreadTsx.includes('aria-expanded={thinkingOpen}') && chatThreadTsx.includes('work-mask__toggle') && chatThreadTsx.includes('HiddenToolPart'), 'THINKING disclosure / HiddenToolPart missing');
+    return 'masks pre-answer · stays collapsed post-answer & settled · pending approval visible · per-chat non-persisted';
   });
   await check('F18', 'working ASCII figure: 8 fps, 3x13 pure ASCII, deterministic, textContent-only, reduced-motion hold', async () => {
     assert(WORKING_FPS === 8 && WORKING_ROWS === 3 && WORKING_COLS === 13, 'working figure dimensions/fps mismatch');

@@ -20,7 +20,7 @@ export interface MicControlDescriptor {
 
 /** The mic button names its own state in text and glyph so greyscale never loses it. */
 export function micControlState(listening: boolean, streaming: boolean): MicControlDescriptor {
-  if (streaming) return { state: 'streaming', label: '…', glyph: '' };
+  if (streaming) return { state: 'streaming', label: 'mic', glyph: '' };
   if (listening) return { state: 'listening', label: 'mic', glyph: '■' };
   return { state: 'idle', label: 'mic', glyph: '' };
 }
