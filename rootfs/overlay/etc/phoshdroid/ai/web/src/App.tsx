@@ -70,7 +70,6 @@ import {
   consumeVoicePrompt,
   isVoiceAvailable,
   setVoiceWorking,
-  speakFinalAnswer,
   startListening,
   stopListening,
   stopSpeaking,
@@ -215,6 +214,9 @@ export const App: React.FC = () => {
   const [savingSettings, setSavingSettings] = useState<boolean>(false);
   const [disablingAutoRun, setDisablingAutoRun] = useState<boolean>(false);
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
+  // Whether this turn's answer is read aloud: true from turn start, so the thread can speak while
+  // the answer streams and finish it at settle.
+  const [speakAnswer, setSpeakAnswer] = useState<boolean>(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [chatQuery, setChatQuery] = useState<string>('');
   // Per-chat disclosure state for the working mask's `THINKING >` drawer: default collapsed,
@@ -845,6 +847,7 @@ export const App: React.FC = () => {
       const epoch = turnEpochRef.current;
       const speakTurn =
         voiceAvailable && (voicePrefsRef.current.handsFree || lastPromptFromVoiceRef.current);
+      setSpeakAnswer(speakTurn);
       let turnOk = true;
 
       const liveId = `live-${Date.now()}`;
@@ -976,14 +979,10 @@ export const App: React.FC = () => {
           !settledTurn?.message.truncated &&
           settledTurn?.doneReason !== 'error' &&
           settledTurn?.doneReason !== 'aborted';
-        if (speakTurn) {
-          // Speech waits for the settled final answer and obeys the same chat-ownership rule as
-          // the timeline: nothing is read out mid-stream or from a chat the user left.
-          if (settledOk && sameChat) {
-            speakFinalAnswer(settledTurn?.message.parts);
-          } else {
-            stopSpeaking();
-          }
+        if (speakTurn && !(settledOk && sameChat)) {
+          // The answer speaks from ChatThread while it streams and finishes its own remainder at
+          // settle. Only a failed or abandoned turn needs its queue killed here.
+          stopSpeaking();
         }
 
         if (!sameChat) {
@@ -1256,8 +1255,9 @@ export const App: React.FC = () => {
       onToggleThinking: handleToggleThinking,
       onToolDecision: handleToolDecision,
       onRetryLast: () => void handleOnReload(),
+      speakAnswer,
     };
-  }, [handleOnReload, handleToggleThinking, handleToolDecision, thinkingOpen, timeline]);
+  }, [handleOnReload, handleToggleThinking, handleToolDecision, thinkingOpen, timeline, speakAnswer]);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>

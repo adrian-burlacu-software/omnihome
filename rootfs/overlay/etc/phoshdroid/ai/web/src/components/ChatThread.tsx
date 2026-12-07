@@ -15,9 +15,15 @@ import type { EngineState, ToolCardState, ToolDecision, UiMessage } from '../lib
 import { formatMessageClock, rowLabel } from '../lib/ascii.ts';
 import { micControlState, voiceMenuControlState } from '../lib/composer.ts';
 import { liveStatsLineParts, statsLineParts, type StatsLineParts } from '../lib/timeline.ts';
-import { markVoicePrompt, type VoiceUiState } from '../lib/voice.ts';
+import {
+  markVoicePrompt,
+  startStreamingSpeech,
+  type StreamingSpeechSession,
+  type VoiceUiState,
+} from '../lib/voice.ts';
 import {
   analyzeWorkMask,
+  finalAnswerText,
   formatElapsedSeconds,
   stripThinkingForDisplay,
   type WorkMaskAnalysis,
@@ -40,6 +46,8 @@ export interface ThreadCallbacksContextValue {
   onToolDecision: (toolId: string, decision: ToolDecision) => void;
   /** Regenerates the last answer — the Retry on a failed turn and the header's retry path. */
   onRetryLast: () => void;
+  /** True for a turn whose answer should be read aloud (hands-free, or a spoken question). */
+  speakAnswer: boolean;
 }
 
 export const ThreadCallbacksContext = createContext<ThreadCallbacksContextValue>({
@@ -51,6 +59,7 @@ export const ThreadCallbacksContext = createContext<ThreadCallbacksContextValue>
   onToggleThinking: () => {},
   onToolDecision: () => {},
   onRetryLast: () => {},
+  speakAnswer: false,
 });
 
 /** The composer client behind ComposerPrimitive, for the voice transcript writes. */
@@ -315,6 +324,7 @@ const AssistantMessage: React.FC = () => {
     onToggleThinking,
     onToolDecision,
     onRetryLast,
+    speakAnswer,
   } = useContext(ThreadCallbacksContext);
   const uiMsg = uiMessagesById.get(msgId);
 
@@ -334,6 +344,30 @@ const AssistantMessage: React.FC = () => {
         ? 'Running shell command…'
         : liveStatsText(liveStatsLineParts(uiMsg?.liveMetrics))
     : null;
+
+  // Speech follows the answer while it streams, so the first sentence is heard after ~12 speakable
+  // words instead of after the last token. It starts on the mask's own un-mask signal, feeds the
+  // growing answer append-only (re-analysing the same text is a no-op), finishes the remainder once
+  // at settle, and a cancelled session (mic tap, stop, new chat) has already dropped its buffer.
+  const speechRef = useRef<StreamingSpeechSession | null>(null);
+  const answerText = speakAnswer && isStreaming ? finalAnswerText(uiMsg) : '';
+  useEffect(() => {
+    if (!speakAnswer || !isStreaming || !answerText) return;
+    if (!speechRef.current) speechRef.current = startStreamingSpeech();
+    speechRef.current.feed(answerText);
+  }, [speakAnswer, isStreaming, answerText]);
+  useEffect(() => {
+    if (!speechRef.current || isStreaming) return;
+    speechRef.current.finish();
+    speechRef.current = null;
+  }, [isStreaming]);
+  useEffect(
+    () => () => {
+      speechRef.current?.finish();
+      speechRef.current = null;
+    },
+    [],
+  );
 
   const stamp = formatMessageClock(uiMsg?.createdAt);
   const index = turnIndex.get(msgId);

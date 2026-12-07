@@ -240,9 +240,13 @@ await cdp('Page.addScriptToEvaluateOnNewDocument', {
     stop() {},
     speak(text) {
       window.__spoken = (window.__spoken || []).concat(text);
+      const body = document.querySelector('.msg-bubble--streaming .md-body, .msg-row--assistant .md-body');
       window.__spokenLog = (window.__spokenLog || []).concat({
         text: String(text),
         workingActive: Boolean(window.__workingActive),
+        maskActive: Boolean(document.querySelector('.work-mask--active')),
+        stopButton: Boolean(document.querySelector('.stop-btn')),
+        answerChars: body ? (body.textContent || '').length : 0,
       });
     },
     stopSpeaking() { window.__stopSpeaks = (window.__stopSpeaks || 0) + 1; },
@@ -1572,14 +1576,90 @@ if (
 if (finalSpeechState.spoken.length === 0) {
   throw new Error('final-only speech spoke nothing after turn settled');
 }
-if (finalSpeechState.spoken.some((entry) => entry.workingActive)) {
-  throw new Error(`speech fired while stream/working was still active (${JSON.stringify(finalSpeechState.spoken)})`);
+if (finalSpeechState.spoken.some((entry) => entry.maskActive)) {
+  throw new Error(`speech fired while the reasoning/tool mask was up (${JSON.stringify(finalSpeechState.spoken)})`);
 }
 const spokenJoined = finalSpeechState.spoken.map((e) => e.text).join(' ');
 if (spokenJoined !== 'The system is healthy. See status docs or run uptime.') {
   throw new Error(`final-only speech mismatch: "${spokenJoined}"`);
 }
 console.log(`FINAL_SPEECH working=${JSON.stringify(finalSpeechState.working)} spoken=${JSON.stringify(spokenJoined)}`);
+
+// ---- r20 streaming speech: the first chunk lands while the answer is still arriving ----
+// The answer is four sentences (12, 10, 9, 7 words): the first chunk must go at the end of the
+// first, while the turn is still streaming, and the rest must follow as their sentences complete.
+const STREAM_ANSWER =
+  'Checking the disk is the first step and it takes two commands. ' +
+  'Run df -h to see every mount and its free space. ' +
+  'Then du -sh sorts the biggest folders for you. ' +
+  'Delete carefully and empty the trash afterwards.';
+await viewport(411, 892, 'dark');
+await click('button[aria-label="Toggle conversations sidebar"]');
+await sleep(300);
+await click('.sidebar__new-btn');
+await until(`!!document.querySelector('.welcome-card')`, 'fresh chat for streaming speech');
+// send-on-final must still be on from the block above; make sure rather than assume.
+await click('button[aria-label="Voice options"]');
+await until(`!!document.querySelector('.voice-panel')`, 'voice panel for streaming speech');
+const streamSendOnFinal = await js(`document.querySelector('.voice-option')?.getAttribute('aria-checked')`);
+if (streamSendOnFinal !== 'true') {
+  await click('.voice-option');
+  await sleep(150);
+}
+await click('button[aria-label="Voice options"]');
+await sleep(150);
+await js(`window.__spokenLog = []; window.__spoken = []; window.__workingLog = []; true`);
+await click('button[aria-label="Start voice input"]');
+await until(`!!document.querySelector('.voice-strip')`, 'listening for streaming speech');
+await js(`window.__omdroidVoiceEmit(JSON.stringify({ type: 'final', text: 'speech-stream' }))`);
+await until(`(window.__spokenLog || []).length > 0`, 'the first spoken chunk', 20000);
+await until(`!!document.querySelector('button[aria-label="Send message"]')`, 'streaming speech turn settled', 25000);
+await sleep(400);
+const streamSpeech = await js(`(() => {
+  const body = document.querySelector('.msg-row--assistant .md-body');
+  return {
+    spoken: window.__spokenLog || [],
+    working: window.__workingLog || [],
+    finalChars: body ? (body.textContent || '').length : 0,
+  };
+})()`);
+const streamFirst = streamSpeech.spoken[0];
+if (!streamFirst) throw new Error('streaming speech: nothing was spoken');
+const streamFirstWords = streamFirst.text.split(/\s+/).length;
+if (streamFirstWords < 10 || streamFirstWords > 16) {
+  throw new Error(`streaming speech: first chunk ${streamFirstWords} words (${streamFirst.text})`);
+}
+if (!streamFirst.stopButton) {
+  throw new Error(`streaming speech: the first chunk arrived after the stream had ended (${JSON.stringify(streamFirst)})`);
+}
+if (streamFirst.maskActive) {
+  throw new Error(`streaming speech: spoke while the working mask was up (${JSON.stringify(streamFirst)})`);
+}
+if (!(streamFirst.answerChars > 0 && streamFirst.answerChars < streamSpeech.finalChars)) {
+  throw new Error(
+    `streaming speech: the first chunk landed at ${streamFirst.answerChars}/${streamSpeech.finalChars} answer chars — not before the last token`,
+  );
+}
+const streamSpoken = streamSpeech.spoken.map((entry) => entry.text).join(' ').replace(/\s+/g, ' ').trim();
+if (streamSpoken !== STREAM_ANSWER) {
+  throw new Error(`streaming speech text mismatch:\n got: ${streamSpoken}\n want: ${STREAM_ANSWER}`);
+}
+if (streamSpeech.spoken.length < 3) {
+  throw new Error(`streaming speech: only ${streamSpeech.spoken.length} chunk(s) for a four-sentence answer`);
+}
+await shot('22-streaming-speech-paper');
+console.log(
+  `STREAM_SPEECH first=${streamFirstWords} words at ${streamFirst.answerChars}/${streamSpeech.finalChars} chars · chunks=${streamSpeech.spoken.length} · ${streamSpoken}`,
+);
+// Leave the drawer as the next block expects to find it: closed.
+if (
+  await js(
+    `!!document.querySelector('button[aria-label="Close sidebar"]') && !!document.querySelector('.sidebar--open')`,
+  )
+) {
+  await click('button[aria-label="Close sidebar"]');
+  await sleep(250);
+}
 
 // ---- r20 working mask: collapsed, animated ASCII, expanded THINKING >, answer replaces mask, reduced-motion hold ----
 // Switch back to paper theme cleanly so working-mask frames read on gallery paper.
