@@ -354,7 +354,9 @@ def cmd_app(args):
     # Omarchy's own launch path (AppLibrary.launch): gtk-launch resolves the
     # entry, in a scope under app-graphical.slice. The suffix keeps ids such
     # as org.telegram.desktop resolving.
-    return 0 if launch(["uwsm-app", "--", "gtk-launch", app_id + ".desktop"]) else 1
+    # Without systemd (the Android guest) there is no uwsm-app, so the scope
+    # is skipped and gtk-launch runs directly.
+    return 0 if launch(scoped(["gtk-launch", app_id + ".desktop"])) else 1
 
 
 # Launchers that already give what they start a systemd unit of its own.
@@ -510,4 +512,27 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    # A launch that fails has no visible output (the shell swallows it), so
+    # every invocation and every failure leaves a line for the device logs.
+    try:
+        with open("/tmp/omamobile-launch.log", "a") as _log:
+            _log.write("call argv=%r\n" % (sys.argv,))
+    except OSError:
+        pass
+    try:
+        _code = main(sys.argv)
+    except Exception:
+        import traceback
+        try:
+            with open("/tmp/omamobile-launch.log", "a") as _log:
+                _log.write("argv=%r\n%s" % (sys.argv, traceback.format_exc()))
+        except OSError:
+            pass
+        raise
+    if _code:
+        try:
+            with open("/tmp/omamobile-launch.log", "a") as _log:
+                _log.write("argv=%r exit=%d\n" % (sys.argv, _code))
+        except OSError:
+            pass
+    sys.exit(_code)
