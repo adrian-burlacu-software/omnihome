@@ -169,9 +169,12 @@ BUILD SUCCESSFUL
 
 ## Left half-done / out of scope
 
-- The standalone launcher icon still carries the old indigo → magenta gradient
+- ~~The standalone launcher icon still carries the old indigo → magenta gradient
   (`app/src/tensorfold/res/drawable/ic_tensorfold_brand_background.xml`, pinned by an existing test).
-  Not the panel, so untouched; it is now the only gradient left in the Agent product.
+  Not the panel, so untouched; it is now the only gradient left in the Agent product.~~
+  **Closed** by the launcher-icon round (`docs/brand/REPORT.md`, concept d): both the Omdroid icon and
+  the standalone `tensorfold` flavour's three declarations now use the halftone disc, and
+  `ic_tensorfold_brand_*` is deleted. No gradient is left in the Agent product.
 - Brief items 3 and 4 as written are web-owned (see above) — they need a stream B pass.
 - PR: https://github.com/zweck/omdroid/pull/136 (`feat/panel-art-direction` → `r20/integration`),
   draft-free and green on the three gates above.

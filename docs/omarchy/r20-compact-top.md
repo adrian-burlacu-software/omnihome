@@ -145,9 +145,11 @@ Relevant WCAG 2.1 ratios from `TensorFoldPalette.kt` (all gated by `uiContrastPa
 - **Font & licence**: JetBrains Mono **2.304** (`res/font/jetbrains_mono_{regular,bold}.ttf`, SIL
   OFL 1.1 in `docs/omarchy/fonts/OFL-JetBrainsMono.txt`). Direct TTF `cmap` inspection confirmed
   both weights include `▶` (`U+25B6`), `■` (`U+25A0`), `●` (`U+25CF`), and `·` (`U+00B7`).
-- **Out-of-scope asset still on old palette**: the standalone launcher icon
+- ~~**Out-of-scope asset still on old palette**: the standalone launcher icon
   `app/src/tensorfold/res/drawable/ic_tensorfold_brand_background.xml` still carries the
-  indigo-to-magenta gradient (pinned by an existing test and outside panel scope).
+  indigo-to-magenta gradient (pinned by an existing test and outside panel scope).~~
+  **Closed** by the launcher-icon round (`docs/brand/REPORT.md`, concept d): the flavour's three
+  declarations now use the halftone disc triple and the brand gradient files are deleted.
 
 ## Gates
 
