@@ -5,6 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <title>Omdroid Agent</title>
+    <script>
+      // Paper ships; only an explicit stored choice changes it, and `auto` follows the system.
+      // Runs before the stylesheet paints, so a night user never sees a paper flash.
+      (function () {
+        try {
+          var stored = window.localStorage.getItem('omdroid.ui.theme');
+          var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var theme = stored === 'night' ? 'night' : stored === 'auto' && dark ? 'night' : 'paper';
+          document.documentElement.setAttribute('data-theme', theme);
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'paper');
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

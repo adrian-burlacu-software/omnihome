@@ -461,3 +461,71 @@ bracketed fallback renders. **Empty-state balance:** the plate and its caption a
 under the left-aligned manifesto instead of leaving a void top-left. Gates after the polish:
 `typecheck` clean · `build` ok (CSS 32.79 kB / gzip 6.32) · `verify` **35 PASS / 0 FAIL / 0 SKIP** ·
 `verify:screens` **24 frames** green; frames re-viewed `01`, `02`, `02b`, `07`, `12`.
+
+## Gallery paper: an explicit theme, and the mockup's voice
+
+Phil compared the device with `docs/omarchy/mockups/r20-art/a-gallery/chat.png` and wanted that.
+Two causes: the phone is in system dark mode, so the charcoal variant rendered; and the shipped
+microcopy was louder than the plate. Both are now fixed at the source.
+
+**The palette is an explicit preference, not an echo of the system.** `src/lib/theme.ts` resolves a
+stored choice (`omdroid.ui.theme`) with `paper` as the default and `night` as the alternative;
+`<html data-theme>` is the single value the CSS reads, so a switch is one attribute write and no
+reload. `prefers-color-scheme` is only consulted for the `auto` value — which the sheet does not
+offer, and which nothing sets by default — so a dark phone can no longer turn the app charcoal.
+An inline script in `src/index.html` sets the attribute before the stylesheet paints, so a stored
+`night` never flashes paper. The settings sheet carries the control: `PAPER / NIGHT` as two
+tracked-caps options, the vermilion dot on the active one (`aria-pressed`, 44px targets). Note: the
+WebView runs with DOM storage off (`src/lib/storage.ts` documents it), so on the device the choice
+holds for the session and falls back to paper on restart; persisting it across launches needs the
+Kotlin preference store, which was out of scope for this pass.
+
+**The voice now matches the plate.** `copy` / `edit` / `regenerate` are lowercase and underlined
+(no uppercase transform, ink instead of muted); the composer placeholder is `Message` (the agent-mode
+variant is gone; listening still says `Speak now…`); the live line is `● WARM · <model>`; the stats
+line keeps `tok/s 9.2 · ttft 1.55s · 10 tok` spacing; `LOOPBACK ONLY` / `ENTER SENDS` are 10px
+tracked caps; `01 — YOU` / `02 — AGENT` keep the clock flush right on the same baseline.
+
+**Gates.** `typecheck` clean · `build` ok (CSS 33.48 kB / gzip 6.42) · `verify` **36 PASS / 0 FAIL /
+0 SKIP** (F6 added: paper is the default, a dark system cannot override it, night is stored, `auto`
+follows the system, an unknown value is paper) · `verify:screens` **24 frames**, green, with three
+new hard assertions: with no stored preference and a dark system emulated the page renders
+`data-theme="paper"` with the paper background; choosing `NIGHT` in the sheet flips the attribute
+and the background without a reload (a page sentinel survives); the old light/dark frame duplicates
+are gone, replaced by a paper set plus a night cover.
+
+### Frame against the mockup: what still differs
+
+1. **Type sizes.** The plate is drawn at 411 with a 13.5px body, 19px question and 42px headline; the
+   app ships 15px body, 26px question (23px below 640px) and a 40px headline — the approved scale,
+   and the app has tables, code and live stats the plate does not.
+2. **Masthead.** The plate shows `OMDROID` + `agent · 21:04`; the app shows `OMDROID` + the clock, the
+   `● WARM · <model>` line under the title, and the real controls the plate omits (model select,
+   settings, export, sidebar).
+3. **Tool line.** Same shape (`$ cmd` … `OK · 1 LINE · COPY`), but the app adds the clipped cwd, the
+   `why:` line and an expandable output band, because those states exist.
+4. **Turn stamps.** The plate stamps the model name on the agent turn; the app stamps the clock on
+   both, per the original brief ("timestamp flush right").
+5. **Empty state.** The plate puts the figure to the right; the app centres plate and caption (Phil's
+   micro-polish call), and adds the numbered starters and the live state footer.
+6. **Composer.** The plate has only `Message` and `send →`; the app adds the agent switch, the mic,
+   the voice menu and the speaking strip, since those features exist.
+7. **Stats size.** Plate 9px; app 11px tabular with the sparkline from the third measured turn.
+8. **Night.** The plate is paper only; night exists only in the app.
+
+## Header row
+
+The title row is now two text controls and nothing else: `CHATS` on the left (tracked caps, 44px,
+still `aria-label="Toggle conversations sidebar"`) and `MORE` on the right (`aria-label="More
+actions"`); the title is mono at 12px with the `● WARM · <model>` line under it. The model picker,
+per-chat settings and the export menu moved into the `more` sheet — portalled to the body so it stacks
+above the composer and the drawer — keeping their own labels (`Select model`, `Chat settings`,
+`Export chat`). No square glyph box, no chevron beside a chip, no second icon shape; there are no
+model download/delete actions in the web app to move, so nothing was orphaned. Frames `01`, `03`,
+`03b`, `03c` (the sheet itself) and `21c` confirm the row is quiet in both palettes.
+
+The composer's agent control is a word again — `AGENT ○` off, `AGENT ●` on in vermilion — and the mic
+reads `MIC ◉` at rest, `MIC ■` while listening, so neither state depends on colour or a lone glyph;
+every inline copy affordance (tool card, code block) is lowercase `copy` with the same underline,
+while `BASH`, `USAGE CHART`, `PENDING APPROVAL` and the stats stay tracked caps. Gates: 36 PASS,
+25 frames; `01` and `07` re-viewed.

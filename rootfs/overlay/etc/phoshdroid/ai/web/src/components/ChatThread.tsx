@@ -713,13 +713,7 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
           <div className="composer-line">
             <ComposerPrimitive.Input
               className="composer-input"
-              placeholder={
-                voice.listening
-                  ? 'Speak now…'
-                  : agentMode
-                    ? 'Ask the agent…'
-                    : 'Message'
-              }
+              placeholder={voice.listening ? 'Speak now…' : 'Message'}
               rows={1}
               maxRows={6}
               submitMode="enter"
@@ -735,14 +729,15 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                 id="agent-mode-toggle"
                 role="switch"
                 aria-checked={agentMode}
+                aria-pressed={agentMode}
                 className={`agent-switch${agentMode ? ' agent-switch--on' : ''}`}
                 onClick={onToggleAgentMode}
                 disabled={isStreaming}
                 title="Toggle shell tool execution mode"
               >
                 <span>agent</span>
-                <span className="agent-switch__track" aria-hidden="true">
-                  <span className="agent-switch__knob" />
+                <span className="agent-switch__dot" aria-hidden="true">
+                  {agentMode ? '●' : '○'}
                 </span>
               </button>
             </div>
@@ -776,6 +771,9 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                           : 'Speak to Omdroid Agent'
                     }
                   >
+                    <span className="voice-btn__label" aria-hidden="true">
+                      mic
+                    </span>
                     <span aria-hidden="true">{voice.listening ? '■' : '◉'}</span>
                   </button>
                   <button

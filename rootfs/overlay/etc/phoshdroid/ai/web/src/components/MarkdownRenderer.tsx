@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Check, Copy } from 'lucide-react';
+
 import { copyToClipboard, isSafeHref } from '../lib/export.ts';
 
 interface CodeBlockProps {
@@ -31,8 +31,7 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
           onClick={handleCopy}
           aria-label="Copy code"
         >
-          {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
+          <span>{copied ? 'copied' : 'copy'}</span>
         </button>
       </div>
       <pre className="md-code-pre">
