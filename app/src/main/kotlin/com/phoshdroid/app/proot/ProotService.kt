@@ -6,7 +6,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.os.Build
 import android.os.Environment
 import android.os.FileObserver
 import android.os.Handler
@@ -57,6 +59,138 @@ data class HeadlessExitEvent(
 )
 
 /**
+ * Pure decision for releasing the headless AI engine under Android memory pressure.
+ *
+ * Kept free of Android framework calls so unit tests exercise every trim level,
+ * session state, and cooldown boundary directly on the JVM.
+ */
+object EngineMemoryRelease {
+    // ComponentCallbacks2 constants duplicated as plain ints so this object stays JVM-testable.
+    const val TRIM_MEMORY_RUNNING_MODERATE = 5
+    const val TRIM_MEMORY_RUNNING_LOW = 10
+    const val TRIM_MEMORY_RUNNING_CRITICAL = 15
+    const val TRIM_MEMORY_UI_HIDDEN = 20
+    const val TRIM_MEMORY_BACKGROUND = 40
+    const val TRIM_MEMORY_MODERATE = 60
+    const val TRIM_MEMORY_COMPLETE = 80
+
+    /** Minimum interval between automatic memory-pressure releases so repeated trims never thrash. */
+    const val COOLDOWN_MS = 2 * 60 * 1000L
+
+    /** Relative to the guest rootfs; `/etc/phoshdroid/ai/omdroid-ai.sh` polls this file. */
+    const val RELEASE_MARKER_PATH = "home/omarchy/.local/state/omdroid/engine/engine.release"
+
+    enum class Reason {
+        RELEASE,
+        NO_ACTIVE_AI_SESSION,
+        BELOW_CRITICAL_LEVEL,
+        IN_COOLDOWN,
+    }
+
+    data class Decision(
+        val shouldRelease: Boolean,
+        val reason: Reason,
+        val nextLastReleaseAtMs: Long?,
+    )
+
+    /**
+     * True for memory-pressure levels at or above [TRIM_MEMORY_RUNNING_CRITICAL].
+     *
+     * [TRIM_MEMORY_UI_HIDDEN] (20) sits numerically above [TRIM_MEMORY_RUNNING_CRITICAL] (15) in
+     * `ComponentCallbacks2`, but signals only that the user switched away from the UI — not memory
+     * pressure — so it must not evict a warm engine on every app switch.
+     */
+    fun isCriticalLevel(level: Int): Boolean =
+        level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND
+
+    fun decideOnTrimMemory(
+        level: Int,
+        sessionRunning: Boolean,
+        sessionKind: SessionKind?,
+        nowMs: Long,
+        lastReleaseAtMs: Long?,
+        cooldownMs: Long = COOLDOWN_MS,
+    ): Decision =
+        decide(
+            critical = isCriticalLevel(level),
+            sessionRunning = sessionRunning,
+            sessionKind = sessionKind,
+            nowMs = nowMs,
+            lastReleaseAtMs = lastReleaseAtMs,
+            cooldownMs = cooldownMs,
+        )
+
+    fun decideOnLowMemory(
+        sessionRunning: Boolean,
+        sessionKind: SessionKind?,
+        nowMs: Long,
+        lastReleaseAtMs: Long?,
+        cooldownMs: Long = COOLDOWN_MS,
+    ): Decision =
+        decide(
+            critical = true,
+            sessionRunning = sessionRunning,
+            sessionKind = sessionKind,
+            nowMs = nowMs,
+            lastReleaseAtMs = lastReleaseAtMs,
+            cooldownMs = cooldownMs,
+        )
+
+    private fun decide(
+        critical: Boolean,
+        sessionRunning: Boolean,
+        sessionKind: SessionKind?,
+        nowMs: Long,
+        lastReleaseAtMs: Long?,
+        cooldownMs: Long,
+    ): Decision {
+        if (!sessionRunning || sessionKind != SessionKind.AI) {
+            return Decision(
+                shouldRelease = false,
+                reason = Reason.NO_ACTIVE_AI_SESSION,
+                nextLastReleaseAtMs = lastReleaseAtMs,
+            )
+        }
+        if (!critical) {
+            return Decision(
+                shouldRelease = false,
+                reason = Reason.BELOW_CRITICAL_LEVEL,
+                nextLastReleaseAtMs = lastReleaseAtMs,
+            )
+        }
+        if (lastReleaseAtMs != null && nowMs >= lastReleaseAtMs && nowMs - lastReleaseAtMs < cooldownMs) {
+            return Decision(
+                shouldRelease = false,
+                reason = Reason.IN_COOLDOWN,
+                nextLastReleaseAtMs = lastReleaseAtMs,
+            )
+        }
+        return Decision(
+            shouldRelease = true,
+            reason = Reason.RELEASE,
+            nextLastReleaseAtMs = nowMs,
+        )
+    }
+
+    /** Writes `engine.release` atomically under [rootfsDir] so `omdroid-ai.sh` releases the engine. */
+    fun writeReleaseMarker(
+        rootfsDir: File,
+        epochSeconds: Long = System.currentTimeMillis() / 1000L,
+    ): File {
+        val file = File(rootfsDir, RELEASE_MARKER_PATH)
+        file.parentFile?.mkdirs()
+        val payload = "$epochSeconds\n"
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeText(payload)
+        if (!tmp.renameTo(file)) {
+            file.writeText(payload)
+            tmp.delete()
+        }
+        return file
+    }
+}
+
+/**
  * Owns the host-side process of the desktop: the proot guest running the
  * session script (cage -> Hyprland -> shell). The guest's own cage is the
  * Wayland parent now, so there is no host compositor any more.
@@ -72,6 +206,7 @@ class ProotService : Service() {
     private var androidControls: AndroidControls? = null
 
     @Volatile private var stopping = false
+    @Volatile private var lastMemoryReleaseAtMs: Long? = null
     private var destroyed = false
     private var lastStartId = 0
 
@@ -178,7 +313,7 @@ class ProotService : Service() {
 
         // Same kind is already live: refresh the foreground notification and keep the session.
         if (prootProcess != null && sessionKind == requestedKind) {
-            startForeground(NOTIFICATION_ID, buildNotification())
+            promoteToForeground(buildNotification())
             return START_NOT_STICKY
         }
 
@@ -255,7 +390,7 @@ class ProotService : Service() {
             currentHeadlessModelPath = null
         }
 
-        startForeground(NOTIFICATION_ID, buildNotification())
+        promoteToForeground(buildNotification())
         coordinator.switchTo(oldProcesses) { gen ->
             if (!destroyed) startSession(gen)
         }
@@ -264,15 +399,64 @@ class ProotService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    // Log-only: whether Android ever asks this process to give memory back is a device-round question.
+    private fun promoteToForeground(notification: Notification) {
+        val serviceType =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
+            }
+        startForeground(NOTIFICATION_ID, notification, serviceType)
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        android.util.Log.i("Phoshdroid", "memory: onTrimMemory ${MemorySignals.trimLevelName(level)} ($level)")
+        val levelName = MemorySignals.trimLevelName(level)
+        android.util.Log.i("Phoshdroid", "memory: onTrimMemory $levelName ($level)")
+        val decision =
+            EngineMemoryRelease.decideOnTrimMemory(
+                level = level,
+                sessionRunning = isLiveAiSession(),
+                sessionKind = activeKind(),
+                nowMs = SystemClock.elapsedRealtime(),
+                lastReleaseAtMs = lastMemoryReleaseAtMs,
+            )
+        applyMemoryReleaseDecision(decision, "onTrimMemory($levelName/$level)")
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         android.util.Log.i("Phoshdroid", "memory: onLowMemory")
+        val decision =
+            EngineMemoryRelease.decideOnLowMemory(
+                sessionRunning = isLiveAiSession(),
+                sessionKind = activeKind(),
+                nowMs = SystemClock.elapsedRealtime(),
+                lastReleaseAtMs = lastMemoryReleaseAtMs,
+            )
+        applyMemoryReleaseDecision(decision, "onLowMemory")
+    }
+
+    private fun isLiveAiSession(): Boolean =
+        active && !stopping && currentKind == SessionKind.AI && prootProcess?.isAlive == true
+
+    private fun applyMemoryReleaseDecision(
+        decision: EngineMemoryRelease.Decision,
+        source: String,
+    ) {
+        if (!decision.shouldRelease) {
+            if (decision.reason == EngineMemoryRelease.Reason.IN_COOLDOWN) {
+                android.util.Log.i("Phoshdroid", "memory: $source skipped (engine release cooldown active)")
+            }
+            return
+        }
+        try {
+            val marker = EngineMemoryRelease.writeReleaseMarker(GuestRuntimeAccess.selectedRoot(this))
+            lastMemoryReleaseAtMs = decision.nextLastReleaseAtMs
+            android.util.Log.w("Phoshdroid", "memory: $source wrote ${marker.name} to release AI engine")
+        } catch (e: Exception) {
+            android.util.Log.w("Phoshdroid", "memory: $source could not write engine.release", e)
+        }
     }
 
     override fun onDestroy() {
@@ -663,6 +847,7 @@ class ProotService : Service() {
     @Synchronized private fun startHeadlessProot(gen: Long) {
         val script = headlessScript
         android.util.Log.i("ProotService", "Starting headless TensorFold proot with script: $script")
+        lastMemoryReleaseAtMs = null
         active = true
         currentKind = SessionKind.AI
         currentHeadlessModelName = headlessModelName
@@ -750,6 +935,7 @@ class ProotService : Service() {
             lastExitCode = exitCode
             lastExitAtMs = now
             lastHeadlessOutput = outputTail
+            lastMemoryReleaseAtMs = null
             active = false
             currentKind = null
             currentHeadlessModelName = null
@@ -1002,6 +1188,7 @@ class ProotService : Service() {
 
     @Synchronized private fun stopSession() {
         stopping = true
+        lastMemoryReleaseAtMs = null
         active = false
         currentKind = null
         currentHeadlessModelName = null
