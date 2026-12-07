@@ -1111,10 +1111,12 @@ textarea:focus-visible,
   overflow-wrap: anywhere;
 }
 
+/* The question is body copy, not a headline: the same size and leading as the answer. The turn is
+   already distinguished by its wash, its left rule and its label, so the type does not shout. */
 .msg-bubble--user {
-  font-size: 26px;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
+  font-size: 15px;
+  line-height: 1.55;
+  letter-spacing: 0;
   color: var(--ink);
 }
 
@@ -1124,8 +1126,8 @@ textarea:focus-visible,
   overflow-wrap: anywhere;
 }
 
-/* The user part is assistant-ui's default text node, a bare <p> with 1em UA margins; on a 23px
-   question that is 46px of dead air between the question and its actions. */
+/* The user part is assistant-ui's default text node, a bare <p> with 1em UA margins; on a 15px
+   question that is 30px of dead air between the question and its actions. */
 .msg-bubble--user > * {
   margin: 0;
 }
@@ -1483,8 +1485,9 @@ textarea:focus-visible,
   border: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 20px;
-  line-height: 1.3;
+  /* The inline edit shares the user row, so it reads at body size, never at a headline size. */
+  font-size: 15px;
+  line-height: 1.55;
   resize: none;
   outline: none;
 }
@@ -2716,10 +2719,6 @@ textarea:focus-visible,
 
   .display {
     font-size: 36px;
-  }
-
-  .msg-bubble--user {
-    font-size: 23px;
   }
 
   .field-grid {

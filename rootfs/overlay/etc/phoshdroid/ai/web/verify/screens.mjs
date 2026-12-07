@@ -343,6 +343,66 @@ const auditTurnSurfaces = async (themeName) => {
 };
 const paperTurnAudit = await auditTurnSurfaces('paper');
 await shot('turns-paper-411x892');
+
+// ---- r20 user turn body size: the question reads at body size, like the answer ----
+// A sentence the user types used to fill the screen at 26px (23px on a phone) against the
+// answer's 15px. Both bubbles must now compute the same size at both target widths, in both
+// themes, and the inline edit box that shares the user row must read at body size too.
+const turnBodyType = () =>
+  js(`(() => {
+    const u = document.querySelector('.msg-bubble--user');
+    const a = document.querySelector('.msg-bubble--assistant');
+    if (!u || !a) return null;
+    const us = getComputedStyle(u);
+    const as = getComputedStyle(a);
+    return {
+      user: parseFloat(us.fontSize),
+      agent: parseFloat(as.fontSize),
+      userLine: parseFloat(us.lineHeight),
+      agentLine: parseFloat(as.lineHeight),
+      tracking: us.letterSpacing,
+      theme: document.documentElement.getAttribute('data-theme'),
+    };
+  })()`);
+const turnBodyRows = [];
+for (const [w, h] of [[411, 892], [890, 613]]) {
+  for (const themeName of ['paper', 'night']) {
+    await viewport(w, h, 'dark');
+    await js(`document.documentElement.setAttribute('data-theme', ${JSON.stringify(themeName)}); true`);
+    await sleep(200);
+    const t = await turnBodyType();
+    if (!t) throw new Error(`turn-type ${w}x${h} ${themeName}: a turn bubble is missing`);
+    if (Math.abs(t.user - t.agent) > 0.5) {
+      throw new Error(`turn-type ${w}x${h} ${themeName}: the question reads ${t.user}px against the answer's ${t.agent}px`);
+    }
+    if (parseFloat(t.tracking) !== 0) {
+      throw new Error(`turn-type ${w}x${h} ${themeName}: the question still tracks ${t.tracking}`);
+    }
+    turnBodyRows.push({ view: `${w}x${h}`, theme: themeName, question: t.user, answer: t.agent, line: t.userLine });
+  }
+}
+await viewport(411, 892, 'dark');
+await js(`document.documentElement.setAttribute('data-theme', 'paper'); true`);
+await sleep(150);
+const editOpened = await js(`(() => {
+  const edit = document.querySelector('.msg-actions--user .action-btn[aria-label="Edit message"]');
+  if (!edit) return false;
+  edit.click();
+  return true;
+})()`);
+if (!editOpened) throw new Error('turn-type: the user row has no edit action to inspect');
+await until(`!!document.querySelector('.edit-composer__input')`, 'inline edit composer');
+const editType = await js(`(() => {
+  const el = document.querySelector('.edit-composer__input');
+  const a = document.querySelector('.msg-bubble--assistant');
+  return { edit: parseFloat(getComputedStyle(el).fontSize), agent: parseFloat(getComputedStyle(a).fontSize) };
+})()`);
+if (Math.abs(editType.edit - editType.agent) > 0.5) {
+  throw new Error(`turn-type: the inline edit reads ${editType.edit}px against the answer's ${editType.agent}px`);
+}
+await js(`(() => { const c = document.querySelector('.edit-composer .btn--ghost'); if (c) c.click(); return true; })()`);
+await until(`!document.querySelector('.edit-composer__input')`, 'inline edit composer closed', 5000);
+console.log(`TURN_TYPE ${JSON.stringify({ rows: turnBodyRows, edit: editType.edit })}`);
 // the unfolded tablet, chat open: one left margin for the page, and the actions stay on the
 // stats line (a wrapped footer is how `copy regenerate` disappeared at this width)
 await viewport(890, 613, 'dark');
