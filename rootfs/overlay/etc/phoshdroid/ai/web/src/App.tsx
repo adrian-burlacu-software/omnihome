@@ -22,7 +22,6 @@ import {
   createChat,
   deleteChat,
   fetchModels,
-  fetchPrefs,
   fetchStatus,
   getChat,
   listChats,
@@ -30,7 +29,6 @@ import {
   stopAgentRun,
   streamChatTurn,
   submitAgentDecision,
-  updatePrefs,
   warmAgentPrefix,
 } from './lib/api.ts';
 import {
@@ -86,7 +84,6 @@ import { HeaderBar } from './components/HeaderBar.tsx';
 import { AutoRunBanner } from './components/AutoRunBanner.tsx';
 import { ChatThread, ThreadCallbacksContext } from './components/ChatThread.tsx';
 import { SettingsDialog } from './components/SettingsDialog.tsx';
-import { AgentIntroDialog } from './components/AgentIntroDialog.tsx';
 
 const NARROW_BREAKPOINT_PX = 900;
 
@@ -202,10 +199,6 @@ export const App: React.FC = () => {
   const [engineOnline, setEngineOnline] = useState<boolean>(false);
   const [engineState, setEngineState] = useState<EngineState>('loading');
   const [selectedModel, setSelectedModel] = useState<string>('');
-
-  const [agentMode, setAgentMode] = useState<boolean>(false);
-  const [agentIntroSeen, setAgentIntroSeen] = useState<boolean>(false);
-  const [agentIntroOpen, setAgentIntroOpen] = useState<boolean>(false);
 
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [savingSettings, setSavingSettings] = useState<boolean>(false);
@@ -416,17 +409,16 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Initial load: chats, prefs, models, status.
+  // Initial load: chats, models, status, and unconditional agent-prefix warm-up.
   useEffect(() => {
     let cancelled = false;
+    warmAgentPrefix();
     void (async () => {
-      const [prefs, chatItems] = await Promise.all([
-        fetchPrefs(),
+      const [chatItems] = await Promise.all([
         listChats().catch(() => [] as ChatSummary[]),
         refreshStatusAndModels(),
       ]);
       if (cancelled) return;
-      setAgentIntroSeen(Boolean(prefs.agent_intro_seen));
       setChats(chatItems);
       if (chatItems.length > 0) {
         await loadChatById(chatItems[0].id);
@@ -592,27 +584,6 @@ export const App: React.FC = () => {
     [activeChat],
   );
 
-  const handleToggleAgentMode = useCallback(() => {
-    if (agentMode) {
-      setAgentMode(false);
-      return;
-    }
-    if (!agentIntroSeen) {
-      setAgentIntroOpen(true);
-      return;
-    }
-    warmAgentPrefix();
-    setAgentMode(true);
-  }, [agentIntroSeen, agentMode]);
-
-  const handleConfirmAgentIntro = useCallback(async () => {
-    setAgentIntroOpen(false);
-    setAgentIntroSeen(true);
-    warmAgentPrefix();
-    setAgentMode(true);
-    await updatePrefs({ agent_intro_seen: true });
-  }, []);
-
   const handleDisableAutoRun = useCallback(async () => {
     if (!activeChat) return;
     setDisablingAutoRun(true);
@@ -751,7 +722,7 @@ export const App: React.FC = () => {
 
       const settings = currentSettings;
       const payload: StreamChatRequest = {
-        agent: agentMode,
+        agent: true,
         system: settings.system,
         temperature: settings.temperature,
         max_tokens: settings.max_tokens,
@@ -933,7 +904,7 @@ export const App: React.FC = () => {
         activeRunIdRef.current = undefined;
       }
     },
-    [activeChat, agentMode, currentSettings, isStreaming, refreshChatsList, selectedModel],
+    [activeChat, currentSettings, isStreaming, refreshChatsList, selectedModel],
   );
 
   const handleOnNew = useCallback(
@@ -1166,7 +1137,6 @@ export const App: React.FC = () => {
             />
 
             <ChatThread
-              agentMode={agentMode}
               isStreaming={isStreaming}
               engineOnline={engineOnline}
               engineModel={engineModel}
@@ -1177,7 +1147,6 @@ export const App: React.FC = () => {
               hasInstalledModel={hasInstalledModel}
               onDismissError={() => setBannerError(null)}
               onRetryError={() => void handleRetryError()}
-              onToggleAgentMode={handleToggleAgentMode}
               onStop={() => void handleOnCancel()}
               voiceAvailable={voiceAvailable}
               voice={voice}
@@ -1198,12 +1167,6 @@ export const App: React.FC = () => {
             saving={savingSettings}
             onClose={() => setSettingsOpen(false)}
             onSave={handleSaveSettings}
-          />
-
-          <AgentIntroDialog
-            open={agentIntroOpen}
-            onCancel={() => setAgentIntroOpen(false)}
-            onConfirm={() => void handleConfirmAgentIntro()}
           />
         </div>
       </ThreadCallbacksContext.Provider>

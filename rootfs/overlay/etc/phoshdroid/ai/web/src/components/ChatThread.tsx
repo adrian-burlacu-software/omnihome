@@ -14,7 +14,7 @@ import {
 import { AlertTriangle, VolumeX } from 'lucide-react';
 import type { EngineState, ToolCardState, ToolDecision, UiMessage } from '../lib/types.ts';
 import { formatMessageClock, rowLabel } from '../lib/ascii.ts';
-import { agentControlState, micControlState, voiceMenuControlState } from '../lib/composer.ts';
+import { micControlState, voiceMenuControlState } from '../lib/composer.ts';
 import { liveStatsLineParts, statsLineParts, type StatsLineParts } from '../lib/timeline.ts';
 import { normalizeToolApproval, normalizeToolStatus } from '../lib/toolState.ts';
 import { markVoicePrompt, type VoiceUiState } from '../lib/voice.ts';
@@ -412,7 +412,6 @@ const VoicePanel: React.FC<VoiceToggleProps & { panelRef: React.Ref<HTMLDivEleme
 );
 
 interface ChatThreadProps {
-  agentMode: boolean;
   isStreaming: boolean;
   engineOnline: boolean;
   engineModel: string | null;
@@ -423,7 +422,6 @@ interface ChatThreadProps {
   hasInstalledModel: boolean | null;
   onDismissError: () => void;
   onRetryError: () => void;
-  onToggleAgentMode: () => void;
   onStop: () => void;
   voiceAvailable: boolean;
   voice: VoiceUiState;
@@ -435,7 +433,6 @@ interface ChatThreadProps {
 }
 
 export const ChatThread: React.FC<ChatThreadProps> = ({
-  agentMode,
   isStreaming,
   engineOnline,
   engineModel,
@@ -446,7 +443,6 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
   hasInstalledModel,
   onDismissError,
   onRetryError,
-  onToggleAgentMode,
   onStop,
   voiceAvailable,
   voice,
@@ -608,7 +604,6 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
   const modelLabel = engineModel || selectedModel || 'no model';
   const stateLabel = engineState;
   const micState = micControlState(voice.listening, isStreaming);
-  const agentState = agentControlState(agentMode);
   const voiceMenuState = voiceMenuControlState(voiceMenuOpen);
 
   return (
@@ -684,15 +679,13 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
                   >
                     Python timestamp helper
                   </ThreadPrimitive.Suggestion>
-                  {agentMode && (
-                    <ThreadPrimitive.Suggestion
-                      className="suggestion-chip suggestion-chip--agent"
-                      prompt="Check free disk space and Linux kernel version on this machine."
-                      send
-                    >
-                      Check disk space &amp; kernel
-                    </ThreadPrimitive.Suggestion>
-                  )}
+                  <ThreadPrimitive.Suggestion
+                    className="suggestion-chip"
+                    prompt="Check free disk space and Linux kernel version on this machine."
+                    send
+                  >
+                    Check disk space &amp; kernel
+                  </ThreadPrimitive.Suggestion>
                 </nav>
               )}
 
@@ -763,119 +756,98 @@ export const ChatThread: React.FC<ChatThreadProps> = ({
           </div>
 
           <div className="composer-bar">
-            <div className="composer-bar__left">
-              <button
-                type="button"
-                id="agent-mode-toggle"
-                role="switch"
-                aria-checked={agentState.checked}
-                aria-pressed={agentState.checked}
-                className={`agent-switch${agentState.checked ? ' agent-switch--on' : ''}`}
-                onClick={onToggleAgentMode}
-                disabled={isStreaming}
-                title="Toggle shell tool execution mode"
-              >
-                <span>{agentState.label}</span>
-                <span className="agent-switch__dot" aria-hidden="true">
-                  {agentState.glyph}
-                </span>
-              </button>
-            </div>
-
-            <div className="composer-bar__right">
-              {voiceAvailable && (
-                <>
-                  {voice.speaking && (
-                    <button
-                      type="button"
-                      className="icon-btn voice-btn voice-btn--speaking"
-                      onClick={onStopSpeaking}
-                      aria-label="Stop speaking"
-                      title="Stop speaking"
-                    >
-                      <VolumeX size={16} aria-hidden="true" />
-                    </button>
-                  )}
+            {voiceAvailable && (
+              <>
+                {voice.speaking && (
                   <button
                     type="button"
-                    className={`icon-btn voice-btn${
-                      micState.state === 'listening'
-                        ? ' voice-btn--live'
-                        : micState.state === 'streaming'
-                          ? ' voice-btn--streaming'
-                          : ''
-                    }`}
-                    data-mic-state={micState.state}
-                    onClick={onToggleListening}
-                    disabled={isStreaming}
-                    aria-pressed={voice.listening}
-                    aria-label={voice.listening ? 'Stop voice input' : 'Start voice input'}
-                    title={
-                      isStreaming
-                        ? 'Voice input paused while replying'
-                        : voice.listening
-                          ? 'Stop listening'
-                          : voicePrefs.handsFree
-                            ? 'Speak to Omdroid Agent · hands-free on'
-                            : 'Speak to Omdroid Agent'
-                    }
+                    className="icon-btn voice-btn voice-btn--speaking"
+                    onClick={onStopSpeaking}
+                    aria-label="Stop speaking"
+                    title="Stop speaking"
                   >
-                    <span className="voice-btn__label" aria-hidden="true">
-                      {micState.label}
-                    </span>
-                    {micState.glyph && (
-                      <span className="voice-btn__glyph" aria-hidden="true">
-                        {micState.glyph}
-                      </span>
-                    )}
+                    <VolumeX size={16} aria-hidden="true" />
                   </button>
-                  <button
-                    type="button"
-                    ref={voiceBtnRef}
-                    className={`icon-btn voice-menu-btn${voiceMenuState.expanded ? ' voice-menu-btn--open' : ''}`}
-                    aria-expanded={voiceMenuState.expanded}
-                    aria-label="Voice options"
-                    title="Voice options"
-                    onClick={() => setVoiceMenuOpen((prev) => !prev)}
-                  >
-                    <span className="voice-menu-btn__label" aria-hidden="true">
-                      {voiceMenuState.label}
-                    </span>
-                    <span className="voice-menu-btn__glyph" aria-hidden="true">
-                      {voiceMenuState.glyph}
-                    </span>
-                  </button>
-                </>
-              )}
-
-              <AuiIf condition={(s) => !s.thread.isRunning}>
-                <ComposerPrimitive.Send
-                  className="send-btn"
-                  aria-label="Send message"
-                  data-sent={justSent ? 'true' : undefined}
-                  onClick={() => flashSent()}
-                >
-                  <span>{justSent ? 'sent' : 'send'}</span>
-                  <span className="send-btn__key" aria-hidden="true">
-                    {justSent ? '·' : '→'}
-                  </span>
-                </ComposerPrimitive.Send>
-              </AuiIf>
-              <AuiIf condition={(s) => s.thread.isRunning}>
+                )}
                 <button
                   type="button"
-                  className="stop-btn"
-                  aria-label="Stop generation"
-                  data-sent={justSent ? 'true' : undefined}
-                  onClick={onStop}
+                  className={`icon-btn voice-btn${
+                    micState.state === 'listening'
+                      ? ' voice-btn--live'
+                      : micState.state === 'streaming'
+                        ? ' voice-btn--streaming'
+                        : ''
+                  }`}
+                  data-mic-state={micState.state}
+                  onClick={onToggleListening}
+                  disabled={isStreaming}
+                  aria-pressed={voice.listening}
+                  aria-label={voice.listening ? 'Stop voice input' : 'Start voice input'}
+                  title={
+                    isStreaming
+                      ? 'Voice input paused while replying'
+                      : voice.listening
+                        ? 'Stop listening'
+                        : voicePrefs.handsFree
+                          ? 'Speak to Omdroid Agent · hands-free on'
+                          : 'Speak to Omdroid Agent'
+                  }
                 >
-                  <span>stop</span>
-                  <span className="stop-btn__glyph" aria-hidden="true">
-                    ■
+                  <span className="voice-btn__label" aria-hidden="true">
+                    {micState.label}
+                  </span>
+                  {micState.glyph && (
+                    <span className="voice-btn__glyph" aria-hidden="true">
+                      {micState.glyph}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  ref={voiceBtnRef}
+                  className={`icon-btn voice-menu-btn${voiceMenuState.expanded ? ' voice-menu-btn--open' : ''}`}
+                  aria-expanded={voiceMenuState.expanded}
+                  aria-label="Voice options"
+                  title="Voice options"
+                  onClick={() => setVoiceMenuOpen((prev) => !prev)}
+                >
+                  <span className="voice-menu-btn__label" aria-hidden="true">
+                    {voiceMenuState.label}
+                  </span>
+                  <span className="voice-menu-btn__glyph" aria-hidden="true">
+                    {voiceMenuState.glyph}
                   </span>
                 </button>
-              </AuiIf>
-            </div>
+              </>
+            )}
+
+            <AuiIf condition={(s) => !s.thread.isRunning}>
+              <ComposerPrimitive.Send
+                className="send-btn"
+                aria-label="Send message"
+                data-sent={justSent ? 'true' : undefined}
+                onClick={() => flashSent()}
+              >
+                <span>{justSent ? 'sent' : 'send'}</span>
+                <span className="send-btn__key" aria-hidden="true">
+                  {justSent ? '·' : '→'}
+                </span>
+              </ComposerPrimitive.Send>
+            </AuiIf>
+            <AuiIf condition={(s) => s.thread.isRunning}>
+              <button
+                type="button"
+                className="stop-btn"
+                aria-label="Stop generation"
+                data-sent={justSent ? 'true' : undefined}
+                onClick={onStop}
+              >
+                <span>stop</span>
+                <span className="stop-btn__glyph" aria-hidden="true">
+                  ■
+                </span>
+              </button>
+            </AuiIf>
           </div>
 
           <div className="composer__foot">

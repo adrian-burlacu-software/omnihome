@@ -5,7 +5,6 @@ import type {
   StatusResponse,
   StreamChatRequest,
   ToolDecision,
-  UiPrefs,
 } from './types.ts';
 import { SseLineParser, type NormalizedStreamEvent } from './sse.ts';
 
@@ -56,25 +55,6 @@ export function fetchStatus(): Promise<StatusResponse> {
 
 export function fetchModels(): Promise<ModelsResponse> {
   return requestJson<ModelsResponse>('/api/models');
-}
-
-export async function fetchPrefs(): Promise<UiPrefs> {
-  try {
-    return await requestJson<UiPrefs>('/api/prefs');
-  } catch {
-    return { agent_intro_seen: false };
-  }
-}
-
-export async function updatePrefs(patch: Partial<UiPrefs>): Promise<UiPrefs> {
-  try {
-    return await requestJson<UiPrefs>('/api/prefs', {
-      method: 'POST',
-      body: JSON.stringify(patch),
-    });
-  } catch {
-    return { agent_intro_seen: Boolean(patch.agent_intro_seen) };
-  }
 }
 
 export async function listChats(): Promise<ChatSummary[]> {
@@ -140,12 +120,10 @@ export async function stopAgentRun(opts: { run_id?: string; chat_id?: string }):
 }
 
 /**
- * Ask the guest to prefill the agent-mode system prefix.
+ * Ask the guest to prefill the agent system prefix on startup.
  *
- * Agent mode starts with a long, byte-stable system prompt. Flipping the toggle on throws the
- * engine's cached prefix away, so the next agent turn would pay that whole prefill before its
- * first token (tens of seconds on this device). Firing this when the toggle flips moves the cost
- * into the time between enabling the mode and pressing send. Best effort: never blocks the composer.
+ * Agent mode is always on and starts with a long, byte-stable system prompt. Firing this on load
+ * moves the prefill cost ahead of the user's first message. Best effort: never blocks the composer.
  */
 export function warmAgentPrefix(): void {
   try {
