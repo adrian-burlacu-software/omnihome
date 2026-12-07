@@ -474,6 +474,71 @@ await cdp('Page.navigate', { url: `${origin}/?embed=0` });
 await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat (standalone)');
 await js(`window.__themeSentinel = 'alive'; true`);
 
+// ---- r20 embedded header gap: the host owns the status-bar inset ----
+// The tablet's WebView reports env(safe-area-inset-top) = 41px, and the header used to spend it as
+// padding: a band of empty paper under the native masthead. Headless Chromium cannot emulate
+// env() (no Emulation.setSafeAreaInsets in this build), so the page's own inset input is driven
+// straight, with the device's number. Embedded must reserve none of it; standalone must keep its
+// spacing untouched.
+const HOST_INSET_TOP_PX = 41;
+const measureTopGap = () =>
+  js(`(() => {
+    const bar = document.querySelector('.topbar');
+    const row = document.querySelector('.topbar__row');
+    const mast = document.querySelector('.topbar__mast');
+    if (!bar || !row) return null;
+    return {
+      rowTop: Number(row.getBoundingClientRect().top.toFixed(2)),
+      padTop: parseFloat(getComputedStyle(bar).paddingTop),
+      mast: !!mast,
+      mastTop: mast ? Number(mast.getBoundingClientRect().top.toFixed(2)) : null,
+      marker: document.documentElement.getAttribute('data-embed'),
+      reservedInset: getComputedStyle(document.documentElement).getPropertyValue('--inset-top').trim(),
+    };
+  })()`);
+const simulateHostInset = () =>
+  js(`document.documentElement.style.setProperty('--host-inset-top', '${HOST_INSET_TOP_PX}px'); true`);
+
+await viewport(890, 613, 'dark');
+await cdp('Page.navigate', { url: `${origin}/?embed=1` });
+await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat (embedded, 890)');
+await simulateHostInset();
+await sleep(200);
+const embedGap = await measureTopGap();
+if (!embedGap) throw new Error('embed gap: no .topbar__row at 890x613');
+if (embedGap.marker !== '1') throw new Error(`embed gap: the root carries data-embed=${embedGap.marker}`);
+await shot('01d-embed-890x613-paper');
+if (Math.abs(embedGap.rowTop) > 0.5) {
+  throw new Error(
+    `embed gap: the title row starts ${embedGap.rowTop}px below the page top with a ${HOST_INSET_TOP_PX}px host inset - the page reserves the status bar a second time`,
+  );
+}
+
+await cdp('Page.navigate', { url: `${origin}/?embed=0` });
+await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat (standalone, 890)');
+await simulateHostInset();
+await sleep(200);
+const standaloneGap = await measureTopGap();
+if (!standaloneGap || !standaloneGap.mast) throw new Error('standalone gap: the page masthead is missing');
+await shot('01e-standalone-890x613-paper');
+if (Math.abs(standaloneGap.mastTop - HOST_INSET_TOP_PX) > 0.5) {
+  throw new Error(
+    `standalone gap: the masthead starts at ${standaloneGap.mastTop}px under a ${HOST_INSET_TOP_PX}px host inset (the standalone spacing moved)`,
+  );
+}
+console.log(
+  `TOP_GAP ${JSON.stringify({
+    hostInset: HOST_INSET_TOP_PX,
+    embeddedRowTop: embedGap.rowTop,
+    embeddedReserved: embedGap.reservedInset,
+    standaloneMastTop: standaloneGap.mastTop,
+    standaloneRowTop: standaloneGap.rowTop,
+    standaloneReserved: standaloneGap.reservedInset,
+  })}`,
+);
+await js(`document.documentElement.style.removeProperty('--host-inset-top'); true`);
+await viewport(412, 892, 'dark');
+
 // ---- r20 sidebar CSS icon & left-edge swipe drawer gestures (411, 384, and open-icon wide) ----
 async function pointerDrag(x0, y0, x1, y1, steps = 8) {
   await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y: y0, button: 'left', buttons: 1, clickCount: 1 });

@@ -19,3 +19,16 @@ export function detectEmbedded(): boolean {
   const bridge = Boolean((window as { OmdroidVoice?: unknown }).OmdroidVoice);
   return isEmbedded(window.location.search, bridge);
 }
+
+/**
+ * Marks <html data-embed="0|1"> before the first render, so the stylesheet can drop the host's
+ * status-bar inset on an embedded page (`:root[data-embed='1']` zeroes `--inset-top`) without
+ * branching any layout in React. Returns the resolved flag for callers that need it.
+ */
+export function markEmbeddedRoot(): boolean {
+  const embedded = detectEmbedded();
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-embed', embedded ? '1' : '0');
+  }
+  return embedded;
+}

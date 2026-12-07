@@ -53,6 +53,12 @@
   --scrim: rgba(18, 16, 14, 0.3);
 
   --margin: 16px;
+  /* What the WebView reports for the status bar / cutout, and the top inset the page reserves.
+     An embedded page runs under the app's native masthead, which already owns that band, so the
+     marker below zeroes it instead of drawing it twice. Headless Chromium cannot emulate env(),
+     so verify/screens.mjs drives --host-inset-top with the 41px the tablet reports. */
+  --host-inset-top: env(safe-area-inset-top, 0px);
+  --inset-top: var(--host-inset-top);
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     'Noto Sans Mono', 'Droid Sans Mono', monospace;
 }
@@ -83,6 +89,13 @@
     --on-accent: #0c0c0d;
 
   --scrim: rgba(0, 0, 0, 0.55);
+}
+
+/* Embedded: the host's native masthead sits under the status bar and applies that inset itself,
+   so the page must not reserve it again — that band above the title row would be empty paper.
+   The marker is set on <html> from lib/embed.ts at boot; a standalone page keeps its own spacing. */
+:root[data-embed='1'] {
+  --inset-top: 0px;
 }
 
 /* The live signal as TEXT (a row index, a stop label) needs AA on paper; the raw vermilion is
@@ -352,7 +365,7 @@ textarea:focus-visible,
   justify-content: space-between;
   gap: 8px;
   padding: 12px var(--margin) 10px;
-  padding-top: max(12px, env(safe-area-inset-top));
+  padding-top: max(12px, var(--inset-top));
   border-bottom: 1px solid var(--hair);
 }
 
@@ -628,7 +641,7 @@ textarea:focus-visible,
   display: flex;
   flex-direction: column;
   padding: 0 var(--margin);
-  padding-top: max(0px, env(safe-area-inset-top));
+  padding-top: max(0px, var(--inset-top));
   background: var(--paper);
 }
 
@@ -2679,7 +2692,7 @@ textarea:focus-visible,
 @media (max-width: 640px) {
   .topbar {
     padding: 0 var(--margin);
-    padding-top: max(0px, env(safe-area-inset-top));
+    padding-top: max(0px, var(--inset-top));
   }
 
   .topbar__row {
