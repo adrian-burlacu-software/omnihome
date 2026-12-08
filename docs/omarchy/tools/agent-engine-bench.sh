@@ -1,5 +1,5 @@
 #!/bin/bash
-# agent-engine-bench.sh stage <label> <ai dir> | run <label> [driver args] | pull <label> | clean
+# agent-engine-bench.sh stage <label> <ai dir> [engine preload.so] | run <label> [driver args] | pull <label> | clean
 #
 # Times a cold start of the Agent engine on the test device with agent-engine-bench.py: the real
 # session script, proxy, llama-server and model, under the same proot arguments and environment the
@@ -15,6 +15,9 @@
 #
 # <ai dir> is an etc/phoshdroid/ai tree (bin/ is ignored: the installed binaries are used), for
 # instance the output of: git archive <ref> rootfs/overlay/etc/phoshdroid/ai | tar x
+#
+# With a third argument to stage, that label's llama-server is the installed binary started with the
+# given aarch64 library in LD_PRELOAD, for measuring a change to the engine without rebuilding it.
 #
 # It refuses to run while the app has a session or an engine up, while the screen is on, or with
 # less than MIN_FREE_MIB of available memory (default 5120): the engine keeps 4.5 GB resident.
@@ -55,12 +58,13 @@ EOF
 
 case "${1:?stage, run, pull or clean}" in
 stage)
-    label=${2:?label}; src=${3:?ai dir}
+    label=${2:?label}; src=${3:?ai dir}; preload=${4:-}
     tmp=$(mktemp -d)
     tar -C "$src" --exclude=./bin -cf - . | tar -C "$tmp" -xf -
     adb -s "$D" shell "rm -rf $DROP/$label && mkdir -p $DROP/$label/ai $DROP/driver" < /dev/null
     adb -s "$D" push "$tmp/." "$DROP/$label/ai/" >/dev/null
     adb -s "$D" push "$HERE/agent-engine-bench.py" "$DROP/driver/" >/dev/null
+    if [ -n "$preload" ]; then adb -s "$D" push "$preload" "$DROP/$label/engine-preload.so" >/dev/null; fi
     rm -rf "$tmp"
     rs <<EOF
 set -e
@@ -71,6 +75,15 @@ cp -r $DROP/$label/ai \$L/ai
 mkdir -p \$L/ai/bin \$L/home/.config/omdroid \$L/home/models \$L/home/.local/share/omdroid/python \$L/run \$L/tmp
 cp $DROP/driver/agent-engine-bench.py $B/driver/
 cp $R/home/omarchy/.config/omdroid/ai-engine $R/home/omarchy/.config/omdroid/ai-model \$L/home/.config/omdroid/
+rm -rf \$L/ai-bin
+if [ -f $DROP/$label/engine-preload.so ]; then
+    mkdir -p \$L/ai-bin \$L/ai/bin.real
+    cp $DROP/$label/engine-preload.so \$L/ai-bin/engine-preload.so
+    printf '%s\n' '#!/bin/sh' 'LD_PRELOAD=/etc/phoshdroid/ai/bin/engine-preload.so exec /etc/phoshdroid/ai/bin.real/llama-server "\$@"' > \$L/ai-bin/llama-server
+    chmod 755 \$L/ai-bin/llama-server
+    ln -s ../bin.real/vulkan_tf \$L/ai-bin/vulkan_tf
+    echo "engine preload staged: \$(ls \$L/ai-bin | tr '\n' ' ')"
+fi
 echo "staged \$L: \$(grep -c '^arg=' \$L/home/.config/omdroid/ai-engine) launch arguments, \$(ls \$L/ai | wc -l) entries in ai/"
 EOF
     ;;
@@ -88,6 +101,9 @@ VENV=$R/home/omarchy/.local/share/omdroid/python
 # bin/python3 there is a link to the guest's /usr/bin/python3, which only resolves inside proot.
 VB=""
 if [ -d \$VENV/bin ]; then VB="-b \$VENV:/home/omarchy/.local/share/omdroid/python"; else echo "bench: no installed Python environment; this run pays for creating one" >&2; fi
+# The installed engine binaries, or this label's wrapper in front of them.
+BIN="-b $R/etc/phoshdroid/ai/bin:/etc/phoshdroid/ai/bin"
+if [ -d \$L/ai-bin ]; then BIN="-b \$L/ai-bin:/etc/phoshdroid/ai/bin -b $R/etc/phoshdroid/ai/bin:/etc/phoshdroid/ai/bin.real"; fi
 rm -rf \$L/run \$L/tmp; mkdir -p \$L/run \$L/tmp
 export HOME=/home/omarchy USER=omarchy LOGNAME=omarchy XDG_RUNTIME_DIR=/run/user/1000 LANG=C.UTF-8 LC_ALL=C.UTF-8
 export TERM=xterm-256color OMARCHY_PATH=/usr/share/omarchy OMARCHY_PROOT=1 TMPDIR=/tmp
@@ -99,7 +115,7 @@ exec $NL/libproot.so --kill-on-exit --link2symlink -i 1000:1000 -w /home/omarchy
  -b /dev/null:/proc/bus/pci/devices -b \$F/stat:/proc/stat -b \$F/meminfo:/proc/meminfo \\
  -b \$F/loadavg:/proc/loadavg -b \$F/uptime:/proc/uptime -b \$F/cpuinfo:/proc/cpuinfo \\
  -b \$L/home:/home/omarchy -b \$MODELS:/home/omarchy/models \$VB \\
- -b \$L/ai:/etc/phoshdroid/ai -b $R/etc/phoshdroid/ai/bin:/etc/phoshdroid/ai/bin -b $B/driver:/bench \\
+ -b \$L/ai:/etc/phoshdroid/ai \$BIN -b $B/driver:/bench \\
  /usr/bin/python3 /bench/agent-engine-bench.py --label $label --out /home/omarchy/results.jsonl $*
 EOF
     adb -s "$D" push "$script" "$DROP/run-$label.sh" >/dev/null
