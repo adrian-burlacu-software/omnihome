@@ -76,14 +76,81 @@ model is far larger than the phone's RAM, which is the point: the pager keeps a
 small pool of experts resident and demand-loads the rest from flash, so the
 server holds about 4.5 GiB while the 23.4 GB file stays on its mmap. On a Galaxy
 Z Fold that measured **8.8 tokens/s generation and 10.2 tokens/s prompt
-evaluation**, with a cold load of about seven minutes. Download the entry from the
-model picker (it is a 23.4 GB download; use Wi-Fi), or push both shards into the
-guest's `home/omarchy/models/Qwen4-35B-A3B-UD-IQ2_XXS-GGUF/` yourself. The app
-checks the exact byte size of each shard before it offers the model.
+evaluation**, with a cold load of about seven minutes. The weights live in the
+app's own storage, `files/models/agent/<dir>/`, which r20 binds read-only into the
+guest at `/home/omarchy/models` for the session; a copy dropped inside the guest's
+own `~/models` is moved there once, at the next start. Download the entry from the
+model picker (it is a 23.4 GB download; use Wi-Fi). The app checks the exact byte
+size of each shard before it offers the model.
 
 The same app also carries the smaller TensorFold backend, which serves the
 Qwen3.5 models in the catalogue (1.4 and 5.6 GiB) through a Vulkan compute engine
 rather than llama.cpp, for when a big MoE is the wrong tool.
+
+**The chat.** The agent's window is its own page, not a form over the engine.
+r20 draws it as paper and ink -- charcoal and bone in dark -- in JetBrains Mono,
+with numbered turns (`01 — YOU` on the left, the clock on the right), hairline
+rules instead of bubbles, one vermilion accent, a halftone sphere as the
+empty-state figure and a stats line (`tok/s`, `ttft`, the token count) under each
+answer. Answers stream with a caret, code
+blocks copy, conversations rename, search and delete, a failed turn retries, and
+the shortcuts are Escape to stop, `Ctrl/Cmd K` to search, `Ctrl/Cmd Shift O` for a
+new chat and `Ctrl/Cmd B` for the sidebar. Accepting Start shows a matrix-rain
+splash with an ASCII `OMDROID` and an `AGENT` caption until the chat's first frame
+paints.
+
+**Voice.** A microphone in the composer dictates: partial results fill the input
+and the final transcript either stays there for editing or, with **send on final**
+(on by default), is sent the moment you stop talking, after which the answer is
+read back sentence by sentence as it streams. **Hands-free** (off by default)
+reopens the microphone when the answer finishes, never while it is still
+streaming, and opening the microphone stops speech first. It needs `RECORD_AUDIO`,
+which the app requests at the first tap of the microphone, a `SpeechRecognizer`
+service -- the on-device one where an offline pack is installed and the platform
+one otherwise, both preferring offline -- and a text-to-speech voice for the
+device's language. Without a recogniser or a voice, the page hides the voice
+controls.
+
+**The first start.** #161 rebuilt extraction: the image is read and hashed ahead
+of the decoder, a lean tar reader walks it in one pass, and the host prefix and
+the host runtime unpack beside the image instead of being copied out of the
+payload. From medians of the app's own extractor classes run on the Fold, outside
+the app, a first start falls from **16.2 s in series plus a payload copy to about
+8.1 s** (prefix 0.94 s, host runtime 0.94 s, guest image 8.07 s). Those are
+arithmetic from `app_process` medians, not a first start inside the app: no
+bootable APK can be built from that tree (issue #129), so the in-app figure is
+still PENDING. The guest scripts also stopped calling `cmp`, which the guest does
+not have: the old script replaced `shell.json` and `looknfeel.lua` on all five
+forced reruns and logged ten "command not found", the new one replaced neither and
+logged none, for 66 ms more per miss.
+
+**The engine's saved state.** Prefilling the agent's 982-token instruction prefix
+was 93 % of the wait. The proxy now has the engine save that slot to disk after
+the warm-up and, before the next prefill, checks the state against its own sha256
+sidecar and against a key derived from the model, the launch arguments and the
+engine binary, so a later start skips the prefill. Measured on the owner's
+foldable with this line (`0.1.22-alpha-test`, from the phone's own logs): the
+first start of an install reached a ready engine after **95.2 s** -- weights
+opened in 5.57 s, then the instructions prefilled in 89.5 s at 11 tokens/s -- and
+the second after **6.2 s**, with 5.35 s of model load, the saved state restored
+and a 4-token tail in 0.46 s. The state leaves the model load alone; what it
+removes is the prefill.
+
+**The instructions' state, baked into the APK.** A first start has nothing to
+load, so the Agent APK now carries the state a phone produced: 289,828,216 bytes
+of prefilled state for the catalogue's pinned Qwen4 model, staged from
+`rootfs/prefix-seed/` and written into the guest once per seed version. The key
+that has to match is content based -- the model's pinned file hashes and the
+engine binary's hash, so every phone with the same app and the same model uses the
+same seed -- and it also covers the prompt digest, so a changed prompt cannot load
+a stale state. It is used only when everything matches: the pinned weights
+present, nothing saved yet, this tree's prompt. Any mismatch and the start
+prefills as before and logs why. Re-bake it when the prompt, the engine binary,
+the catalogue pins or the launch arguments change; the build refuses to ship a
+seed whose prompt digest is stale. First start with the seed on the phone:
+<!-- MEASURED-FIRST-START --> The seed ships uncompressed, because zstd would
+save only 7 %: the Agent APK grows from about 396 MB to about 686 MB, and on the
+phone it occupies about 290 MB of app data once. The desktop APK is unchanged.
 
 Two things about the plumbing are worth knowing because they look like bugs:
 
@@ -271,8 +338,8 @@ The binds, the mode rule and the provider's path rules are in
 
 Most rows below were measured on one tablet: a Xiaomi Pad 8 Pro, Android 16 with
 HyperOS 3.0, Snapdragon SM8750P with an Adreno GPU, a 3200x2136 panel and 12 GB
-of RAM. The keyboard rows and the agent's model run were measured on the owner's
-Samsung foldable.
+of RAM. The keyboard rows and the agent's rows were measured on the owner's Samsung
+foldable.
 
 | Claim | How it was measured | Result |
 | --- | --- | --- |
@@ -291,6 +358,9 @@ Samsung foldable.
 | `sudo` runs as fake root | `sudo id` in the live session | `uid=0(root)`, `pacman -Q` exit 0 |
 | `yay` builds and installs an AUR package | `yay -S cbonsai`, run it, remove it | `yay` installed itself in 1 min 28 s, then `cbonsai` built and ran |
 | Qwen4-35B-A3B runs on a phone | real `llama-server` + real proxy in the guest, one streamed completion | health 200, answer streamed to the end, 8.8 tok/s generation, 10.2 tok/s prompt eval, no process left behind |
+| A first start unpacks the guest image in one streaming pass | the app's own extractor classes on the Fold under `app_process`, medians of 3-7 runs | 16.2 s plus a payload copy becomes about 8.1 s (prefix 0.94 s, host runtime 0.94 s, guest image 8.07 s); in-app start PENDING |
+| The agent skips the 982-token prefill after the first start | the phone's `ai.log`, `0.1.22-alpha-test` | engine ready 95.2 s (5.57 s weights, 89.5 s prefill at 11 tok/s), then 6.2 s (5.35 s load, state restored, 4-token tail in 0.46 s) |
+| The instructions' prefilled state ships in the Agent APK | first start on the phone with the seed | <!-- MEASURED-FIRST-START --> |
 
 The full evidence, per row, with the log lines and the reports they come from, is
 in `docs/omarchy/` -- the `r*`-report files for the desktop rounds and
@@ -307,13 +377,16 @@ agent.
   virgl route, because the payload contains no `virpipe` driver. About **6.5 GB**
   free in the app's private storage: the APK carries a zstd guest image that
   expands to about 3.5 GB, and the app refuses to extract with less room.
-- **Agent:** about **3 GB** free for the guest image (about 980 MB extracted), and
-  24 GB more for the Qwen4 weights if you download the big model. A 4 KiB-page
-  kernel for the llama.cpp backend. 12 GB of RAM is the reference device.
+- **Agent:** about **3 GB** free for the guest image (about 980 MB extracted), about
+  290 MB once for the baked instructions state described above, and 24 GB more for
+  the Qwen4 weights if you download the big model. A 4 KiB-page kernel for the
+  llama.cpp backend. 12 GB of RAM is the reference device.
 - **No account, no telemetry, no network for inference.** The agent's proxy and
   engine live inside the guest; the only outbound traffic is a model download you
   asked for.
-- Sideloading: the desktop APK is about 1.1 GB, the agent APK about 350 MB.
+- Sideloading: the desktop APK is about 1.1 GB, the agent APK about 686 MB, of
+  which 290 MB is the baked instructions state. The table above is the last
+  published release.
 
 ## Build from source
 
@@ -430,6 +503,10 @@ and the terminal version:
 
 **Agent**
 
+- **The chat and the voice were verified on the host, not on a phone.** The r20
+  surface and the voice bridge's chunking ran against a harness and a stand-in
+  bridge; real microphone capture, the recogniser's cadence, text-to-speech and
+  the splash's motion have not been judged on hardware.
 - **The Qwen4 numbers come from one device.** 8.8 tok/s generation, 10.2 tok/s
   prompt evaluation and a seven-minute cold load were measured on a Galaxy Z Fold
   with 12 GB of RAM. A slower phone, a hotter phone or less free RAM changes all
