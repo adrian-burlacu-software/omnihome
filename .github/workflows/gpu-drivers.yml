@@ -50,7 +50,11 @@ jobs:
           # A chroot has no mount table for CheckSpace, and pacman's sandbox needs Landlock it may lack.
           sudo sed -i 's/^CheckSpace/#CheckSpace/' "$ROOT/etc/pacman.conf"
           grep -q '^DisableSandbox' "$ROOT/etc/pacman.conf" || sudo sed -i '/^\[options\]/a DisableSandbox' "$ROOT/etc/pacman.conf"
-          sudo cp /etc/resolv.conf "$ROOT/etc/resolv.conf"
+          # The image's resolv.conf is a symlink into /run; replace it (a plain cp would write
+          # through it) with the runner's real upstream servers, not the 127.0.0.53 stub.
+          sudo rm -f "$ROOT/etc/resolv.conf"
+          sudo cp -L /run/systemd/resolve/resolv.conf "$ROOT/etc/resolv.conf" 2>/dev/null \
+            || sudo cp -L /etc/resolv.conf "$ROOT/etc/resolv.conf"
           for d in proc sys dev dev/pts; do sudo mount --bind "/$d" "$ROOT/$d"; done
           sudo mkdir -p "$ROOT/src" && sudo mount --bind "$GITHUB_WORKSPACE" "$ROOT/src"
 
