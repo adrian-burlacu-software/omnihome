@@ -455,3 +455,38 @@ export function formatLiveMetricsBadge(metrics?: LiveStreamMetrics | null): stri
   bits.push(`${metrics.tokenCount} tok`);
   return bits.join(' · ');
 }
+
+/** The three numbers a stats line prints, already resolved and null when absent. */
+export interface StatsLineParts {
+  tokPerSec: number | null;
+  ttftMs: number | null;
+  tokens: number | null;
+}
+
+/** A finished turn's numbers, read from whichever spelling the server persisted. */
+export function statsLineParts(stats?: MessageStats): StatsLineParts {
+  if (!stats) return { tokPerSec: null, ttftMs: null, tokens: null };
+  const tps = stats.tokens_per_sec ?? stats.tok_per_sec;
+  const toks = stats.completion_tokens ?? stats.tokens;
+  const ttftMs =
+    stats.first_token_ms !== undefined && stats.first_token_ms !== null
+      ? stats.first_token_ms
+      : stats.ttft_s !== undefined && stats.ttft_s !== null
+        ? Math.round(stats.ttft_s * 1000)
+        : null;
+  return {
+    tokPerSec: typeof tps === 'number' && tps > 0 ? tps : null,
+    ttftMs: ttftMs !== null && Number.isFinite(ttftMs) ? ttftMs : null,
+    tokens: typeof toks === 'number' && toks > 0 ? toks : null,
+  };
+}
+
+/** The same three numbers for a turn that is still arriving. */
+export function liveStatsLineParts(metrics?: LiveStreamMetrics | null): StatsLineParts {
+  if (!metrics) return { tokPerSec: null, ttftMs: null, tokens: null };
+  return {
+    tokPerSec: metrics.tokensPerSec > 0 ? metrics.tokensPerSec : null,
+    ttftMs: metrics.firstTokenAtMs === null ? null : metrics.ttftMs,
+    tokens: metrics.tokenCount > 0 ? metrics.tokenCount : null,
+  };
+}

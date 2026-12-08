@@ -1,5 +1,7 @@
 package com.phoshdroid.app.ai
 
+import com.phoshdroid.app.storage.AgentModelsLock
+import com.phoshdroid.app.storage.AgentStorageLayout
 import java.io.File
 import java.util.Locale
 
@@ -255,13 +257,21 @@ object ModelDownloadPlan {
     ): ModelDeleteDecision {
         if (headlessRunning && runningModelPath == modelPath) {
             return ModelDeleteDecision.MustStopSessionFirst(
-                "$modelName is currently running. Stop the active session before deleting its files from ~/models.",
+                "$modelName is currently running. Stop the active session before deleting its files from app model storage.",
             )
         }
         return ModelDeleteDecision.CanDeleteNow
     }
 
-    fun modelsRootDir(rootfsDir: File): File = File(rootfsDir, ModelSelection.MODELS_RELATIVE_DIR)
+    /**
+     * Resolves the host models root directory for [rootfsDir]: always the externalized
+     * `filesDir/models/agent` directory for production app rootfs layouts (so downloads and
+     * staging never write inside the guest rootfs), falling back to `<rootfsDir>/home/omarchy/models`
+     * for synthetic flat unit-test directories.
+     */
+    fun modelsRootDir(rootfsDir: File): File =
+        AgentStorageLayout.fromRootfsDir(rootfsDir)?.modelsDir
+            ?: File(rootfsDir, ModelSelection.MODELS_RELATIVE_DIR)
 
     fun modelFinalDir(rootfsDir: File, modelDirName: String): File =
         File(modelsRootDir(rootfsDir), modelDirName)
@@ -270,7 +280,65 @@ object ModelDownloadPlan {
         File(File(modelsRootDir(rootfsDir), STAGING_DIR_NAME), modelDirName)
 
     /**
-     * Scans `<rootfs>/home/omarchy/models/.staging/<dir>/` to measure how many bytes of a
+     * Removes an installed model directory under [ModelSelection.resolveModelsDir], unlocking the
+     * read-only externalized models directory around the delete and restoring the read-only lock
+     * afterwards.
+     */
+    fun deleteInstalledModel(
+        rootfsDir: File,
+        modelDirName: String,
+        lockReadOnlyAfter: Boolean? = null,
+    ): Boolean {
+        require(ModelCatalogue.isValidModelDirName(modelDirName)) {
+            "Invalid model directory name: '$modelDirName'"
+        }
+        val modelsRoot = ModelSelection.resolveModelsDir(rootfsDir)
+        val targetDir = File(modelsRoot, modelDirName)
+        if (!targetDir.exists()) return true
+        val manageLock =
+            lockReadOnlyAfter ?: (AgentStorageLayout.fromRootfsDir(rootfsDir)?.modelsDir == modelsRoot)
+        return if (manageLock) {
+            AgentModelsLock.withWritable(modelsRoot) {
+                !targetDir.exists() || targetDir.deleteRecursively()
+            }
+        } else {
+            !targetDir.exists() || targetDir.deleteRecursively()
+        }
+    }
+
+    /**
+     * Removes a partial download under `[modelsRootDir]/.staging/<modelDirName>` (and the empty
+     * `.staging` parent), unlocking the read-only models root around cleanup and re-locking after.
+     */
+    fun discardStagedModel(
+        rootfsDir: File,
+        modelDirName: String,
+        lockReadOnlyAfter: Boolean = AgentStorageLayout.fromRootfsDir(rootfsDir) != null,
+    ): Boolean {
+        require(ModelCatalogue.isValidModelDirName(modelDirName)) {
+            "Invalid model directory name: '$modelDirName'"
+        }
+        val modelsRoot = modelsRootDir(rootfsDir)
+        val stagingDir = modelStagingDir(rootfsDir, modelDirName)
+        if (!stagingDir.exists()) return true
+        val cleanup: () -> Boolean = {
+            val removed = !stagingDir.exists() || stagingDir.deleteRecursively()
+            stagingDir.parentFile?.let { parent ->
+                if (parent.isDirectory && parent.list().isNullOrEmpty()) {
+                    parent.delete()
+                }
+            }
+            removed
+        }
+        return if (lockReadOnlyAfter) {
+            AgentModelsLock.withWritable(modelsRoot, cleanup)
+        } else {
+            cleanup()
+        }
+    }
+
+    /**
+     * Scans `[modelsRootDir]/.staging/<dir>/` to measure how many bytes of a
      * resumable partial download already exist on disk. Returns `0` when no staging dir exists.
      */
     fun scanStagedBytes(

@@ -5,7 +5,6 @@ import type {
   StatusResponse,
   StreamChatRequest,
   ToolDecision,
-  UiPrefs,
 } from './types.ts';
 import { SseLineParser, type NormalizedStreamEvent } from './sse.ts';
 
@@ -56,25 +55,6 @@ export function fetchStatus(): Promise<StatusResponse> {
 
 export function fetchModels(): Promise<ModelsResponse> {
   return requestJson<ModelsResponse>('/api/models');
-}
-
-export async function fetchPrefs(): Promise<UiPrefs> {
-  try {
-    return await requestJson<UiPrefs>('/api/prefs');
-  } catch {
-    return { agent_intro_seen: false };
-  }
-}
-
-export async function updatePrefs(patch: Partial<UiPrefs>): Promise<UiPrefs> {
-  try {
-    return await requestJson<UiPrefs>('/api/prefs', {
-      method: 'POST',
-      body: JSON.stringify(patch),
-    });
-  } catch {
-    return { agent_intro_seen: Boolean(patch.agent_intro_seen) };
-  }
 }
 
 export async function listChats(): Promise<ChatSummary[]> {
@@ -136,6 +116,24 @@ export async function stopAgentRun(opts: { run_id?: string; chat_id?: string }):
     });
   } catch {
     // Best-effort process-group stop; aborting the stream also triggers disconnect handling.
+  }
+}
+
+/**
+ * Ask the guest to prefill the agent system prefix on startup.
+ *
+ * Agent mode is always on and starts with a long, byte-stable system prompt. Firing this on load
+ * moves the prefill cost ahead of the user's first message. Best effort: never blocks the composer.
+ */
+export function warmAgentPrefix(): void {
+  try {
+    void fetch('/api/agent/warm', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    }).catch(() => undefined);
+  } catch {
+    // no proxy, no warm-up
   }
 }
 

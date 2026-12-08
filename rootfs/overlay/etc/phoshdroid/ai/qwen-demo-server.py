@@ -18,6 +18,8 @@ be reached over an AF_UNIX socket (`--engine unix:<path>`) and the UI can also b
 """
 import argparse
 import datetime
+import errno
+import hashlib
 import http.client
 import io
 import json
@@ -29,6 +31,7 @@ import shutil
 import signal
 import socket
 import socketserver
+import stat
 import subprocess
 import tempfile
 import threading
@@ -60,11 +63,32 @@ AGENT_ROOT_PREFLIGHT_TIMEOUT_S = 5.0
 # messages and chats (docs/omarchy/llamacpp-backend.md, "Warm engine"). These are its lifecycle knobs.
 ENGINE_IDLE_TIMEOUT_S = 900.0
 ENGINE_START_TIMEOUT_S = 300.0
+ENGINE_RESTART_TIMEOUT_S = 60.0
+ENGINE_HEALTH_PROBE_TIMEOUT_S = 1.5
 ENGINE_WARMUP_MAX_TOKENS = 1
+# A restored prefix counts as reused when the warm-up took at least this share of it from the cache.
+ENGINE_PREFIX_STATE_MIN_CACHED = 0.9
+ENGINE_PREFIX_STATE_TIMEOUT_S = 120.0
+ENGINE_PREFIX_STATE_PREFIX = "prefix-"
+# The idle slot, prefix and conversation, is written once the engine has been quiet for this long
+# after a turn, so an engine that is released or killed later comes back with the conversation in its
+# KV cache. A shorter wait loses less to a kill; every save writes the whole slot (~82 KB per token).
+ENGINE_CONVERSATION_STATE_PREFIX = "conversation-"
+ENGINE_CONVERSATION_IDLE_S = 60.0
 ENGINE_STATE_LOADING = "loading"
 ENGINE_STATE_WARM = "warm"
 ENGINE_STATE_COLD = "cold"
+ENGINE_STATE_OFFLINE = "offline"
+ENGINE_LIFECYCLE_STATES = ("running", "cold", "crashed", "restarting", "failed", "stopped")
 ROOT_HELPER_HINT = "the guest sudo helper (/etc/phoshdroid/sudo, normally linked at /usr/local/bin/sudo)"
+# Per-session root broker token shared with omdroid-rootd.py and omdroid_root.py.
+# Inside the guest, XDG_RUNTIME_DIR (/run/user/1000) maps to <prefix>/tmp/omarchy-runtime.
+ROOT_BROKER_TOKEN_NAME = "omdroid-root.token"
+ROOT_BROKER_TOKEN_FILE_ENV = "OMDROID_ROOTD_TOKEN_FILE"
+ROOT_BROKER_TOKEN_FIELD = "token"
+ROOT_BROKER_MAX_TOKEN_BYTES = 4096
+ROOT_BROKER_STRIPPED_ENV = frozenset({"OMDROID_ROOTD_TOKEN", "OMDROID_ROOTD_TOKEN_FILE"})
+_ROOT_BROKER_UNAUTH_LOGGED = False
 NOTICE_PROSE_AND_COMMAND = "the model replied with text and a command; nothing was run"
 NOTICE_MULTIPLE_FENCES = "the model replied with multiple fenced blocks; nothing was run"
 AGENT_SYSTEM_PROMPT = (
@@ -425,6 +449,122 @@ def validate_agent_command(command, root=False):
     return None
 
 
+def default_root_token_path(env=None):
+    """Default per-session root broker token path inside the guest runtime dir."""
+    environ = os.environ if env is None else env
+    runtime_dir = environ.get("XDG_RUNTIME_DIR") or "/run/user/1000"
+    return os.path.join(runtime_dir, ROOT_BROKER_TOKEN_NAME)
+
+
+def root_token_path(env=None):
+    """Resolve the active root broker token file path (env override or default)."""
+    environ = os.environ if env is None else env
+    explicit = environ.get(ROOT_BROKER_TOKEN_FILE_ENV)
+    if explicit:
+        return explicit
+    return default_root_token_path(environ)
+
+
+def read_root_broker_token(path=None, env=None):
+    """Read the per-session root broker token without following symlinks or logging it.
+
+    Returns `(token, status)` where `status` is `"present"`, `"absent"`, or `"unreadable"`.
+    """
+    target = path if path is not None else root_token_path(env)
+    if not target:
+        return None, "absent"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(target, flags)
+    except FileNotFoundError:
+        return None, "absent"
+    except OSError:
+        return None, "unreadable"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None, "unreadable"
+        if st.st_size <= 0 or st.st_size > ROOT_BROKER_MAX_TOKEN_BYTES:
+            return None, "unreadable"
+        raw = os.read(fd, ROOT_BROKER_MAX_TOKEN_BYTES + 1)
+    except OSError:
+        return None, "unreadable"
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    if len(raw) > ROOT_BROKER_MAX_TOKEN_BYTES:
+        return None, "unreadable"
+    try:
+        token = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return None, "unreadable"
+    if not token or any(ch.isspace() or ord(ch) < 0x21 or ord(ch) > 0x7E for ch in token):
+        return None, "unreadable"
+    return token, "present"
+
+
+def _log_root_token_status(status, resolved_path, log=None):
+    global _ROOT_BROKER_UNAUTH_LOGGED
+    sink = log if log is not None else (lambda msg: print(msg, flush=True))
+    if status == "absent":
+        if not _ROOT_BROKER_UNAUTH_LOGGED:
+            _ROOT_BROKER_UNAUTH_LOGGED = True
+            sink(
+                "demo: INFO: root broker token file absent (%s); root calls are unauthenticated"
+                % resolved_path
+            )
+    elif status == "unreadable":
+        sink("demo: WARN: root broker token file unreadable (%s); omitting token" % resolved_path)
+
+
+def shape_root_broker_request(request, token_file=None, env=None, log=None):
+    """Return a copy of a broker request with the top-level `"token"` field attached when available.
+
+    - Token file present & readable: attaches top-level `"token"` (never logged).
+    - Token file absent: omits `"token"` and logs once at INFO that root calls are unauthenticated.
+    - Token file unreadable/invalid: omits `"token"` so a token-requiring broker fails closed.
+    Also strips secret token env vars from forwarded `env` / `env_extra` mappings.
+    """
+    shaped = dict(request)
+    for env_key in ("env", "env_extra"):
+        mapping = shaped.get(env_key)
+        if isinstance(mapping, dict):
+            shaped[env_key] = {
+                k: v for k, v in mapping.items() if k not in ROOT_BROKER_STRIPPED_ENV
+            }
+    resolved = token_file if token_file is not None else root_token_path(env)
+    token, status = read_root_broker_token(path=resolved, env=env)
+    if status == "present":
+        shaped[ROOT_BROKER_TOKEN_FIELD] = token
+    else:
+        shaped.pop(ROOT_BROKER_TOKEN_FIELD, None)
+        _log_root_token_status(status, resolved, log=log)
+    return shaped
+
+
+def _root_subprocess_env(token_file=None, env=None, log=None):
+    """Build subprocess env for an approved root helper invocation (never puts raw token in env)."""
+    base = dict(os.environ if env is None else env)
+    base.pop("OMDROID_ROOTD_TOKEN", None)
+    resolved = token_file if token_file is not None else root_token_path(base)
+    _, status = read_root_broker_token(path=resolved, env=base)
+    if status != "present":
+        _log_root_token_status(status, resolved, log=log)
+    if token_file is not None:
+        base[ROOT_BROKER_TOKEN_FILE_ENV] = token_file
+    return base
+
+
+def _unprivileged_subprocess_env(env=None):
+    """Strip root broker token env vars from unprivileged model shell executions."""
+    base = dict(os.environ if env is None else env)
+    for key in ROOT_BROKER_STRIPPED_ENV:
+        base.pop(key, None)
+    return base
+
+
 def resolve_sudo_path(sudo_path=None):
     """The guest sudo client to use for root calls, or None when it is not installed."""
     candidate = sudo_path if sudo_path else shutil.which("sudo")
@@ -435,7 +575,7 @@ def resolve_sudo_path(sudo_path=None):
     return candidate
 
 
-def check_root_helper(sudo_path=None, timeout=AGENT_ROOT_PREFLIGHT_TIMEOUT_S):
+def check_root_helper(sudo_path=None, timeout=AGENT_ROOT_PREFLIGHT_TIMEOUT_S, token_file=None):
     """Probe the guest sudo client and its broker. Returns (ok, reason).
 
     A missing client, a broker that is not running and a broker that never answers all
@@ -450,6 +590,7 @@ def check_root_helper(sudo_path=None, timeout=AGENT_ROOT_PREFLIGHT_TIMEOUT_S):
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            env=_root_subprocess_env(token_file=token_file),
             timeout=max(0.5, float(timeout)),
             start_new_session=True,
         )
@@ -639,6 +780,7 @@ def run_shell_command(
     allow_root=False,
     root=False,
     sudo_path=None,
+    token_file=None,
 ):
     """Run a single command with process-group isolation, timeout, and an 8 KB cap.
 
@@ -687,7 +829,7 @@ def run_shell_command(
                 "cancelled": False,
                 "cwd": run_cwd,
             }
-        helper_ok, helper_why = check_root_helper(sudo)
+        helper_ok, helper_why = check_root_helper(sudo, token_file=token_file)
         if not helper_ok:
             return {
                 "status": "error",
@@ -698,13 +840,16 @@ def run_shell_command(
                 "cwd": run_cwd,
             }
         argv = build_root_argv(command, sudo)
+        child_env = _root_subprocess_env(token_file=token_file)
     else:
         argv = ["/bin/bash", "-lc", command]
+        child_env = _unprivileged_subprocess_env()
 
     try:
         proc = subprocess.Popen(
             argv,
             cwd=run_cwd,
+            env=child_env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -1066,20 +1211,289 @@ def turn_stats(tokens, ttft_s, tok_per_sec, total_s, timings=None):
     return stats
 
 
+def default_engine_status_path():
+    """Default atomic engine lifecycle file written by omdroid-ai.sh."""
+    return os.path.join(get_home_dir(), ".local", "state", "omdroid", "engine", "engine.status")
+
+
+def _parse_optional_int(value):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def parse_engine_status(raw):
+    """Parse an engine.status JSON dict into normalized lifecycle fields, or None if invalid.
+
+    Consumes the schema written atomically by `omdroid-ai.sh`:
+      {state, recoverable, exit_code, crashes, max_crashes, backoff_s, pid, reason, updated_at}
+    """
+    if not isinstance(raw, dict):
+        return None
+    raw_state = raw.get("state")
+    if not isinstance(raw_state, str):
+        return None
+    state = raw_state.strip().lower()
+    if not state:
+        return None
+    raw_recoverable = raw.get("recoverable")
+    if isinstance(raw_recoverable, bool):
+        recoverable = raw_recoverable
+    else:
+        recoverable = state in ("running", "cold", "crashed", "restarting")
+    crashes = _parse_optional_int(raw.get("crashes"))
+    if crashes is None or crashes < 0:
+        crashes = 0
+    backoff_s = _parse_optional_int(raw.get("backoff_s"))
+    if backoff_s is not None and backoff_s < 0:
+        backoff_s = 0
+    max_crashes = _parse_optional_int(raw.get("max_crashes"))
+    if max_crashes is not None and max_crashes < 0:
+        max_crashes = None
+    raw_reason = raw.get("reason")
+    reason = raw_reason.strip() if isinstance(raw_reason, str) and raw_reason.strip() else None
+    return {
+        "state": state,
+        "recoverable": recoverable,
+        "exit_code": _parse_optional_int(raw.get("exit_code")),
+        "crashes": crashes,
+        "max_crashes": max_crashes,
+        "backoff_s": backoff_s,
+        "pid": _parse_optional_int(raw.get("pid")),
+        "reason": reason,
+        "updated_at": _parse_optional_int(raw.get("updated_at")),
+    }
+
+
+def read_engine_status(path):
+    """Read and parse `engine.status` at `path`, returning None when missing or unreadable."""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    return parse_engine_status(raw)
+
+
+def map_engine_status(
+    status_record,
+    proxy_state=None,
+    engine_up=False,
+    model=None,
+    detail=None,
+    error=None,
+    release_pending=False,
+):
+    """Pure mapping from `engine.status` + proxy state + health probe to (/api/status HTTP code, JSON body).
+
+    Keeps the legacy bare `{"model": ...}` / `{"error": ...}` shape when neither `engine.status`
+    nor `EngineState` is active, and exposes `{state, recoverable, exit_code, crashes, reason}`
+    (plus `max_crashes` / `backoff_s` when present) whenever `engine.status` or `EngineState` is
+    active so a recoverably crashed engine reports HTTP 200 (`recoverable: True`) instead of a
+    dead session.
+    """
+    if release_pending and proxy_state == ENGINE_STATE_COLD:
+        return 200, {
+            "model": model,
+            "engine_state": ENGINE_STATE_COLD,
+            "state": "cold",
+            "recoverable": True,
+            "exit_code": status_record.get("exit_code") if status_record else None,
+            "crashes": status_record.get("crashes", 0) if status_record else 0,
+            "reason": "released",
+            "detail": detail or "engine releasing",
+        }
+
+    if status_record is not None:
+        lc_state = status_record["state"]
+        recoverable = status_record["recoverable"]
+        exit_code = status_record["exit_code"]
+        crashes = status_record["crashes"]
+        reason = status_record["reason"]
+        lifecycle = {
+            "state": lc_state,
+            "recoverable": recoverable,
+            "exit_code": exit_code,
+            "crashes": crashes,
+            "reason": reason,
+        }
+        if status_record.get("max_crashes") is not None:
+            lifecycle["max_crashes"] = status_record["max_crashes"]
+        if status_record.get("backoff_s") is not None:
+            lifecycle["backoff_s"] = status_record["backoff_s"]
+
+        if lc_state == "crashed":
+            code_txt = str(exit_code) if exit_code is not None else "unknown"
+            reason_txt = (", %s" % reason) if reason else ""
+            if recoverable:
+                msg = "engine exited (code %s%s); recoverable on next message" % (code_txt, reason_txt)
+                return 200, {
+                    "model": model,
+                    "engine_state": ENGINE_STATE_COLD,
+                    "detail": msg,
+                    **lifecycle,
+                }
+            msg = "engine crashed (code %s%s); not recoverable" % (code_txt, reason_txt)
+            return 503, {
+                "error": msg,
+                "engine_state": ENGINE_STATE_OFFLINE,
+                "detail": msg,
+                **lifecycle,
+            }
+
+        if lc_state == "cold":
+            return 200, {
+                "model": model,
+                "engine_state": ENGINE_STATE_COLD,
+                "detail": detail or reason or "engine cold",
+                **lifecycle,
+            }
+
+        if lc_state == "restarting":
+            return 503, {
+                "error": "engine restarting",
+                "engine_state": ENGINE_STATE_LOADING,
+                "detail": detail or "restarting engine",
+                **lifecycle,
+            }
+
+        if lc_state in ("failed", "stopped") or not recoverable:
+            err_msg = (
+                "engine failed after crash limit"
+                if lc_state == "failed"
+                else "engine stopped"
+            )
+            return 503, {
+                "error": err_msg,
+                "engine_state": ENGINE_STATE_OFFLINE,
+                "detail": detail or err_msg,
+                **lifecycle,
+            }
+
+        # Active/running lifecycle state: still gate readiness on initial warm-up and health probe.
+        if proxy_state == ENGINE_STATE_LOADING:
+            return 503, {
+                "error": "engine loading",
+                "engine_state": ENGINE_STATE_LOADING,
+                "detail": detail or "waiting for the engine",
+                **lifecycle,
+            }
+        if engine_up:
+            return 200, {
+                "model": model,
+                "engine_state": ENGINE_STATE_WARM,
+                "detail": detail or "engine answers",
+                **lifecycle,
+            }
+        err_msg = error or "engine not answering yet"
+        return 503, {
+            "error": err_msg,
+            "engine_state": ENGINE_STATE_LOADING,
+            "detail": detail or err_msg,
+            **lifecycle,
+        }
+
+    # No engine.status file: preserve existing proxy_state / bare-engine semantics.
+    if proxy_state == ENGINE_STATE_COLD:
+        return 200, {
+            "model": model,
+            "engine_state": ENGINE_STATE_COLD,
+            "state": "cold",
+            "recoverable": True,
+            "exit_code": None,
+            "crashes": 0,
+            "reason": None,
+            "detail": detail,
+        }
+    if proxy_state == ENGINE_STATE_LOADING:
+        return 503, {
+            "error": "engine loading",
+            "engine_state": ENGINE_STATE_LOADING,
+            "state": "loading",
+            "recoverable": True,
+            "exit_code": None,
+            "crashes": 0,
+            "reason": None,
+            "detail": detail,
+        }
+    if engine_up:
+        if proxy_state is None:
+            return 200, {"model": model}
+        return 200, {
+            "model": model,
+            "engine_state": proxy_state,
+            "state": "running",
+            "recoverable": True,
+            "exit_code": None,
+            "crashes": 0,
+            "reason": None,
+            "detail": detail,
+        }
+    if proxy_state is None:
+        return 503, {"error": error or "engine unavailable"}
+    return 503, {
+        "error": error or "engine unavailable",
+        "engine_state": proxy_state,
+        "state": proxy_state,
+        "recoverable": True,
+        "exit_code": None,
+        "crashes": 0,
+        "reason": None,
+        "detail": detail,
+    }
+
+def file_sha256(path, chunk=1 << 20):
+    """The sha256 of a file, read in 1 MiB pieces."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            block = fh.read(chunk)
+            if not block:
+                break
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def slot_action_ms(reply, key):
+    """The engine's own time for a slot save or restore, from the reply's `timings`, or None."""
+    timings = reply.get("timings") if isinstance(reply, dict) else None
+    value = timings.get(key) if isinstance(timings, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return round(float(value), 1)
+
+
 class EngineState:
     """Where the engine behind this proxy is: loading, warm, or cold.
 
     The session script (`/etc/phoshdroid/ai/omdroid-ai.sh`) owns the process; this object is the only
-    thing that knows whether it is worth keeping. Three control files in `control_dir` carry the
+    thing that knows whether it is worth keeping. Control files in `control_dir` carry the
     decisions, so neither side needs the other's pid or library:
 
-      engine.release  written here when the engine has been idle for `idle_timeout_s`; the script
-                      stops llama-server and hands ~4.5 GB back to Android
-      engine.want     written here when a request needs a cold engine; the script relaunches it
+      engine.release  written here (or by Android memory trim) to stop the engine and free RAM
+      engine.want     written here when a request needs a cold or recoverably crashed engine
+      engine.restart  written here when a warm engine stops answering a short health probe
+      engine.status   written atomically by the script with lifecycle state, exit code, and crashes
       engine.pid      written by the script, informational (the UI shows the process it talks to)
 
     A start is a warm state only after the prefix warm-up has been sent (`warm_up`), so the first
     real message already finds the system prompt in the KV cache instead of prefilling it cold.
+
+    The prefix is computed once per model, not once per start. With `kv_dir` (the directory the
+    engine was given as `--slot-save-path`) the first warm-up saves the slot it just prefilled, and
+    every later engine launch loads that file back instead: a file read where the prefill costs
+    about 90 ms per token. `kv_key` names what the state belongs to (model files, engine binary,
+    launch); the prefix's own hash is the other half of the file name, so a state is only ever
+    offered to the engine and the prompt that produced it. The prefix file holds the system prompt
+    and the fixed warm-up turn, never a conversation: its save runs under `_ready_lock`, before any
+    chat request can reach the slot.
+
+    A second file holds the idle slot, the prefix with the conversation after it. It is written once
+    the engine has been quiet for `conversation_idle_s` after a turn, and the next engine launch
+    loads it in place of the bare prefix: the chat the user comes back to continues without its
+    history being prefilled again, and a new chat still finds the prefix.
     """
 
     def __init__(
@@ -1088,12 +1502,19 @@ class EngineState:
         control_dir,
         idle_timeout_s=ENGINE_IDLE_TIMEOUT_S,
         start_timeout_s=ENGINE_START_TIMEOUT_S,
+        restart_timeout_s=ENGINE_RESTART_TIMEOUT_S,
+        health_probe_timeout_s=ENGINE_HEALTH_PROBE_TIMEOUT_S,
         log=print,
+        kv_dir=None,
+        kv_key="",
+        conversation_idle_s=ENGINE_CONVERSATION_IDLE_S,
     ):
         self.engine = engine
         self.control_dir = control_dir
         self.idle_timeout_s = float(idle_timeout_s)
         self.start_timeout_s = float(start_timeout_s)
+        self.restart_timeout_s = float(restart_timeout_s)
+        self.health_probe_timeout_s = float(health_probe_timeout_s)
         self.log = log
         self.state = ENGINE_STATE_LOADING
         self.model = None
@@ -1103,9 +1524,52 @@ class EngineState:
         self.streams = 0
         self.warmup_ttft_s = None
         self.warmup_prompt_tokens = None
+        self.kv_dir = kv_dir or None
+        self.kv_key = str(kv_key or "")
+        self.prefix_state = {}
+        self.conversation_idle_s = float(conversation_idle_s)
+        self.conversation_state = {}
+        self._slot_dirty = False  # a request reached the slot since it was last saved or restored
+        self._slot_on_prefix = False  # the slot's last request started with the warm-up prefix
+        self._conversation_drops = 0
+        self._prefix_engine = None  # the engine launch (pid) whose slot was given the prefix
         self._lock = threading.RLock()
         self._ready_lock = threading.Lock()
         self._stop = threading.Event()
+        self._warm_lock = threading.Lock()
+        self._warm_thread = None
+        self._last_warm_at = None
+
+    # -- prefix warming -----------------------------------------------------------------------
+    WARM_REUSE_S = 45.0
+
+    def warm_prefix_async(self):
+        """Re-prefill the agent-mode system prompt in the background.
+
+        Every mode switch changes the prompt prefix, so the engine's cached KV state no longer
+        matches and the next agent turn pays the whole prefill before its first token (the agent
+        system prompt is a few thousand characters, and cold prefill measured ~95-110 ms/token).
+        The UI calls this when the agent toggle flips, so that cost lands in the seconds between
+        enabling the mode and pressing send instead of inside the turn the user is waiting for.
+
+        Returns True when a warm-up was started. False when one is already running, one finished
+        within WARM_REUSE_S, or the engine is not answering yet.
+        """
+        now = time.monotonic()
+        with self._warm_lock:
+            if self._warm_thread is not None and self._warm_thread.is_alive():
+                return False
+            if self._last_warm_at is not None and now - self._last_warm_at < self.WARM_REUSE_S:
+                return False
+            self._last_warm_at = now
+            self._warm_thread = threading.Thread(
+                target=self.warm_up,
+                kwargs={"announce": False},
+                name="agent-prefix-warm",
+                daemon=True,
+            )
+            self._warm_thread.start()
+            return True
 
     # -- control files -------------------------------------------------------------------------
     def _path(self, name):
@@ -1117,8 +1581,19 @@ class EngineState:
     def release_path(self):
         return self._path("engine.release")
 
+    def restart_path(self):
+        return self._path("engine.restart")
+
+    def status_path(self):
+        return self._path("engine.status")
+
     def pid_path(self):
         return self._path("engine.pid")
+
+    def read_status(self):
+        if not self.control_dir:
+            return None
+        return read_engine_status(self.status_path())
 
     def _write_marker(self, path):
         try:
@@ -1144,6 +1619,9 @@ class EngineState:
             self.detail = detail
 
     def snapshot(self):
+        status = self.read_status()
+        release_pending = bool(self.control_dir and os.path.exists(self.release_path()))
+        pid = status["pid"] if (status is not None and status.get("pid") is not None) else self._read_pid()
         with self._lock:
             return {
                 "state": self.state,
@@ -1153,8 +1631,12 @@ class EngineState:
                 "idle_for_s": round(time.monotonic() - self.last_request_at, 1),
                 "warmup_ttft_s": self.warmup_ttft_s,
                 "warmup_prompt_tokens": self.warmup_prompt_tokens,
+                "prefix_state": dict(self.prefix_state),
+                "conversation_state": dict(self.conversation_state),
                 "last_turn": dict(self.last_turn),
-                "pid": self._read_pid(),
+                "pid": pid,
+                "status": status,
+                "release_pending": release_pending,
             }
 
     def note_request(self):
@@ -1173,6 +1655,19 @@ class EngineState:
         with self._lock:
             self.streams += 1
             self.last_request_at = time.monotonic()
+
+    def note_slot(self, payload):
+        """A completion is about to replace what the slot holds: remember what it starts with.
+
+        Only a slot whose last request began with the warm-up prefix is worth keeping: loaded into
+        the next engine launch it serves a new agent chat as well as the saved prefix would.
+        """
+        messages = payload.get("messages") if isinstance(payload, dict) else None
+        first = messages[0] if isinstance(messages, list) and messages and isinstance(messages[0], dict) else {}
+        on_prefix = first.get("role") == "system" and first.get("content") == warmup_system_prompt()
+        with self._lock:
+            self._slot_on_prefix = on_prefix
+            self._slot_dirty = True
 
     def should_release(self, now=None):
         """True when the engine has been warm and unused for the whole idle timeout."""
@@ -1221,37 +1716,101 @@ class EngineState:
             return None
         return [m.get("id") for m in data if isinstance(m, dict)]
 
-    def _wait_for_engine(self, deadline):
+    def _wait_for_engine(self, deadline, abort_on_unrecoverable=True):
         while time.monotonic() < deadline and not self._stop.is_set():
-            ids = self.engine_models()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            ids = self.engine_models(timeout=min(self.health_probe_timeout_s, max(0.2, remaining)))
             if ids is not None:
                 if ids and self.model != ids[0]:
                     self.model = ids[0]
                 return True
+            if abort_on_unrecoverable and self.control_dir:
+                status = self.read_status()
+                if (
+                    status is not None
+                    and not status["recoverable"]
+                    and status["state"] in ("failed", "stopped")
+                    and not os.path.exists(self.restart_path())
+                ):
+                    return False
             time.sleep(0.2)
         return False
 
     def ensure_ready(self):
-        """Make the engine answer, relaunching a cold one, then return True; False on timeout.
+        """Make the engine answer, relaunching a cold/crashed one or restarting a hung warm one.
 
-        A warm engine is confirmed with one cheap /v1/models probe: Android can kill llama-server
-        between two messages, and reporting warm for an engine that is gone turns a 400 ms turn into
-        a stream of errors. Over the unix socket the probe is one round trip.
+        A warm engine is confirmed with one short `/v1/models` health probe:
+        - If cold or recoverably crashed (per proxy state or `engine.status`), write `engine.want`
+          before waiting so `omdroid-ai.sh` relaunches it.
+        - If warm (and `engine.status` does not say cold/crashed/failed/stopped) yet the health
+          probe fails, write `engine.restart` and wait bounded (`restart_timeout_s`) instead of
+          spinning for the full `start_timeout_s` (300 s).
+        - If `engine.status` reports an unrecoverable terminal state (`failed`/`stopped`), fail
+          fast without spinning.
         """
         with self._ready_lock:
-            ids = self.engine_models()
+            ids = self.engine_models(timeout=self.health_probe_timeout_s)
             if ids is not None:
+                if ids and self.model != ids[0]:
+                    self.model = ids[0]
                 if self.state != ENGINE_STATE_WARM:
                     self._set_state(ENGINE_STATE_WARM, "engine answers")
                 self.note_request()
                 return True
-            if self.state == ENGINE_STATE_COLD:
-                self.log("demo: engine is cold; asking the session to relaunch llama-server")
-                self._write_marker(self.want_path())
-            elif self.state == ENGINE_STATE_WARM:
-                self._set_state(ENGINE_STATE_LOADING, "the engine stopped answering")
+
+            status = self.read_status()
+            lc_state = status["state"] if status is not None else None
+            lc_recoverable = status["recoverable"] if status is not None else True
+
+            if status is not None and not lc_recoverable and lc_state in ("failed", "stopped"):
+                detail = (
+                    "engine failed after crash limit (exit %s)" % status["exit_code"]
+                    if lc_state == "failed"
+                    else "engine stopped"
+                )
+                self._set_state(ENGINE_STATE_COLD, detail)
+                return False
+
+            if self.state == ENGINE_STATE_COLD or (
+                status is not None and lc_recoverable and lc_state in ("cold", "crashed")
+            ):
+                if self.control_dir:
+                    self.log("demo: engine is %s; asking the session to relaunch" % (lc_state or "cold"))
+                    self._write_marker(self.want_path())
+                self._set_state(ENGINE_STATE_LOADING, "waiting for the engine to load the model")
+                if self._wait_for_engine(time.monotonic() + self.start_timeout_s):
+                    self._restore_slot_for_new_launch()
+                    self._set_state(ENGINE_STATE_WARM, "engine answers")
+                    self.note_request()
+                    return True
+                self._set_state(
+                    ENGINE_STATE_COLD if self.control_dir else ENGINE_STATE_LOADING,
+                    "engine did not answer within %ds" % int(self.start_timeout_s),
+                )
+                return False
+
+            if self.state == ENGINE_STATE_WARM:
+                if self.control_dir:
+                    self.log("demo: warm engine failed short health probe; writing engine.restart")
+                    self._write_marker(self.restart_path())
+                self._set_state(ENGINE_STATE_LOADING, "restarting unresponsive engine")
+                wait_s = min(self.restart_timeout_s, self.start_timeout_s)
+                if self._wait_for_engine(time.monotonic() + wait_s):
+                    self._restore_slot_for_new_launch()
+                    self._set_state(ENGINE_STATE_WARM, "engine answers")
+                    self.note_request()
+                    return True
+                self._set_state(
+                    ENGINE_STATE_COLD if self.control_dir else ENGINE_STATE_LOADING,
+                    "engine did not answer after restart within %ds" % int(wait_s),
+                )
+                return False
+
             self._set_state(ENGINE_STATE_LOADING, "waiting for the engine to load the model")
             if self._wait_for_engine(time.monotonic() + self.start_timeout_s):
+                self._restore_slot_for_new_launch()
                 self._set_state(ENGINE_STATE_WARM, "engine answers")
                 self.note_request()
                 return True
@@ -1261,56 +1820,297 @@ class EngineState:
             )
             return False
 
+    # -- prefix state on disk ------------------------------------------------------------------
+    def _prefix_due(self):
+        """True when the running engine launch has not been given the prefix yet."""
+        return self._prefix_engine != (self._read_pid() or 0)
+
+    def _prefix_given(self):
+        self._prefix_engine = self._read_pid() or 0
+
+    def _restore_slot_for_new_launch(self):
+        """Give a relaunched engine the saved conversation, or else the saved prefix, before a message.
+
+        Called with `_ready_lock` held, after an engine had to be waited for. That engine may be a
+        new process with an empty slot; a process that kept its pid kept its slot and is left alone.
+        """
+        if not self._prefix_due():
+            return
+        restored, source = self.restore_conversation(), "conversation"
+        if not restored:
+            restored, source = self.restore_prefix(), "disk"
+        self._prefix_given()
+        if restored:
+            with self._lock:
+                self.prefix_state = dict(restored, source=source)
+
+    def _state_identity(self, prefix=None):
+        """What a state file belongs to: the launch key and the hash of the prefix it starts with."""
+        prefix = warmup_system_prompt() if prefix is None else prefix
+        digest = hashlib.sha256(prefix.encode("utf-8")).hexdigest()[:16]
+        return "%s-%s" % (self.kv_key or "nokey", digest)
+
+    def prefix_state_name(self, prefix=None):
+        """The file, inside the engine's --slot-save-path, that holds this prefix's KV state."""
+        return "%s%s.bin" % (ENGINE_PREFIX_STATE_PREFIX, self._state_identity(prefix))
+
+    def conversation_state_name(self, prefix=None):
+        """The file that holds the idle slot: the same prefix with a conversation after it."""
+        return "%s%s.bin" % (ENGINE_CONVERSATION_STATE_PREFIX, self._state_identity(prefix))
+
+    def _slot_action(self, action, filename):
+        with open_engine(
+            self.engine,
+            "/slots/0?action=%s" % action,
+            data=json.dumps({"filename": filename}).encode("utf-8"),
+            headers={"content-type": "application/json"},
+            timeout=ENGINE_PREFIX_STATE_TIMEOUT_S,
+        ) as resp:
+            reply = json.loads(resp.read())
+        return reply if isinstance(reply, dict) else {}
+
+    def _remove_quietly(self, *paths):
+        for path in paths:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+    def _restore_state(self, name, what):
+        """Load one saved KV state into the engine's slot; None when nothing was loaded.
+
+        A file that is missing, fails its digest or is refused by the engine is never an error: it is
+        dropped where it is known to be bad, and the caller goes on exactly as if it had not existed.
+        """
+        if not self.kv_dir:
+            return None
+        path = os.path.join(self.kv_dir, name)
+        if not os.path.isfile(path):
+            return None
+        started = time.monotonic()
+        try:
+            with open(path + ".sha256") as fh:
+                expected = fh.read().split()[0]
+        except (OSError, IndexError):
+            expected = None
+        try:
+            actual = file_sha256(path)
+        except OSError:
+            actual = None
+        digest_ms = int((time.monotonic() - started) * 1000)
+        if expected is None or actual != expected:
+            self.log("demo: saved %s state %s does not match its digest; dropping it" % (what, name))
+            self._remove_quietly(path, path + ".sha256")
+            return None
+        try:
+            reply = self._slot_action("restore", name)
+        except urllib.error.HTTPError as refusal:
+            refusal.close()
+            self.log("demo: the engine refused the saved %s state (HTTP %s); dropping it" % (what, refusal.code))
+            self._remove_quietly(path, path + ".sha256")
+            return None
+        except Exception as failure:
+            self.log("demo: could not restore the %s state (%s)" % (what, failure))
+            return None
+        tokens = timing_int(reply, "n_restored")
+        if not tokens:
+            self.log("demo: the engine restored no tokens from %s; dropping it" % name)
+            self._remove_quietly(path, path + ".sha256")
+            return None
+        result = {
+            "tokens": tokens,
+            "bytes": timing_int(reply, "n_read"),
+            "restore_ms": int((time.monotonic() - started) * 1000),
+            "digest_ms": digest_ms,
+            "engine_ms": slot_action_ms(reply, "restore_ms"),
+        }
+        self.log(
+            "demo: %s state restored from disk: %d tokens, %s bytes in %d ms"
+            % (what, tokens, result["bytes"], result["restore_ms"])
+        )
+        return result
+
+    def restore_prefix(self, prefix=None):
+        """Load the saved KV state of the prefix into the engine's slot; None when nothing was loaded."""
+        return self._restore_state(self.prefix_state_name(prefix), "prefix")
+
+    def restore_conversation(self, prefix=None):
+        """Load the slot as the last idle save left it: the prefix and the conversation after it."""
+        restored = self._restore_state(self.conversation_state_name(prefix), "conversation")
+        if restored:
+            with self._lock:
+                self._slot_dirty = False
+                self._slot_on_prefix = True
+        return restored
+
+    def _save_state(self, name, expect_tokens=()):
+        """Have the engine write its slot to `name`, digest the file and rename both into place.
+
+        Returns (result, None), or (None, the failure) with nothing partial left behind.
+        """
+        path = os.path.join(self.kv_dir, name)
+        part = path + ".part"
+        started = time.monotonic()
+        try:
+            reply = self._slot_action("save", name + ".part")
+            tokens = timing_int(reply, "n_saved")
+            if not tokens:
+                raise ValueError("the engine saved no tokens")
+            if expect_tokens and not any(abs(tokens - want) <= 2 for want in expect_tokens):
+                raise ValueError(
+                    "the slot holds %d tokens, the warm-up accounts for %s"
+                    % (tokens, " or ".join(str(want) for want in expect_tokens))
+                )
+            digest = file_sha256(part)
+            with open(path + ".sha256.part", "w") as fh:
+                fh.write("%s  %s\n" % (digest, name))
+            os.replace(part, path)
+            os.replace(path + ".sha256.part", path + ".sha256")
+        except Exception as failure:
+            if isinstance(failure, urllib.error.HTTPError):
+                failure.close()
+            self._remove_quietly(part, path + ".sha256.part")
+            return None, failure
+        return {
+            "tokens": tokens,
+            "bytes": timing_int(reply, "n_written"),
+            "save_ms": int((time.monotonic() - started) * 1000),
+            "engine_ms": slot_action_ms(reply, "save_ms"),
+        }, None
+
+    def _drop_other_states(self, identity):
+        """Remove every state file that belongs to another model, launch or prompt, and any leftover."""
+        kinds = (ENGINE_PREFIX_STATE_PREFIX, ENGINE_CONVERSATION_STATE_PREFIX)
+        try:
+            for other in os.listdir(self.kv_dir):
+                if other.startswith(kinds) and (identity not in other or other.endswith(".part")):
+                    self._remove_quietly(os.path.join(self.kv_dir, other))
+        except OSError:
+            pass
+
+    def save_prefix(self, prefix=None, expect_tokens=()):
+        """Write the slot the warm-up just prefilled to disk, for every later engine launch.
+
+        `expect_tokens` are the token counts the warm-up itself can account for. A slot that holds
+        anything else was reached by another request in between, and is not kept.
+        """
+        if not self.kv_dir:
+            return None
+        result, failure = self._save_state(self.prefix_state_name(prefix), expect_tokens)
+        if result is None:
+            self.log("demo: could not save the prefix state (%s); the next start prefills again" % failure)
+            return None
+        # One prefix on disk, and no conversation built on another one: a file for another model,
+        # launch or prompt can never be loaded again.
+        self._drop_other_states(self._state_identity(prefix))
+        self.log(
+            "demo: prefix state saved: %d tokens, %s bytes in %d ms; later starts load it instead of prefilling"
+            % (result["tokens"], result["bytes"], result["save_ms"])
+        )
+        return result
+
+    def conversation_save_due(self, now=None, idle_s=None):
+        """True when the slot holds a finished turn that is not on disk yet, and nothing is using it."""
+        now = time.monotonic() if now is None else now
+        idle_s = self.conversation_idle_s if idle_s is None else idle_s
+        with self._lock:
+            return bool(
+                self.kv_dir
+                and self.conversation_idle_s > 0
+                and self._slot_dirty
+                and self._slot_on_prefix
+                and self.streams == 0
+                and self.state == ENGINE_STATE_WARM
+                and now - self.last_request_at >= idle_s
+            )
+
+    def save_conversation(self, force=False):
+        """Write the idle slot to disk, so the next engine launch continues the conversation warm.
+
+        One attempt per change of the slot: a save that fails is not tried again until another turn
+        has run. `force` skips the wait, for an engine that is about to be released.
+        """
+        with self._ready_lock:
+            if not self.conversation_save_due(idle_s=0.0 if force else None):
+                return None
+            with self._lock:
+                drops = self._conversation_drops
+            name = self.conversation_state_name()
+            result, failure = self._save_state(name)
+            with self._lock:
+                self._slot_dirty = False
+                dropped = drops != self._conversation_drops
+                self.conversation_state = dict(result or {}) if not dropped else {}
+            if result is None:
+                self.log(
+                    "demo: could not save the conversation state (%s); a relaunched engine prefills it again" % failure
+                )
+                return None
+            if dropped:
+                # Its chat was deleted while the file was being written.
+                path = os.path.join(self.kv_dir, name)
+                self._remove_quietly(path, path + ".sha256")
+                return None
+            self.log(
+                "demo: conversation state saved: %d tokens, %s bytes in %d ms; a relaunched engine loads it"
+                % (result["tokens"], result["bytes"], result["save_ms"])
+            )
+            return result
+
+    def drop_conversation(self):
+        """Forget the saved conversation: a chat was deleted, and its tokens must not outlive it.
+
+        The slot in memory may still hold that chat, so it is not written again until another
+        request has replaced it.
+        """
+        with self._lock:
+            self._conversation_drops += 1
+            self._slot_dirty = False
+            self.conversation_state = {}
+        if self.kv_dir:
+            path = os.path.join(self.kv_dir, self.conversation_state_name())
+            self._remove_quietly(path, path + ".sha256")
+
     # -- warm-up -------------------------------------------------------------------------------
-    def warm_up(self):
-        """Prefill the stable system prefix once, so the first real message hits the KV cache."""
+    def warm_up(self, announce=True):
+        """Prefill the stable system prefix once, so the first real message hits the KV cache.
+
+        `announce=False` re-warms the same prefix without touching engine state: the agent
+        toggle uses it to hide a cold prefill behind the user's own typing.
+
+        A conversation the last engine left on disk comes first. It starts with the same prefix, so
+        it serves a new chat as well, and a continued one without prefilling its history; no warm-up
+        request follows it, because that request would cut the slot back to the prefix.
+
+        Otherwise the prefix comes from its own saved state when there is one (a file read), and is
+        prefilled (~90 ms per token) and saved when there is none. The same one-token completion is
+        sent either way: after a restore it is the proof that the engine reuses the restored tokens.
+        """
         if not self._wait_for_engine(time.monotonic() + self.start_timeout_s):
-            self._set_state(ENGINE_STATE_LOADING, "engine did not answer")
+            if announce:
+                self._set_state(ENGINE_STATE_LOADING, "engine did not answer")
             return False
         prefix = warmup_system_prompt()
-        payload = {
-            "model": self.model or DEFAULT_MODEL,
-            "messages": [
-                {"role": "system", "content": prefix},
-                {"role": "user", "content": "Warm the prompt cache."},
-            ],
-            "max_tokens": ENGINE_WARMUP_MAX_TOKENS,
-            "temperature": 0,
-            "stream": True,
-            "cache_prompt": True,
-        }
-        started = time.monotonic()
-        first_token = None
-        error = None
-        try:
-            with open_engine(
-                self.engine,
-                "/v1/chat/completions",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"content-type": "application/json", "accept": "text/event-stream"},
-                timeout=max(30.0, self.start_timeout_s),
-            ) as resp:
-                for raw in resp:
-                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
-                    timings = engine_timings(line)
-                    if timings:
-                        self.warmup_prompt_tokens = timing_int(timings, "prompt_n", "prompt_tokens")
-                    kind, value = classify_engine_sse_line(line)
-                    if kind == "error":
-                        error = value
-                        break
-                    # TTFT is the first token; the loop keeps reading only for the final frame's
-                    # timings (max_tokens is 1, so this is one more frame, not a generation).
-                    if kind == "token" and first_token is None:
-                        first_token = time.monotonic()
-                    if kind == "done":
-                        break
-        except Exception as failure:
-            error = str(failure)
-        if first_token is not None:
-            self.warmup_ttft_s = round(first_token - started, 2)
+        # The lock keeps chat requests off the slot until the prefix is in it and saved, so the
+        # prefix file never holds anything but the prefix and this fixed turn.
+        with self._ready_lock:
+            conversation = self.restore_conversation(prefix) if self._prefix_due() else None
+            if conversation:
+                self._prefix_given()
+                with self._lock:
+                    self.prefix_state = dict(conversation, source="conversation")
+                error = None
+            else:
+                error = self._warm_prefix(prefix)
         self.note_request()
-        self._set_state(ENGINE_STATE_WARM, "warm-up finished")
+        if announce:
+            self._set_state(ENGINE_STATE_WARM, "warm-up finished")
+        if conversation:
+            self.log(
+                "demo: no warm-up request: the restored conversation holds the prefix (%d tokens in the slot)"
+                % conversation["tokens"]
+            )
+            return True
         if error:
             self.log("demo: warm-up failed (%s); the first message pays the cold prefill" % error)
         else:
@@ -1324,12 +2124,106 @@ class EngineState:
             )
         return True
 
+    def _warm_prefix(self, prefix):
+        """Restore or prefill the prefix, with `_ready_lock` held; returns the warm-up's error, if any."""
+        restored = self.restore_prefix(prefix) if self._prefix_due() else None
+        started = time.monotonic()
+        first_token, error, evaluated, cached = self._warm_up_request(prefix)
+        self._prefix_given()
+        if evaluated is not None:
+            self.warmup_prompt_tokens = evaluated
+        if first_token is not None:
+            self.warmup_ttft_s = round(first_token - started, 2)
+        from_disk = bool(
+            restored
+            and not error
+            and cached is not None
+            and cached >= ENGINE_PREFIX_STATE_MIN_CACHED * restored["tokens"]
+        )
+        if restored and not error and not from_disk:
+            self.log(
+                "demo: the restored prefix state was not reused (%s of %s tokens cached); prefilled again"
+                % (cached, restored["tokens"])
+            )
+            stale = os.path.join(self.kv_dir, self.prefix_state_name(prefix))
+            self._remove_quietly(stale, stale + ".sha256")
+        saved = None
+        if (
+            self.kv_dir
+            and not error
+            and not from_disk
+            and evaluated is not None
+            and not os.path.isfile(os.path.join(self.kv_dir, self.prefix_state_name(prefix)))
+        ):
+            # llama-server reports the tokens it evaluated and the ones it reused separately.
+            saved = self.save_prefix(prefix, expect_tokens=(evaluated + (cached or 0), evaluated))
+        if from_disk:
+            with self._lock:
+                self.prefix_state = dict(restored, source="disk")
+        elif saved:
+            with self._lock:
+                self.prefix_state = dict(saved, source="prefill")
+        return error
+
+    def _warm_up_request(self, prefix):
+        """One one-token completion on the prefix: (first token time, error, tokens evaluated, tokens cached)."""
+        payload = {
+            "model": self.model or DEFAULT_MODEL,
+            "messages": [
+                {"role": "system", "content": prefix},
+                {"role": "user", "content": "Warm the prompt cache."},
+            ],
+            "max_tokens": ENGINE_WARMUP_MAX_TOKENS,
+            "temperature": 0,
+            "stream": True,
+            "cache_prompt": True,
+        }
+        first_token = None
+        error = None
+        evaluated = None
+        cached = None
+        try:
+            with open_engine(
+                self.engine,
+                "/v1/chat/completions",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"content-type": "application/json", "accept": "text/event-stream"},
+                timeout=max(30.0, self.start_timeout_s),
+            ) as resp:
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                    timings = engine_timings(line)
+                    if timings:
+                        evaluated = timing_int(timings, "prompt_n", "prompt_tokens")
+                        cached = timing_int(timings, "cache_n", "cached_tokens")
+                    kind, value = classify_engine_sse_line(line)
+                    if kind == "error":
+                        error = value
+                        break
+                    # TTFT is the first token; the loop keeps reading only for the final frame's
+                    # timings (max_tokens is 1, so this is one more frame, not a generation).
+                    if kind == "token" and first_token is None:
+                        first_token = time.monotonic()
+                    if kind == "done":
+                        break
+        except Exception as failure:
+            error = str(failure)
+        return first_token, error, evaluated, cached
+
     # -- threads -------------------------------------------------------------------------------
+    def _idle_tick(self):
+        if self.conversation_save_due():
+            self.save_conversation()
+        if self.should_release():
+            # An idle release shorter than the save wait: write the conversation before it goes.
+            self.save_conversation(force=True)
+            self.release()
+
     def _idle_loop(self):
-        interval = min(5.0, max(0.05, self.idle_timeout_s / 4.0)) if self.idle_timeout_s > 0 else 5.0
+        waits = [w for w in (self.idle_timeout_s, self.conversation_idle_s if self.kv_dir else 0) if w > 0]
+        interval = min(5.0, max(0.05, min(waits) / 4.0)) if waits else 5.0
         while not self._stop.wait(interval):
-            if self.should_release():
-                self.release()
+            self._idle_tick()
 
     def start(self, warmup=True):
         if warmup:
@@ -1446,6 +2340,85 @@ class ThreadingUnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStre
         return request, ("unix", 0)
 
 
+_UNSUPPORTED_DIR_FSYNC_ERRNOS = tuple(
+    code
+    for code in (
+        getattr(errno, "EINVAL", None),
+        getattr(errno, "EBADF", None),
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "EOPNOTSUPP", None),
+    )
+    if code is not None
+)
+
+
+def _fsync_dir(directory):
+    """Fsync a directory descriptor so renames/unlinks inside it survive power loss or LMK kills."""
+    if not directory or not os.path.isdir(directory):
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    dir_fd = None
+    try:
+        dir_fd = os.open(directory, flags)
+        os.fsync(dir_fd)
+    except OSError as error:
+        if error.errno not in _UNSUPPORTED_DIR_FSYNC_ERRNOS:
+            raise
+    finally:
+        if dir_fd is not None:
+            try:
+                os.close(dir_fd)
+            except OSError:
+                pass
+
+
+def _prune_stale_temps(directory):
+    """Remove leftover `.tmp-*` regular files in `directory` from interrupted atomic writes."""
+    if not directory or not os.path.isdir(directory):
+        return []
+    pruned = []
+    for name in sorted(os.listdir(directory)):
+        if not name.startswith(".tmp-"):
+            continue
+        full = os.path.join(directory, name)
+        if os.path.islink(full) or not os.path.isfile(full):
+            continue
+        try:
+            os.unlink(full)
+            pruned.append(name)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            print("demo: could not prune stale temp %s: %s" % (full, error), flush=True)
+    if pruned:
+        _fsync_dir(directory)
+    return pruned
+
+
+def _quarantine_file(path, reason):
+    """Move a corrupt JSON file into `<parent>/.corrupt/` so subsequent reads do not 500."""
+    parent = os.path.dirname(path)
+    base = os.path.basename(path)
+    corrupt_dir = os.path.join(parent, ".corrupt")
+    try:
+        os.makedirs(corrupt_dir, exist_ok=True)
+        dest = os.path.join(corrupt_dir, base)
+        if os.path.exists(dest):
+            stem, ext = os.path.splitext(base)
+            stamp = "%d-%s" % (int(time.time() * 1000), uuid.uuid4().hex[:6])
+            dest = os.path.join(corrupt_dir, "%s-%s%s" % (stem, stamp, ext))
+        os.replace(path, dest)
+        _fsync_dir(corrupt_dir)
+        _fsync_dir(parent)
+        print("demo: quarantined corrupt file %s -> %s (%s)" % (path, dest, reason), flush=True)
+        return dest
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        print("demo: failed to quarantine corrupt file %s (%s): %s" % (path, reason, error), flush=True)
+        return None
+
+
 class ChatStore:
     """Thread-safe atomic JSON chat store under $HOME/.local/share/tensorfold/chats/."""
 
@@ -1473,6 +2446,7 @@ class ChatStore:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_path, path)
+            _fsync_dir(directory)
         except Exception:
             try:
                 os.unlink(tmp_path)
@@ -1555,6 +2529,10 @@ class ChatStore:
             "messages": messages,
         }
 
+    def prune_stale_temps(self):
+        with self._lock:
+            return _prune_stale_temps(self.root)
+
     def list_chats(self):
         with self._lock:
             directory = self.root
@@ -1572,6 +2550,7 @@ class ChatStore:
                     with open(path, "r", encoding="utf-8") as fh:
                         raw = json.load(fh)
                     if not isinstance(raw, dict):
+                        _quarantine_file(path, "root JSON value is not an object")
                         continue
                     chat = self._normalize(raw, cid)
                     items.append({
@@ -1581,7 +2560,10 @@ class ChatStore:
                         "message_count": len(chat["messages"]),
                         "auto_run": bool(chat.get("auto_run", False)),
                     })
-                except Exception:
+                except FileNotFoundError:
+                    continue
+                except Exception as error:
+                    _quarantine_file(path, str(error))
                     continue
             items.sort(key=lambda c: c["updated"], reverse=True)
             return items
@@ -1621,11 +2603,18 @@ class ChatStore:
             path = self._path_for(chat_id)
             if not os.path.isfile(path):
                 return None
-            with open(path, "r", encoding="utf-8") as fh:
-                raw = json.load(fh)
-            if not isinstance(raw, dict):
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    raw = json.load(fh)
+                if not isinstance(raw, dict):
+                    _quarantine_file(path, "root JSON value is not an object")
+                    return None
+                return self._normalize(raw, chat_id)
+            except FileNotFoundError:
                 return None
-            return self._normalize(raw, chat_id)
+            except Exception as error:
+                _quarantine_file(path, str(error))
+                return None
 
     def update(self, chat_id, fields):
         with self._lock:
@@ -1808,6 +2797,7 @@ class ChatStore:
             if not os.path.isfile(path):
                 return False
             os.unlink(path)
+            _fsync_dir(os.path.dirname(path))
             return True
 
 
@@ -1822,6 +2812,10 @@ class UiPrefsStore:
     def path(self):
         return self._path if self._path is not None else get_prefs_path()
 
+    def prune_stale_temps(self):
+        with self._lock:
+            return _prune_stale_temps(os.path.dirname(self.path))
+
     def get(self):
         with self._lock:
             p = self.path
@@ -1832,7 +2826,12 @@ class UiPrefsStore:
                         raw = json.load(fh)
                     if isinstance(raw, dict):
                         data = raw
-                except Exception:
+                    else:
+                        _quarantine_file(p, "ui prefs JSON root is not an object")
+                except FileNotFoundError:
+                    data = {}
+                except Exception as error:
+                    _quarantine_file(p, str(error))
                     data = {}
             return {
                 "agent_intro_seen": bool(data.get("agent_intro_seen", False)),
@@ -1856,6 +2855,7 @@ class UiPrefsStore:
                     fh.flush()
                     os.fsync(fh.fileno())
                 os.replace(tmp_path, p)
+                _fsync_dir(directory)
             except Exception:
                 try:
                     os.unlink(tmp_path)
@@ -4796,7 +5796,9 @@ class Handler(BaseHTTPRequestHandler):
     agent_decision_timeout_s = AGENT_DECISION_TIMEOUT_S
     agent_output_max_bytes = AGENT_OUTPUT_MAX_BYTES
     agent_sudo_path = None  # defaults to the first executable sudo on PATH
+    agent_root_token_file = None  # override for tests; defaults to OMDROID_ROOTD_TOKEN_FILE or $XDG_RUNTIME_DIR/omdroid-root.token
     engine_state = None  # an EngineState for a llama.cpp session; None keeps the old behaviour
+    engine_status_path = None  # override for tests; defaults to engine_state.status_path() or ~/.local/state/omdroid/engine/engine.status
 
     def log_message(self, fmt, *args):  # keep the guest log readable
         print("demo: " + (fmt % args), flush=True)
@@ -4867,6 +5869,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _engine(self, path, payload=None, timeout=600):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        if payload is not None and self.engine_state is not None:
+            self.engine_state.note_slot(payload)
         with open_engine(
             self.engine, path, data=data, headers={"content-type": "application/json"}, timeout=timeout
         ) as resp:
@@ -4897,6 +5901,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _open_upstream_stream(self, payload):
         self._note_engine_request()
+        if self.engine_state is not None:
+            self.engine_state.note_slot(payload)
         data = json.dumps(payload).encode("utf-8")
         upstream = open_engine(
             self.engine,
@@ -5472,6 +6478,7 @@ class Handler(BaseHTTPRequestHandler):
                             cancel_event=run.cancel_event,
                             root=root,
                             sudo_path=self.agent_sudo_path,
+                            token_file=self.agent_root_token_file,
                         )
                     finally:
                         exec_done.set()
@@ -5789,45 +6796,68 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_api_get(self, path):
         if path == "/api/status":
             state = self.engine_state
-            if state is not None:
-                snap = state.snapshot()
-                if snap["state"] == ENGINE_STATE_COLD:
-                    # The engine was released to give its memory back; the proxy is up and the next
-                    # message relaunches it, so the app may show the chat (it reads engine_state).
-                    self._json(200, {
-                        "model": snap.get("model"),
-                        "engine_state": snap["state"],
-                        "detail": snap.get("detail"),
-                        "idle_timeout_s": snap.get("idle_timeout_s"),
-                        "warmup_ttft_s": snap.get("warmup_ttft_s"),
-                        "last_turn": snap.get("last_turn"),
-                    })
-                    return
-                if snap["state"] == ENGINE_STATE_LOADING:
-                    # Readiness stays 503 until the prefix warm-up has run: the app's own progress
-                    # UI covers the load, and the first message never pays the cold prefill.
-                    self._json(503, {
-                        "error": "engine loading",
-                        "engine_state": snap["state"],
-                        "detail": snap.get("detail"),
-                    })
-                    return
-            try:
-                models = self._engine("/v1/models", timeout=10)
-                ids = [m.get("id") for m in models.get("data", [])]
-                body = {"model": ids[0] if ids else None}
-                if state is not None:
-                    snap = state.snapshot()
-                    body.update({
-                        "engine_state": snap["state"],
-                        "detail": snap.get("detail"),
-                        "idle_timeout_s": snap.get("idle_timeout_s"),
-                        "warmup_ttft_s": snap.get("warmup_ttft_s"),
-                        "last_turn": snap.get("last_turn"),
-                    })
-                self._json(200, body)
-            except Exception as error:
-                self._json(503, {"error": str(error)})
+            snap = state.snapshot() if state is not None else None
+            if snap is not None:
+                status_record = snap.get("status")
+            else:
+                status_file = (
+                    self.engine_status_path
+                    if self.engine_status_path is not None
+                    else default_engine_status_path()
+                )
+                status_record = read_engine_status(status_file)
+            proxy_state = snap["state"] if snap is not None else None
+            release_pending = bool(snap.get("release_pending")) if snap is not None else False
+
+            skip_probe = (
+                release_pending
+                or (
+                    status_record is not None
+                    and status_record["state"] in ("cold", "crashed", "restarting", "failed", "stopped")
+                )
+                or (status_record is None and proxy_state in (ENGINE_STATE_COLD, ENGINE_STATE_LOADING))
+                or (
+                    status_record is not None
+                    and status_record["state"] == "running"
+                    and proxy_state == ENGINE_STATE_LOADING
+                )
+            )
+
+            engine_up = False
+            model = snap.get("model") if snap is not None else None
+            probe_error = None
+            if not skip_probe:
+                probe_timeout = (
+                    state.health_probe_timeout_s
+                    if state is not None
+                    else (ENGINE_HEALTH_PROBE_TIMEOUT_S if status_record is not None else 10)
+                )
+                try:
+                    models = self._engine("/v1/models", timeout=probe_timeout)
+                    ids = [m.get("id") for m in models.get("data", [])]
+                    model = ids[0] if ids else model
+                    engine_up = True
+                except Exception as error:
+                    probe_error = str(error)
+
+            code, body = map_engine_status(
+                status_record=status_record,
+                proxy_state=proxy_state,
+                engine_up=engine_up,
+                model=model,
+                detail=snap.get("detail") if snap is not None else None,
+                error=probe_error,
+                release_pending=release_pending,
+            )
+            if snap is not None and code == 200:
+                body.update({
+                    "idle_timeout_s": snap.get("idle_timeout_s"),
+                    "warmup_ttft_s": snap.get("warmup_ttft_s"),
+                    "prefix_state": snap.get("prefix_state"),
+                    "conversation_state": snap.get("conversation_state"),
+                    "last_turn": snap.get("last_turn"),
+                })
+            self._json(code, body)
         elif path == "/api/models":
             catalogue = load_catalogue(self.models_json_path)
             active_model = None
@@ -5854,11 +6884,23 @@ class Handler(BaseHTTPRequestHandler):
             }
             if state is not None:
                 snap = state.snapshot()
-                body["engine_state"] = snap["state"]
-                body["engine_detail"] = snap.get("detail")
+                _, mapped = map_engine_status(
+                    status_record=snap.get("status"),
+                    proxy_state=snap["state"],
+                    engine_up=engine_up,
+                    model=active_model or snap.get("model"),
+                    detail=snap.get("detail"),
+                    release_pending=bool(snap.get("release_pending")),
+                )
+                body["engine_state"] = mapped.get("engine_state", snap["state"])
+                body["engine_detail"] = mapped.get("detail", snap.get("detail"))
                 body["warmup_ttft_s"] = snap.get("warmup_ttft_s")
                 body["idle_timeout_s"] = snap.get("idle_timeout_s")
                 body["last_turn"] = snap.get("last_turn")
+                if snap.get("status") is not None:
+                    for key in ("state", "recoverable", "exit_code", "crashes", "reason"):
+                        if key in mapped:
+                            body[key] = mapped[key]
             self._json(200, body)
         elif path == "/api/prefs":
             self._json(200, self.prefs.get())
@@ -5935,6 +6977,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": str(error)})
                 return
             self._json(201, chat)
+            return
+
+        if path == "/api/agent/warm":
+            state = self.engine_state
+            started = bool(state and state.warm_prefix_async())
+            self._json(202, {"warming": started})
             return
 
         if path == "/api/chat/stream":
@@ -6062,7 +7110,21 @@ class Handler(BaseHTTPRequestHandler):
         if not deleted:
             self._json(404, {"error": "chat not found"})
             return
+        if self.engine_state is not None:
+            self.engine_state.drop_conversation()
         self._json(200, {"deleted": chat_id})
+
+
+def prune_startup_temps(store=None, prefs=None):
+    """Prune stale `.tmp-*` files left behind by interrupted writes in chat and prefs dirs."""
+    active_store = store if store is not None else Handler.store
+    active_prefs = prefs if prefs is not None else Handler.prefs
+    pruned_chats = active_store.prune_stale_temps()
+    pruned_prefs = active_prefs.prune_stale_temps()
+    total = len(pruned_chats) + len(pruned_prefs)
+    if total:
+        print("demo: pruned %d stale .tmp-* file(s) at startup" % total, flush=True)
+    return {"chats": pruned_chats, "prefs": pruned_prefs}
 
 
 def main():
@@ -6083,10 +7145,34 @@ def main():
         help="seconds without a chat before the engine is released to give its memory back (0: keep it)",
     )
     ap.add_argument("--no-engine-warmup", action="store_true", help="do not prefill the system prefix at startup")
+    ap.add_argument(
+        "--engine-kv-dir",
+        default="",
+        help="the engine's --slot-save-path: the system prefix's KV state is saved there once and loaded on later starts",
+    )
+    ap.add_argument(
+        "--engine-kv-key",
+        default="",
+        help="what a saved state belongs to (model files, engine binary, launch), as omdroid-ai.sh computed it",
+    )
+    ap.add_argument(
+        "--engine-conversation-idle",
+        type=float,
+        default=ENGINE_CONVERSATION_IDLE_S,
+        help="seconds of quiet after a turn before the idle conversation's KV state is saved (0: never)",
+    )
     args = ap.parse_args()
+    prune_startup_temps(Handler.store, Handler.prefs)
     Handler.engine = args.engine if engine_unix_path(args.engine) is not None else args.engine.rstrip("/")
     if args.engine_control:
-        state = EngineState(Handler.engine, args.engine_control, idle_timeout_s=args.engine_idle_timeout)
+        state = EngineState(
+            Handler.engine,
+            args.engine_control,
+            idle_timeout_s=args.engine_idle_timeout,
+            kv_dir=args.engine_kv_dir,
+            kv_key=args.engine_kv_key,
+            conversation_idle_s=args.engine_conversation_idle,
+        )
         Handler.engine_state = state
         print(
             "demo: engine control %s, idle release %gs" % (args.engine_control, args.engine_idle_timeout),

@@ -1,77 +1,146 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Omdroid Agent control panel — gallery / Swiss editorial.
+     Paper, ink and one vermilion signal; structure carried by hairlines, not boxes. The masthead is
+     the wordmark, a live clock and the session status; the model picker is a list of hairline rows. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/tf_background"
     android:orientation="vertical">
 
-    <!-- Brand hero header: primary -> accent linear gradient carrying only the large bold title
-         (>= 20sp bold -> WCAG large text). No body text sits on the gradient. -->
+    <!-- Compressed top bar (~60 dp excluding status-bar inset): wordmark + live clock on line 1,
+         status dot + single-word state + selected model id on line 2, and one 44 dp square
+         hairline icon button (48 dp touch target) at the end. The flat paper surface reaches
+         behind the status bar (the activity applies the top inset here). -->
     <LinearLayout
-        android:id="@+id/brandBanner"
+        android:id="@+id/masthead"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/bg_tensorfold_gradient"
+        android:background="@color/tf_background"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="12dp">
-
-        <TextView
-            android:id="@+id/headerTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/tensorfold_label"
-            android:textColor="@color/tf_on_primary"
-            android:textSize="20sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/headerBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/tf_surface"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="12dp">
+        android:paddingStart="16dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="6dp">
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="12dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/statusLine"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/tf_status_stopped"
-                android:textColor="@color/tf_on_surface"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/ramLine"
-                android:layout_width="wrap_content"
+                <TextView
+                    android:id="@+id/mastheadBrand"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:letterSpacing="0.12"
+                    android:maxLines="1"
+                    android:text="@string/tf_masthead_brand"
+                    android:textAllCaps="true"
+                    android:textColor="@color/tf_on_surface"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/mastheadClock"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:gravity="end"
+                    android:letterSpacing="0.12"
+                    android:maxLines="1"
+                    android:textAllCaps="true"
+                    android:textColor="@color/tf_on_surface_variant"
+                    android:textSize="10sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:textColor="@color/tf_on_surface_variant"
-                android:textSize="12sp" />
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <!-- Decorative: the single-word status right beside it already conveys the state. -->
+                <TextView
+                    android:id="@+id/statusDot"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:importantForAccessibility="no"
+                    android:text="@string/tf_status_dot"
+                    android:textColor="@color/tf_on_surface_variant"
+                    android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/statusLine"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:letterSpacing="0.12"
+                    android:maxLines="1"
+                    android:text="@string/tf_status_stopped"
+                    android:textAllCaps="true"
+                    android:textColor="@color/tf_on_surface_variant"
+                    android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/mastheadModel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:gravity="end"
+                    android:maxLines="1"
+                    android:text="@string/tf_engine_line_none"
+                    android:textColor="@color/tf_on_surface_variant"
+                    android:textSize="10sp" />
+            </LinearLayout>
         </LinearLayout>
 
+        <!-- 48 dp touch target with 2 dp insets all around -> 44 dp visible square hairline icon button. -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/startStopButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="88dp"
-            android:text="@string/tf_action_start"
-            android:textColor="@color/tf_on_primary"
-            app:backgroundTint="@color/tf_primary"
-            app:cornerRadius="12dp" />
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:contentDescription="@string/tf_cd_start_session"
+            android:fontFamily="@font/jetbrains_mono"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:insetLeft="2dp"
+            android:insetTop="2dp"
+            android:insetRight="2dp"
+            android:insetBottom="2dp"
+            android:letterSpacing="0"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:padding="0dp"
+            android:text="@string/tf_glyph_start"
+            android:textAllCaps="false"
+            android:textColor="@color/tf_on_surface"
+            android:textSize="14sp"
+            app:backgroundTint="@color/tf_surface"
+            app:cornerRadius="0dp"
+            app:emojiCompatEnabled="false"
+            app:strokeColor="@color/tf_outline"
+            app:strokeWidth="1dp" />
     </LinearLayout>
 
     <View
@@ -96,59 +165,37 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:paddingStart="16dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="16dp">
 
-                <LinearLayout
-                    android:id="@+id/progressCard"
+                <!-- Recovery entry point: visible only when the engine is ready but the chat
+                     WebView is not on screen (it failed to load, or an error card is shown). -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/openChatButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="16dp"
-                    android:background="@drawable/bg_model_card"
-                    android:orientation="vertical"
-                    android:padding="14dp"
-                    android:visibility="gone">
-
-                    <View
-                        android:id="@+id/progressGradientBar"
-                        android:layout_width="match_parent"
-                        android:layout_height="3dp"
-                        android:layout_marginBottom="10dp"
-                        android:background="@drawable/bg_tensorfold_gradient" />
-
-                    <TextView
-                        android:id="@+id/progressMessage"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:textColor="@color/tf_on_surface"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
-
-                    <com.google.android.material.progressindicator.LinearProgressIndicator
-                        android:id="@+id/progressBar"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:indeterminate="true"
-                        app:indicatorColor="@color/tf_primary"
-                        app:trackColor="@color/tf_surface_variant" />
-
-                    <TextView
-                        android:id="@+id/progressLogTail"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:fontFamily="monospace"
-                        android:textColor="@color/tf_on_surface_variant"
-                        android:textSize="11sp"
-                        android:visibility="gone" />
-                </LinearLayout>
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:letterSpacing="0.12"
+                    android:minHeight="48dp"
+                    android:text="@string/tf_action_chat"
+                    android:textAllCaps="true"
+                    android:textColor="@color/tf_on_primary"
+                    android:textSize="11sp"
+                    android:visibility="gone"
+                    app:backgroundTint="@color/tf_primary"
+                    app:cornerRadius="0dp"
+                    app:strokeWidth="0dp" />
 
                 <LinearLayout
                     android:id="@+id/errorCard"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="16dp"
-                    android:background="@drawable/bg_model_card"
+                    android:background="@color/tf_error_surface"
+                    android:foreground="?attr/selectableItemBackground"
                     android:orientation="vertical"
                     android:padding="14dp"
                     android:visibility="gone">
@@ -157,17 +204,19 @@
                         android:id="@+id/errorText"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:fontFamily="@font/jetbrains_mono"
                         android:textColor="@color/tf_on_error_surface"
-                        android:textSize="13sp" />
+                        android:textSize="12sp" />
 
                     <TextView
                         android:id="@+id/errorCopyHint"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
+                        android:fontFamily="@font/jetbrains_mono"
                         android:text="@string/tf_copy_hint"
                         android:textColor="@color/tf_on_surface_variant"
-                        android:textSize="11sp" />
+                        android:textSize="10sp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -175,7 +224,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="16dp"
-                    android:background="@drawable/bg_model_card"
+                    android:background="@color/tf_surface"
                     android:orientation="vertical"
                     android:padding="14dp"
                     android:visibility="gone">
@@ -184,38 +233,66 @@
                         android:id="@+id/noModelsText"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:fontFamily="@font/jetbrains_mono"
                         android:textColor="@color/tf_on_primary_container"
-                        android:textSize="13sp" />
+                        android:textSize="12sp" />
                 </LinearLayout>
 
+                <!-- MODELS section header: one line with MODELS, free RAM, and the Wi-Fi switch.
+                     The selected model id lives once in the masthead's session summary above. -->
                 <LinearLayout
+                    android:id="@+id/modelsHeader"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
+                    android:layout_marginBottom="2dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/modelsHeading"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:letterSpacing="0.12"
+                        android:maxLines="1"
+                        android:text="@string/tf_models_heading"
+                        android:textAllCaps="true"
+                        android:textColor="@color/tf_on_surface_variant"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/ramLine"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
                         android:layout_weight="1"
-                        android:text="@string/tf_models_heading"
+                        android:ellipsize="end"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:maxLines="1"
                         android:textColor="@color/tf_on_surface_variant"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:textSize="10sp" />
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
                         android:id="@+id/wifiOnlySwitch"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
                         android:checked="true"
+                        android:fontFamily="@font/jetbrains_mono"
                         android:minHeight="48dp"
                         android:text="@string/tf_wifi_only"
                         android:textColor="@color/tf_on_surface_variant"
-                        android:textSize="13sp"
-                        app:switchPadding="8dp" />
+                        android:textSize="10sp"
+                        app:switchPadding="6dp" />
                 </LinearLayout>
+
+                <View
+                    android:id="@+id/modelsHeaderDivider"
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginBottom="2dp"
+                    android:background="@color/tf_outline" />
 
                 <LinearLayout
                     android:id="@+id/modelListContainer"
@@ -223,14 +300,146 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />
 
+                <!-- Voice output row: shows the active engine/voice and quality tier, opens the
+                     voice picker sheet, and flags poor quality with a system TTS settings link. -->
+                <LinearLayout
+                    android:id="@+id/voiceSection"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:id="@+id/voiceRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:minHeight="48dp"
+                        android:orientation="vertical"
+                        android:paddingVertical="10dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/voiceHeading"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.12"
+                                android:text="@string/tf_voice_heading"
+                                android:textAllCaps="true"
+                                android:textColor="@color/tf_on_surface_variant"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/voiceQualityBadge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.12"
+                                android:text="@string/tf_voice_status_checking"
+                                android:textAllCaps="true"
+                                android:textColor="@color/tf_on_surface_variant"
+                                android:textSize="9sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/voiceSummary"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:maxLines="2"
+                                android:text="@string/tf_voice_checking"
+                                android:textColor="@color/tf_on_surface"
+                                android:textSize="12sp" />
+
+                            <TextView
+                                android:id="@+id/voiceChangeHint"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.12"
+                                android:text="@string/tf_voice_change"
+                                android:textAllCaps="true"
+                                android:textColor="@color/tf_on_surface_variant"
+                                android:textSize="10sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/voicePoorQualityNotice"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:textColor="@color/tf_accent_ink"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/voiceTtsSettingsButton"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:letterSpacing="0.12"
+                        android:minHeight="48dp"
+                        android:text="@string/tf_voice_open_tts_settings"
+                        android:textAllCaps="true"
+                        android:textColor="@color/tf_accent_ink"
+                        android:textSize="11sp"
+                        android:visibility="gone"
+                        app:cornerRadius="0dp"
+                        app:strokeColor="@color/tf_outline"
+                        app:strokeWidth="1dp" />
+
+                    <TextView
+                        android:id="@+id/voiceLogLine"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:textColor="@color/tf_on_surface_variant"
+                        android:textSize="10sp"
+                        android:visibility="gone" />
+
+                    <View
+                        android:id="@+id/voiceSectionDivider"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@color/tf_outline" />
+                </LinearLayout>
+
                 <TextView
                     android:id="@+id/thermalNotice"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="16dp"
+                    android:fontFamily="@font/jetbrains_mono"
                     android:text="@string/tf_thermal_notice"
                     android:textColor="@color/tf_on_surface_variant"
-                    android:textSize="12sp" />
+                    android:textSize="10sp" />
             </LinearLayout>
         </ScrollView>
 
@@ -239,6 +448,112 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:visibility="gone" />
+
+        <!-- Agent loading splash: matrix rain around a centred ASCII OMDROID wordmark above the
+             panel's mono status/progress footer. Sits above chatWebView until first chat paint
+             so neither the model list nor an empty WebView flashes underneath. -->
+        <LinearLayout
+            android:id="@+id/loadingSplash"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/tf_background"
+            android:clickable="false"
+            android:focusable="false"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <com.phoshdroid.app.ai.MatrixSplashView
+                android:id="@+id/matrixSplashView"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:clickable="false"
+                android:contentDescription="@string/tf_splash_loading_cd"
+                android:focusable="false"
+                android:focusableInTouchMode="false"
+                android:importantForAccessibility="yes" />
+
+            <LinearLayout
+                android:id="@+id/progressCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@color/tf_background"
+                android:orientation="vertical"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="16dp"
+                android:visibility="gone">
+
+                <!-- A single hairline separating the rain canvas from the status footer. -->
+                <View
+                    android:id="@+id/progressRule"
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/tf_outline" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/splashStatusDot"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:importantForAccessibility="no"
+                        android:text="@string/tf_status_dot"
+                        android:textColor="@color/tf_accent"
+                        android:textSize="10sp" />
+
+                    <TextView
+                        android:id="@+id/splashStatusWord"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:letterSpacing="0.12"
+                        android:maxLines="1"
+                        android:text="@string/tf_status_starting"
+                        android:textAllCaps="true"
+                        android:textColor="@color/tf_on_surface_variant"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/progressMessage"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:textColor="@color/tf_on_surface"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.progressindicator.LinearProgressIndicator
+                    android:id="@+id/progressBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:indeterminate="true"
+                    app:indicatorColor="@color/tf_primary"
+                    app:trackColor="@color/tf_surface_variant"
+                    app:trackThickness="2dp" />
+
+                <TextView
+                    android:id="@+id/progressLogTail"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:maxLines="4"
+                    android:textColor="@color/tf_on_surface_variant"
+                    android:textSize="10sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
     </FrameLayout>
 
 </LinearLayout>

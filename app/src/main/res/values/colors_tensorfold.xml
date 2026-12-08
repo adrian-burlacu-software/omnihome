@@ -1,17 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- TensorFold light theme tokens (default / non-night). Keep in sync with TensorFoldPalette.LIGHT. -->
-    <color name="tf_background">#F6F7FC</color>
-    <color name="tf_surface">#FFFFFF</color>
-    <color name="tf_surface_variant">#EDEFFA</color>
-    <color name="tf_primary">#2336B8</color>
-    <color name="tf_on_primary">#FFFFFF</color>
-    <color name="tf_primary_container">#DFE4FF</color>
-    <color name="tf_on_primary_container">#101A6B</color>
-    <color name="tf_accent">#B02E6E</color>
-    <color name="tf_on_surface">#0B1030</color>
-    <color name="tf_on_surface_variant">#4A5170</color>
-    <color name="tf_outline">#C9CFE8</color>
-    <color name="tf_error_surface">#FDECF2</color>
-    <color name="tf_on_error_surface">#7A103D</color>
+    <!-- TensorFold light tokens: paper and ink, one vermilion signal. Keep in sync with
+         TensorFoldPalette.LIGHT. Hairlines are `tf_on_surface` at 14% over paper, composited to a
+         solid hex because the <color> resources the palette test parses are opaque. -->
+    <color name="tf_background">#F2EFE9</color>
+    <color name="tf_surface">#F7F4EE</color>
+    <color name="tf_surface_variant">#E8E5DF</color>
+    <color name="tf_primary">#12100E</color>
+    <color name="tf_on_primary">#F2EFE9</color>
+    <color name="tf_primary_container">#F7F4EE</color>
+    <color name="tf_on_primary_container">#5A564E</color>
+    <color name="tf_accent">#E23D1B</color>
+    <color name="tf_accent_ink">#B83410</color>
+    <color name="tf_on_surface">#12100E</color>
+    <color name="tf_on_surface_variant">#5A564E</color>
+    <color name="tf_outline">#D3D0CA</color>
+    <color name="tf_error_surface">#F0E0D8</color>
+    <color name="tf_on_error_surface">#9C2B0C</color>
 </resources>

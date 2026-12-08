@@ -23,6 +23,7 @@ uid inside its private storage. This exists so Omarchy's 70 scripts that call
 """
 import errno
 import fcntl
+import hmac
 import json
 import os
 import pwd
@@ -31,6 +32,7 @@ import re
 import selectors
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -48,6 +50,17 @@ MAX_FRAME = 1 << 16
 
 DEFAULT_SOCKET = "/tmp/omdroid-root/sock"
 DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+DEFAULT_TOKEN_NAME = "omdroid-root.token"
+TOKEN_FILE_ENV = "OMDROID_ROOTD_TOKEN_FILE"
+REQUIRE_TOKEN_ENV = "OMDROID_ROOTD_REQUIRE_TOKEN"
+MIN_TOKEN_LEN = 32
+MAX_TOKEN_FILE_BYTES = 4096
+STRIPPED_ENV = frozenset({"OMDROID_ROOTD_TOKEN", "OMDROID_ROOTD_TOKEN_FILE"})
+
+# Per-session secret token. When required is True, every request must present a
+# matching top-level "token" field verified in constant time; missing or
+# unreadable token state fails closed and refuses all requests.
+TOKEN_CONFIG = {"required": False, "token": None}
 
 def kernel_uid():
     """Our own uid as the kernel sees it, which proot -0 does not hide.
@@ -219,7 +232,7 @@ def build_env(req, pw):
         for key, value in sent.items():
             if not isinstance(key, str) or not isinstance(value, str):
                 continue
-            if not ENV_NAME.match(key):
+            if not ENV_NAME.match(key) or key in STRIPPED_ENV:
                 continue
             if keep or key in ALLOWED_ENV:
                 env[key] = value
@@ -234,7 +247,12 @@ def build_env(req, pw):
     extra = req.get("env_extra") or {}
     if isinstance(extra, dict):
         for key, value in extra.items():
-            if isinstance(key, str) and isinstance(value, str) and ENV_NAME.match(key):
+            if (
+                isinstance(key, str)
+                and isinstance(value, str)
+                and ENV_NAME.match(key)
+                and key not in STRIPPED_ENV
+            ):
                 env[key] = value
     return env
 
@@ -616,24 +634,120 @@ def run(conn, req):
         run_pipes(conn, argv, cwd, env, pw)
 
 
+def default_token_path():
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/1000"
+    return os.path.join(runtime_dir, DEFAULT_TOKEN_NAME)
+
+
+def load_token_file(path):
+    """Read and validate a 0600 per-session token file without following symlinks."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("token path is not a regular file")
+        if stat.S_IMODE(st.st_mode) & 0o077:
+            raise ValueError("token file must be mode 0600 (no group/other access)")
+        if st.st_uid not in PEER_UIDS:
+            raise ValueError("token file owner uid %d is not allowed" % st.st_uid)
+        if st.st_size <= 0 or st.st_size > MAX_TOKEN_FILE_BYTES:
+            raise ValueError("token file size is out of bounds")
+        raw = os.read(fd, MAX_TOKEN_FILE_BYTES + 1)
+    finally:
+        os.close(fd)
+    token = raw.decode("ascii").strip()
+    if len(token) < MIN_TOKEN_LEN or any(
+        ch.isspace() or ord(ch) < 0x21 or ord(ch) > 0x7E for ch in token
+    ):
+        raise ValueError("session token is too short or contains invalid characters")
+    return token
+
+
+def configure_token(token_file=None, require_token=False):
+    """Load the per-session token when configured or present; fail closed on errors."""
+    env_file = os.environ.get(TOKEN_FILE_ENV) or None
+    env_require = os.environ.get(REQUIRE_TOKEN_ENV) == "1"
+    explicit_path = token_file or env_file
+    must_require = bool(require_token or env_require or explicit_path)
+    if explicit_path:
+        target = explicit_path
+    else:
+        candidate = default_token_path()
+        if os.path.lexists(candidate):
+            target = candidate
+            must_require = True
+        else:
+            target = None
+    if not must_require:
+        TOKEN_CONFIG["required"] = False
+        TOKEN_CONFIG["token"] = None
+        return None
+    TOKEN_CONFIG["required"] = True
+    TOKEN_CONFIG["token"] = None
+    if not target:
+        raise ValueError("session token required but no token file exists")
+    TOKEN_CONFIG["token"] = load_token_file(target)
+    return target
+
+
+def verify_token(req):
+    """Constant-time check of the request's per-session token."""
+    if not TOKEN_CONFIG["required"]:
+        return True
+    expected = TOKEN_CONFIG["token"]
+    if not isinstance(expected, str) or len(expected) < MIN_TOKEN_LEN:
+        return False
+    if not isinstance(req, dict):
+        return False
+    provided = req.get("token")
+    if not isinstance(provided, str) or not provided:
+        return False
+    return hmac.compare_digest(provided, expected)
+
+
+def verify_peer(sock):
+    """Verify the connecting peer's kernel UID via SO_PEERCRED; fail closed on error."""
+    try:
+        cred = sock.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+        )
+        _pid, peer_uid, _peer_gid = struct.unpack("3i", cred)
+    except (OSError, struct.error) as exc:
+        return (
+            False,
+            "refused peer: SO_PEERCRED failed: %s" % exc,
+            b"omdroid-rootd: peer credentials unavailable\n",
+        )
+    if peer_uid not in PEER_UIDS:
+        return (
+            False,
+            "refused peer uid %d, accepts %s" % (peer_uid, sorted(PEER_UIDS)),
+            b"omdroid-rootd: peer is not this app\n",
+        )
+    return True, None, None
+
+
 def handle(sock):
     conn = Conn(sock)
     try:
-        try:
-            cred = sock.getsockopt(
-                socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
-            )
-            _pid, peer_uid, _peer_gid = struct.unpack("3i", cred)
-            if peer_uid not in PEER_UIDS:
-                log_request("refused peer uid %d, accepts %s" % (peer_uid, sorted(PEER_UIDS)), 1)
-                fail(conn, b"omdroid-rootd: peer is not this app\n", 1)
-                return
-        except OSError:
-            pass
+        peer_ok, log_msg, err_bytes = verify_peer(sock)
+        if not peer_ok:
+            log_request(log_msg, 1)
+            fail(conn, err_bytes, 1)
+            return
         try:
             req = conn.read_header()
         except (ValueError, json.JSONDecodeError) as exc:
             fail(conn, ("omdroid-rootd: bad request: %s\n" % exc).encode(), 1)
+            return
+        if not isinstance(req, dict):
+            log_request("refused malformed request", 1)
+            fail(conn, b"omdroid-rootd: bad request: expected JSON object\n", 1)
+            return
+        if not verify_token(req):
+            log_request("refused request: invalid or missing session token", 1)
+            fail(conn, b"omdroid-rootd: unauthorized request\n", 1)
             return
         run(conn, req)
     except (BrokenPipeError, ConnectionResetError):
@@ -659,8 +773,25 @@ def main(argv):
         default=[],
         help="also accept this peer uid (host harness only; the device never passes it)",
     )
+    parser.add_argument(
+        "--token-file",
+        default=None,
+        help="path to 0600 per-session secret token file; requires every request to present it",
+    )
+    parser.add_argument(
+        "--require-token",
+        action="store_true",
+        default=False,
+        help="fail closed unless a valid per-session secret token is loaded",
+    )
     args = parser.parse_args(argv)
     PEER_UIDS.update(args.allow_peer_uid)
+
+    try:
+        token_source = configure_token(args.token_file, args.require_token)
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        sys.stderr.write("omdroid-rootd: failed to load session token: %s\n" % exc)
+        raise SystemExit(1)
 
     directory = os.path.dirname(args.socket)
     if directory:
@@ -681,8 +812,8 @@ def main(argv):
     mine = os.stat(args.socket)
     server.listen(16)
     print(
-        "root-broker ready pid=%d socket=%s log=%s"
-        % (os.getpid(), args.socket, LOG["path"]),
+        "root-broker ready pid=%d socket=%s log=%s token=%s"
+        % (os.getpid(), args.socket, LOG["path"], "required" if token_source else "none"),
         flush=True,
     )
 

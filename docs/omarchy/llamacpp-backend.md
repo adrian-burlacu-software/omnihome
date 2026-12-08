@@ -139,7 +139,9 @@ across messages and conversations; the proxy never launches or restarts it. What
 | warm, again | 201 | 197 | 402 ms |
 | control, `cache_prompt: false` | 201 | 0 | 18,846 ms |
 
-Cold prefill is flat at ~95-110 ms per token, so 200 tokens of system prompt cost ~20 s of TTFT. Three rules follow,
+Cold prefill is flat at ~90-110 ms per token. The table above used a 201-token bench prompt; the prefix the app
+really sends (`warmup_system_prompt()`) is 3,683 characters, 982 tokens in the engine's own count, and a real start
+of the installed app prefilled it in 88.4 s (`docs/omarchy/agent-first-load-report.md`). Three rules follow,
 each enforced by code and a test:
 
 1. **The prefix is byte-stable per conversation.** The first message is `build_system_prompt(chat.system, agent_mode)`;
@@ -149,8 +151,9 @@ each enforced by code and a test:
    sends `cache_prompt: false` nowhere.
 3. **The prefix is warmed once at startup.** After the engine answers `/v1/models`, the proxy sends one throwaway
    completion (`max_tokens: 1`, `stream: true`, `cache_prompt: true`) whose system message is exactly
-   `warmup_system_prompt()`, and logs the cold TTFT it measures. The first real message then hits the cache.
+   `warmup_system_prompt()`, and logs the TTFT it measures. The first real message then hits the cache.
    `/api/status` stays 503 until that warm-up has finished, so the app's own progress card covers it, not the user.
+4. **The prefix is computed once per model, not once per start** ("Prefix state on disk" below).
 
 **Idle release.** A 4.5 GiB resident engine is not free, so after `ENGINE_IDLE_TIMEOUT_S` without a chat (default
 900 s = fifteen minutes) the proxy releases it: it writes `engine.release` into `~/.local/state/omdroid/engine/`, the
@@ -168,6 +171,126 @@ SIGKILL hint included.
 engine reports its `timings` frame — `prompt_tokens` and `cached_tokens` (`prompt_n`, `cache_n`). One line per turn goes
 to `ai-ui.log`: `demo: turn ttft=0.43s prompt=201 cached=197 tokens=12 tok/s=9.1`. A regression that loses the cache
 shows as `cached` collapsing to 0 next to a 20-30 s TTFT.
+
+## Prefix state on disk
+
+The warm-up used to prefill the same 982 tokens on every engine start: about 88 s on a rested Fold, and 21 GB read from
+flash, before the app could show the chat. The KV state that prefill produces depends only on the model, the engine
+and the prompt, so it is now kept in a file.
+
+- **Where.** `omdroid-ai.sh` creates `~/.cache/omdroid/engine-kv/` in the guest and appends `--slot-save-path <dir>/` to
+  the launch (unless the launch file already names one, which is then used). The proxy gets the same directory as
+  `--engine-kv-dir` and a key as `--engine-kv-key`.
+- **The key** is the first 16 hex digits of a sha256 over the launch arguments, the `GGML_MOE_*` lines, the model
+  and the engine binary. `ai/prefix_state_key.py` is the single derivation: `omdroid-ai.sh` runs it at every start
+  and logs `omdroid-ai: prefix state key=<16 hex>`, the bake tool imports it and the harness calls it, so a phone
+  and a workstation cannot disagree. It is content based: a model directory whose `*.gguf` names and byte sizes
+  equal a catalogue entry's `files` contributes that entry's `revision` and file sha256s, never an mtime, so the
+  same pinned download keys the same on every phone; any other model contributes the mtimes of its `*.gguf`, which
+  only the device holding the files can compute; the engine binary always contributes its content sha256 (16 MB,
+  well under a second). `--host`, `--port`, `-t`, `-tb`, `-C`, `-Cr`, `--cpu-strict` and `--slot-save-path` are
+  left out: they do not change what a prefill computes, and a docked start (six threads, pinned) must not throw
+  away the state a handheld start saved. The file name is `prefix-<key>-<sha256 of the prefix, 16 hex>.bin`, so
+  another model, launch or prompt never finds this file.
+- **After a key change** (r20 made the key content based) the states written under the previous key are renamed to
+  the new one, when exactly one old key is present in the directory: the update must not cost the user a saved
+  conversation. Two old keys mean states from different launches, and nothing can tell which one this launch
+  wrote, so nothing is renamed and the proxy drops the strangers on its next save.
+- **First start.** No file: the warm-up prefills as before, or - in the Agent APK - loads the baked seed below,
+  then the proxy asks the engine to save the slot
+  (`POST /slots/0?action=save`) to `<name>.part`, hashes it, writes `<name>.sha256` and renames both into place. Other
+  `prefix-*` files are removed, so one state is on disk.
+- **Every later launch** (a new session, or the relaunch after an idle release). The proxy checks the file against its
+  digest, asks the engine to load it (`POST /slots/0?action=restore`), and sends the same one-token warm-up. That
+  request is the proof: the engine must report at least 90 % of the restored tokens as reused (`cache_n`), and the
+  first real message then starts from the same slot it would have had after a prefill.
+- **What can go wrong, and what happens.** A missing file, a digest mismatch, a refusal by the engine, or a restored
+  state the warm-up does not reuse: the file is dropped and the warm-up prefills and saves again. Nothing is retried,
+  and no failure here ends the session or leaves `/api/status` at 503 longer than the prefill itself would.
+- **What is in the file.** The system prompt and the fixed warm-up turn, nothing else. The save runs under the lock
+  every chat request takes, and it is discarded when the slot's token count is not the warm-up's own
+  (`save_prefix(expect_tokens=...)`), so a conversation is never written there.
+- **A process that kept its pid keeps its slot.** The restore after a wait in `ensure_ready` only happens when
+  `engine.pid` changed. A slow probe on a swapped-out engine does not replace the conversation in the slot.
+- **Observability.** `/api/status` carries `prefix_state`: `source` (`disk` or `prefill`), `tokens`, `bytes`,
+  `restore_ms` or `save_ms`. `ai-ui.log` has one line per save and per restore.
+
+Proved on the committed aarch64 `llama-server` under qemu with the fixture model
+(`RealLlamaServerThroughTheRealScript.test_the_second_start_loads_the_prefix_the_first_one_saved`): the second start
+evaluates 4 prompt tokens where the first evaluated 757, and the first reply after each start is equal token for token,
+log-probabilities included. Device numbers are in `docs/omarchy/agent-first-load-report.md`.
+
+### The baked prefix seed
+
+Every later start loads a state the phone wrote. The first start of an install has nothing to load, so the Agent APK
+carries one: a prefix state baked on a workstation from the state a phone produced. Measured on the Fold with nothing
+saved on the phone (`0.1.23-alpha-test`), a first start with the seed had the engine ready after 6.27 s instead of
+95.2 s: model loaded in 5.29 s, the seed restored at 5.81 s, a 4-token tail in 0.45 s, and the one-time copy of the
+seed into the guest took 0.62 s.
+
+- **What it is.** `rootfs/prefix-seed/<catalogue path>/prefix.bin`, its `.sha256` sidecar and a `seed.properties`
+  manifest naming the launch key, the prompt digest, the byte count and the sha256. The directory is gitignored: it
+  is 290 MB of state, re-baked rather than committed.
+- **Why the key had to change first.** The key used to hash `stat %Y` of the weights and of `llama-server`, and both
+  differ on every phone (the download time, the overlay write time), so a state baked anywhere but the phone that
+  wrote it could never be offered. Pinned models and the engine binary are hashed by content now.
+- **How it reaches the guest.** `stageGuestPrefixSeed` (`app/build.gradle.kts`) verifies the seed against its own
+  manifest and against this tree's `warmup_system_prompt()` digest, and stages it in the **tensorfold** asset root
+  only: the desktop APK carries none of it. The asset is `guest-prefix-seed/<catalogue path>/<file>`, not the guest
+  path: Android's asset merger skips every directory whose name starts with a dot, and the guest path runs through
+  `.cache`, so the first build shipped the manifest and dropped the 290 MB file. `GuestPrefixSeed.assetPath` maps
+  the guest path back to the asset, and the APK check below is what catches a regression. `GuestPrefixSeed` writes it into
+  `~/.cache/omdroid/engine-kv-seed/<catalogue path>/` once per seed version (its own recorded state; later starts
+  only stat the file), and `omdroid-prefix-state.sh` links it into `engine-kv/prefix-<key>-<digest>.bin` when the
+  key of the launch matches the manifest. A symlink, not a copy: the restore reads it once, a failed restore unlinks
+  only the link, and the next start offers the seed again. A real saved state at that name is never replaced.
+- **When it is used.** Only when the phone holds the pinned weights, nothing is saved yet, and the prompt digest of
+  the seed is this tree's. Any mismatch and the start prefills exactly as before, with one line saying why.
+- **When it must be re-baked.** Any change to the prompt (`AGENT_SYSTEM_PROMPT`, `build_system_prompt`, the warm-up
+  turn), to `ai/bin/llama-server`, to the catalogue pins, or to the launch arguments and pager environment. The
+  build checks the prompt digest and refuses to ship a stale seed with a warning, so forgetting costs the prefill
+  the seed was meant to remove, not a wrong state.
+
+```sh
+# one state file pulled off a phone that has the pinned model, and the launch file it ran under
+docs/omarchy/tools/bake-prefix-state.py \
+    --from-file ~/prefix-<key>-<digest>.bin \
+    --sha256 <the digest recorded for it> \
+    --launch ~/ai-engine            # the phone's ~/.config/omdroid/ai-engine
+docs/omarchy/tools/bake-prefix-state.py --verify-only   # what the build runs: ok, stale or corrupt
+```
+
+The file name of `--from-file` only labels where it came from: what must match is the digest in its name (the prompt
+it was written for) and its content. `--serial <serial>` pulls both files over adb instead (untested on a phone in
+this round). The tool refuses a state written for another prompt, a file whose name is not a state name, and a
+digest that does not match the bytes.
+
+## Conversation state on disk
+
+The prefix file covers a new chat. The chat page opens the most recent chat instead (`loadChats(true)`), and a message
+sent into it carries that chat's whole history. After an engine start everything behind the prefix was prefilled again,
+at the same ~90 ms per token.
+
+- **What.** One more file in the same directory, `conversation-<key>-<sha256 of the prefix, 16 hex>.bin` with its
+  `.sha256`: the idle slot as the engine holds it, the prefix followed by the conversation of the last agent turn.
+- **When it is written.** Once the engine has been quiet for 60 s after a turn (`OMDROID_AI_CONVERSATION_IDLE_S`, whole
+  seconds, passed on as `--engine-conversation-idle`; `0` turns it off), and right before an idle release that comes
+  sooner than that. One write per turn that changed the slot, replacing the previous file. Only a slot whose last
+  request began with the agent prefix is written: loaded into the next engine, a plain chat or a custom system prompt
+  would cost a new agent chat the whole prefix.
+- **When it is loaded.** By every engine launch that finds it, before the bare prefix is tried: at session start, and
+  when a released or killed engine is relaunched for a message. No warm-up request follows, because that request would
+  cut the slot back to the prefix. The engine keeps what the next prompt shares with the slot: a continued chat reuses
+  all of it, another agent chat the prefix.
+- **What can go wrong, and what happens.** A missing file, a digest mismatch or a refusal by the engine drops the file,
+  and the launch goes on with the prefix file as before. A state the next prompt does not match is not reused; it
+  cannot change an answer.
+- **Deleting a chat** removes the file, and the slot is not written again until another request has replaced what it
+  holds.
+- **A kill inside the 60 s** loses that turn's state, not the conversation: the previous file is still the beginning of
+  the chat, and the engine reuses it up to where the two part.
+- **Cost.** The file is the whole slot: about 82 KB per token on Qwen4 by arithmetic, so up to about 335 MB at
+  `-c 4096`. Size and write time on the phone are not measured yet (`docs/omarchy/agent-first-load-report.md`).
 
 ## Page-size guard
 

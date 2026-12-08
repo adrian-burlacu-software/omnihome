@@ -35,7 +35,43 @@ import {
   createLiveTurnState,
   formatLiveMetricsBadge,
   reduceLiveTurn,
+  statsLineParts,
 } from '../src/lib/timeline.ts';
+import {
+  ASCII_RAMP,
+  BLOCK_RAMP,
+  HALFTONE_FPS,
+  HALFTONE_LIGHT,
+  HALFTONE_RAMP,
+  HALFTONE_STEP,
+  WORKING_COLS,
+  WORKING_FPS,
+  WORKING_PERIOD_FRAMES,
+  WORKING_ROWS,
+  halftoneFigure,
+  rowLabel,
+  sparklineGlyphs,
+  workingFigure,
+} from '../src/lib/ascii.ts';
+import {
+  analyzeWorkMask,
+  formatElapsedSeconds,
+  splitStreamingText,
+  stripThinkingForDisplay,
+} from '../src/lib/workingMask.ts';
+import { sphereMotionAllowed } from '../src/lib/motion.ts';
+import { DEFAULT_THEME_CHOICE, resolveTheme } from '../src/lib/theme.ts';
+import { isEmbedded } from '../src/lib/embed.ts';
+import {
+  MIN_CONTROL_PX,
+  MIN_FIELD_PADDING_PX,
+  MIN_TEXT_CONTRAST,
+  MIN_UI_CONTRAST,
+  contrastRatio,
+  micControlState,
+  primaryActionState,
+  voiceMenuControlState,
+} from '../src/lib/composer.ts';
 import {
   applyToolDecisionAccepted,
   applyToolDecisionFailed,
@@ -44,6 +80,37 @@ import {
 } from '../src/lib/toolState.ts';
 import { buildJsonExport, buildMarkdownExport } from '../src/lib/export.ts';
 import { DEFAULT_CHAT_SETTINGS } from '../src/lib/types.ts';
+import { filterChats } from '../src/lib/search.ts';
+import {
+  SpeechChunker,
+  StreamingSpeech,
+  activeStreamingSpeech,
+  extractSpeakableText,
+  finalAnswerRawFromParts,
+  isVoiceAvailable,
+  setVoiceWorking,
+  speakFinalAnswer,
+  speakText,
+  speakableAnswerFromParts,
+  startListening,
+  startStreamingSpeech,
+  stopListening,
+  stopSpeaking,
+  subscribeVoice,
+  voiceErrorMessage,
+} from '../src/lib/voice.ts';
+import {
+  DRAWER_COMMIT_DISTANCE_PX,
+  DRAWER_EDGE_ZONE_PX,
+  DRAWER_HORIZONTAL_RATIO,
+  DRAWER_TRAVEL_THRESHOLD_PX,
+  beginDrawerGesture,
+  drawerDragOffsetPx,
+  drawerDragProgress,
+  finishDrawerGesture,
+  isHorizontalRatioMet,
+  updateDrawerGesture,
+} from '../src/lib/drawerGesture.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, '..');
@@ -600,6 +667,896 @@ async function main() {
       assert(/root|sudo/i.test(final.output), final.output);
     }
     return `root=${final.root} ${final.status} · ${final.output.split('\\n')[0].slice(0, 70)}`;
+  });
+  // ---- r20 additions: sidebar search, the voice wrapper, speech chunking
+  await check('F1', 'sidebar search: terms match titles case-insensitively; blank returns all', async () => {
+    const chats = [
+      { id: 'a', title: 'Shell debugging checklist', updated: '' },
+      { id: 'b', title: 'Python timestamp helper', updated: '' },
+      { id: 'c', title: 'Battery drain on standby', updated: '' },
+    ];
+    assert(filterChats(chats, '').length === 3, 'empty query filtered something out');
+    assert(filterChats(chats, '   ').length === 3, 'blank query filtered something out');
+    assert(filterChats(chats, 'TIMESTAMP').map((c) => c.id).join() === 'b', 'case-insensitive title match');
+    assert(filterChats(chats, 'drain standby').map((c) => c.id).join() === 'c', 'all terms must match');
+    assert(filterChats(chats, 'zzz').length === 0, 'no-match query returned rows');
+    return 'all=3 · TIMESTAMP=1 · "drain standby"=1 · zzz=0';
+  });
+  await check('F2', 'stats line: the turn\'s own numbers, and a sparkline that never invents a bar', async () => {
+    const chat = await getChat(plain.chatId);
+    const tl = buildTimelineFromServerMessages(chat.id, chat.messages);
+    const parts = statsLineParts(tl[1].stats);
+    assert(parts.tokens === 5, `tokens ${JSON.stringify(parts)}`);
+    assert(parts.tokPerSec !== null && parts.tokPerSec > 0, `tok/s ${JSON.stringify(parts)}`);
+    assert(parts.ttftMs !== null && parts.ttftMs >= 0, `ttft ${JSON.stringify(parts)}`);
+    const glyphs = sparklineGlyphs([1, 4, 2, 9]);
+    const idx = [...glyphs].map((g) => [...BLOCK_RAMP].indexOf(g));
+    assert(glyphs.length === 4 && idx.every((i) => i >= 0), `glyphs ${glyphs}`);
+    assert(idx[1] > idx[0] && idx[3] > idx[1] && idx[2] < idx[1], `not monotonic: ${glyphs}`);
+    assert(sparklineGlyphs([]) === '' && sparklineGlyphs([0, -2, Number.NaN]) === '', 'bar for no data');
+    assert(sparklineGlyphs([3, 3, 3]) === BLOCK_RAMP[3].repeat(3), `flat: ${sparklineGlyphs([3, 3, 3])}`);
+    assert(sparklineGlyphs([1, 2], ['_', '#']) === '_#' && ASCII_RAMP.includes('*'), 'ascii ramp');
+    return `tok=${parts.tokens} tps=${parts.tokPerSec} ttft=${parts.ttftMs}ms ${glyphs}`;
+  });
+  await check('F3', 'chat list: every row prints the same fixed-width index', async () => {
+    assert(rowLabel(0) === '01' && rowLabel(1) === '02', `first two rows: ${rowLabel(0)},${rowLabel(1)}`);
+    assert(rowLabel(9) === '10' && rowLabel(0).length === 2, 'index is not two digits');
+    assert(rowLabel(0) === rowLabel(0), 'index is not stable');
+    return `${rowLabel(0)} ${rowLabel(1)} ${rowLabel(9)}`;
+  });
+  await check('F4', 'empty-state figure: 30 deterministic halftone rows from the density ramp', async () => {
+    const figure = halftoneFigure(30, 50);
+    const rows = figure.split('\n');
+    assert(rows.length === 30, `rows ${rows.length}`);
+    assert(figure === halftoneFigure(30, 50), 'the figure is not deterministic');
+    const allowed = new Set([...HALFTONE_RAMP]);
+    assert(rows.every((row) => row.length <= 50), 'a row is wider than the grid');
+    assert(rows.every((row) => [...row].every((ch) => allowed.has(ch))), 'a glyph is off the ramp');
+    assert(figure.includes('@') && figure.includes(' '), 'the figure lost its light or dark end');
+    assert(!rows.some((row) => /^\s*$/.test(row)), 'a blank row inside the figure');
+    return `${rows.length} rows, ${figure.replace(/\n/g, '').length} glyphs`;
+  });
+  await check('F5', 'motion: 8 fps sphere, deterministic phases, gate wins, cheap per frame', async () => {
+    // The gate is one pure rule: reduced motion or a hidden page means no frames at all.
+    assert(sphereMotionAllowed(true, false) === false, 'reduced motion still turns the sphere');
+    assert(sphereMotionAllowed(false, true) === false, 'a hidden page still turns the sphere');
+    assert(sphereMotionAllowed(false, false) === true, 'visible, welcome motion was blocked');
+    assert(HALFTONE_FPS === 8, `fps cap ${HALFTONE_FPS}`);
+
+    const pad = (figure) =>
+      figure
+        .split('\n')
+        .map((row) => row.padEnd(50, ' '))
+        .join('\n');
+    const first = halftoneFigure(30, 50, 0.14, HALFTONE_LIGHT, 0);
+    const again = halftoneFigure(30, 50, 0.14, HALFTONE_LIGHT, 0);
+    assert(first === again, 'the same phase printed two different figures');
+    const later = halftoneFigure(30, 50, 0.14, HALFTONE_LIGHT, 600 / (1000 / HALFTONE_FPS) * HALFTONE_STEP);
+    assert(pad(first) !== pad(later), 'the sphere printed the same frame 600ms later');
+    const a = pad(first);
+    const b = pad(later);
+    const ink = [...a].filter((ch) => ch !== ' ' && ch !== '\n').length;
+    const changed = [...a].filter((ch, i) => ch !== b[i]).length;
+    assert(ink > 800, `only ${ink} characters in the grid`);
+    assert(changed / ink > 0.1, `only ${changed}/${ink} characters changed in 600ms`);
+
+    const started = performance.now();
+    for (let n = 0; n < 120; n += 1) {
+      halftoneFigure(30, 50, 0.14, HALFTONE_LIGHT, n * HALFTONE_STEP);
+    }
+    const perFrame = (performance.now() - started) / 120;
+    assert(perFrame < 2, `${perFrame.toFixed(3)} ms per frame is over the 2 ms budget`);
+    return `${ink} glyphs, ${changed} changed per 600ms, ${perFrame.toFixed(3)} ms/frame`;
+  });
+  await check('F6', 'theme: auto by default (system), paper/night on explicit request', async () => {
+    // Since the agent panel gained a dark mode the page follows the system unless the user stores
+    // an explicit choice, so the panel chrome and the page it hosts resolve the same appearance.
+    assert(DEFAULT_THEME_CHOICE === 'auto', `default choice is ${DEFAULT_THEME_CHOICE}`);
+    assert(resolveTheme(undefined, true) === 'night', 'an unset choice did not follow a dark system');
+    assert(resolveTheme(undefined, false) === 'paper', 'an unset choice did not follow a light system');
+    assert(resolveTheme(null, true) === 'night', 'a missing value did not follow the dark system');
+    assert(resolveTheme('', false) === 'paper', 'an empty value did not follow the light system');
+    assert(resolveTheme('paper', true) === 'paper', 'stored paper was lost over a dark system');
+    assert(resolveTheme('night', false) === 'night', 'stored night was lost over a light system');
+    assert(
+      resolveTheme('auto', true) === 'night' && resolveTheme('auto', false) === 'paper',
+      'auto does not follow the system',
+    );
+    assert(resolveTheme('garbage', false) === 'paper', 'an unknown value is not paper');
+    return 'auto default follows the system · explicit paper/night win';
+  });
+  await check('F7', 'embed: the native bridge or ?embed=1 hides the page masthead', async () => {
+    assert(isEmbedded('', false) === false, 'a plain tab is treated as embedded');
+    assert(isEmbedded('?embed=1', false) === true, '?embed=1 was ignored');
+    assert(isEmbedded('?x=1&embed=1', false) === true, '?embed=1 later in the string was ignored');
+    assert(isEmbedded('?embed=true', false) === true, '?embed=true was ignored');
+    assert(isEmbedded('?embed=0', true) === false, '?embed=0 did not override the bridge');
+    assert(isEmbedded('?embed=false', true) === false, '?embed=false did not override the bridge');
+    assert(isEmbedded('?embedded=1', false) === false, 'a longer flag was treated as embed');
+    assert(isEmbedded('', true) === true, 'the bridge did not mark the page embedded');
+    return 'flag wins (1/0) · else the bridge · a plain tab keeps the masthead';
+  });
+
+  // ---- r20 composer affordances: boundary, >=44px targets, >=3:1 disabled send, focus ring
+  const stylesCss = readFileSync(join(webDir, 'src', 'styles.css'), 'utf8');
+  const chatThreadTsx = readFileSync(join(webDir, 'src', 'components', 'ChatThread.tsx'), 'utf8');
+  const appTsx = readFileSync(join(webDir, 'src', 'App.tsx'), 'utf8');
+  const apiTs = readFileSync(join(webDir, 'src', 'lib', 'api.ts'), 'utf8');
+  const typesTs = readFileSync(join(webDir, 'src', 'lib', 'types.ts'), 'utf8');
+  const storageTs = readFileSync(join(webDir, 'src', 'lib', 'storage.ts'), 'utf8');
+  const headerBarTsx = readFileSync(join(webDir, 'src', 'components', 'HeaderBar.tsx'), 'utf8');
+  const asciiTsx = readFileSync(join(webDir, 'src', 'components', 'Ascii.tsx'), 'utf8');
+  const parseCssVars = (block) => {
+    const out = {};
+    for (const m of block.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+      out[m[1]] = m[2].trim();
+    }
+    return out;
+  };
+  const cssRule = (selector) => {
+    const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?:^|\\n)\\s*${esc}\\s*\\{([^}]*)\\}`, 'g');
+    const chunks = [];
+    for (const m of stylesCss.matchAll(re)) chunks.push(m[1]);
+    return chunks.join('\n');
+  };
+  const pxVal = (block, prop) => {
+    const m = block.match(new RegExp(`(?:^|[;\\s])${prop}\\s*:\\s*(\\d+(?:\\.\\d+)?)px`, 'i'));
+    return m ? Number(m[1]) : null;
+  };
+  const rootMatch = stylesCss.match(/:root\s*\{([^}]*)\}/);
+  const nightMatch = stylesCss.match(/:root\[data-theme='night'\]\s*\{([^}]*)\}/);
+  const paperVars = rootMatch ? parseCssVars(rootMatch[1]) : {};
+  const nightVars = nightMatch ? { ...paperVars, ...parseCssVars(nightMatch[1]) } : {};
+
+  await check('F8', 'composer field: 1px boundary, >=12px padding, >=44px tall, 2px focus ring', async () => {
+    const field = cssRule('.composer-input');
+    const focus = cssRule('.composer-input:focus,\n.composer-input:focus-visible');
+    const placeholder = cssRule('.composer-input::placeholder');
+    assert(field.length > 0, '.composer-input rule missing');
+    assert(/border\s*:\s*1px\s+solid\s+var\(--control-border\)/.test(field), `field border missing: ${field}`);
+    assert(!/border\s*:\s*0\b/.test(field), 'field still strips border');
+    const minH = pxVal(field, 'min-height');
+    assert(minH !== null && minH >= MIN_CONTROL_PX, `field min-height ${minH}px < ${MIN_CONTROL_PX}px`);
+    const padMatch = field.match(/padding\s*:\s*(\d+)px\s+(\d+)px/);
+    assert(padMatch && Number(padMatch[1]) >= MIN_FIELD_PADDING_PX && Number(padMatch[2]) >= MIN_FIELD_PADDING_PX, `field padding: ${field}`);
+    assert(/caret-color\s*:/.test(field), 'caret-color not set');
+    assert(/border-radius\s*:\s*0\b/.test(field), 'field border-radius is not 0');
+
+    assert(focus.length > 0, '.composer-input focus rule missing');
+    assert(/outline\s*:\s*2px\s+solid\s+var\(--accent\)/.test(focus), `focus ring missing: ${focus}`);
+    assert(!/outline\s*:\s*none/.test(focus), 'focus still suppresses outline');
+    assert(/border\s*:\s*2px\s+solid\s+var\(--ink\)/.test(focus), `raised focus boundary missing: ${focus}`);
+    const focusPad = focus.match(/padding\s*:\s*(\d+)px\s+(\d+)px/);
+    assert(focusPad && Number(focusPad[1]) >= MIN_FIELD_PADDING_PX && Number(focusPad[2]) >= MIN_FIELD_PADDING_PX, `focus padding < 12px`);
+    // 1px border + 13px pad === 2px border + 12px pad => 0px shift on focus.
+    assert(Number(padMatch[1]) + 1 === Number(focusPad[1]) + 2, 'vertical border+padding shifts on focus');
+    assert(Number(padMatch[2]) + 1 === Number(focusPad[2]) + 2, 'horizontal border+padding shifts on focus');
+
+    assert(/opacity\s*:\s*1\b/.test(placeholder) && /color\s*:\s*var\(--ink-3\)/.test(placeholder), `placeholder rule: ${placeholder}`);
+    const pRing = contrastRatio(paperVars['--accent'], paperVars['--paper']);
+    const nRing = contrastRatio(nightVars['--accent'], nightVars['--paper']);
+    assert(pRing >= MIN_UI_CONTRAST && nRing >= MIN_UI_CONTRAST, `focus ring contrast ${pRing.toFixed(2)} / ${nRing.toFixed(2)}`);
+    return `1px->2px boundary · pad ${padMatch[1]}/${focusPad[1]}px · min-h ${minH}px · ring ${pRing.toFixed(2)}/${nRing.toFixed(2)}:1`;
+  });
+
+  await check('F9', 'composer controls: every control >=44x44 px, bordered, greyscale-distinct states', async () => {
+    const idleMic = micControlState(false, false);
+    const liveMic = micControlState(true, false);
+    const streamMic = micControlState(false, true);
+    assert(idleMic.state === 'idle' && idleMic.label === 'mic' && idleMic.glyph === '', JSON.stringify(idleMic));
+    assert(liveMic.state === 'listening' && liveMic.label === 'mic' && liveMic.glyph === '■', JSON.stringify(liveMic));
+    assert(streamMic.state === 'streaming' && streamMic.label === 'mic' && streamMic.glyph === '', JSON.stringify(streamMic));
+    assert(
+      primaryActionState(false, false, false) === 'disabled' &&
+        primaryActionState(true, false, false) === 'ready' &&
+        primaryActionState(false, false, true) === 'sent' &&
+        primaryActionState(false, true, false) === 'streaming',
+      'primary action state machine',
+    );
+
+    const sharedPrimary = cssRule('.send-btn,\n.stop-btn');
+    const checks = [
+      ['.voice-btn', cssRule('.voice-btn')],
+      ['.voice-menu-btn', cssRule('.voice-menu-btn')],
+      ['.send-btn', `${sharedPrimary}\n${cssRule('.send-btn')}`],
+      ['.stop-btn', `${sharedPrimary}\n${cssRule('.stop-btn')}`],
+    ];
+    for (const [sel, block] of checks) {
+      const h = pxVal(block, 'min-height') ?? pxVal(block, 'height');
+      const w = pxVal(block, 'min-width') ?? pxVal(block, 'width');
+      assert(h !== null && h >= MIN_CONTROL_PX, `${sel} height ${h}px < ${MIN_CONTROL_PX}px`);
+      assert(w !== null && w >= MIN_CONTROL_PX, `${sel} width ${w}px < ${MIN_CONTROL_PX}px`);
+      assert(/border\s*:\s*[12]px\s+solid\s+var\(--/.test(block), `${sel} missing solid border`);
+    }
+    assert(cssRule('.agent-switch') === '', '.agent-switch rule still exists in styles.css');
+    const micLive = cssRule('.voice-btn--live');
+    assert(/border\s*:\s*2px\s+solid/.test(micLive) && /background\s*:\s*var\(--accent-ink\)/.test(micLive), 'mic live border/fill');
+    const sendActive = cssRule('.send-btn:active:not(:disabled)');
+    const sendSent = cssRule(".send-btn[data-sent='true']");
+    assert(/border\s*:\s*2px\s+solid/.test(sendActive) && /background\s*:\s*var\(--field-press\)/.test(sendActive), 'send pressed non-colour state');
+    assert(/border\s*:\s*2px\s+solid/.test(sendSent) && /background\s*:\s*var\(--field-on\)/.test(sendSent), 'send sent non-colour state');
+    const bar = cssRule('.composer-bar');
+    assert(/border-top\s*:\s*1px\s+solid\s+var\(--hair\)/.test(bar), 'hairline separating field from controls missing');
+    return 'mic/voice/send/stop >=44x44 · bordered · mic=MIC/MIC ■/MIC(disabled) · hairline present · no agent switch';
+  });
+
+  await check('F10', 'composer contrast: text >=4.5:1, boundaries >=3:1, disabled send >=3:1 (both themes)', async () => {
+    const disabledSend = cssRule('.send-btn:disabled');
+    assert(/opacity\s*:\s*1\b/.test(disabledSend), 'disabled send still relies on opacity < 1');
+    assert(/background\s*:\s*transparent\b/.test(disabledSend), 'disabled send is not a hairline ghost');
+    assert(/border\s*:\s*1px\s+solid\s+var\(--control-disabled-border\)/.test(disabledSend), 'disabled send missing hairline border');
+
+    const summary = [];
+    for (const [name, v] of [['paper', paperVars], ['night', nightVars]]) {
+      const textPairs = [
+        ['typed', v['--ink'], v['--paper']],
+        ['typed-focus', v['--ink'], v['--field-focus']],
+        ['placeholder', v['--ink-3'], v['--paper']],
+        ['placeholder-focus', v['--ink-3'], v['--field-focus']],
+        ['send-ready', v['--paper'], v['--ink']],
+        ['send-disabled-text', v['--ink-3'], v['--paper']],
+        ['send-pressed', v['--ink'], v['--field-press']],
+        ['stop-text', v['--accent-ink'], v['--paper']],
+        ['mic-live-text', v['--paper'], v['--accent-ink']],
+        ['voice-menu-open-text', v['--ink'], v['--field-on']],
+      ];
+      for (const [label, fg, bg] of textPairs) {
+        const r = contrastRatio(fg, bg);
+        assert(r >= MIN_TEXT_CONTRAST, `${name} ${label}: ${r.toFixed(2)}:1 < ${MIN_TEXT_CONTRAST}:1`);
+      }
+      const uiPairs = [
+        ['field-border', v['--control-border'], v['--paper']],
+        ['disabled-send-border', v['--control-disabled-border'], v['--paper']],
+        ['focus-ring', v['--accent'], v['--paper']],
+        ['focus-ring-field', v['--accent'], v['--field-focus']],
+      ];
+      for (const [label, fg, bg] of uiPairs) {
+        const r = contrastRatio(fg, bg);
+        assert(r >= MIN_UI_CONTRAST, `${name} ${label}: ${r.toFixed(2)}:1 < ${MIN_UI_CONTRAST}:1`);
+      }
+      summary.push(
+        `${name}: dis-border=${contrastRatio(v['--control-disabled-border'], v['--paper']).toFixed(2)} dis-txt=${contrastRatio(v['--ink-3'], v['--paper']).toFixed(2)} border=${contrastRatio(v['--control-border'], v['--paper']).toFixed(2)} ring=${contrastRatio(v['--accent'], v['--paper']).toFixed(2)}`,
+      );
+    }
+    return summary.join(' | ');
+  });
+
+  await check('F11', 'composer guardrails: no shadows/gradients/pills; inset, motion & aria contracts intact', async () => {
+    const composerSection = stylesCss.slice(
+      stylesCss.indexOf('/* ---- composer ---- */'),
+      stylesCss.indexOf('/* ---- dialogs: hairline sheets ---- */'),
+    );
+    assert(composerSection.length > 200, 'composer section not found');
+    assert(!/box-shadow\s*:/i.test(composerSection), 'composer introduces box-shadow');
+    assert(!/gradient\s*\(/i.test(composerSection), 'composer introduces a gradient');
+    const radii = [...composerSection.matchAll(/border-radius\s*:\s*([^;]+);/gi)].map((m) => m[1].trim());
+    assert(radii.every((r) => r === '0' || r === '0px'), `non-zero border-radius in composer: ${radii.join(', ')}`);
+    assert(
+      /\.composer-dock,\s*\.composer-box,\s*\.composer-line,\s*\.composer-input,\s*\.composer__foot\s*\{\s*transform:\s*none\s*!important;\s*animation:\s*none\s*!important;\s*\}/m.test(
+        stylesCss,
+      ),
+      'keyboard-inset transform/animation guardrail removed',
+    );
+    for (const token of [
+      'aria-label="Message input"',
+      'aria-label="Send message"',
+      'aria-label="Stop generation"',
+      'aria-label="Voice options"',
+      'submitMode="enter"',
+      'unstable_insertNewlineOnTouchEnter',
+    ]) {
+      assert(chatThreadTsx.includes(token), `ChatThread.tsx lost ${token}`);
+    }
+    return 'no shadow/gradient/pill · inset & reduced-motion guardrails · aria & keyboard intact';
+  });
+  await check('F12', 'voice menu control: labelled VOICE ▴/▾, >=44px, open fill/underline, aria-expanded', async () => {
+    const closed = voiceMenuControlState(false);
+    const open = voiceMenuControlState(true);
+    assert(closed.label === 'voice' && closed.glyph === '▴' && closed.expanded === false, JSON.stringify(closed));
+    assert(open.label === 'voice' && open.glyph === '▾' && open.expanded === true, JSON.stringify(open));
+    assert(chatThreadTsx.includes('aria-expanded={voiceMenuState.expanded}'), 'aria-expanded missing on voice menu');
+    assert(chatThreadTsx.includes('aria-label="Voice options"'), 'aria-label="Voice options" missing');
+    assert(chatThreadTsx.includes('voiceMenuState.label') && chatThreadTsx.includes('voiceMenuState.glyph'), 'VOICE label/glyph missing');
+    const menuBase = cssRule('.voice-menu-btn');
+    const menuLabel = cssRule('.voice-menu-btn__label');
+    const menuOpen = cssRule('.voice-menu-btn--open');
+    const menuOpenLabel = cssRule('.voice-menu-btn--open .voice-menu-btn__label');
+    assert((pxVal(menuBase, 'min-height') ?? 0) >= MIN_CONTROL_PX && (pxVal(menuBase, 'min-width') ?? 0) >= MIN_CONTROL_PX, 'voice menu < 44px');
+    assert(/text-transform\s*:\s*uppercase/.test(menuLabel), 'voice menu label not tracked caps');
+    assert(/border\s*:\s*2px\s+solid\s+var\(--ink\)/.test(menuOpen) && /background\s*:\s*var\(--field-on\)/.test(menuOpen), 'voice menu open fill/border missing');
+    assert(/text-decoration\s*:\s*underline/.test(menuOpenLabel), 'voice menu open underline missing');
+    const pOpen = contrastRatio(paperVars['--ink'], paperVars['--field-on']);
+    const nOpen = contrastRatio(nightVars['--ink'], nightVars['--field-on']);
+    assert(pOpen >= MIN_TEXT_CONTRAST && nOpen >= MIN_TEXT_CONTRAST, `voice menu open contrast ${pOpen.toFixed(2)}/${nOpen.toFixed(2)}`);
+    return `VOICE ▴/▾ · >=44px · open fill+underline+2px · contrast ${pOpen.toFixed(2)}/${nOpen.toFixed(2)}:1`;
+  });
+  await check('F13', 'agent always on: no AGENT control, agent:true unconditional, intro dialog removed', async () => {
+    assert(!existsSync(join(webDir, 'src', 'components', 'AgentIntroDialog.tsx')), 'AgentIntroDialog.tsx still exists');
+    const composerSlice = chatThreadTsx.slice(chatThreadTsx.indexOf('<div className="composer-dock">'));
+    for (const forbidden of ['agent-mode-toggle', 'agent-switch', 'agentMode', 'onToggleAgentMode', 'AgentIntroDialog']) {
+      assert(!chatThreadTsx.includes(forbidden), `ChatThread.tsx still mentions ${forbidden}`);
+    }
+    assert(!/role="switch"/i.test(composerSlice), 'composer still contains a role="switch" control');
+    assert(!/aria-checked/i.test(composerSlice), 'composer still contains aria-checked');
+    assert(!/>\s*agent\s*</i.test(composerSlice), 'composer still renders an AGENT label');
+    assert(chatThreadTsx.includes('Check disk space &amp; kernel'), '3rd starter prompt missing');
+    assert(!chatThreadTsx.includes('suggestion-chip--agent'), 'dead .suggestion-chip--agent class remains');
+
+    assert(/\bagent\s*:\s*true\b/.test(appTsx), 'App.tsx does not unconditionally send agent: true');
+    assert(/warmAgentPrefix\(\)/.test(appTsx), 'App.tsx does not warm the agent prefix on boot');
+    for (const forbidden of ['agentMode', 'agentIntro', 'AgentIntroDialog', 'fetchPrefs', 'updatePrefs']) {
+      assert(!appTsx.includes(forbidden), `App.tsx still mentions ${forbidden}`);
+    }
+    assert(!/fetchPrefs|updatePrefs|agent_intro_seen/.test(apiTs), 'api.ts still carries agent_intro prefs');
+    assert(!/UiPrefs|agent_intro_seen/.test(typesTs), 'types.ts still carries UiPrefs/agent_intro_seen');
+    assert(!/agent/i.test(storageTs), 'storage.ts carries an agent-mode key');
+    assert(!/\.agent-switch|\.intro-lead|\.intro-list|\.suggestion-chip--agent/.test(stylesCss), 'dead agent/intro CSS remains');
+    return 'no AGENT control · agent:true + warmAgentPrefix on boot · 3 starters · intro dialog & prefs gone';
+  });
+  await check('F14', 'sidebar icon: 3 CSS hairlines (no CHATS text or U+2630), aria-expanded, open bar shift', async () => {
+    const chatsBtnSlice = headerBarTsx.slice(
+      headerBarTsx.indexOf('className={`chats-btn'),
+      headerBarTsx.indexOf('</button>', headerBarTsx.indexOf('className={`chats-btn')) + 9,
+    );
+    assert(chatsBtnSlice.includes('aria-label="Toggle conversations sidebar"'), 'sidebar aria-label lost');
+    assert(chatsBtnSlice.includes('aria-expanded={sidebarOpen}'), 'aria-expanded missing on sidebar toggle');
+    assert((chatsBtnSlice.match(/chats-icon__bar--/g) ?? []).length === 3, 'sidebar icon does not render 3 CSS bars');
+    assert(!/>\s*chats\s*</i.test(chatsBtnSlice), 'CHATS word still rendered inside sidebar toggle');
+    assert(!headerBarTsx.includes('\u2630') && !stylesCss.includes('\u2630'), 'U+2630 trigram glyph must not be used');
+
+    const btnRule = cssRule('.chats-btn');
+    const openBtnRule = cssRule('.chats-btn--open');
+    const iconRule = cssRule('.chats-icon');
+    const barRule = cssRule('.chats-icon__bar');
+    const midOpenRule = cssRule('.chats-btn--open .chats-icon__bar--mid');
+    assert((pxVal(btnRule, 'width') ?? 0) >= MIN_CONTROL_PX && (pxVal(btnRule, 'height') ?? 0) >= MIN_CONTROL_PX, `chats-btn size: ${btnRule}`);
+    assert(/border\s*:\s*1px\s+solid\s+var\(--control-border\)/.test(btnRule), 'chats-btn missing hairline border');
+    assert(/border-radius\s*:\s*0\b/.test(btnRule), 'chats-btn border-radius not 0');
+    assert((pxVal(iconRule, 'gap') ?? 0) === 3 && (pxVal(iconRule, 'width') ?? 0) === 14, `chats-icon geometry: ${iconRule}`);
+    const barH = pxVal(barRule, 'height');
+    const barW = pxVal(barRule, 'width');
+    const midOpenW = pxVal(midOpenRule, 'width');
+    assert(barH !== null && barH >= 1 && barH <= 1.5 && barW === 14, `bar geometry: ${barRule}`);
+    assert(midOpenW !== null && midOpenW < barW, `open state must shorten middle bar (${midOpenW} vs ${barW})`);
+    assert(/border-color\s*:\s*var\(--ink\)/.test(openBtnRule) && /background\s*:\s*var\(--field-on\)/.test(openBtnRule), 'open state hairline/fill missing');
+    assert(/\.chats-btn,\s*\.chats-icon__bar/m.test(stylesCss), 'chats icon missing from reduced-motion block');
+
+    const pBorder = contrastRatio(paperVars['--control-border'], paperVars['--paper']);
+    const nBorder = contrastRatio(nightVars['--control-border'], nightVars['--paper']);
+    const pOpenBar = contrastRatio(paperVars['--ink'], paperVars['--field-on']);
+    const nOpenBar = contrastRatio(nightVars['--ink'], nightVars['--field-on']);
+    assert(pBorder >= MIN_UI_CONTRAST && nBorder >= MIN_UI_CONTRAST, `chats-btn border contrast ${pBorder}/${nBorder}`);
+    assert(pOpenBar >= MIN_TEXT_CONTRAST && nOpenBar >= MIN_TEXT_CONTRAST, `chats-btn open bar contrast ${pOpenBar}/${nOpenBar}`);
+    return `44x44 · 3x(14x${barH}px, 3px gap) · open mid=${midOpenW}px · border ${pBorder.toFixed(2)}/${nBorder.toFixed(2)}:1`;
+  });
+  await check('F15', 'drawer edge swipe: 24px edge, 8px commit, 40px travel, 1.2 ratio, scroll guards & snap', async () => {
+    assert(DRAWER_EDGE_ZONE_PX === 24 && DRAWER_COMMIT_DISTANCE_PX === 8, 'unexpected edge/deadzone constants');
+    assert(DRAWER_TRAVEL_THRESHOLD_PX === 40 && DRAWER_HORIZONTAL_RATIO === 1.2, 'unexpected travel/ratio constants');
+    assert(isHorizontalRatioMet(12, 10) && !isHorizontalRatioMet(11, 10), 'ratio boundary check');
+
+    const baseOpen = {
+      pointerId: 1,
+      startX: 12,
+      startY: 200,
+      isNarrow: true,
+      drawerOpen: false,
+      modalOpen: false,
+      inHorizontalScroller: false,
+      inEditableTarget: false,
+      inDrawerOrScrim: false,
+    };
+    assert(beginDrawerGesture({ ...baseOpen, startX: 30 }) === null, 'armed outside 24px edge zone');
+    assert(beginDrawerGesture({ ...baseOpen, isNarrow: false }) === null, 'armed on desktop docked layout');
+    assert(beginDrawerGesture({ ...baseOpen, modalOpen: true }) === null, 'armed while modal open');
+    assert(beginDrawerGesture({ ...baseOpen, inHorizontalScroller: true }) === null, 'stole horizontal code/table scroller');
+    assert(beginDrawerGesture({ ...baseOpen, inEditableTarget: true }) === null, 'stole editable input drag');
+
+    // Tap / jitter under 8px stays armed and never commits.
+    let g = beginDrawerGesture(baseOpen);
+    assert(g !== null && g.phase === 'armed', 'failed to arm in edge zone');
+    g = updateDrawerGesture(g, 17, 201);
+    assert(g.phase === 'armed' && drawerDragOffsetPx(g, 300) === null, 'committed under 8px deadzone');
+    const tapOut = finishDrawerGesture(g, 17, 201);
+    assert(tapOut.nextOpen === false && tapOut.committed === false, JSON.stringify(tapOut));
+
+    // Vertical scroll cancels at >=8px.
+    const vert = updateDrawerGesture(beginDrawerGesture(baseOpen), 15, 212);
+    assert(vert.phase === 'cancelled', `vertical scroll did not cancel: ${vert.phase}`);
+    assert(finishDrawerGesture(vert, 80, 220).nextOpen === false, 'cancelled vertical scroll still opened drawer');
+
+    // Valid edge swipe tracks finger and commits open when >=40px and ratio >=1.2.
+    let openSwipe = beginDrawerGesture(baseOpen);
+    openSwipe = updateDrawerGesture(openSwipe, 24, 202);
+    assert(openSwipe.phase === 'dragging', 'valid horizontal move did not commit');
+    const off = drawerDragOffsetPx(openSwipe, 300);
+    assert(off === -288 && Math.abs(drawerDragProgress(off, 300) - 0.04) < 0.001, `drag offset ${off}`);
+    const opened = finishDrawerGesture(openSwipe, 68, 210);
+    assert(opened.nextOpen === true && opened.committed === true, JSON.stringify(opened));
+
+    // Ratio failure at release (<1.2) snaps back closed.
+    const steep = finishDrawerGesture(openSwipe, 56, 240);
+    assert(steep.nextOpen === false && steep.committed === true, `steep drag opened: ${JSON.stringify(steep)}`);
+
+    // Short committed drag (<40px) snaps back closed (never half-open).
+    const shortDrag = finishDrawerGesture(openSwipe, 40, 200);
+    assert(shortDrag.nextOpen === false && shortDrag.committed === true, `short drag opened: ${JSON.stringify(shortDrag)}`);
+
+    // Mirror leftward swipe closes an open drawer; vertical swipe cancels for list scroll.
+    const baseClose = { ...baseOpen, startX: 220, drawerOpen: true, inDrawerOrScrim: true };
+    assert(beginDrawerGesture({ ...baseClose, inDrawerOrScrim: false }) === null, 'close armed outside drawer/scrim');
+    const closeVert = updateDrawerGesture(beginDrawerGesture(baseClose), 218, 214);
+    assert(closeVert.phase === 'cancelled', 'vertical scroll in open drawer did not cancel');
+    let closeSwipe = updateDrawerGesture(beginDrawerGesture(baseClose), 205, 201);
+    assert(closeSwipe.phase === 'dragging' && drawerDragOffsetPx(closeSwipe, 300) === -15, 'close drag offset');
+    const closed = finishDrawerGesture(closeSwipe, 160, 205);
+    assert(closed.nextOpen === false && closed.committed === true, JSON.stringify(closed));
+    const abortClose = finishDrawerGesture(closeSwipe, 195, 200);
+    assert(abortClose.nextOpen === true && abortClose.committed === true, 'short close did not snap open');
+
+    return `edge=${DRAWER_EDGE_ZONE_PX}px commit=${DRAWER_COMMIT_DISTANCE_PX}px travel=${DRAWER_TRAVEL_THRESHOLD_PX}px ratio=${DRAWER_HORIZONTAL_RATIO}`;
+  });
+  await check('F16', 'human vs agent turns: subtle wash + 1px ink-3 left rule, bare agent, AA >=4.5:1 both themes', async () => {
+    assert(paperVars['--user-turn-bg'] && paperVars['--user-turn-bg'] !== paperVars['--paper'], 'paper --user-turn-bg missing or identical to paper');
+    assert(nightVars['--user-turn-bg'] && nightVars['--user-turn-bg'] !== nightVars['--paper'], 'night --user-turn-bg missing or identical to paper');
+
+    const userRow = cssRule('.msg-row--user');
+    const agentRow = cssRule('.msg-row--assistant');
+    assert(/background\s*:\s*var\(--user-turn-bg\)/.test(userRow), `user row wash missing: ${userRow}`);
+    assert(/border-left\s*:\s*1px\s+solid\s+var\(--ink-3\)/.test(userRow), `user row 1px ink-3 left rule missing: ${userRow}`);
+    assert(/border-top\s*:\s*0\b/.test(userRow) && /border-right\s*:\s*0\b/.test(userRow) && /border-bottom\s*:\s*0\b/.test(userRow), 'user row must not be a bordered box');
+    assert(/border-radius\s*:\s*0\b/.test(userRow) && /box-shadow\s*:\s*none\b/.test(userRow), 'user row must have no radius or shadow');
+    assert(/background\s*:\s*transparent\b/.test(agentRow), `agent row must stay bare paper: ${agentRow}`);
+
+    const summary = [];
+    for (const [name, v] of [['paper', paperVars], ['night', nightVars]]) {
+      const surfaces = [
+        ['user', v['--user-turn-bg']],
+        ['agent', v['--paper']],
+      ];
+      const mins = [];
+      for (const [surf, bg] of surfaces) {
+        for (const [role, fg] of [['ink', v['--ink']], ['ink2', v['--ink-2']], ['ink3', v['--ink-3']]]) {
+          const r = contrastRatio(fg, bg);
+          assert(r >= MIN_TEXT_CONTRAST, `${name} ${surf} ${role} on ${bg}: ${r.toFixed(2)}:1 < ${MIN_TEXT_CONTRAST}:1`);
+          if (role === 'ink' || role === 'ink2') mins.push(`${surf}-${role}=${r.toFixed(2)}`);
+        }
+      }
+      summary.push(`${name}(${v['--user-turn-bg']} vs ${v['--paper']}): ${mins.join(' ')}`);
+    }
+    return summary.join(' | ');
+  });
+  await check('F17', 'working mask: hides pre-answer thinking/tools, clears on first answer char, per-chat state', async () => {
+    const baseMsg = { id: 'm1', role: 'assistant', createdAt: new Date(), parts: [], isStreaming: true };
+    // Empty streaming turn -> masked.
+    assert(analyzeWorkMask(baseMsg).shouldMask === true, 'empty streaming turn was not masked');
+    // Unclosed <think> / closed <think> with only whitespace / partial `<th` prefix -> masked.
+    const thinkOnly = analyzeWorkMask({ ...baseMsg, parts: [{ kind: 'text', id: 't1', text: '<think>planning steps' }] });
+    assert(thinkOnly.shouldMask === true && thinkOnly.thinkingText === 'planning steps', JSON.stringify(thinkOnly));
+    const thinkClosed = analyzeWorkMask({ ...baseMsg, parts: [{ kind: 'text', id: 't1', text: '<think>done</think>\n  ' }] });
+    assert(thinkClosed.shouldMask === true && thinkClosed.thinkingText === 'done', JSON.stringify(thinkClosed));
+    assert(splitStreamingText('<th').answer === '' && splitStreamingText('<think').answer === '', 'partial think tag leaked');
+    // Protocol tool fence streaming -> masked.
+    assert(splitStreamingText('```json\n{"tool":"shell","command":"uname"}').isToolFenceOnly === true, 'json tool fence not masked');
+    assert(splitStreamingText('```sh\nuname -a').isToolFenceOnly === true, 'sh tool fence not masked');
+    // Non-tool python code block -> NOT masked.
+    assert(splitStreamingText('```python\nprint(1)\n```').answer.includes('print(1)'), 'python code answer delayed');
+    // Running & completed tool cards with no trailing answer -> masked & hidden inside disclosure.
+    const okTool = { kind: 'tool', id: 'c1', tool: { id: 'c1', command: 'uname', status: 'ok', exitCode: 0, output: 'Linux', approval: 'approve', autoRun: false } };
+    const pendingTool = { kind: 'tool', id: 'c2', tool: { id: 'c2', command: 'uname', status: 'pending', exitCode: null, output: '', approval: 'pending', autoRun: false } };
+    const afterTool = analyzeWorkMask({ ...baseMsg, parts: [okTool] });
+    assert(afterTool.shouldMask === true && afterTool.hiddenParts.length === 1, JSON.stringify(afterTool));
+    // Pending tool card stays visible outside collapsed disclosure so approvals are never blocked.
+    const withPending = analyzeWorkMask({ ...baseMsg, parts: [pendingTool] });
+    assert(withPending.shouldMask === true && withPending.pendingToolParts.length === 1, JSON.stringify(withPending));
+    // First token of final answer drops the animated mask while keeping tools/thinking under THINKING >.
+    const answerAfterThink = analyzeWorkMask({ ...baseMsg, parts: [okTool, { kind: 'text', id: 't2', text: '<think>ok</think>\nThe kernel is Linux.' }] });
+    assert(
+      answerAfterThink.shouldMask === false &&
+        answerAfterThink.hasFinalAnswer === true &&
+        answerAfterThink.hasWork === true &&
+        answerAfterThink.hiddenParts.length === 1 &&
+        answerAfterThink.thinkingText === 'ok',
+      JSON.stringify(answerAfterThink),
+    );
+    assert(stripThinkingForDisplay('<think>secret</think>\nVisible.') === 'Visible.', 'display leaked <think>');
+    // Plain streaming prose drops mask on token 1 (zero delay) and needs no THINKING > row.
+    const plainStream = analyzeWorkMask({ ...baseMsg, parts: [{ kind: 'text', id: 't1', text: 'Hello' }] });
+    assert(plainStream.shouldMask === false && plainStream.hasWork === false, JSON.stringify(plainStream));
+    // Settled turn with tool/thinking keeps them collapsed under THINKING > (never re-expands bare); plain settled turn has no work row.
+    const settledWithTool = analyzeWorkMask({ ...baseMsg, isStreaming: false, parts: [okTool, { kind: 'text', id: 't2', text: '<think>done</think>\nSummary.' }] });
+    assert(
+      settledWithTool.shouldMask === false &&
+        settledWithTool.hasWork === true &&
+        settledWithTool.hiddenParts.length === 1 &&
+        settledWithTool.thinkingText === 'done',
+      JSON.stringify(settledWithTool),
+    );
+    const settledPlain = analyzeWorkMask({ ...baseMsg, isStreaming: false, parts: [{ kind: 'text', id: 't1', text: 'Plain answer.' }] });
+    assert(settledPlain.shouldMask === false && settledPlain.hasWork === false, JSON.stringify(settledPlain));
+    assert(formatElapsedSeconds(1000, 4200) === '3s' && formatElapsedSeconds(5000, 4000) === '0s', 'elapsed formatting');
+    // Per-chat in-memory state only (never persisted to localStorage); bare tool parts suppressed in MessagePrimitive.Parts.
+    assert(appTsx.includes('thinkingOpenByChat') && !storageTs.toLowerCase().includes('thinking'), 'thinking disclosure state must be per-chat and non-persisted');
+    assert(chatThreadTsx.includes('aria-expanded={thinkingOpen}') && chatThreadTsx.includes('work-mask__toggle') && chatThreadTsx.includes('HiddenToolPart'), 'THINKING disclosure / HiddenToolPart missing');
+    return 'masks pre-answer · stays collapsed post-answer & settled · pending approval visible · per-chat non-persisted';
+  });
+  await check('F18', 'working ASCII figure: 8 fps, 3x13 pure ASCII, deterministic, textContent-only, reduced-motion hold', async () => {
+    assert(WORKING_FPS === 8 && WORKING_ROWS === 3 && WORKING_COLS === 13, 'working figure dimensions/fps mismatch');
+    const f0 = workingFigure(0);
+    const f0Again = workingFigure(0);
+    const f4 = workingFigure(4);
+    const fWrap = workingFigure(WORKING_PERIOD_FRAMES);
+    assert(f0 === f0Again && f0 === fWrap, 'workingFigure not deterministic or periodic');
+    const rows = f0.split('\n');
+    const allowed = new Set([...HALFTONE_RAMP]);
+    assert(rows.length === WORKING_ROWS && rows.every((r) => r.length === WORKING_COLS), `grid shape: ${rows.length}x${rows[0]?.length}`);
+    assert(rows.every((r) => [...r].every((ch) => allowed.has(ch))), 'workingFigure used non-ASCII / off-ramp glyph');
+    const changed = [...f0].filter((ch, i) => ch !== '\n' && ch !== f4[i]).length;
+    assert(changed >= 12, `too few cells changed over 500ms: ${changed}`);
+    assert(asciiTsx.includes('export const WorkingFigure') && asciiTsx.includes('preRef.current.textContent = workingFigure('), 'WorkingFigure must update via textContent');
+    assert(!/requestAnimationFrame\s*\(|getContext\s*\(\s*['"]webgl/i.test(asciiTsx), 'Ascii.tsx violated motion budget');
+    assert(/\.work-mask__toggle/.test(stylesCss.slice(stylesCss.lastIndexOf('@media (prefers-reduced-motion: reduce)'))), 'work-mask toggle missing from reduced-motion rule');
+    return `${WORKING_ROWS}x${WORKING_COLS} @ ${WORKING_FPS}fps · ${changed}/${WORKING_ROWS * WORKING_COLS} cells change in 500ms · textContent-only`;
+  });
+  await check('F19', 'turns: the question reads at body size, and so does the inline edit box', async () => {
+    const userBody = cssRule('.msg-bubble--user');
+    const agentBody = cssRule('.msg-bubble--assistant');
+    const uSize = pxVal(userBody, 'font-size');
+    const aSize = pxVal(agentBody, 'font-size');
+    assert(uSize !== null && aSize !== null, 'a turn bubble has no font-size');
+    assert(Math.abs(uSize - aSize) <= 0.5, `question ${uSize}px vs answer ${aSize}px`);
+    assert(!/font-size\s*:\s*[23]\dpx/.test(userBody), `a headline size survived for the question: ${userBody}`);
+    assert(!/letter-spacing\s*:\s*-\d/.test(userBody), 'the question still tracks tight');
+    const editSize = pxVal(cssRule('.edit-composer__input'), 'font-size');
+    assert(editSize !== null && Math.abs(editSize - aSize) <= 0.5, `inline edit reads ${editSize}px against ${aSize}px`);
+    return `question ${uSize}px = answer ${aSize}px · inline edit ${editSize}px`;
+  });
+  await check('F20', 'embedded page: reserves no status-bar inset above its header row, standalone untouched', async () => {
+    const topbar = cssRule('.topbar');
+    assert(/padding-top\s*:\s*max\(0px,\s*var\(--inset-top\)\)/.test(topbar), `the header does not read --inset-top: ${topbar}`);
+    assert(!/env\(safe-area-inset-top\)/.test(topbar), 'the header still reserves env(safe-area-inset-top) itself');
+    assert(/--host-inset-top\s*:\s*env\(safe-area-inset-top/.test(stylesCss), 'the page has no --host-inset-top input');
+    assert(/:root\s*\{[^}]*--inset-top\s*:\s*var\(--host-inset-top\)/.test(stylesCss), '--inset-top does not default to the host inset');
+    const embedRule = cssRule(":root[data-embed='1']");
+    assert(/--inset-top\s*:\s*0px/.test(embedRule), `the embedded marker does not zero the top inset: ${embedRule}`);
+    const embedTs = readFileSync(join(webDir, 'src', 'lib', 'embed.ts'), 'utf8');
+    const mainTsx = readFileSync(join(webDir, 'src', 'main.tsx'), 'utf8');
+    assert(/export function markEmbeddedRoot/.test(embedTs), 'lib/embed.ts has no markEmbeddedRoot()');
+    assert(/markEmbeddedRoot\(\)/.test(mainTsx), 'main.tsx does not mark the root at boot');
+    return 'header reads --inset-top · embedded marker zeroes it · root marked at boot';
+  });
+  await check('F21', 'streaming speech: first chunk is 10-16 words and lands before the last token', async () => {
+    const answer =
+      'Checking the disk is the first step and it takes two commands. ' +
+      'Run df -h to see every mount and its free space. ' +
+      'Then du -sh sorts the biggest folders for you, before you delete anything at all.';
+    const speech = new StreamingSpeech();
+    const chunks = [];
+    const deltas = answer.match(/[\s\S]{1,9}/g) ?? [];
+    let firstAt = -1;
+    deltas.forEach((delta, i) => {
+      const got = speech.push(delta);
+      if (got.length > 0 && firstAt < 0) firstAt = i;
+      chunks.push(...got);
+    });
+    chunks.push(...speech.finish());
+    assert(chunks.length >= 3, `chunks: ${JSON.stringify(chunks)}`);
+    const words = chunks[0].split(/\s+/).length;
+    assert(words >= 10 && words <= 16, `first chunk ${words} words: ${chunks[0]}`);
+    assert(chunks[0] === 'Checking the disk is the first step and it takes two commands.', `first chunk: ${chunks[0]}`);
+    assert(firstAt >= 0 && firstAt < deltas.length - 1, `first chunk at delta ${firstAt + 1}/${deltas.length}`);
+    return `first chunk ${words} words at delta ${firstAt + 1}/${deltas.length} · ${chunks.length} chunks`;
+  });
+  await check('F22', 'streaming speech: every word once, none lost - chunks concatenate to the speakable text', async () => {
+    // minChunks reflects the chunk rules: the table answer is nine words, so it is spoken once.
+    const answers = [
+      ['Two commands cover it:\n\n1. `df -h` shows free space per mount\n2. `du -sh ~/*` finds the biggest folders\n\n**Tip:** sort by size before deleting anything.', 2],
+      ['Usage summary:\n\n| Mount | Used |\n| --- | --- |\n| / | 41% |\n\nEverything is within budget, so carry on.', 1],
+      [Array.from({ length: 30 }, (_, i) => `Sentence number ${i + 1} keeps going for a while.`).join(' '), 5],
+    ];
+    for (const [answer, minChunks] of answers) {
+      const speech = new StreamingSpeech();
+      const chunks = [];
+      for (const delta of answer.match(/[\s\S]{1,7}/g) ?? []) chunks.push(...speech.push(delta));
+      chunks.push(...speech.finish());
+      const joined = chunks.join(' ').replace(/\s+/g, ' ').trim();
+      const settled = extractSpeakableText(answer);
+      assert(joined === settled, `concat != settled:\n spoken: ${joined}\n settled: ${settled}`);
+      assert(chunks.length >= minChunks, `chunks: ${chunks.length} < ${minChunks}`);
+    }
+    // The settled helper and the streaming class share the stripper, so a turn spoken at settle is
+    // word-for-word the turn spoken while it streamed.
+    const bridged = [];
+    globalThis.OmdroidVoice = {
+      available: () => '1',
+      start() {},
+      stop() {},
+      speak(text) {
+        bridged.push(text);
+      },
+      stopSpeaking() {},
+    };
+    try {
+      const parts = [{ kind: 'text', id: 'p0', text: answers[0][0] }];
+      const settledChunks = speakFinalAnswer(parts);
+      const raw = finalAnswerRawFromParts(parts);
+      const streamed = new StreamingSpeech();
+      const streamedChunks = [];
+      for (const delta of raw.match(/[\s\S]{1,5}/g) ?? []) streamedChunks.push(...streamed.push(delta));
+      streamedChunks.push(...streamed.finish());
+      // Boundaries may land differently (one push vs a delta stream); the words must not.
+      const words = (chunks) => chunks.join(' ').replace(/\s+/g, ' ').trim();
+      assert(words(settledChunks) === words(streamedChunks), `settled != streamed:\n ${words(settledChunks)}\n ${words(streamedChunks)}`);
+      assert(words(bridged) === words(streamedChunks), 'the bridge did not receive the streamed chunks');
+    } finally {
+      delete globalThis.OmdroidVoice;
+    }
+    return '3 answers: concat == settled · settled == streamed · no dup, no loss';
+  });
+  await check('F23', 'streaming speech: a fenced block and a URL mid-answer are never read out', async () => {
+    const answer = [
+      'The logs live at https://example.com/logs/today and the runbook is [the handbook](https://example.com/handbook).',
+      '',
+      '```sh',
+      'ls -la /var/log',
+      'tail -n 20 /var/log/syslog',
+      '```',
+      '',
+      'Nothing else to see here.',
+    ].join('\n');
+    const speech = new StreamingSpeech();
+    const chunks = [];
+    for (const delta of answer.match(/[\s\S]{1,8}/g) ?? []) chunks.push(...speech.push(delta));
+    chunks.push(...speech.finish());
+    const joined = chunks.join(' ');
+    for (const forbidden of ['https://', 'example.com', 'ls -la', 'tail -n', '```']) {
+      assert(!joined.includes(forbidden), `spoke "${forbidden}": ${joined}`);
+    }
+    assert(joined.includes('The logs live at') && joined.includes('the handbook'), `prose lost: ${joined}`);
+    assert(joined.includes('Nothing else to see here.'), `prose lost: ${joined}`);
+    return `fence + URL silent · "${joined}"`;
+  });
+  await check('F24', 'streaming speech: a mic tap stops the queue; a code-only answer is silent', async () => {
+    const spoken = [];
+    const bridge = {
+      available: () => '1',
+      started: 0,
+      start() {
+        this.started += 1;
+      },
+      stop() {},
+      speak(text) {
+        spoken.push(text);
+      },
+      stopSpeaking() {},
+    };
+    globalThis.OmdroidVoice = bridge;
+    try {
+      const session = startStreamingSpeech();
+      session.feed('Checking the disk is the first step and it takes two commands. Run df -h to see');
+      const beforeTap = spoken.length;
+      assert(beforeTap >= 1, `nothing spoken before the tap: ${JSON.stringify(spoken)}`);
+      // A mic tap is stopSpeaking(): the queued chunks and the pending buffer both die.
+      assert(startListening() === true && bridge.started === 1, 'the mic did not start');
+      session.feed(' every mount and its free space. Then du -sh sorts the biggest folders for you.');
+      session.finish();
+      assert(spoken.length === beforeTap, `spoke after the mic tap: ${JSON.stringify(spoken)}`);
+      assert(activeStreamingSpeech() === null, 'the session outlived the mic tap');
+
+      const codeOnly = [
+        '```sh',
+        'df -h / /sdcard',
+        'du -sh ~/*',
+        '```',
+        '',
+        '| Mount | Used |',
+        '| --- | --- |',
+        '| / | 41% |',
+      ].join('\n');
+      const silence = new StreamingSpeech();
+      const spokenSilence = [];
+      for (const delta of codeOnly.match(/[\s\S]{1,6}/g) ?? []) spokenSilence.push(...silence.push(delta));
+      spokenSilence.push(...silence.finish());
+      assert(spokenSilence.length === 0, `code-only answer spoke: ${JSON.stringify(spokenSilence)}`);
+      return `tap silenced ${beforeTap} chunk(s) and the pending buffer · code-only silent`;
+    } finally {
+      delete globalThis.OmdroidVoice;
+      stopSpeaking();
+    }
+  });
+  await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
+    assert(isVoiceAvailable() === false, 'reported available without a bridge');
+    assert(startListening() === false, 'startListening() claimed to start');
+    assert(speakText('hello') === false, 'speakText() claimed to speak');
+    stopListening();
+    stopSpeaking();
+    return 'available=0 start=0 speak=0';
+  });
+  await check('V2', 'voice: one emit function fans out every documented event and drops junk', async () => {
+    const seen = [];
+    const bridge = {
+      started: 0,
+      spoken: [],
+      available: () => '1',
+      start() {
+        this.started += 1;
+      },
+      stop() {},
+      speak(text) {
+        this.spoken.push(text);
+      },
+      stopSpeaking() {},
+    };
+    globalThis.OmdroidVoice = bridge;
+    const off = subscribeVoice((event) => seen.push(event));
+    assert(isVoiceAvailable() === true, 'available()=1 read as unavailable');
+    assert(startListening() === true && bridge.started === 1, 'start did not reach the bridge');
+    assert(speakText('  read this  ') === true && bridge.spoken.join('|') === 'read this', `speak: ${JSON.stringify(bridge.spoken)}`);
+    const emit = globalThis.__omdroidVoiceEmit;
+    assert(typeof emit === 'function', 'the page emit function was not installed');
+    for (const frame of [
+      { type: 'partial', text: 'hel' },
+      { type: 'final', text: 'hello there' },
+      { type: 'error', code: 7, message: 'no speech' },
+      { type: 'end' },
+      { type: 'speakStart' },
+      { type: 'speakDone' },
+    ]) {
+      emit(JSON.stringify(frame));
+    }
+    emit('{not json');
+    emit(JSON.stringify({ type: 'subscribe', text: 'nope' }));
+    off();
+    emit(JSON.stringify({ type: 'final', text: 'after unsubscribe' }));
+    const order = seen.map((e) => e.type).join(',');
+    assert(order === 'partial,final,error,end,speakStart,speakDone', `fan-out: ${order}`);
+    assert(seen[1].text === 'hello there', `final text: ${seen[1].text}`);
+    assert(voiceErrorMessage(seen[2]).includes('No speech heard'), voiceErrorMessage(seen[2]));
+    delete globalThis.OmdroidVoice;
+    return `6 events in order, 2 junk frames dropped, unsubscribe held`;
+  });
+  await check('V3', 'speech chunks: sentences at enders, markdown stripped, tail flushed', async () => {
+    const chunker = new SpeechChunker();
+    const spoken = [];
+    for (const token of ['Two commands cover it. ', 'Use **df -h** first. ', 'Then `du -sh` per folder']) {
+      spoken.push(...chunker.add(token));
+    }
+    assert(spoken.length === 2, `mid-stream chunks: ${JSON.stringify(spoken)}`);
+    assert(spoken[0] === 'Two commands cover it.', spoken[0]);
+    assert(spoken[1] === 'Use df -h first.', spoken[1]);
+    const tail = chunker.flush();
+    assert(tail.length === 1 && tail[0] === 'Then du -sh per folder', JSON.stringify(tail));
+    assert(chunker.flush().length === 0, 'flush() repeated');
+    const long = new SpeechChunker();
+    const parts = long.add(`${'word '.repeat(120)}.`);
+    assert(parts.length >= 2 && parts.every((p) => p.length <= 300), `long sentence -> ${parts.map((p) => p.length)}`);
+    return `${spoken.length} sentence chunks + tail "${tail[0]}"; 600 B sentence -> ${parts.length} chunks`;
+  });
+  await check('V4', 'speakable text: strips thinking, fenced code, markdown & links; code/tool-only -> empty', async () => {
+    const complex = [
+      '<think>Secret chain of thought about uname.</think>',
+      '## Disk Status',
+      'The **root** volume is healthy.',
+      '',
+      '```bash',
+      'df -h / /sdcard',
+      'echo "never read code"',
+      '```',
+      '',
+      '~~~python',
+      'print("tilde fence neither")',
+      '~~~',
+      '',
+      '| Mount | Used |',
+      '| --- | --- |',
+      '| / | 41% |',
+      '',
+      'Check [the docs](https://example.com/guide) or run `df -h` for `disk_usage_mb` details and _clean_ prose.',
+      '![chart](https://example.com/chart.png)',
+    ].join('\n');
+    const cleaned = extractSpeakableText(complex);
+    assert(cleaned.includes('Disk Status') && cleaned.includes('The root volume is healthy.'), cleaned);
+    assert(cleaned.includes('Check the docs or run df -h for disk_usage_mb details and clean prose.'), cleaned);
+    for (const forbidden of ['Secret chain', 'df -h / /sdcard', 'never read code', 'tilde fence', 'https://', '```', '~~~', '**', '|']) {
+      assert(!cleaned.includes(forbidden), `speakable text leaked "${forbidden}": ${cleaned}`);
+    }
+    assert(extractSpeakableText('leading template reasoning\n</think>\nFinal answer.') === 'Final answer.', 'leading </think> leaked');
+    assert(extractSpeakableText('Hello.<think>unclosed thinking') === 'Hello.', 'unclosed <think> leaked');
+    assert(extractSpeakableText('```sh\necho only-code\n```') === '', 'code-only message spoke text');
+    assert(extractSpeakableText('<think>only thinking</think>') === '', 'thinking-only message spoke text');
+
+    const toolOnly = [{ kind: 'tool', id: 't1', tool: { id: 't1', command: 'uname', status: 'ok', exitCode: 0, output: 'Linux', approval: 'approve', autoRun: false } }];
+    assert(speakableAnswerFromParts(toolOnly) === '', 'tool-only turn spoke text');
+    const multiStep = [
+      { kind: 'text', id: 'p0', text: 'Pre-tool narration that must not be read.' },
+      toolOnly[0],
+      { kind: 'notice', id: 'n1', text: 'Quiet notice that must not be read.' },
+      { kind: 'text', id: 'p1', text: '<think>More thinking</think>\nOnly the **final** answer.\n```sh\nrm -rf /nope\n```' },
+    ];
+    assert(speakableAnswerFromParts(multiStep) === 'Only the final answer.', speakableAnswerFromParts(multiStep));
+    return 'thinking/fences/urls/tools stripped · snake_case preserved · code-only & tool-only silent';
+  });
+  await check('V5', 'final-only speech & guarded setWorking: reasoning + tool stream speaks only final answer', async () => {
+    // Structural check: App.tsx must not speak per token and must wrap streaming in setVoiceWorking.
+    const onEventSlice = appTsx.slice(appTsx.indexOf('onEvent: (ev) => {'), appTsx.indexOf('setEngineOnline(true)'));
+    assert(!/speakText|chunker|speakFinalAnswer/.test(onEventSlice), 'App.tsx still speaks inside onEvent token loop');
+    assert(appTsx.includes('setVoiceWorking(true)') && appTsx.includes('setVoiceWorking(false)'), 'App.tsx missing setVoiceWorking(true/false)');
+    // Speech now streams from the thread: the app marks the turn and never speaks a settled
+    // message itself, and ChatThread starts, feeds and finishes the session.
+    assert(!appTsx.includes('speakFinalAnswer('), 'App.tsx still speaks the settled answer itself');
+    assert(appTsx.includes('setSpeakAnswer(speakTurn)'), 'App.tsx does not mark the turn as spoken');
+    assert(chatThreadTsx.includes('startStreamingSpeech('), 'ChatThread does not start the streaming speech');
+    assert(chatThreadTsx.includes('.feed(answerText)'), 'ChatThread does not feed the streamed answer');
+    assert(chatThreadTsx.includes('.finish()'), 'ChatThread does not finish the streaming speech at settle');
+
+    // Absent bridge & older bridge without setWorking must never throw.
+    delete globalThis.OmdroidVoice;
+    setVoiceWorking(true);
+    setVoiceWorking(false);
+    globalThis.OmdroidVoice = { available: () => '1', start() {}, stop() {}, speak() {}, stopSpeaking() {} };
+    setVoiceWorking(true);
+    setVoiceWorking(false);
+
+    // Full bridge: run a real proxy+stub stream with reasoning + tool result + code block + link.
+    const workingLog = [];
+    const spokenLog = [];
+    let spokenDuringStream = 0;
+    let streaming = false;
+    globalThis.OmdroidVoice = {
+      available: () => '1',
+      start() {},
+      stop() {},
+      speak(text) {
+        if (streaming) spokenDuringStream += 1;
+        spokenLog.push(text);
+      },
+      stopSpeaking() {},
+      setWorking(v) {
+        workingLog.push(Boolean(v));
+      },
+    };
+    try {
+      streaming = false;
+      setVoiceWorking(true);
+      const ctx = await turn(
+        { prompt: 'voice-final-only', agent: true },
+        { onRequest: (ev, c) => decide(c, ev.id, 'approve') },
+      );
+      const textParts = (ctx.live.message.parts ?? []).filter((p) => p.kind === 'text');
+      const preAnswer = textParts.length > 1 ? textParts[0].text : '';
+      const fullRaw = textParts.map((p) => p.text).join('\n\n');
+
+      // The reasoning phase speaks nothing, even fed through the streaming path.
+      const session = startStreamingSpeech();
+      if (preAnswer) session.feed(preAnswer);
+      assert(spokenLog.length === 0 && spokenDuringStream === 0, `spoke during reasoning: ${JSON.stringify(spokenLog)}`);
+
+      // The answer phase speaks as it streams: chunks arrive before the answer is complete.
+      streaming = true;
+      let fed = preAnswer;
+      for (const piece of fullRaw.slice(preAnswer.length).match(/[\s\S]{1,9}/g) ?? []) {
+        fed += piece;
+        session.feed(fed);
+      }
+      const tailChunks = session.finish();
+      streaming = false;
+      setVoiceWorking(false);
+      assert(spokenDuringStream > 0, 'no chunk spoke while the answer was streaming');
+
+      const joined = spokenLog.join(' ');
+      assert(workingLog.length === 2 && workingLog[0] === true && workingLog[1] === false, `workingLog=${JSON.stringify(workingLog)}`);
+      // The live answer is ten words in two sentences: the first sentence ends too early, so the
+      // single chunk goes at the second sentence's end — the chunked case is F21's longer answer.
+      assert(spokenLog.length === session.spoken.length && spokenLog.length >= 1, `chunks=${JSON.stringify(spokenLog)}`);
+      assert(tailChunks.length === 0, `unexpected tail chunks: ${JSON.stringify(tailChunks)}`);
+      assert(joined === 'The system is healthy. See status docs or run uptime.', `spoken="${joined}"`);
+      for (const bad of ['Internal reasoning', 'summarize cleanly', 'kernel-raw-output-42', 'never-speak-this-code', 'https://']) {
+        assert(!joined.includes(bad), `final speech leaked "${bad}": ${joined}`);
+      }
+      return `working=[true,false] · reasoning silent · streamed ${spokenLog.length} chunk(s) · final="${joined}"`;
+    } finally {
+      delete globalThis.OmdroidVoice;
+    }
   });
   await check('E1', 'Markdown and JSON exports carry the prompt, the command and its output', async () => {
     const chat = await getChat(approveRun.chatId);

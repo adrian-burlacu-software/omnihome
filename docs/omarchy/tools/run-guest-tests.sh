@@ -27,6 +27,7 @@ tests=(
   "backgrounds:bash $here/backgrounds-test.sh"
   "net-prep:bash $here/net-prep-test.sh"
   "ai-mode:bash $here/ai-mode-test.sh"
+  "prefix-state:python3 $here/prefix-state-test.py"
   "setup-cache:python3 -m unittest $here/test_setup_cache.py"
   "complete-hook:bash $here/complete-hook-test.sh"
   "share-hook:python3 $here/share-hook-test.py"

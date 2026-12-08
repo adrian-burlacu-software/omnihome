@@ -1,9 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Copy, Download, FileJson, FileText, PanelLeft, SlidersHorizontal } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Copy, FileJson, FileText } from 'lucide-react';
 import type { EngineState, ModelsResponse } from '../lib/types.ts';
+import { formatClock } from '../lib/ascii.ts';
+import { detectEmbedded } from '../lib/embed.ts';
 
 interface HeaderBarProps {
   chatTitle: string;
+  sidebarOpen: boolean;
   hasActiveChat: boolean;
   hasCustomSettings: boolean;
   isStreaming: boolean;
@@ -20,8 +24,14 @@ interface HeaderBarProps {
   onCopyJson: () => Promise<boolean>;
 }
 
+/**
+ * The masthead. The title row carries the three-hairline sidebar icon on the left and `more` on
+ * the right. Everything the row used to show — the model picker, the per-chat settings and the
+ * export menu — lives in the `more` sheet, so the row stays quiet on small screens.
+ */
 export const HeaderBar: React.FC<HeaderBarProps> = ({
   chatTitle,
+  sidebarOpen,
   hasActiveChat,
   hasCustomSettings,
   isStreaming,
@@ -37,8 +47,26 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onCopyMarkdown,
   onCopyJson,
 }) => {
+  // One masthead on the device: the native panel owns the brand and the clock.
+  const embedded = detectEmbedded();
+  const [moreOpen, setMoreOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [copiedKind, setCopiedKind] = useState<'md' | 'json' | null>(null);
+  const [clock, setClock] = useState<string>(() => formatClock(new Date()));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(formatClock(new Date())), 20000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [moreOpen]);
 
   // Android's WebView drops blob downloads unless the host app installs a DownloadListener,
   // so the menu also offers the same exports through the clipboard.
@@ -51,25 +79,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       setExportOpen(false);
     }, 900);
   };
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!exportOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setExportOpen(false);
-      }
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setExportOpen(false);
-    };
-    document.addEventListener('mousedown', handleOutside);
-    window.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      window.removeEventListener('keydown', handleKey);
-    };
-  }, [exportOpen]);
 
   const catalogue = modelsData?.models ?? [];
   const activeEngineModel = modelsData?.active_model ?? engineModel;
@@ -78,18 +87,17 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     activeEngineModel && !knownIds.has(activeEngineModel) ? activeEngineModel : null;
 
   // The engine is resident for the session, so the honest states are: the model is loading, its
-  // prefix cache is warm, or it was released after an idle period and the next message reloads it
-  // (a cold prefill measured ~30 s on the device, a warm one ~0.4 s).
+  // prefix cache is warm, or it was released after an idle period and the next message reloads it.
   const statusText =
     engineState === 'warm'
       ? activeEngineModel
-        ? `Warm · ${activeEngineModel}`
-        : 'Warm'
+        ? `warm · ${activeEngineModel}`
+        : 'warm'
       : engineState === 'loading'
-        ? 'Loading model…'
+        ? 'loading model…'
         : engineState === 'cold'
-          ? 'Cold · first reply takes ~30 s'
-          : 'Engine offline';
+          ? 'cold · first reply takes ~30 s'
+          : 'engine offline';
   const dotClass =
     engineState === 'warm'
       ? 'status-dot--on'
@@ -98,131 +106,202 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         : 'status-dot--off';
 
   return (
-    <header className="topbar">
-      <div className="topbar__left">
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={onToggleSidebar}
-          aria-label="Toggle conversations sidebar"
-          title="Conversations"
-        >
-          <PanelLeft size={19} aria-hidden="true" />
-        </button>
-        <div className="topbar__titles">
-          <h1 className="topbar__title">{chatTitle || 'Omdroid Agent'}</h1>
-          <div className="topbar__status">
-            <span
-              className={`status-dot ${dotClass}`}
-              aria-hidden="true"
-            />
-            <span>{statusText}</span>
-          </div>
+    <header className={`topbar${embedded ? ' topbar--embedded' : ''}`}>
+      {!embedded && (
+        <div className="topbar__mast">
+          <span className="topbar__brand">OMDROID</span>
+          <span className="topbar__clock">{clock}</span>
         </div>
-      </div>
+      )}
 
-      <div className="topbar__controls">
-        <label className="sr-only" htmlFor="model-picker">
-          Model
-        </label>
-        <select
-          id="model-picker"
-          className="model-select"
-          value={selectedModel}
-          disabled={isStreaming}
-          aria-label="Select model"
-          onChange={(e) => onSelectModel(e.target.value)}
-        >
-          {catalogue.length === 0 && !extraActive && (
-            <option value={selectedModel || ''}>
-              {selectedModel || 'Default local model'}
-            </option>
-          )}
-          {extraActive && (
-            <option value={extraActive}>● {extraActive} (Active)</option>
-          )}
-          {catalogue.map((m) => (
-            // Short label for installed models so the closed picker fits a phone header.
-            <option key={m.id} value={m.id}>
-              {m.installed ? `● ${m.name}` : `○ ${m.name} (not installed)`}
-            </option>
-          ))}
-        </select>
-
-        <button
-          type="button"
-          className={`tool-btn${hasCustomSettings ? ' tool-btn--active' : ''}`}
-          onClick={onOpenSettings}
-          aria-label="Chat settings"
-          title="Per-chat settings"
-        >
-          <SlidersHorizontal size={15} aria-hidden="true" />
-          <span className="tool-btn__label">Settings</span>
-          {hasCustomSettings && <span className="badge-dot" aria-hidden="true" />}
-        </button>
-
-        <div className="export-menu-wrap" ref={menuRef}>
+      <div className="topbar__row">
+        <div className="topbar__left">
           <button
             type="button"
-            className="tool-btn"
-            disabled={!hasActiveChat}
-            aria-expanded={exportOpen}
-            aria-haspopup="menu"
-            aria-label="Export chat"
-            onClick={() => setExportOpen((prev) => !prev)}
+            className={`chats-btn${sidebarOpen ? ' chats-btn--open' : ''}`}
+            onClick={onToggleSidebar}
+            aria-label="Toggle conversations sidebar"
+            aria-expanded={sidebarOpen}
+            title="Conversations"
           >
-            <Download size={15} aria-hidden="true" />
-            <span className="tool-btn__label">Export</span>
+            <span className="chats-icon" aria-hidden="true">
+              <span className="chats-icon__bar chats-icon__bar--top" />
+              <span className="chats-icon__bar chats-icon__bar--mid" />
+              <span className="chats-icon__bar chats-icon__bar--bot" />
+            </span>
           </button>
-          {exportOpen && (
-            <div className="export-popover" role="menu">
+          <div className="topbar__titles">
+            <h1 className="topbar__title">{chatTitle || 'Omdroid Agent'}</h1>
+            <div className="topbar__status">
+              <span className={`status-dot ${dotClass}`} aria-hidden="true" />
+              <span>{statusText}</span>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="more-btn"
+          onClick={() => setMoreOpen(true)}
+          aria-label="More actions"
+          aria-haspopup="dialog"
+          aria-expanded={moreOpen}
+          title="More"
+        >
+          more
+        </button>
+      </div>
+
+      {moreOpen &&
+        createPortal(
+        <div
+          className="dialog-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMoreOpen(false);
+          }}
+        >
+          <div
+            className="dialog-sheet more-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="more-dialog-title"
+          >
+            <div className="dialog-head">
+              <h2 id="more-dialog-title">More</h2>
               <button
                 type="button"
-                role="menuitem"
-                className="export-popover__item"
-                onClick={() => {
-                  setExportOpen(false);
-                  onExportMarkdown();
-                }}
+                className="icon-btn"
+                onClick={() => setMoreOpen(false)}
+                aria-label="Close more"
               >
-                <FileText size={14} aria-hidden="true" />
-                <span>Export Markdown (.md)</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="export-popover__item"
-                onClick={() => {
-                  setExportOpen(false);
-                  onExportJson();
-                }}
-              >
-                <FileJson size={14} aria-hidden="true" />
-                <span>Export JSON (.json)</span>
-              </button>
-              <div className="export-popover__sep" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                className="export-popover__item"
-                onClick={() => void copyAs('md')}
-              >
-                <Copy size={14} aria-hidden="true" />
-                <span>{copiedKind === 'md' ? 'Copied Markdown' : 'Copy as Markdown'}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="export-popover__item"
-                onClick={() => void copyAs('json')}
-              >
-                <Copy size={14} aria-hidden="true" />
-                <span>{copiedKind === 'json' ? 'Copied JSON' : 'Copy as JSON'}</span>
+                <span aria-hidden="true">×</span>
               </button>
             </div>
-          )}
-        </div>
-      </div>
+
+            <div className="dialog-body">
+              <div className="more-row">
+                <label className="field__label" htmlFor="model-picker">
+                  model
+                </label>
+                <select
+                  id="model-picker"
+                  className="model-select model-select--sheet"
+                  value={selectedModel}
+                  disabled={isStreaming}
+                  aria-label="Select model"
+                  onChange={(e) => onSelectModel(e.target.value)}
+                >
+                  {catalogue.length === 0 && !extraActive && (
+                    <option value={selectedModel || ''}>
+                      {selectedModel || 'Default local model'}
+                    </option>
+                  )}
+                  {extraActive && <option value={extraActive}>● {extraActive} (Active)</option>}
+                  {catalogue.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.installed ? `● ${m.name}` : `○ ${m.name} (not installed)`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="dlg-sep" aria-hidden="true" />
+
+              <div className="more-row">
+                <span className="field__label">settings</span>
+                <button
+                  type="button"
+                  className="more-link"
+                  aria-label="Chat settings"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenSettings();
+                  }}
+                >
+                  <span>per-chat settings</span>
+                  {hasCustomSettings && <span className="badge-dot" aria-hidden="true" />}
+                </button>
+              </div>
+
+              <div className="dlg-sep" aria-hidden="true" />
+
+              <div className="more-row">
+                <span className="field__label">export</span>
+                <button
+                  type="button"
+                  className="more-link"
+                  aria-label="Export chat"
+                  aria-expanded={exportOpen}
+                  aria-haspopup="menu"
+                  disabled={!hasActiveChat}
+                  onClick={() => setExportOpen((prev) => !prev)}
+                >
+                  <span>markdown · json · clipboard</span>
+                </button>
+              </div>
+
+              {exportOpen && (
+                <div className="export-popover export-popover--sheet" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="export-popover__item"
+                    onClick={() => {
+                      setExportOpen(false);
+                      onExportMarkdown();
+                    }}
+                  >
+                    <FileText size={14} aria-hidden="true" />
+                    <span>export markdown (.md)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="export-popover__item"
+                    onClick={() => {
+                      setExportOpen(false);
+                      onExportJson();
+                    }}
+                  >
+                    <FileJson size={14} aria-hidden="true" />
+                    <span>export json (.json)</span>
+                  </button>
+                  <div className="export-popover__sep" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="export-popover__item"
+                    onClick={() => void copyAs('md')}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                    <span>{copiedKind === 'md' ? 'copied markdown' : 'copy as markdown'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="export-popover__item"
+                    onClick={() => void copyAs('json')}
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                    <span>{copiedKind === 'json' ? 'copied json' : 'copy as json'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="dialog-foot">
+              <span className="dialog-foot__hint">the session stays on this phone</span>
+              <div className="dialog-foot__right">
+                <button type="button" className="btn btn--outline" onClick={() => setMoreOpen(false)}>
+                  close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>,
+          document.body,
+        )}
     </header>
   );
 };

@@ -4,10 +4,18 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
 
 class RootBrokerCommandTest {
 
-    private fun builder() = ProotCommandBuilder(nativeLibDir = "/native", prefixDir = "/prefix", distroName = "omarchy")
+    private fun builder(filesDir: String? = null) =
+        ProotCommandBuilder(
+            nativeLibDir = "/native",
+            prefixDir = "/prefix",
+            distroName = "omarchy",
+            filesDir = filesDir,
+        )
 
     /**
      * The login command with exactly the three documented differences applied:
@@ -36,15 +44,42 @@ class RootBrokerCommandTest {
     }
 
     @Test
-    fun `agent session broker is the headless session command with the same three differences`() {
-        // ProotService starts this broker for the headless session too: same rootfs, binds and
-        // shared /tmp as that session, so its sudo reaches /tmp/omdroid-root/sock.
+    fun `agent session broker matches headless sandbox plumbing without exposing agent-only storage binds`() {
+        // ProotService starts this broker for the headless session too: same rootfs, base binds
+        // and shared /tmp as that session, so its sudo reaches /tmp/omdroid-root/sock. The
+        // headless-only models and agent-state binds stay out of the broker so root commands
+        // cannot mutate externalized weights or chats.
+        // The models bind is withheld while the external tree is empty, so give the layout a
+        // populated one: this test is about which binds the broker must NOT inherit.
+        val storage = Files.createTempDirectory("broker-storage").toFile()
+        assertTrue(File(storage, "models/agent/qwen4").mkdirs())
+        assertTrue(File(storage, "agent-state").mkdirs())
+        val agentBindSpecs =
+            setOf(
+                "${storage.absolutePath}/models/agent:/home/omarchy/models",
+                "${storage.absolutePath}/agent-state:/home/omarchy/.local/share/tensorfold",
+            )
         for (share in listOf(false, true)) {
-            val headless = builder().buildHeadlessCommand(bindSdcard = share)
-            val broker = builder().buildRootBrokerCommand(bindSdcard = share)
+            val headless = builder(filesDir = storage.absolutePath).buildHeadlessCommand(bindSdcard = share)
+            val broker = builder(filesDir = storage.absolutePath).buildRootBrokerCommand(bindSdcard = share)
 
-            assertEquals(sessionAsBroker(headless), broker)
+            val headlessWithoutAgentBinds = mutableListOf<String>()
+            var i = 0
+            while (i < headless.size) {
+                if (headless[i] == "-b" && i + 1 < headless.size && headless[i + 1] in agentBindSpecs) {
+                    i += 2
+                } else {
+                    headlessWithoutAgentBinds += headless[i]
+                    i++
+                }
+            }
+
+            assertEquals(sessionAsBroker(headlessWithoutAgentBinds), broker)
             assertTrue(headless.contains("/prefix/tmp:/tmp") && broker.contains("/prefix/tmp:/tmp"))
+            for (spec in agentBindSpecs) {
+                assertTrue(headless.contains(spec), "headless must bind $spec")
+                assertFalse(broker.contains(spec), "root broker must not bind $spec")
+            }
         }
     }
 

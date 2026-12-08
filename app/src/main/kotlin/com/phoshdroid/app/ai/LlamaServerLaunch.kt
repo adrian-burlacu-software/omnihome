@@ -1,5 +1,6 @@
 package com.phoshdroid.app.ai
 
+import com.phoshdroid.app.storage.AgentStorageLayout
 import java.io.File
 import java.math.BigDecimal
 
@@ -77,7 +78,11 @@ data class LlamaServerLaunchSpec(
 object LlamaServerLaunch {
     /** The TCP fallback address, and where the app picks the free port recorded for that fallback. */
     const val LOOPBACK_HOST = "127.0.0.1"
-    const val GUEST_MODELS_DIR = "/home/omarchy/models"
+    /**
+     * Guest-visible models directory where `filesDir/models/agent` is bound read-only during
+     * headless sessions ([AgentStorageLayout.GUEST_MODELS_PATH]).
+     */
+    const val GUEST_MODELS_DIR = AgentStorageLayout.GUEST_MODELS_PATH
 
     /**
      * The engine socket. `/run/user/1000` is the guest session runtime dir, bound to the app's

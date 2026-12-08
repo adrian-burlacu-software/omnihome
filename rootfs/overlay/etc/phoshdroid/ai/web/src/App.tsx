@@ -22,7 +22,6 @@ import {
   createChat,
   deleteChat,
   fetchModels,
-  fetchPrefs,
   fetchStatus,
   getChat,
   listChats,
@@ -30,7 +29,7 @@ import {
   stopAgentRun,
   streamChatTurn,
   submitAgentDecision,
-  updatePrefs,
+  warmAgentPrefix,
 } from './lib/api.ts';
 import {
   buildTimelineFromServerMessages,
@@ -50,13 +49,51 @@ import {
   slugifyFilename,
   triggerFileDownload,
 } from './lib/export.ts';
-import { readSidebarPref, writeSidebarPref } from './lib/storage.ts';
+import {
+  applyTheme,
+  prefersDarkScheme,
+  readThemeChoice,
+  resolveTheme,
+  writeThemeChoice,
+  type Theme,
+  type ThemeChoice,
+} from './lib/theme.ts';
+import {
+  readSidebarPref,
+  readVoicePrefs,
+  writeSidebarPref,
+  writeVoicePrefs,
+  type VoicePrefs,
+} from './lib/storage.ts';
+import {
+  IDLE_VOICE_STATE,
+  consumeVoicePrompt,
+  isVoiceAvailable,
+  setVoiceWorking,
+  startListening,
+  stopListening,
+  stopSpeaking,
+  subscribeVoice,
+  voiceErrorMessage,
+  type VoiceEvent,
+  type VoiceUiState,
+} from './lib/voice.ts';
+import {
+  beginDrawerGesture,
+  drawerDragOffsetPx,
+  drawerDragProgress,
+  finishDrawerGesture,
+  isInsideEditableTarget,
+  isInsideHorizontalScroller,
+  updateDrawerGesture,
+  type DrawerGestureState,
+} from './lib/drawerGesture.ts';
+import { prefersReducedMotion } from './lib/motion.ts';
 import { Sidebar } from './components/Sidebar.tsx';
 import { HeaderBar } from './components/HeaderBar.tsx';
 import { AutoRunBanner } from './components/AutoRunBanner.tsx';
 import { ChatThread, ThreadCallbacksContext } from './components/ChatThread.tsx';
 import { SettingsDialog } from './components/SettingsDialog.tsx';
-import { AgentIntroDialog } from './components/AgentIntroDialog.tsx';
 
 const NARROW_BREAKPOINT_PX = 900;
 
@@ -173,21 +210,61 @@ export const App: React.FC = () => {
   const [engineState, setEngineState] = useState<EngineState>('loading');
   const [selectedModel, setSelectedModel] = useState<string>('');
 
-  const [agentMode, setAgentMode] = useState<boolean>(false);
-  const [agentIntroSeen, setAgentIntroSeen] = useState<boolean>(false);
-  const [agentIntroOpen, setAgentIntroOpen] = useState<boolean>(false);
-
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [savingSettings, setSavingSettings] = useState<boolean>(false);
   const [disablingAutoRun, setDisablingAutoRun] = useState<boolean>(false);
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
+  // Whether this turn's answer is read aloud: true from turn start, so the thread can speak while
+  // the answer streams and finish it at settle.
+  const [speakAnswer, setSpeakAnswer] = useState<boolean>(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [chatQuery, setChatQuery] = useState<string>('');
+  // Per-chat disclosure state for the working mask's `THINKING >` drawer: default collapsed,
+  // kept in memory only (never written to localStorage).
+  const [thinkingOpenByChat, setThinkingOpenByChat] = useState<Record<string, boolean>>({});
+
+  // Voice: the bridge is injected by the host before the page loads, so one check at mount is the
+  // honest answer for the whole session (a plain browser gets no controls at all).
+  const [voiceAvailable] = useState<boolean>(() => isVoiceAvailable());
+  const [voice, setVoice] = useState<VoiceUiState>(IDLE_VOICE_STATE);
+  const [voicePrefs, setVoicePrefs] = useState<VoicePrefs>(readVoicePrefs);
+  const [themeChoice, setThemeChoice] = useState<ThemeChoice>(readThemeChoice);
+  const [systemDark, setSystemDark] = useState<boolean>(prefersDarkScheme);
+  const theme = resolveTheme(themeChoice, systemDark);
+
+  // The system preference only matters for `auto`; `<html data-theme>` is the single source the
+  // CSS reads, so switching palettes is one attribute write and never a reload.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setSystemDark(query.matches);
+    query.addEventListener?.('change', update);
+    return () => query.removeEventListener?.('change', update);
+  }, []);
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeRunIdRef = useRef<string | undefined>(undefined);
   const activeStreamChatIdRef = useRef<string | undefined>(undefined);
   const abortedByUserRef = useRef<boolean>(false);
   const liveTurnRef = useRef<LiveTurnState | null>(null);
+  // Bumped whenever the visible conversation changes: a turn that settles afterwards must not
+  // write its timeline over the chat the user just opened.
+  const turnEpochRef = useRef<number>(0);
+  const voiceSeqRef = useRef<number>(0);
+  const voicePrefsRef = useRef<VoicePrefs>(voicePrefs);
+  const isStreamingRef = useRef<boolean>(false);
+  const lastPromptFromVoiceRef = useRef<boolean>(false);
+  const sidebarOpenRef = useRef<boolean>(sidebarOpen);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const drawerGestureRef = useRef<DrawerGestureState | null>(null);
+  const suppressNextClickRef = useRef<boolean>(false);
+  const [drawerDrag, setDrawerDrag] = useState<{ offsetPx: number; scrimOpacity: number } | null>(
+    null,
+  );
 
   // Track narrow vs desktop viewport cleanly at 900px.
   useEffect(() => {
@@ -202,6 +279,209 @@ export const App: React.FC = () => {
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    voicePrefsRef.current = voicePrefs;
+  }, [voicePrefs]);
+
+  useEffect(() => {
+    isStreamingRef.current = isStreaming;
+  }, [isStreaming]);
+
+  useEffect(() => {
+    sidebarOpenRef.current = sidebarOpen;
+  }, [sidebarOpen]);
+
+  // Left-edge swipe opens the narrow drawer; the mirror leftward swipe closes it.
+  // Pointer events work for both touch and the headless harness without stealing code/table
+  // horizontal scroll or vertical scroll.
+  useEffect(() => {
+    if (!isNarrow) {
+      drawerGestureRef.current = null;
+      setDrawerDrag(null);
+      return;
+    }
+
+    const drawerWidth = () =>
+      drawerRef.current?.offsetWidth || Math.min(window.innerWidth * 0.88, 300);
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (!e.isPrimary) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const targetEl = e.target instanceof Element ? e.target : null;
+      const inDrawerOrScrim = Boolean(
+        targetEl && (targetEl.closest('.sidebar--drawer') || targetEl.closest('.scrim')),
+      );
+      const modalOpen = Boolean(document.querySelector('.dialog-backdrop'));
+      const gesture = beginDrawerGesture({
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        isNarrow: true,
+        drawerOpen: sidebarOpenRef.current,
+        modalOpen,
+        inHorizontalScroller: isInsideHorizontalScroller(e.target),
+        inEditableTarget: isInsideEditableTarget(e.target),
+        inDrawerOrScrim,
+      });
+      drawerGestureRef.current = gesture;
+      setDrawerDrag(null);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const cur = drawerGestureRef.current;
+      if (!cur || cur.pointerId !== e.pointerId) return;
+      const next = updateDrawerGesture(cur, e.clientX, e.clientY);
+      drawerGestureRef.current = next;
+      if (next.phase === 'cancelled') {
+        drawerGestureRef.current = null;
+        setDrawerDrag(null);
+        return;
+      }
+      if (next.phase === 'dragging') {
+        if (e.cancelable) e.preventDefault();
+        if (cur.phase === 'armed') {
+          window.getSelection?.()?.removeAllRanges();
+        }
+        if (!prefersReducedMotion()) {
+          const w = drawerWidth();
+          const offsetPx = drawerDragOffsetPx(next, w);
+          if (offsetPx !== null) {
+            setDrawerDrag({ offsetPx, scrimOpacity: drawerDragProgress(offsetPx, w) });
+          }
+        }
+      }
+    };
+
+    const onDragStart = (e: DragEvent) => {
+      if (drawerGestureRef.current) {
+        e.preventDefault();
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const cur = drawerGestureRef.current;
+      if (!cur || cur.pointerId !== e.pointerId) return;
+      drawerGestureRef.current = null;
+      setDrawerDrag(null);
+      const outcome = finishDrawerGesture(cur, e.clientX, e.clientY);
+      if (outcome.committed) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 120);
+        setSidebarOpen(outcome.nextOpen);
+      }
+    };
+
+    const onClickCapture = (e: MouseEvent) => {
+      if (!suppressNextClickRef.current) return;
+      suppressNextClickRef.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    const onCancel = () => {
+      if (!drawerGestureRef.current) return;
+      drawerGestureRef.current = null;
+      setDrawerDrag(null);
+    };
+
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', onCancel, { passive: true });
+    window.addEventListener('click', onClickCapture, true);
+    window.addEventListener('dragstart', onDragStart);
+    window.addEventListener('blur', onCancel);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('click', onClickCapture, true);
+      window.removeEventListener('dragstart', onDragStart);
+      window.removeEventListener('blur', onCancel);
+    };
+  }, [isNarrow]);
+
+  // One listener for the whole channel; voice.ts keeps the single window.__omdroidVoiceEmit.
+  useEffect(
+    () =>
+      subscribeVoice((event: VoiceEvent) => {
+        if (event.type === 'partial') {
+          setVoice((prev) => ({ ...prev, partial: event.text ?? '' }));
+          return;
+        }
+        if (event.type === 'final') {
+          const text = (event.text ?? '').trim();
+          voiceSeqRef.current += 1;
+          setVoice((prev) => ({
+            ...prev,
+            listening: false,
+            partial: '',
+            final: text ? { text, seq: voiceSeqRef.current } : prev.final,
+          }));
+          return;
+        }
+        if (event.type === 'error') {
+          setVoice((prev) => ({
+            ...prev,
+            listening: false,
+            partial: '',
+            error: voiceErrorMessage(event),
+          }));
+          return;
+        }
+        if (event.type === 'end') {
+          setVoice((prev) => ({ ...prev, listening: false, partial: '' }));
+          return;
+        }
+        if (event.type === 'speakStart') {
+          setVoice((prev) => ({ ...prev, speaking: true }));
+          return;
+        }
+        setVoice((prev) => ({ ...prev, speaking: false }));
+      }),
+    [],
+  );
+
+  // Hands-free: once a spoken answer has finished, the mic reopens by itself.
+  const wasSpeakingRef = useRef<boolean>(false);
+  useEffect(() => {
+    const wasSpeaking = wasSpeakingRef.current;
+    wasSpeakingRef.current = voice.speaking;
+    if (!wasSpeaking || voice.speaking) return;
+    if (!voicePrefs.handsFree || !voiceAvailable || isStreaming || voice.error) return;
+    if (startListening()) {
+      setVoice((prev) => ({ ...prev, listening: true, partial: '' }));
+    }
+  }, [voice.speaking, voice.error, voicePrefs.handsFree, voiceAvailable, isStreaming]);
+
+  // Leaving the screen ends recognition, working tone, and speech; a backgrounded page goes quiet.
+  useEffect(() => {
+    const silence = () => {
+      stopListening();
+      stopSpeaking();
+      setVoiceWorking(false);
+      setVoice((prev) => ({ ...prev, listening: false, partial: '', speaking: false }));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') silence();
+    };
+    window.addEventListener('pagehide', silence);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', silence);
+      document.removeEventListener('visibilitychange', onVisibility);
+      silence();
+    };
+  }, []);
+
+  const handleThemeChange = useCallback((next: Theme) => {
+    setThemeChoice(next);
+    writeThemeChoice(next);
   }, []);
 
   const handleToggleSidebar = useCallback(() => {
@@ -225,6 +505,7 @@ export const App: React.FC = () => {
   }, []);
 
   const loadChatById = useCallback(async (chatId: string) => {
+    turnEpochRef.current += 1;
     try {
       const record = await getChat(chatId);
       setActiveChat(record);
@@ -269,17 +550,16 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Initial load: chats, prefs, models, status.
+  // Initial load: chats, models, status, and unconditional agent-prefix warm-up.
   useEffect(() => {
     let cancelled = false;
+    warmAgentPrefix();
     void (async () => {
-      const [prefs, chatItems] = await Promise.all([
-        fetchPrefs(),
+      const [chatItems] = await Promise.all([
         listChats().catch(() => [] as ChatSummary[]),
         refreshStatusAndModels(),
       ]);
       if (cancelled) return;
-      setAgentIntroSeen(Boolean(prefs.agent_intro_seen));
       setChats(chatItems);
       if (chatItems.length > 0) {
         await loadChatById(chatItems[0].id);
@@ -302,6 +582,12 @@ export const App: React.FC = () => {
 
   const stopOngoingStream = useCallback(async () => {
     abortedByUserRef.current = true;
+    stopListening();
+    stopSpeaking();
+    setVoiceWorking(false);
+    setVoice((prev) =>
+      prev.listening || prev.speaking ? { ...prev, listening: false, partial: '', speaking: false } : prev,
+    );
     const runId = activeRunIdRef.current;
     const chatId = activeStreamChatIdRef.current ?? activeChat?.id;
     if (abortControllerRef.current) {
@@ -314,6 +600,10 @@ export const App: React.FC = () => {
   }, [activeChat?.id]);
 
   const handleNewChat = useCallback(async () => {
+    turnEpochRef.current += 1;
+    wasSpeakingRef.current = false;
+    stopSpeaking();
+    setVoice((prev) => (prev.speaking ? { ...prev, speaking: false } : prev));
     if (isStreaming) {
       await stopOngoingStream();
     }
@@ -337,6 +627,10 @@ export const App: React.FC = () => {
   const handleSelectChat = useCallback(
     async (chatId: string) => {
       if (chatId === activeChat?.id) return;
+      turnEpochRef.current += 1;
+      wasSpeakingRef.current = false;
+      stopSpeaking();
+      setVoice((prev) => (prev.speaking ? { ...prev, speaking: false } : prev));
       if (isStreaming) {
         await stopOngoingStream();
       }
@@ -358,6 +652,12 @@ export const App: React.FC = () => {
 
   const handleDeleteChat = useCallback(
     async (chatId: string) => {
+      turnEpochRef.current += 1;
+      if (activeChat?.id === chatId) {
+        wasSpeakingRef.current = false;
+        stopSpeaking();
+        setVoice((prev) => (prev.speaking ? { ...prev, speaking: false } : prev));
+      }
       if (isStreaming && activeChat?.id === chatId) {
         await stopOngoingStream();
       }
@@ -386,6 +686,11 @@ export const App: React.FC = () => {
     }
     return draftSettings;
   }, [activeChat, draftSettings]);
+
+  const hasInstalledModel = useMemo(
+    () => (modelsData ? modelsData.models.some((model) => model.installed) : null),
+    [modelsData],
+  );
 
   const hasCustomSettings = useMemo(() => {
     return (
@@ -431,25 +736,6 @@ export const App: React.FC = () => {
     },
     [activeChat],
   );
-
-  const handleToggleAgentMode = useCallback(() => {
-    if (agentMode) {
-      setAgentMode(false);
-      return;
-    }
-    if (!agentIntroSeen) {
-      setAgentIntroOpen(true);
-      return;
-    }
-    setAgentMode(true);
-  }, [agentIntroSeen, agentMode]);
-
-  const handleConfirmAgentIntro = useCallback(async () => {
-    setAgentIntroOpen(false);
-    setAgentIntroSeen(true);
-    setAgentMode(true);
-    await updatePrefs({ agent_intro_seen: true });
-  }, []);
 
   const handleDisableAutoRun = useCallback(async () => {
     if (!activeChat) return;
@@ -556,6 +842,13 @@ export const App: React.FC = () => {
     }) => {
       if (isStreaming) return;
       setBannerError(null);
+      // A new turn never keeps reading the previous answer out loud.
+      stopSpeaking();
+      const epoch = turnEpochRef.current;
+      const speakTurn =
+        voiceAvailable && (voicePrefsRef.current.handsFree || lastPromptFromVoiceRef.current);
+      setSpeakAnswer(speakTurn);
+      let turnOk = true;
 
       const liveId = `live-${Date.now()}`;
       const initialLive = createLiveTurnState(liveId, Date.now());
@@ -567,6 +860,7 @@ export const App: React.FC = () => {
       const controller = new AbortController();
       abortControllerRef.current = controller;
       setIsStreaming(true);
+      setVoiceWorking(true);
 
       const nextBase: UiMessage[] = [...opts.baseTimeline];
       if (!opts.regenerate && opts.prompt) {
@@ -582,7 +876,7 @@ export const App: React.FC = () => {
 
       const settings = currentSettings;
       const payload: StreamChatRequest = {
-        agent: agentMode,
+        agent: true,
         system: settings.system,
         temperature: settings.temperature,
         max_tokens: settings.max_tokens,
@@ -637,6 +931,7 @@ export const App: React.FC = () => {
         });
         setEngineOnline(true);
       } catch (err) {
+        turnOk = false;
         const isAbort =
           abortedByUserRef.current ||
           (err instanceof DOMException && err.name === 'AbortError') ||
@@ -673,8 +968,31 @@ export const App: React.FC = () => {
       } finally {
         abortControllerRef.current = null;
         setIsStreaming(false);
+        setVoiceWorking(false);
 
+        const sameChat = turnEpochRef.current === epoch;
         const settledTurn = liveTurnRef.current;
+        const settledOk =
+          turnOk &&
+          !abortedByUserRef.current &&
+          !settledTurn?.message.errorText &&
+          !settledTurn?.message.truncated &&
+          settledTurn?.doneReason !== 'error' &&
+          settledTurn?.doneReason !== 'aborted';
+        if (speakTurn && !(settledOk && sameChat)) {
+          // The answer speaks from ChatThread while it streams and finishes its own remainder at
+          // settle. Only a failed or abandoned turn needs its queue killed here.
+          stopSpeaking();
+        }
+
+        if (!sameChat) {
+          // Another chat (or a new one) took the screen while this turn settled: its state owns
+          // the timeline now, so this turn must not write anything else.
+          liveTurnRef.current = null;
+          activeRunIdRef.current = undefined;
+          return;
+        }
+
         if (settledTurn && settledTurn.message.isStreaming) {
           syncLiveMessage({
             ...settledTurn,
@@ -741,25 +1059,31 @@ export const App: React.FC = () => {
         activeRunIdRef.current = undefined;
       }
     },
-    [activeChat, agentMode, currentSettings, isStreaming, refreshChatsList, selectedModel],
+    [activeChat, currentSettings, isStreaming, refreshChatsList, selectedModel],
   );
 
   const handleOnNew = useCallback(
     async (message: AppendMessage) => {
       const text = extractAppendText(message);
       if (!text) return;
+      lastPromptFromVoiceRef.current = consumeVoicePrompt();
+      if (voice.listening) {
+        stopListening();
+        setVoice((prev) => ({ ...prev, listening: false, partial: '' }));
+      }
       await runStreamTurn({
         prompt: text,
         baseTimeline: timeline,
       });
     },
-    [runStreamTurn, timeline],
+    [runStreamTurn, timeline, voice.listening],
   );
 
   const handleOnEdit = useCallback(
     async (message: AppendMessage) => {
       const text = extractAppendText(message);
       if (!text) return;
+      lastPromptFromVoiceRef.current = false;
       let targetIdx = 0;
       let serverIndex = 0;
       if (message.parentId === null) {
@@ -783,6 +1107,7 @@ export const App: React.FC = () => {
 
   const handleOnReload = useCallback(async () => {
     if (!activeChat?.id) return;
+    lastPromptFromVoiceRef.current = false;
     let trimPos = timeline.length;
     while (trimPos > 0 && timeline[trimPos - 1].role === 'assistant') {
       trimPos -= 1;
@@ -797,6 +1122,89 @@ export const App: React.FC = () => {
     await stopOngoingStream();
   }, [stopOngoingStream]);
 
+  // Banner errors come from chat loads, creates and settings saves: retrying means reading the
+  // current chat (or the lists) again, which is exactly what failed.
+  const handleRetryError = useCallback(async () => {
+    setBannerError(null);
+    if (activeChat?.id) {
+      await loadChatById(activeChat.id);
+      return;
+    }
+    await Promise.all([refreshChatsList(), refreshStatusAndModels()]);
+  }, [activeChat?.id, loadChatById, refreshChatsList, refreshStatusAndModels]);
+
+  const handleToggleVoicePref = useCallback((key: 'sendOnFinal' | 'handsFree') => {
+    setVoicePrefs((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      writeVoicePrefs(next);
+      if (key === 'handsFree' && !next.handsFree) {
+        stopListening();
+        setVoice((current) => ({ ...current, listening: false, partial: '' }));
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleListening = useCallback(() => {
+    if (voice.listening) {
+      stopListening();
+      setVoice((prev) => ({ ...prev, listening: false, partial: '' }));
+      return;
+    }
+    // startListening() stops any speech first: talking over the answer is a barge-in.
+    if (startListening()) {
+      setVoice((prev) => ({ ...prev, listening: true, partial: '', error: null }));
+    }
+  }, [voice.listening]);
+
+  const handleStopSpeaking = useCallback(() => {
+    stopSpeaking();
+    setVoice((prev) => ({ ...prev, speaking: false }));
+  }, []);
+
+  const handleDismissVoiceError = useCallback(() => {
+    setVoice((prev) => ({ ...prev, error: null }));
+  }, []);
+
+  // Keyboard: Enter sends (composer default), Shift+Enter newlines, Esc stops, Ctrl/Cmd+K searches,
+  // Ctrl/Cmd+Shift+O starts a chat, Ctrl/Cmd+B toggles the sidebar. Escape never steals a key from
+  // an open sheet or from the narrow drawer, which close on it themselves.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+      if (mod && !event.altKey && key === 'k') {
+        event.preventDefault();
+        setSidebarOpen(true);
+        window.setTimeout(() => {
+          const input = document.getElementById('chat-search') as HTMLInputElement | null;
+          input?.focus();
+          input?.select();
+        }, 0);
+        return;
+      }
+      if (mod && event.shiftKey && key === 'o') {
+        event.preventDefault();
+        void handleNewChat();
+        return;
+      }
+      if (mod && !event.shiftKey && !event.altKey && key === 'b') {
+        event.preventDefault();
+        handleToggleSidebar();
+        return;
+      }
+      if (event.key === 'Escape' && !mod && !event.altKey) {
+        if (document.querySelector('.dialog-backdrop')) return;
+        if (isNarrow && sidebarOpen) return;
+        if (!isStreaming) return;
+        event.preventDefault();
+        void stopOngoingStream();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleNewChat, handleToggleSidebar, isNarrow, isStreaming, sidebarOpen, stopOngoingStream]);
+
   const runtime = useExternalStoreRuntime<UiMessage>({
     messages: timeline,
     isRunning: isStreaming,
@@ -806,6 +1214,15 @@ export const App: React.FC = () => {
     onReload: handleOnReload,
     onCancel: handleOnCancel,
   });
+
+  const thinkingChatKey = activeChat?.id ?? '__draft__';
+  const thinkingOpen = Boolean(thinkingOpenByChat[thinkingChatKey]);
+  const handleToggleThinking = useCallback(() => {
+    setThinkingOpenByChat((prev) => ({
+      ...prev,
+      [thinkingChatKey]: !prev[thinkingChatKey],
+    }));
+  }, [thinkingChatKey]);
 
   const threadCallbacksValue = useMemo(() => {
     const toolsById = new Map<string, ToolCardState>();
@@ -820,24 +1237,47 @@ export const App: React.FC = () => {
         }
       }
     }
+    const statsSeries = timeline
+      .filter((msg) => msg.role === 'assistant' && msg.stats)
+      .map((msg) => ({
+        id: msg.id,
+        tokPerSec: msg.stats?.tokens_per_sec ?? msg.stats?.tok_per_sec ?? 0,
+      }))
+      .filter((entry) => entry.tokPerSec > 0);
+    const turnIndex = new Map<string, number>();
+    timeline.forEach((msg, index) => turnIndex.set(msg.id, index));
     return {
       toolsById,
       uiMessagesById,
+      statsSeries,
+      turnIndex,
+      thinkingOpen,
+      onToggleThinking: handleToggleThinking,
       onToolDecision: handleToolDecision,
+      onRetryLast: () => void handleOnReload(),
+      speakAnswer,
     };
-  }, [handleToolDecision, timeline]);
+  }, [handleOnReload, handleToggleThinking, handleToolDecision, thinkingOpen, timeline, speakAnswer]);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadCallbacksContext.Provider value={threadCallbacksValue}>
-        <div className="app-shell">
+        <div className={`app-shell${drawerDrag !== null ? ' app-shell--drawer-dragging' : ''}`}>
           <Sidebar
             open={sidebarOpen}
             isNarrow={isNarrow}
+            dragOffsetPx={drawerDrag?.offsetPx ?? null}
+            dragScrimOpacity={drawerDrag?.scrimOpacity ?? null}
+            drawerRef={drawerRef}
             chats={chats}
             activeChatId={activeChat?.id ?? null}
-            disabled={isStreaming}
+            streaming={isStreaming}
+            query={chatQuery}
+            onQueryChange={setChatQuery}
             onClose={() => setSidebarOpen(false)}
+            onScrimClick={() => {
+              if (!suppressNextClickRef.current) setSidebarOpen(false);
+            }}
             onNewChat={() => void handleNewChat()}
             onSelectChat={(id) => void handleSelectChat(id)}
             onRenameChat={handleRenameChat}
@@ -847,6 +1287,7 @@ export const App: React.FC = () => {
           <main className="main-stage">
             <HeaderBar
               chatTitle={activeChat?.title ?? 'New chat'}
+              sidebarOpen={sidebarOpen}
               hasActiveChat={Boolean(activeChat)}
               hasCustomSettings={hasCustomSettings}
               isStreaming={isStreaming}
@@ -870,28 +1311,36 @@ export const App: React.FC = () => {
             />
 
             <ChatThread
-              agentMode={agentMode}
               isStreaming={isStreaming}
               engineOnline={engineOnline}
+              engineModel={engineModel}
+              engineState={engineState}
+              selectedModel={selectedModel}
               bannerError={bannerError}
+              bootstrapping={engineState === 'loading'}
+              hasInstalledModel={hasInstalledModel}
               onDismissError={() => setBannerError(null)}
-              onToggleAgentMode={handleToggleAgentMode}
+              onRetryError={() => void handleRetryError()}
+              onStop={() => void handleOnCancel()}
+              voiceAvailable={voiceAvailable}
+              voice={voice}
+              voicePrefs={voicePrefs}
+              onToggleListening={handleToggleListening}
+              onStopSpeaking={handleStopSpeaking}
+              onToggleVoicePref={handleToggleVoicePref}
+              onDismissVoiceError={handleDismissVoiceError}
             />
           </main>
 
           <SettingsDialog
             open={settingsOpen}
+            theme={theme}
+            onThemeChange={handleThemeChange}
             settings={currentSettings}
             contextLength={modelsData?.context_length ?? null}
             saving={savingSettings}
             onClose={() => setSettingsOpen(false)}
             onSave={handleSaveSettings}
-          />
-
-          <AgentIntroDialog
-            open={agentIntroOpen}
-            onCancel={() => setAgentIntroOpen(false)}
-            onConfirm={() => void handleConfirmAgentIntro()}
           />
         </div>
       </ThreadCallbacksContext.Provider>

@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { RotateCcw, X } from 'lucide-react';
 import { DEFAULT_CHAT_SETTINGS, type ChatSettings } from '../lib/types.ts';
+import type { Theme } from '../lib/theme.ts';
 
 interface SettingsDialogProps {
   open: boolean;
+  theme: Theme;
+  onThemeChange: (theme: Theme) => void;
   settings: ChatSettings;
   contextLength: number | null;
   saving: boolean;
@@ -13,6 +15,8 @@ interface SettingsDialogProps {
 
 export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   open,
+  theme,
+  onThemeChange,
   settings,
   contextLength,
   saving,
@@ -101,20 +105,50 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         aria-labelledby="settings-dialog-title"
       >
         <div className="dialog-head">
-          <h2 id="settings-dialog-title">Chat settings</h2>
+          <h2 id="settings-dialog-title">Settings</h2>
           <button
             type="button"
             className="icon-btn"
             onClick={onClose}
             aria-label="Close settings"
           >
-            <X size={18} aria-hidden="true" />
+            <span aria-hidden="true">×</span>
           </button>
         </div>
 
         <form className="dialog-body" onSubmit={(e) => void handleSubmit(e)}>
           <div className="field">
-            <label htmlFor="chat-system-prompt">System prompt</label>
+            <span className="field__label" id="theme-field-label">
+              theme
+            </span>
+            <div className="theme-switch" role="group" aria-labelledby="theme-field-label">
+              <button
+                type="button"
+                className="theme-option"
+                data-theme-option="paper"
+                aria-pressed={theme === 'paper'}
+                onClick={() => onThemeChange('paper')}
+              >
+                <span className="theme-option__dot" aria-hidden="true" />
+                <span>paper</span>
+              </button>
+              <button
+                type="button"
+                className="theme-option"
+                data-theme-option="night"
+                aria-pressed={theme === 'night'}
+                onClick={() => onThemeChange('night')}
+              >
+                <span className="theme-option__dot" aria-hidden="true" />
+                <span>night</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="dlg-sep" aria-hidden="true" />
+
+          <div className="field">
+            <label htmlFor="chat-system-prompt">system prompt</label>
             <textarea
               id="chat-system-prompt"
               rows={4}
@@ -124,9 +158,11 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             />
           </div>
 
+          <div className="dlg-sep" aria-hidden="true" />
+
           <div className="field">
             <div className="field__label-row">
-              <label htmlFor="chat-temperature">Temperature</label>
+              <label htmlFor="chat-temperature">temperature</label>
               <span className="field__hint">{tempNum.toFixed(2)}</span>
             </div>
             <div className="range-pair">
@@ -151,9 +187,11 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             </div>
           </div>
 
+          <div className="dlg-sep" aria-hidden="true" />
+
           <div className="field-grid">
             <div className="field">
-              <label htmlFor="chat-max-tokens">Max tokens</label>
+              <label htmlFor="chat-max-tokens">max tokens</label>
               <input
                 id="chat-max-tokens"
                 type="number"
@@ -164,21 +202,21 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
                 onChange={(e) => setMaxTokens(e.target.value)}
               />
               {contextLength && (
-                <span className="field__sub">Engine context: {contextLength} tokens</span>
+                <span className="field__sub">engine context: {contextLength} tokens</span>
               )}
             </div>
 
             <div className="field">
-              <label htmlFor="chat-seed">Seed</label>
+              <label htmlFor="chat-seed">seed</label>
               <input
                 id="chat-seed"
                 type="number"
                 step={1}
-                placeholder="Random"
+                placeholder="random"
                 value={seedText}
                 onChange={(e) => setSeedText(e.target.value)}
               />
-              <span className="field__sub">Blank for random sampling</span>
+              <span className="field__sub">blank for random sampling</span>
             </div>
           </div>
 
@@ -188,22 +226,18 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             </div>
           )}
 
+          <div className="dlg-sep" aria-hidden="true" />
+
           <div className="dialog-foot">
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={handleReset}
-              disabled={saving}
-            >
-              <RotateCcw size={14} aria-hidden="true" />
-              <span>Reset to defaults</span>
+            <button type="button" className="btn btn--ghost" onClick={handleReset} disabled={saving}>
+              <span>reset</span>
             </button>
             <div className="dialog-foot__right">
               <button type="button" className="btn btn--outline" onClick={onClose} disabled={saving}>
                 Cancel
               </button>
               <button type="submit" className="btn btn--primary" disabled={saving}>
-                {saving ? 'Saving…' : 'Save'}
+                {saving ? 'saving…' : 'Save'}
               </button>
             </div>
           </div>

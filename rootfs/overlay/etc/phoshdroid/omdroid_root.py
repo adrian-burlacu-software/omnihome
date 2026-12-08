@@ -21,6 +21,7 @@ import json
 import os
 import signal
 import socket
+import stat
 import struct
 import sys
 import termios
@@ -40,6 +41,18 @@ DEFAULT_SOCKET = "/tmp/omdroid-root/sock"
 # harness has always set for the sudo client, so it stays supported.
 SOCKET_VARS = ("OMDROID_ROOTD_SOCK", "OMDROID_SUDO_SOCK")
 
+# Per-session broker authentication token shared with omdroid-rootd.py.
+# Inside the guest, XDG_RUNTIME_DIR (/run/user/1000) is bound to
+# <prefix>/tmp/omarchy-runtime, so the default guest path maps directly to
+# <prefix>/tmp/omarchy-runtime/omdroid-root.token.
+DEFAULT_TOKEN_NAME = "omdroid-root.token"
+TOKEN_FILE_ENV = "OMDROID_ROOTD_TOKEN_FILE"
+TOKEN_FIELD = "token"
+MAX_TOKEN_FILE_BYTES = 4096
+STRIPPED_ENV = frozenset({"OMDROID_ROOTD_TOKEN", "OMDROID_ROOTD_TOKEN_FILE"})
+
+_UNAUTH_LOGGED = False
+
 
 def socket_path():
     for name in SOCKET_VARS:
@@ -47,6 +60,90 @@ def socket_path():
         if value:
             return value
     return DEFAULT_SOCKET
+
+
+def default_token_path(env=None):
+    environ = os.environ if env is None else env
+    runtime_dir = environ.get("XDG_RUNTIME_DIR") or "/run/user/1000"
+    return os.path.join(runtime_dir, DEFAULT_TOKEN_NAME)
+
+
+def token_path(env=None):
+    environ = os.environ if env is None else env
+    explicit = environ.get(TOKEN_FILE_ENV)
+    if explicit:
+        return explicit
+    return default_token_path(environ)
+
+
+def read_session_token(path=None, env=None):
+    """Read the per-session root broker token without following symlinks or logging it.
+
+    Returns `(token, status)` where `status` is `"present"`, `"absent"`, or `"unreadable"`.
+    """
+    target = path if path is not None else token_path(env)
+    if not target:
+        return None, "absent"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(target, flags)
+    except FileNotFoundError:
+        return None, "absent"
+    except OSError:
+        return None, "unreadable"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None, "unreadable"
+        if st.st_size <= 0 or st.st_size > MAX_TOKEN_FILE_BYTES:
+            return None, "unreadable"
+        raw = os.read(fd, MAX_TOKEN_FILE_BYTES + 1)
+    except OSError:
+        return None, "unreadable"
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    if len(raw) > MAX_TOKEN_FILE_BYTES:
+        return None, "unreadable"
+    try:
+        token = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return None, "unreadable"
+    if not token or any(ch.isspace() or ord(ch) < 0x21 or ord(ch) > 0x7E for ch in token):
+        return None, "unreadable"
+    return token, "present"
+
+
+def shape_request(request, token_file=None, env=None, log=None):
+    """Return a copy of `request` with the top-level `"token"` field attached when available.
+
+    - Token file present & readable: attaches top-level `"token"` (never logged).
+    - Token file absent: omits `"token"` so an unauthenticated broker keeps working,
+      and logs once at INFO via `log` when provided.
+    - Token file unreadable/invalid: omits `"token"` so a token-requiring broker fails closed.
+    Also strips secret token env vars from forwarded `env` / `env_extra` mappings.
+    """
+    global _UNAUTH_LOGGED
+    shaped = dict(request)
+    for env_key in ("env", "env_extra"):
+        mapping = shaped.get(env_key)
+        if isinstance(mapping, dict):
+            shaped[env_key] = {k: v for k, v in mapping.items() if k not in STRIPPED_ENV}
+
+    resolved = token_file if token_file is not None else token_path(env)
+    token, status = read_session_token(path=resolved, env=env)
+    if status == "present":
+        shaped[TOKEN_FIELD] = token
+    else:
+        shaped.pop(TOKEN_FIELD, None)
+        if status == "absent" and log is not None and not _UNAUTH_LOGGED:
+            _UNAUTH_LOGGED = True
+            log("INFO: root broker token file absent (%s); root calls are unauthenticated" % resolved)
+        elif status == "unreadable" and log is not None:
+            log("WARN: root broker token file unreadable (%s); omitting token" % resolved)
+    return shaped
 
 
 def write_all(fd, data):
@@ -127,10 +224,11 @@ def relay(request, prog, path=None):
         signal.signal(signum, restore_and_exit)
     signal.signal(signal.SIGWINCH, mark_resized)
 
+    payload = shape_request(request)
     screen.enter()
     exit_code = 1
     try:
-        client.sendall(json.dumps(request).encode("utf-8") + b"\n")
+        client.sendall(json.dumps(payload).encode("utf-8") + b"\n")
         send_lock = threading.Lock()
 
         def send_frame(channel, payload):

@@ -6,25 +6,60 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
 
 class HeadlessProotCommandTest {
-    private fun builder() =
+    private fun builder(filesDir: String? = null) =
         ProotCommandBuilder(
             nativeLibDir = "/native",
             prefixDir = "/prefix",
             distroName = "omarchy",
+            filesDir = filesDir,
         )
 
     @Test
-    fun `headless command reuses proot sandbox plumbing and runs omdroid-ai_sh as uid 1000`() {
-        val headless = builder().buildHeadlessCommand()
+    fun `headless command reuses proot sandbox plumbing, binds agent storage, and runs omdroid-ai_sh as uid 1000`() {
+        // The models bind is conditional on the external tree holding entries (an empty bind would
+        // shadow legacy in-rootfs weights before migration), so give the layout a populated tree.
+        val storage = Files.createTempDirectory("headless-storage").toFile()
+        assertTrue(File(storage, "models/agent/qwen4").mkdirs())
+        assertTrue(File(storage, "agent-state").mkdirs())
+        val headless = builder(filesDir = storage.absolutePath).buildHeadlessCommand()
         val desktop = builder().buildLoginCommand(ProotCommandBuilder.HEADLESS_AI_SCRIPT)
 
-        assertEquals(desktop, headless)
+        val expectedHeadless =
+            desktop.dropLast(2) +
+                listOf(
+                    "-b",
+                    "${storage.absolutePath}/models/agent:/home/omarchy/models",
+                    "-b",
+                    "${storage.absolutePath}/agent-state:/home/omarchy/.local/share/tensorfold",
+                ) +
+                desktop.takeLast(2)
+
+        assertEquals(expectedHeadless, headless)
         assertEquals(listOf("/bin/bash", "/etc/phoshdroid/ai/omdroid-ai.sh"), headless.takeLast(2))
         assertTrue(headless.contains("1000:1000"))
         assertTrue(headless.contains("--kill-on-exit"))
         assertTrue(headless.contains("/prefix/tmp:/tmp"))
+        assertFalse(desktop.any { it.endsWith(":/home/omarchy/models") })
+        assertFalse(desktop.any { it.endsWith(":/home/omarchy/.local/share/tensorfold") })
+    }
+
+    @Test
+    fun `headless command skips the models bind while the external models tree is empty`() {
+        val storage = Files.createTempDirectory("headless-empty-storage").toFile()
+        assertTrue(File(storage, "agent-state").mkdirs())
+        assertTrue(File(storage, "models/agent").mkdirs())
+
+        val headless = builder(filesDir = storage.absolutePath).buildHeadlessCommand()
+
+        assertFalse(
+            headless.any { it.endsWith(":/home/omarchy/models") },
+            "an empty external models tree must not shadow legacy in-rootfs weights: $headless",
+        )
+        assertTrue(headless.contains("${storage.absolutePath}/agent-state:/home/omarchy/.local/share/tensorfold"))
     }
 
     @Test
