@@ -65,6 +65,8 @@ class ProotService : Service() {
     private var commandBuilder: ProotCommandBuilder? = null
     private var manager: ProotDistroManager? = null
     private var androidControls: AndroidControls? = null
+    // Omnihome: `omarchy update` in the guest also updates this app (update/AppUpdateWatcher.kt).
+    private var appUpdates: com.phoshdroid.app.update.AppUpdateWatcher? = null
 
     private var stopping = false
     private var destroyed = false
@@ -212,12 +214,18 @@ class ProotService : Service() {
         // The GPU path is decided once per session and handed to the guest as OMDROID_GPU
         // (contract section 9). One log line, so a device round can see why a path was chosen.
         val gpuPreference = prefs.gpuMode
-        val kgslUsable = GpuModeRule.isKgslUsable()
-        gpu = GpuModeRule.resolve(gpuPreference, kgslUsable)
+        val (resolvedGpu, detected) =
+            com.phoshdroid.app.launch.GpuDetector.forSession(
+                this,
+                gpuPreference,
+                runCatching { GuestRuntimeAccess.selectedRoot(this) }.getOrNull(),
+            )
+        gpu = resolvedGpu
         gpuSource = GpuModeRule.source(gpuPreference)
         android.util.Log.i(
             "Phoshdroid",
-            "gpu: preference=$gpuPreference kgsl-usable=$kgslUsable -> ${gpu.value} source=$gpuSource",
+            "gpu: preference=$gpuPreference detected=${detected.identity.model} -> auto=${detected.mode.value} " +
+                "(${detected.reason}${if (detected.experimental) ", experimental" else ""}) -> ${gpu.value} source=$gpuSource",
         )
 
         // Android 12+ kills a session's child processes past a limit; lift it when the grant allows, else
@@ -296,6 +304,8 @@ class ProotService : Service() {
         startTextFocusWatcher()
         androidControls =
             AndroidControls(applicationContext, File(prefixDir), sessionDisplayId).also { it.start() }
+        appUpdates =
+            com.phoshdroid.app.update.AppUpdateWatcher(applicationContext, File(prefixDir)).also { it.start() }
 
         startBroker()
         nativeAudio = NativeAudio(File(prefixDir)) { android.util.Log.i("ProotService", it) }.also { it.start() }
@@ -958,6 +968,8 @@ class ProotService : Service() {
         stopTextFocusWatcher()
         androidControls?.stop()
         androidControls = null
+        appUpdates?.stop()
+        appUpdates = null
         nativeAudio?.stop()
         nativeAudio = null
         val processes = mutableListOf<NamedStoppable>()
