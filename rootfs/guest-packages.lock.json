@@ -1,0 +1,2230 @@
+{
+ "format": 1,
+ "note": "Package list of the 0.1.x guest (Omdroid 0.0.37 base), captured with pacman -Q from an Omnihome 0.1.3 install on 2026-12-08. build-vulkan-icds.sh checks driver builds against it.",
+ "packages": [
+  {
+   "name": "abseil-cpp",
+   "version": "20260817.0-1"
+  },
+  {
+   "name": "acl",
+   "version": "2.4.0-1"
+  },
+  {
+   "name": "adwaita-cursors",
+   "version": "50.0-1"
+  },
+  {
+   "name": "adwaita-fonts",
+   "version": "50.0-1"
+  },
+  {
+   "name": "adwaita-icon-theme",
+   "version": "50.0-1"
+  },
+  {
+   "name": "adwaita-icon-theme-legacy",
+   "version": "46.2-3"
+  },
+  {
+   "name": "alsa-card-profiles",
+   "version": "1:1.6.8-1"
+  },
+  {
+   "name": "alsa-lib",
+   "version": "1.2.16.1-1"
+  },
+  {
+   "name": "alsa-topology-conf",
+   "version": "1.2.5.1-4"
+  },
+  {
+   "name": "alsa-ucm-conf",
+   "version": "1.2.16.1-1"
+  },
+  {
+   "name": "alsa-utils",
+   "version": "1.2.16-1"
+  },
+  {
+   "name": "aom",
+   "version": "3.15.0-1"
+  },
+  {
+   "name": "appstream",
+   "version": "1.2.0-1"
+  },
+  {
+   "name": "aquamarine",
+   "version": "0.14.0-2"
+  },
+  {
+   "name": "archlinux-keyring",
+   "version": "20260727-1"
+  },
+  {
+   "name": "at-spi2-core",
+   "version": "2.60.6-1"
+  },
+  {
+   "name": "attr",
+   "version": "2.6.0-1"
+  },
+  {
+   "name": "audit",
+   "version": "4.2.1-1"
+  },
+  {
+   "name": "avahi",
+   "version": "1:0.9rc5-1"
+  },
+  {
+   "name": "base",
+   "version": "3-3"
+  },
+  {
+   "name": "bash",
+   "version": "5.3.15-1"
+  },
+  {
+   "name": "bash-completion",
+   "version": "2.18.0-1"
+  },
+  {
+   "name": "benchmark",
+   "version": "1.9.5-2"
+  },
+  {
+   "name": "binutils",
+   "version": "2.46+r70+g155188ea10a7-1"
+  },
+  {
+   "name": "bluez-libs",
+   "version": "5.87-2"
+  },
+  {
+   "name": "brotli",
+   "version": "1.2.0-1"
+  },
+  {
+   "name": "btop",
+   "version": "1.4.7-1"
+  },
+  {
+   "name": "bubblewrap",
+   "version": "0.12.0-1"
+  },
+  {
+   "name": "bzip2",
+   "version": "1.0.8-6"
+  },
+  {
+   "name": "ca-certificates",
+   "version": "20240618-1"
+  },
+  {
+   "name": "ca-certificates-mozilla",
+   "version": "3.128-1"
+  },
+  {
+   "name": "ca-certificates-utils",
+   "version": "20240618-1"
+  },
+  {
+   "name": "cairo",
+   "version": "1.18.4-1"
+  },
+  {
+   "name": "cfitsio",
+   "version": "1:4.7.0-1"
+  },
+  {
+   "name": "chromium",
+   "version": "151.0.7922.137-1"
+  },
+  {
+   "name": "coreutils",
+   "version": "9.11-2"
+  },
+  {
+   "name": "cpptrace",
+   "version": "1.0.4-2"
+  },
+  {
+   "name": "cryptsetup",
+   "version": "2.8.7-1"
+  },
+  {
+   "name": "curl",
+   "version": "8.21.0-1"
+  },
+  {
+   "name": "dav1d",
+   "version": "1.5.4-1"
+  },
+  {
+   "name": "db5.3",
+   "version": "5.3.28-7"
+  },
+  {
+   "name": "dbus",
+   "version": "1.16.2-1"
+  },
+  {
+   "name": "dbus-broker",
+   "version": "37-3"
+  },
+  {
+   "name": "dbus-broker-units",
+   "version": "37-3"
+  },
+  {
+   "name": "dbus-units",
+   "version": "37-3"
+  },
+  {
+   "name": "dconf",
+   "version": "0.49.0-1"
+  },
+  {
+   "name": "default-cursors",
+   "version": "3-1"
+  },
+  {
+   "name": "desktop-file-utils",
+   "version": "0.28-1"
+  },
+  {
+   "name": "device-mapper",
+   "version": "2.03.42-1"
+  },
+  {
+   "name": "djvulibre",
+   "version": "3.5.30.1-1"
+  },
+  {
+   "name": "double-conversion",
+   "version": "3.4.0-1"
+  },
+  {
+   "name": "duktape",
+   "version": "2.7.0-7"
+  },
+  {
+   "name": "e2fsprogs",
+   "version": "1.47.4-1"
+  },
+  {
+   "name": "elfutils",
+   "version": "0.196-1"
+  },
+  {
+   "name": "enchant",
+   "version": "2.8.16-1"
+  },
+  {
+   "name": "evince",
+   "version": "1:48.4-1"
+  },
+  {
+   "name": "exempi",
+   "version": "2.6.6-3"
+  },
+  {
+   "name": "exiv2",
+   "version": "0.28.8-2"
+  },
+  {
+   "name": "expat",
+   "version": "2.8.3-1"
+  },
+  {
+   "name": "fastfetch",
+   "version": "2.67.1-1"
+  },
+  {
+   "name": "fcft",
+   "version": "3.3.3-1"
+  },
+  {
+   "name": "ffmpeg",
+   "version": "2:9.0.1-4"
+  },
+  {
+   "name": "ffmpegthumbnailer",
+   "version": "2.3.1-1"
+  },
+  {
+   "name": "fftw",
+   "version": "3.3.11-1"
+  },
+  {
+   "name": "file",
+   "version": "5.48-1"
+  },
+  {
+   "name": "filesystem",
+   "version": "2025.10.12-1"
+  },
+  {
+   "name": "findutils",
+   "version": "4.11.0-1"
+  },
+  {
+   "name": "flac",
+   "version": "1.5.0-1"
+  },
+  {
+   "name": "fontconfig",
+   "version": "2:2.18.3-2"
+  },
+  {
+   "name": "foot",
+   "version": "1.27.0-1"
+  },
+  {
+   "name": "freeglut",
+   "version": "3.8.0-1"
+  },
+  {
+   "name": "freetype2",
+   "version": "2.14.3-1"
+  },
+  {
+   "name": "fribidi",
+   "version": "1.0.16-2"
+  },
+  {
+   "name": "fuse-common",
+   "version": "3.18.2-1"
+  },
+  {
+   "name": "fuse3",
+   "version": "3.18.2-1"
+  },
+  {
+   "name": "gawk",
+   "version": "5.4.1-1"
+  },
+  {
+   "name": "gcc-libs",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "gcr-4",
+   "version": "4.4.0.1-1"
+  },
+  {
+   "name": "gdbm",
+   "version": "1.26-2"
+  },
+  {
+   "name": "gdk-pixbuf2",
+   "version": "2.44.6-2"
+  },
+  {
+   "name": "gettext",
+   "version": "1.0-2"
+  },
+  {
+   "name": "gexiv2",
+   "version": "0.16.2-2"
+  },
+  {
+   "name": "gexiv2-common",
+   "version": "0.16.2-2"
+  },
+  {
+   "name": "ghostscript",
+   "version": "10.07.1-1"
+  },
+  {
+   "name": "giflib",
+   "version": "6.1.3-2"
+  },
+  {
+   "name": "git",
+   "version": "2.55.0-1"
+  },
+  {
+   "name": "glib-networking",
+   "version": "1:2.80.1-1"
+  },
+  {
+   "name": "glib2",
+   "version": "2.88.3-1"
+  },
+  {
+   "name": "glibc",
+   "version": "2.43+r22+g8362e8ce10b2-2"
+  },
+  {
+   "name": "glslang",
+   "version": "1:1.4.357.0-1"
+  },
+  {
+   "name": "glu",
+   "version": "9.0.3-3"
+  },
+  {
+   "name": "glycin",
+   "version": "2.1.5-2"
+  },
+  {
+   "name": "glycin-gtk4",
+   "version": "2.1.5-2"
+  },
+  {
+   "name": "gmp",
+   "version": "6.3.0-3"
+  },
+  {
+   "name": "gnome-autoar",
+   "version": "0.5.1-1"
+  },
+  {
+   "name": "gnome-desktop",
+   "version": "1:44.5-1"
+  },
+  {
+   "name": "gnome-desktop-4",
+   "version": "1:44.5-1"
+  },
+  {
+   "name": "gnome-desktop-common",
+   "version": "1:44.5-1"
+  },
+  {
+   "name": "gnulib-l10n",
+   "version": "20241231-1"
+  },
+  {
+   "name": "gnupg",
+   "version": "2.4.9-3"
+  },
+  {
+   "name": "gnutls",
+   "version": "3.8.13-2"
+  },
+  {
+   "name": "gperftools",
+   "version": "2.18.1-1"
+  },
+  {
+   "name": "gpgme",
+   "version": "2.1.2-1"
+  },
+  {
+   "name": "gpgmepp",
+   "version": "2.1.0-1"
+  },
+  {
+   "name": "graphene",
+   "version": "1.10.8-2.1"
+  },
+  {
+   "name": "graphite",
+   "version": "1:1.3.15-1"
+  },
+  {
+   "name": "grep",
+   "version": "3.12-2"
+  },
+  {
+   "name": "grim",
+   "version": "1.5.0-2"
+  },
+  {
+   "name": "gsettings-desktop-schemas",
+   "version": "50.1-1"
+  },
+  {
+   "name": "gsettings-system-schemas",
+   "version": "50.1-1"
+  },
+  {
+   "name": "gsfonts",
+   "version": "20200910-6"
+  },
+  {
+   "name": "gsm",
+   "version": "1.0.24-1"
+  },
+  {
+   "name": "gspell",
+   "version": "1.14.4-1"
+  },
+  {
+   "name": "gssdp",
+   "version": "1.6.6-1"
+  },
+  {
+   "name": "gst-plugins-bad-libs",
+   "version": "1.28.6-3"
+  },
+  {
+   "name": "gst-plugins-base-libs",
+   "version": "1.28.6-3"
+  },
+  {
+   "name": "gstreamer",
+   "version": "1.28.6-3"
+  },
+  {
+   "name": "gtest",
+   "version": "1.17.0-2"
+  },
+  {
+   "name": "gtk-update-icon-cache",
+   "version": "1:4.22.4-1"
+  },
+  {
+   "name": "gtk3",
+   "version": "1:3.24.52-1"
+  },
+  {
+   "name": "gtk4",
+   "version": "1:4.22.4-1"
+  },
+  {
+   "name": "gtk4-layer-shell",
+   "version": "1.3.0-1"
+  },
+  {
+   "name": "gupnp",
+   "version": "1:1.6.10-1"
+  },
+  {
+   "name": "gupnp-dlna",
+   "version": "0.12.0-5"
+  },
+  {
+   "name": "gupnp-igd",
+   "version": "1.6.0-2"
+  },
+  {
+   "name": "gvfs",
+   "version": "1.60.2-4"
+  },
+  {
+   "name": "gzip",
+   "version": "1.14-2"
+  },
+  {
+   "name": "harfbuzz",
+   "version": "14.4.0-1"
+  },
+  {
+   "name": "hicolor-icon-theme",
+   "version": "0.18-1"
+  },
+  {
+   "name": "hidapi",
+   "version": "0.15.0-1"
+  },
+  {
+   "name": "highway",
+   "version": "1.4.0-1"
+  },
+  {
+   "name": "hwdata",
+   "version": "0.410-1"
+  },
+  {
+   "name": "hwloc",
+   "version": "2.14.0-1"
+  },
+  {
+   "name": "hyprcursor",
+   "version": "0.1.13-7"
+  },
+  {
+   "name": "hyprgraphics",
+   "version": "0.5.1-4"
+  },
+  {
+   "name": "hyprland",
+   "version": "0.56.1-3"
+  },
+  {
+   "name": "hyprland-guiutils",
+   "version": "0.2.2-2"
+  },
+  {
+   "name": "hyprlang",
+   "version": "0.6.8-5"
+  },
+  {
+   "name": "hyprtoolkit",
+   "version": "0.5.4-4"
+  },
+  {
+   "name": "hyprutils",
+   "version": "0.14.1-1"
+  },
+  {
+   "name": "hyprwayland-scanner",
+   "version": "0.4.6-1"
+  },
+  {
+   "name": "hyprwire",
+   "version": "0.3.1-3"
+  },
+  {
+   "name": "iana-etc",
+   "version": "20260617-1"
+  },
+  {
+   "name": "icu",
+   "version": "78.3-1"
+  },
+  {
+   "name": "ijs",
+   "version": "0.35-7"
+  },
+  {
+   "name": "imagemagick",
+   "version": "7.1.2.30-1"
+  },
+  {
+   "name": "imath",
+   "version": "3.2.3-1"
+  },
+  {
+   "name": "imv",
+   "version": "5.0.1-2"
+  },
+  {
+   "name": "iniparser",
+   "version": "4.2.6-2"
+  },
+  {
+   "name": "iproute2",
+   "version": "7.2.0-1"
+  },
+  {
+   "name": "iptables",
+   "version": "1:1.8.13-1"
+  },
+  {
+   "name": "iputils",
+   "version": "20250605-1"
+  },
+  {
+   "name": "iso-codes",
+   "version": "4.20.1-1"
+  },
+  {
+   "name": "jack2",
+   "version": "1.9.22-2"
+  },
+  {
+   "name": "jansson",
+   "version": "2.15.1-1"
+  },
+  {
+   "name": "jasper",
+   "version": "4.2.9-1"
+  },
+  {
+   "name": "jbig2dec",
+   "version": "0.20-1"
+  },
+  {
+   "name": "jbigkit",
+   "version": "2.1-8"
+  },
+  {
+   "name": "jemalloc",
+   "version": "1:5.3.1-3"
+  },
+  {
+   "name": "jq",
+   "version": "1.8.2-1"
+  },
+  {
+   "name": "json-c",
+   "version": "0.19-1"
+  },
+  {
+   "name": "json-glib",
+   "version": "1.10.8-1"
+  },
+  {
+   "name": "kbd",
+   "version": "2.10.0-1"
+  },
+  {
+   "name": "keyutils",
+   "version": "1.6.3-4"
+  },
+  {
+   "name": "kmod",
+   "version": "34.2-1"
+  },
+  {
+   "name": "krb5",
+   "version": "1.22.2-1"
+  },
+  {
+   "name": "l-smash",
+   "version": "2.14.5-4"
+  },
+  {
+   "name": "lame",
+   "version": "4.0-1"
+  },
+  {
+   "name": "lcms2",
+   "version": "2.19.1-1"
+  },
+  {
+   "name": "leancrypto",
+   "version": "1.8.0-1"
+  },
+  {
+   "name": "less",
+   "version": "1:704-1"
+  },
+  {
+   "name": "libadwaita",
+   "version": "1:1.9.3-1"
+  },
+  {
+   "name": "libarchive",
+   "version": "3.8.9-1"
+  },
+  {
+   "name": "libasan",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "libass",
+   "version": "0.17.5-1"
+  },
+  {
+   "name": "libassuan",
+   "version": "3.0.0-1"
+  },
+  {
+   "name": "libasyncns",
+   "version": "1:0.8+r3+g68cd5af-3"
+  },
+  {
+   "name": "libatasmart",
+   "version": "0.19-8"
+  },
+  {
+   "name": "libatomic",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "libavc1394",
+   "version": "0.5.4-7"
+  },
+  {
+   "name": "libb2",
+   "version": "0.98.1-3"
+  },
+  {
+   "name": "libblake3",
+   "version": "1.8.7-1"
+  },
+  {
+   "name": "libblockdev",
+   "version": "3.5.0-2"
+  },
+  {
+   "name": "libblockdev-crypto",
+   "version": "3.5.0-2"
+  },
+  {
+   "name": "libblockdev-fs",
+   "version": "3.5.0-2"
+  },
+  {
+   "name": "libblockdev-loop",
+   "version": "3.5.0-2"
+  },
+  {
+   "name": "libblockdev-mdraid",
+   "version": "3.5.0-2"
+  },
+  {
+   "name": "libblockdev-nvme",
+   "version": "3.5.0-2"
+  },
+  {
+   "name": "libblockdev-part",
+   "version": "3.5.0-2"
+  },
+  {
+   "name": "libblockdev-smart",
+   "version": "3.5.0-2"
+  },
+  {
+   "name": "libblockdev-swap",
+   "version": "3.5.0-2"
+  },
+  {
+   "name": "libbluray",
+   "version": "1.5.0-1"
+  },
+  {
+   "name": "libbpf",
+   "version": "1.7.0-1"
+  },
+  {
+   "name": "libbs2b",
+   "version": "3.1.0-10"
+  },
+  {
+   "name": "libbsd",
+   "version": "0.12.2-2"
+  },
+  {
+   "name": "libbytesize",
+   "version": "2.12-3"
+  },
+  {
+   "name": "libcap",
+   "version": "2.78-1"
+  },
+  {
+   "name": "libcap-ng",
+   "version": "0.9.5-1"
+  },
+  {
+   "name": "libcdio",
+   "version": "2.4.0-1"
+  },
+  {
+   "name": "libcdio-paranoia",
+   "version": "10.2+2.0.2-3"
+  },
+  {
+   "name": "libcgif",
+   "version": "0.5.3-1"
+  },
+  {
+   "name": "libclc",
+   "version": "22.1.8-2"
+  },
+  {
+   "name": "libcloudproviders",
+   "version": "0.4.1-1"
+  },
+  {
+   "name": "libcolord",
+   "version": "1.4.8-1"
+  },
+  {
+   "name": "libcue",
+   "version": "2.3.0-1"
+  },
+  {
+   "name": "libcups",
+   "version": "2:2.4.19-1"
+  },
+  {
+   "name": "libdaemon",
+   "version": "0.14-6"
+  },
+  {
+   "name": "libdatrie",
+   "version": "0.2.14-1"
+  },
+  {
+   "name": "libde265",
+   "version": "1.1.1-1"
+  },
+  {
+   "name": "libdecor",
+   "version": "0.2.5-1"
+  },
+  {
+   "name": "libdeflate",
+   "version": "1.26-1"
+  },
+  {
+   "name": "libdisplay-info",
+   "version": "0.3.0-1"
+  },
+  {
+   "name": "libdovi",
+   "version": "3.4.0-1"
+  },
+  {
+   "name": "libdrm",
+   "version": "2.4.134-1"
+  },
+  {
+   "name": "libdvdnav",
+   "version": "7.0.0-1"
+  },
+  {
+   "name": "libdvdread",
+   "version": "7.1.1-1"
+  },
+  {
+   "name": "libdwarf",
+   "version": "1:2.3.2-1"
+  },
+  {
+   "name": "libebur128",
+   "version": "1.2.6-2"
+  },
+  {
+   "name": "libedit",
+   "version": "20260512_3.1-1"
+  },
+  {
+   "name": "libei",
+   "version": "1.6.0-1"
+  },
+  {
+   "name": "libelf",
+   "version": "0.196-1"
+  },
+  {
+   "name": "libepoxy",
+   "version": "1.5.10-3"
+  },
+  {
+   "name": "libevdev",
+   "version": "1.13.7-1"
+  },
+  {
+   "name": "libevent",
+   "version": "2.1.13-2"
+  },
+  {
+   "name": "libexif",
+   "version": "0.6.26-1"
+  },
+  {
+   "name": "libfdk-aac",
+   "version": "2.0.3-2"
+  },
+  {
+   "name": "libffi",
+   "version": "3.8.0-1"
+  },
+  {
+   "name": "libfontenc",
+   "version": "1.1.9-1"
+  },
+  {
+   "name": "libfreeaptx",
+   "version": "0.2.2-1"
+  },
+  {
+   "name": "libfyaml",
+   "version": "0.9.6-3"
+  },
+  {
+   "name": "libgcc",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "libgcrypt",
+   "version": "1.12.3-1"
+  },
+  {
+   "name": "libgfortran",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "libglvnd",
+   "version": "1.7.0-3"
+  },
+  {
+   "name": "libgomp",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "libgpg-error",
+   "version": "1.61-1"
+  },
+  {
+   "name": "libgsf",
+   "version": "1.14.58-1"
+  },
+  {
+   "name": "libgudev",
+   "version": "238-3"
+  },
+  {
+   "name": "libgxps",
+   "version": "0.3.2-5"
+  },
+  {
+   "name": "libhandy",
+   "version": "1.8.3-2"
+  },
+  {
+   "name": "libheif",
+   "version": "1.23.2-1"
+  },
+  {
+   "name": "libice",
+   "version": "1.1.2-1"
+  },
+  {
+   "name": "libidn",
+   "version": "1.44-1"
+  },
+  {
+   "name": "libidn2",
+   "version": "2.3.8-1"
+  },
+  {
+   "name": "libiec61883",
+   "version": "1.2.0-9"
+  },
+  {
+   "name": "libimagequant",
+   "version": "4.4.1-2"
+  },
+  {
+   "name": "libimobiledevice",
+   "version": "1.4.0-2"
+  },
+  {
+   "name": "libimobiledevice-glue",
+   "version": "1.3.2-1"
+  },
+  {
+   "name": "libinih",
+   "version": "62-2"
+  },
+  {
+   "name": "libinput",
+   "version": "1.31.3-1"
+  },
+  {
+   "name": "libiptcdata",
+   "version": "1.0.5-5"
+  },
+  {
+   "name": "libjpeg-turbo",
+   "version": "3.2.0-2"
+  },
+  {
+   "name": "libjxl",
+   "version": "0.12.0-1"
+  },
+  {
+   "name": "libksba",
+   "version": "1.8.1-1"
+  },
+  {
+   "name": "liblc3",
+   "version": "1.1.3-2"
+  },
+  {
+   "name": "libldac",
+   "version": "2.0.2.6-1"
+  },
+  {
+   "name": "libldap",
+   "version": "2.6.13-1"
+  },
+  {
+   "name": "liblqr",
+   "version": "0.4.3-1"
+  },
+  {
+   "name": "liblsan",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "libmakepkg-dropins",
+   "version": "20-2"
+  },
+  {
+   "name": "libmd",
+   "version": "1.2.0-1"
+  },
+  {
+   "name": "libmng",
+   "version": "2.0.3-4"
+  },
+  {
+   "name": "libmnl",
+   "version": "1.0.5-2"
+  },
+  {
+   "name": "libmodplug",
+   "version": "0.8.9.0-7"
+  },
+  {
+   "name": "libmysofa",
+   "version": "1.3.5-1"
+  },
+  {
+   "name": "libnautilus-extension",
+   "version": "50.3-1"
+  },
+  {
+   "name": "libnetfilter_conntrack",
+   "version": "1.1.1-1"
+  },
+  {
+   "name": "libnfnetlink",
+   "version": "1.0.2-2"
+  },
+  {
+   "name": "libnftnl",
+   "version": "1.3.1-1"
+  },
+  {
+   "name": "libnghttp2",
+   "version": "1.70.0-1"
+  },
+  {
+   "name": "libnghttp3",
+   "version": "1.18.0-1"
+  },
+  {
+   "name": "libngtcp2",
+   "version": "1.25.0-1"
+  },
+  {
+   "name": "libnice",
+   "version": "0.1.23-1"
+  },
+  {
+   "name": "libnl",
+   "version": "3.12.0-1"
+  },
+  {
+   "name": "libnotify",
+   "version": "0.8.8-1"
+  },
+  {
+   "name": "libnsbmp",
+   "version": "0.1.7-2"
+  },
+  {
+   "name": "libnsgif",
+   "version": "1.0.0-2"
+  },
+  {
+   "name": "libnsl",
+   "version": "2.0.1-2"
+  },
+  {
+   "name": "libnvme",
+   "version": "1.16.2-2"
+  },
+  {
+   "name": "libobjc",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "libogg",
+   "version": "1.3.6-1"
+  },
+  {
+   "name": "libopenmpt",
+   "version": "0.8.9-1"
+  },
+  {
+   "name": "libosinfo",
+   "version": "1.12.0-3"
+  },
+  {
+   "name": "libp11-kit",
+   "version": "0.26.5-1"
+  },
+  {
+   "name": "libpaper",
+   "version": "2.2.8-1"
+  },
+  {
+   "name": "libpcap",
+   "version": "1.10.6-1"
+  },
+  {
+   "name": "libpciaccess",
+   "version": "0.19-1"
+  },
+  {
+   "name": "libpgm",
+   "version": "5.3.128-4"
+  },
+  {
+   "name": "libpipewire",
+   "version": "1:1.6.8-1"
+  },
+  {
+   "name": "libplacebo",
+   "version": "7.360.1-6"
+  },
+  {
+   "name": "libplist",
+   "version": "2.7.0-3"
+  },
+  {
+   "name": "libpng",
+   "version": "1.6.58-2"
+  },
+  {
+   "name": "libportal",
+   "version": "0.10.0-1"
+  },
+  {
+   "name": "libportal-gtk4",
+   "version": "0.10.0-1"
+  },
+  {
+   "name": "libproxy",
+   "version": "0.5.12-1"
+  },
+  {
+   "name": "libpsl",
+   "version": "0.21.5-2"
+  },
+  {
+   "name": "libpulse",
+   "version": "17.0+r98+gb096704c0-1"
+  },
+  {
+   "name": "libquadmath",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "libraqm",
+   "version": "0.11.0-1"
+  },
+  {
+   "name": "libraw1394",
+   "version": "2.1.2-4"
+  },
+  {
+   "name": "librsvg",
+   "version": "2:2.62.3-1"
+  },
+  {
+   "name": "libsamplerate",
+   "version": "0.2.2-3"
+  },
+  {
+   "name": "libsasl",
+   "version": "2.1.28-5"
+  },
+  {
+   "name": "libseccomp",
+   "version": "2.6.0-1"
+  },
+  {
+   "name": "libsecret",
+   "version": "0.21.7-1"
+  },
+  {
+   "name": "libsixel",
+   "version": "1.10.5-1"
+  },
+  {
+   "name": "libsm",
+   "version": "1.2.6-1"
+  },
+  {
+   "name": "libsndfile",
+   "version": "1.2.2-4"
+  },
+  {
+   "name": "libsodium",
+   "version": "1.0.22-1"
+  },
+  {
+   "name": "libsoup3",
+   "version": "3.6.6-2"
+  },
+  {
+   "name": "libsoxr",
+   "version": "0.1.3-5"
+  },
+  {
+   "name": "libspectre",
+   "version": "0.2.12-2"
+  },
+  {
+   "name": "libssh",
+   "version": "0.12.2-1"
+  },
+  {
+   "name": "libssh2",
+   "version": "1.11.1-7"
+  },
+  {
+   "name": "libstdc++",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "libstemmer",
+   "version": "3.1.1-1"
+  },
+  {
+   "name": "libsynctex",
+   "version": "2026.0-2"
+  },
+  {
+   "name": "libsysprof-capture",
+   "version": "50.0-6"
+  },
+  {
+   "name": "libtasn1",
+   "version": "4.21.0-1"
+  },
+  {
+   "name": "libtatsu",
+   "version": "1.0.5-1"
+  },
+  {
+   "name": "libthai",
+   "version": "0.1.30-1"
+  },
+  {
+   "name": "libtheora",
+   "version": "1.2.0-1"
+  },
+  {
+   "name": "libtiff",
+   "version": "4.7.2-1"
+  },
+  {
+   "name": "libtirpc",
+   "version": "1.3.7-1"
+  },
+  {
+   "name": "libtool",
+   "version": "2.6.0+r23+gb08cb0a0-1"
+  },
+  {
+   "name": "libtsan",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "libubsan",
+   "version": "16.1.1+r12+g301eb08fa2c5-1"
+  },
+  {
+   "name": "libunibreak",
+   "version": "7.0-1"
+  },
+  {
+   "name": "libunistring",
+   "version": "1.4.2-1"
+  },
+  {
+   "name": "libunwind",
+   "version": "1.8.2-1"
+  },
+  {
+   "name": "liburing",
+   "version": "2.15-1"
+  },
+  {
+   "name": "libusb",
+   "version": "1.0.30-1"
+  },
+  {
+   "name": "libusbmuxd",
+   "version": "2.1.1-2"
+  },
+  {
+   "name": "libutf8proc",
+   "version": "2.11.3-1"
+  },
+  {
+   "name": "libva",
+   "version": "2.24.1-1"
+  },
+  {
+   "name": "libvdpau",
+   "version": "1.5-4"
+  },
+  {
+   "name": "libverto",
+   "version": "0.3.2-6"
+  },
+  {
+   "name": "libvips",
+   "version": "8.18.5-1"
+  },
+  {
+   "name": "libvorbis",
+   "version": "1.3.7-4"
+  },
+  {
+   "name": "libvpx",
+   "version": "1.17.0-1"
+  },
+  {
+   "name": "libwacom",
+   "version": "2.19.1-1"
+  },
+  {
+   "name": "libwebp",
+   "version": "1.6.0-2"
+  },
+  {
+   "name": "libwireplumber",
+   "version": "0.5.15-1"
+  },
+  {
+   "name": "libx11",
+   "version": "1.8.13-1"
+  },
+  {
+   "name": "libxau",
+   "version": "1.0.12-1"
+  },
+  {
+   "name": "libxcb",
+   "version": "1.17.0-1"
+  },
+  {
+   "name": "libxcomposite",
+   "version": "0.4.7-1"
+  },
+  {
+   "name": "libxcrypt",
+   "version": "4.5.2-1"
+  },
+  {
+   "name": "libxcursor",
+   "version": "1.2.3-1"
+  },
+  {
+   "name": "libxcvt",
+   "version": "0.1.3-1"
+  },
+  {
+   "name": "libxdamage",
+   "version": "1.1.7-1"
+  },
+  {
+   "name": "libxdmcp",
+   "version": "1.1.5-2"
+  },
+  {
+   "name": "libxext",
+   "version": "1.3.7-1"
+  },
+  {
+   "name": "libxfixes",
+   "version": "6.0.2-1"
+  },
+  {
+   "name": "libxfont2",
+   "version": "2.0.9-1"
+  },
+  {
+   "name": "libxft",
+   "version": "2.3.9-1"
+  },
+  {
+   "name": "libxi",
+   "version": "1.8.3-1"
+  },
+  {
+   "name": "libxinerama",
+   "version": "1.1.6-1"
+  },
+  {
+   "name": "libxkbcommon",
+   "version": "1.13.2-1"
+  },
+  {
+   "name": "libxkbcommon-x11",
+   "version": "1.13.2-1"
+  },
+  {
+   "name": "libxkbfile",
+   "version": "1.2.0-1"
+  },
+  {
+   "name": "libxml2",
+   "version": "2.15.3-1"
+  },
+  {
+   "name": "libxmlb",
+   "version": "0.3.29-1"
+  },
+  {
+   "name": "libxpresent",
+   "version": "1.0.2-1"
+  },
+  {
+   "name": "libxrandr",
+   "version": "1.5.5-1"
+  },
+  {
+   "name": "libxrender",
+   "version": "0.9.12-1"
+  },
+  {
+   "name": "libxshmfence",
+   "version": "1.3.3-1"
+  },
+  {
+   "name": "libxslt",
+   "version": "1.1.45-2"
+  },
+  {
+   "name": "libxss",
+   "version": "1.2.5-1"
+  },
+  {
+   "name": "libxt",
+   "version": "1.3.1-1"
+  },
+  {
+   "name": "libxtst",
+   "version": "1.2.5-1"
+  },
+  {
+   "name": "libxv",
+   "version": "1.0.13-1"
+  },
+  {
+   "name": "libxxf86vm",
+   "version": "1.1.7-1"
+  },
+  {
+   "name": "libzip",
+   "version": "1.11.4-1"
+  },
+  {
+   "name": "licenses",
+   "version": "20240728-1"
+  },
+  {
+   "name": "lilv",
+   "version": "0.28.0-1"
+  },
+  {
+   "name": "linux-api-headers",
+   "version": "7.2-1"
+  },
+  {
+   "name": "llvm-libs",
+   "version": "22.1.8-2"
+  },
+  {
+   "name": "lm_sensors",
+   "version": "1:3.6.2-1"
+  },
+  {
+   "name": "lmdb",
+   "version": "0.9.35-1"
+  },
+  {
+   "name": "localsearch",
+   "version": "3.11.1-2"
+  },
+  {
+   "name": "lua",
+   "version": "5.5.1-1"
+  },
+  {
+   "name": "lua54",
+   "version": "5.4.9-1"
+  },
+  {
+   "name": "luajit",
+   "version": "2.1.1787165859+1ee778a-1"
+  },
+  {
+   "name": "lv2",
+   "version": "1.18.10-2"
+  },
+  {
+   "name": "lz4",
+   "version": "1:1.10.0-2"
+  },
+  {
+   "name": "lzo",
+   "version": "2.10-5"
+  },
+  {
+   "name": "md4c",
+   "version": "0.5.3-1"
+  },
+  {
+   "name": "mdadm",
+   "version": "4.6-2"
+  },
+  {
+   "name": "mesa",
+   "version": "1:26.2.1-1"
+  },
+  {
+   "name": "mesa-utils",
+   "version": "9.0.0-7"
+  },
+  {
+   "name": "minizip",
+   "version": "1:1.3.2-3"
+  },
+  {
+   "name": "mpdecimal",
+   "version": "4.0.1-3"
+  },
+  {
+   "name": "mpfr",
+   "version": "4.2.2-1"
+  },
+  {
+   "name": "mpg123",
+   "version": "1.33.7-1"
+  },
+  {
+   "name": "mpv",
+   "version": "1:0.41.0-6"
+  },
+  {
+   "name": "mtdev",
+   "version": "1.1.7-1"
+  },
+  {
+   "name": "mujs",
+   "version": "1.3.9-1"
+  },
+  {
+   "name": "muparser",
+   "version": "2.3.5-2"
+  },
+  {
+   "name": "nano",
+   "version": "9.2-1"
+  },
+  {
+   "name": "nautilus",
+   "version": "50.3-1"
+  },
+  {
+   "name": "ncurses",
+   "version": "6.6-2"
+  },
+  {
+   "name": "nettle",
+   "version": "4.0-1"
+  },
+  {
+   "name": "nftables",
+   "version": "1:1.1.6-3"
+  },
+  {
+   "name": "noto-fonts",
+   "version": "1:2026.08.01-1"
+  },
+  {
+   "name": "noto-fonts-cjk",
+   "version": "20240730-1"
+  },
+  {
+   "name": "noto-fonts-emoji",
+   "version": "1:2.051-1"
+  },
+  {
+   "name": "npth",
+   "version": "1.8-1"
+  },
+  {
+   "name": "nspr",
+   "version": "4.40-1"
+  },
+  {
+   "name": "nss",
+   "version": "3.128-1"
+  },
+  {
+   "name": "ocl-icd",
+   "version": "2.3.5-1"
+  },
+  {
+   "name": "onetbb",
+   "version": "2023.1.0-1"
+  },
+  {
+   "name": "oniguruma",
+   "version": "6.9.10-1"
+  },
+  {
+   "name": "openal",
+   "version": "1.25.2-2"
+  },
+  {
+   "name": "opencore-amr",
+   "version": "0.1.6-2"
+  },
+  {
+   "name": "openexr",
+   "version": "3.4.15-1"
+  },
+  {
+   "name": "openh264",
+   "version": "2.6.0-2"
+  },
+  {
+   "name": "openjpeg2",
+   "version": "2.5.4-1"
+  },
+  {
+   "name": "openjph",
+   "version": "0.31.0-1"
+  },
+  {
+   "name": "openssh",
+   "version": "10.5p1-1"
+  },
+  {
+   "name": "openssl",
+   "version": "3.6.4-1"
+  },
+  {
+   "name": "opus",
+   "version": "1.6.1-1"
+  },
+  {
+   "name": "orc",
+   "version": "0.4.43-1"
+  },
+  {
+   "name": "osinfo-db",
+   "version": "20260812-1"
+  },
+  {
+   "name": "p11-kit",
+   "version": "0.26.5-1"
+  },
+  {
+   "name": "pacman",
+   "version": "7.1.0.r9.g54d9411-2"
+  },
+  {
+   "name": "pacman-mirrorlist",
+   "version": "20260411-2"
+  },
+  {
+   "name": "pam",
+   "version": "1.7.2-2"
+  },
+  {
+   "name": "pambase",
+   "version": "20260616-1"
+  },
+  {
+   "name": "pamixer",
+   "version": "1.6-3"
+  },
+  {
+   "name": "pango",
+   "version": "1:1.58.2-1"
+  },
+  {
+   "name": "parted",
+   "version": "3.7-1"
+  },
+  {
+   "name": "pciutils",
+   "version": "3.15.0-1"
+  },
+  {
+   "name": "pcre2",
+   "version": "10.47-1"
+  },
+  {
+   "name": "perl",
+   "version": "5.42.2-2"
+  },
+  {
+   "name": "perl-error",
+   "version": "0.17030-3"
+  },
+  {
+   "name": "perl-mailtools",
+   "version": "2.22-3"
+  },
+  {
+   "name": "perl-timedate",
+   "version": "2.35-1"
+  },
+  {
+   "name": "pinentry",
+   "version": "1.3.3-1"
+  },
+  {
+   "name": "pipewire",
+   "version": "1:1.6.8-1"
+  },
+  {
+   "name": "pipewire-audio",
+   "version": "1:1.6.8-1"
+  },
+  {
+   "name": "pipewire-pulse",
+   "version": "1:1.6.8-1"
+  },
+  {
+   "name": "pixman",
+   "version": "0.46.4-1.1"
+  },
+  {
+   "name": "polkit",
+   "version": "127-3"
+  },
+  {
+   "name": "poppler",
+   "version": "26.08.0-1"
+  },
+  {
+   "name": "poppler-data",
+   "version": "0.4.12-2"
+  },
+  {
+   "name": "poppler-glib",
+   "version": "26.08.0-1"
+  },
+  {
+   "name": "popt",
+   "version": "1.19-2"
+  },
+  {
+   "name": "portaudio",
+   "version": "1:19.7.0-4"
+  },
+  {
+   "name": "procps-ng",
+   "version": "4.0.7-1"
+  },
+  {
+   "name": "psmisc",
+   "version": "23.7-2"
+  },
+  {
+   "name": "pugixml",
+   "version": "1.16-1"
+  },
+  {
+   "name": "python",
+   "version": "3.14.7-1"
+  },
+  {
+   "name": "qoi",
+   "version": "r350.4461cc3-1"
+  },
+  {
+   "name": "qt6-5compat",
+   "version": "6.11.2-1"
+  },
+  {
+   "name": "qt6-base",
+   "version": "6.11.2-3"
+  },
+  {
+   "name": "qt6-declarative",
+   "version": "6.11.2-1"
+  },
+  {
+   "name": "qt6-imageformats",
+   "version": "6.11.2-1"
+  },
+  {
+   "name": "qt6-multimedia",
+   "version": "6.11.2-1"
+  },
+  {
+   "name": "qt6-multimedia-ffmpeg",
+   "version": "6.11.2-1"
+  },
+  {
+   "name": "qt6-positioning",
+   "version": "6.11.2-1"
+  },
+  {
+   "name": "qt6-shadertools",
+   "version": "6.11.2-1"
+  },
+  {
+   "name": "qt6-svg",
+   "version": "6.11.2-1"
+  },
+  {
+   "name": "qt6-translations",
+   "version": "6.11.2-1"
+  },
+  {
+   "name": "qt6-wayland",
+   "version": "6.11.2-1"
+  },
+  {
+   "name": "quickshell",
+   "version": "0.3.1-1"
+  },
+  {
+   "name": "re2",
+   "version": "2:2025.11.05-6"
+  },
+  {
+   "name": "readline",
+   "version": "8.3.003-1"
+  },
+  {
+   "name": "rubberband",
+   "version": "4.0.0-2"
+  },
+  {
+   "name": "sbc",
+   "version": "2.2-1"
+  },
+  {
+   "name": "sdl2-compat",
+   "version": "2.32.70-1"
+  },
+  {
+   "name": "sdl3",
+   "version": "3.4.14-1"
+  },
+  {
+   "name": "seatd",
+   "version": "0.9.3-1"
+  },
+  {
+   "name": "sed",
+   "version": "4.10-2"
+  },
+  {
+   "name": "serd",
+   "version": "0.32.10-1"
+  },
+  {
+   "name": "shaderc",
+   "version": "2026.3-1"
+  },
+  {
+   "name": "shadow",
+   "version": "4.20.0.arch1-1"
+  },
+  {
+   "name": "shared-mime-info",
+   "version": "2.5.1-2"
+  },
+  {
+   "name": "slurp",
+   "version": "1.5.0-2"
+  },
+  {
+   "name": "snappy",
+   "version": "1.2.2-3"
+  },
+  {
+   "name": "sndio",
+   "version": "1.10.0-1"
+  },
+  {
+   "name": "socat",
+   "version": "1.8.1.3-1"
+  },
+  {
+   "name": "sord",
+   "version": "0.16.22-1"
+  },
+  {
+   "name": "spandsp",
+   "version": "0.0.6-7"
+  },
+  {
+   "name": "speex",
+   "version": "1.2.1-2"
+  },
+  {
+   "name": "speexdsp",
+   "version": "1.2.1-2"
+  },
+  {
+   "name": "spirv-tools",
+   "version": "1:1.4.357.0-1"
+  },
+  {
+   "name": "sqlite",
+   "version": "3.53.4-1"
+  },
+  {
+   "name": "sratom",
+   "version": "0.6.22-1"
+  },
+  {
+   "name": "srt",
+   "version": "1.5.7-1"
+  },
+  {
+   "name": "swaybg",
+   "version": "1.2.2-1"
+  },
+  {
+   "name": "systemd",
+   "version": "261.2-1"
+  },
+  {
+   "name": "systemd-libs",
+   "version": "261.2-1"
+  },
+  {
+   "name": "systemd-sysvcompat",
+   "version": "261.2-1"
+  },
+  {
+   "name": "tar",
+   "version": "1.35-5"
+  },
+  {
+   "name": "tinysparql",
+   "version": "3.11.1-1"
+  },
+  {
+   "name": "tomlplusplus",
+   "version": "3.4.0-1"
+  },
+  {
+   "name": "totem-pl-parser",
+   "version": "3.26.7-1"
+  },
+  {
+   "name": "tpm2-tss",
+   "version": "4.2.0-2"
+  },
+  {
+   "name": "tslib",
+   "version": "1.24-1"
+  },
+  {
+   "name": "ttf-jetbrains-mono-nerd",
+   "version": "3.5.1-2"
+  },
+  {
+   "name": "ttf-liberation",
+   "version": "2.1.5-2"
+  },
+  {
+   "name": "tzdata",
+   "version": "2026c-1"
+  },
+  {
+   "name": "uchardet",
+   "version": "0.0.8-4"
+  },
+  {
+   "name": "udisks2",
+   "version": "2.11.2-1"
+  },
+  {
+   "name": "upower",
+   "version": "1.91.3-1"
+  },
+  {
+   "name": "util-linux",
+   "version": "2.42.2-1"
+  },
+  {
+   "name": "util-linux-libs",
+   "version": "2.42.2-1"
+  },
+  {
+   "name": "v4l-utils",
+   "version": "1.32.0-2"
+  },
+  {
+   "name": "vapoursynth",
+   "version": "81-1"
+  },
+  {
+   "name": "vid.stab",
+   "version": "1.1.1-3"
+  },
+  {
+   "name": "vmaf",
+   "version": "3.2.0-1"
+  },
+  {
+   "name": "volume_key",
+   "version": "0.3.12-12"
+  },
+  {
+   "name": "vulkan-icd-loader",
+   "version": "1.4.357.0-1"
+  },
+  {
+   "name": "vulkan-tools",
+   "version": "1.4.357.0-1"
+  },
+  {
+   "name": "wayland",
+   "version": "1.26.0-1"
+  },
+  {
+   "name": "wayland-protocols",
+   "version": "1.49-1"
+  },
+  {
+   "name": "webrtc-audio-processing-1",
+   "version": "1.3-5"
+  },
+  {
+   "name": "which",
+   "version": "2.25-1"
+  },
+  {
+   "name": "wireplumber",
+   "version": "0.5.15-1"
+  },
+  {
+   "name": "wl-clipboard",
+   "version": "1:2.3.0-1"
+  },
+  {
+   "name": "woff2-font-awesome",
+   "version": "7.3.1-1"
+  },
+  {
+   "name": "wtype",
+   "version": "0.4-2"
+  },
+  {
+   "name": "x264",
+   "version": "3:0.165.r3222.b35605a-2"
+  },
+  {
+   "name": "x265",
+   "version": "4.3-1"
+  },
+  {
+   "name": "xcb-proto",
+   "version": "1.17.0-4"
+  },
+  {
+   "name": "xcb-util",
+   "version": "0.4.1-2"
+  },
+  {
+   "name": "xcb-util-cursor",
+   "version": "0.1.6-1"
+  },
+  {
+   "name": "xcb-util-errors",
+   "version": "1.0.1-2"
+  },
+  {
+   "name": "xcb-util-image",
+   "version": "0.4.1-3"
+  },
+  {
+   "name": "xcb-util-keysyms",
+   "version": "0.4.1-5"
+  },
+  {
+   "name": "xcb-util-renderutil",
+   "version": "0.3.10-2"
+  },
+  {
+   "name": "xcb-util-wm",
+   "version": "0.4.2-2"
+  },
+  {
+   "name": "xdg-desktop-portal",
+   "version": "1.22.1-2"
+  },
+  {
+   "name": "xdg-desktop-portal-gtk",
+   "version": "1.15.3-1"
+  },
+  {
+   "name": "xdg-user-dirs",
+   "version": "0.20-1"
+  },
+  {
+   "name": "xdg-user-dirs-gtk",
+   "version": "0.16-1"
+  },
+  {
+   "name": "xdg-utils",
+   "version": "1.2.1-2"
+  },
+  {
+   "name": "xkeyboard-config",
+   "version": "2.48-1"
+  },
+  {
+   "name": "xorg-fonts-encodings",
+   "version": "1.1.0-2"
+  },
+  {
+   "name": "xorg-server-common",
+   "version": "21.1.24-1"
+  },
+  {
+   "name": "xorg-setxkbmap",
+   "version": "1.3.5-1"
+  },
+  {
+   "name": "xorg-xkbcomp",
+   "version": "1.5.0-1"
+  },
+  {
+   "name": "xorg-xprop",
+   "version": "1.2.8-1"
+  },
+  {
+   "name": "xorg-xwayland",
+   "version": "24.1.13-1"
+  },
+  {
+   "name": "xorgproto",
+   "version": "2025.1-1"
+  },
+  {
+   "name": "xvidcore",
+   "version": "1.3.7-4"
+  },
+  {
+   "name": "xxhash",
+   "version": "0.8.3-1"
+  },
+  {
+   "name": "xz",
+   "version": "5.8.3-1"
+  },
+  {
+   "name": "yyjson",
+   "version": "0.12.0-1"
+  },
+  {
+   "name": "zeromq",
+   "version": "4.3.5-3"
+  },
+  {
+   "name": "zimg",
+   "version": "3.0.6-2"
+  },
+  {
+   "name": "zix",
+   "version": "0.8.2-1"
+  },
+  {
+   "name": "zlib",
+   "version": "1:1.3.2-3"
+  },
+  {
+   "name": "zlib-ng",
+   "version": "2.3.3-1"
+  },
+  {
+   "name": "zstd",
+   "version": "1.5.7-3"
+  }
+ ]
+}
