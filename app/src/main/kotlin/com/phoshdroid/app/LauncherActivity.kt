@@ -799,6 +799,10 @@ class LauncherActivity : AppCompatActivity() {
             // Raw fallback for standalone X input. During a desktop session ImeBridge
             // supplies a composing connection and delivers Unicode directly to the inner desktop.
             .putBoolean("enforceCharBasedInput", true)
+            // Omnihome: the special-keys bar, with SUPER (Hyprland's main modifier) next to ALT. The
+            // stock default has no Meta key, and its PREFERENCES button opens a screen this APK
+            // disables, so SUPER takes that slot. Keep in step with OMNIHOME_EXTRA_KEYS's test.
+            .putString("extra_keys_config", OMNIHOME_EXTRA_KEYS)
             // Immersive sticky fullscreen — keeps Android nav bar hidden so bottom-edge
             // swipes go to phosh instead of being consumed by the Android home gesture.
             .putBoolean("fullscreen", true)
@@ -1210,6 +1214,11 @@ class LauncherActivity : AppCompatActivity() {
 
     companion object {
         const val ACTION_SETTINGS = "com.phoshdroid.app.SETTINGS"
+
+        /** The special-keys bar (Termux extra-keys JSON): two rows, SUPER beside ALT. */
+        const val OMNIHOME_EXTRA_KEYS =
+            "[['ESC','/',{key: '-', popup: '|'},'HOME','UP','END','PGUP','PGDN']," +
+                " ['TAB','CTRL','ALT',{key: 'META', display: 'SUPER'},'LEFT','DOWN','RIGHT','KEYBOARD']]"
 
         // One switch shared by LauncherActivity and DisplayShiftMonitor: by
         // default a display size change is only recorded, because the guest

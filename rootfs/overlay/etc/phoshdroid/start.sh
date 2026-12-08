@@ -255,8 +255,6 @@ python3 /etc/phoshdroid/complete/omdroid-ime.py --launch &
 # Omnihome: `omarchy update` also updates the Android app (post-update hook).
 mkdir -p "$HOME/.config/omarchy/hooks/post-update.d"
 ln -sfn /etc/phoshdroid/complete/omnihome-post-update.sh "$HOME/.config/omarchy/hooks/post-update.d/90-omnihome-app"
-# Omnihome: apps tapped on the Android home screen are queued for the guest here.
-python3 /etc/phoshdroid/complete/omdroid-launch-inbox.py >> /tmp/omdroid-launch-inbox.log 2>&1 &
 
 for hook in /etc/phoshdroid/mem/session-start.sh /etc/phoshdroid/share/session-start.sh /etc/phoshdroid/complete/session-start.sh /etc/phoshdroid/audio/session-start.sh; do
     if [ -f "$hook" ]; then

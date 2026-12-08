@@ -52,8 +52,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP" />
-    <!-- Omnihome home screen: see every launchable app (package visibility, API 30+). A launcher
-         only needs the MAIN/LAUNCHER intent, not QUERY_ALL_PACKAGES. -->
+    <!-- Android apps in Omarchy's launcher: see every launchable app (package visibility, API 30+).
+         Listing launcher activities needs only the MAIN/LAUNCHER intent, not QUERY_ALL_PACKAGES. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -75,8 +75,8 @@
         <activity android:name=".settings.WifiJoinActivity" android:exported="false"
             android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- Omnihome: the Android home screen (launcher) for Android and Linux apps. Its own task,
-             so pressing Home from the Omarchy desktop never ends or reorders the desktop task. -->
+        <!-- Omnihome as the Home app: shows nothing, opens the Omarchy desktop (HomeActivity.kt).
+             Its own task, so pressing Home from the desktop never ends or reorders the desktop. -->
         <activity
             android:name=".HomeActivity"
             android:exported="true"
@@ -84,16 +84,24 @@
             android:launchMode="singleTask"
             android:taskAffinity="${applicationId}.home"
             android:stateNotNeeded="true"
-            android:clearTaskOnLaunch="true"
             android:excludeFromRecents="true"
-            android:resumeWhilePausing="true"
-            android:windowSoftInputMode="adjustPan|stateUnchanged"
-            android:screenOrientation="unspecified"
-            android:configChanges="screenSize|screenLayout|smallestScreenSize|orientation|density|uiMode|keyboard|keyboardHidden|navigation"
-            android:theme="@style/Theme.Omnihome.Home">
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Omnihome settings: also the gear in Android's App info screen. -->
+        <activity
+            android:name=".OmnihomeSettingsActivity"
+            android:exported="true"
+            android:label="@string/omnihome_settings_label"
+            android:taskAffinity="${applicationId}.settings">
+            <intent-filter>
+                <action android:name="android.intent.action.APPLICATION_PREFERENCES" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
