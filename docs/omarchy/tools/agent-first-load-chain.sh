@@ -17,7 +17,9 @@
 # before and after), everything staged is removed at the end, and the chain waits for the thermal
 # status it started with. The median table is printed last and written to <output dir>/summary.txt.
 set -uo pipefail
+export PATH="$HOME/Android/Sdk/platform-tools:$PATH"
 N=${TABLET_SERIAL:?set TABLET_SERIAL to the adb serial of the phone}
+command -v adb >/dev/null || { echo "adb is not on PATH; nothing was done" >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(git -C "$HERE" rev-parse --show-toplevel)
 O=${1:-$(mktemp -d -t agent-first-load.XXXXXX)}
