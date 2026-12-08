@@ -175,7 +175,18 @@ object GuestOverlay {
         entries: List<Entry>,
         guestRoot: File,
         openAsset: (String) -> InputStream,
-        stateFileName: String = STATE_FILE,
+    ): List<String> = sync(entries, guestRoot, openAsset, ::digestFile, STATE_FILE)
+
+    /**
+     * The same, into its own recorded state: a caller whose files are not guest scripts (the prefix
+     * seed) keeps a record of its own, so neither sync invalidates the other. The extra parameter is
+     * not last on purpose - a trailing lambda must keep binding to [openAsset].
+     */
+    fun sync(
+        entries: List<Entry>,
+        guestRoot: File,
+        openAsset: (String) -> InputStream,
+        stateFileName: String,
     ): List<String> = sync(entries, guestRoot, openAsset, ::digestFile, stateFileName)
 
     internal fun sync(
@@ -183,7 +194,14 @@ object GuestOverlay {
         guestRoot: File,
         openAsset: (String) -> InputStream,
         hashFile: (File, ByteArray) -> String,
-        stateFileName: String = STATE_FILE,
+    ): List<String> = sync(entries, guestRoot, openAsset, hashFile, STATE_FILE)
+
+    internal fun sync(
+        entries: List<Entry>,
+        guestRoot: File,
+        openAsset: (String) -> InputStream,
+        hashFile: (File, ByteArray) -> String,
+        stateFileName: String,
     ): List<String> {
         if (entries.isEmpty()) return emptyList()
         val changed = mutableListOf<String>()

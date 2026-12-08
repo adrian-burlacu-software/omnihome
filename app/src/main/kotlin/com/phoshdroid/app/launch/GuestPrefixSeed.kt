@@ -31,6 +31,16 @@ object GuestPrefixSeed {
     /** Guest-relative directory the seed is installed into, one subdirectory per catalogue model. */
     const val GUEST_DIR = "home/omarchy/.cache/omdroid/engine-kv-seed"
 
+    /**
+     * Where one guest path lives inside the APK: its path below [GUEST_DIR].
+     *
+     * Android's asset merger skips any directory whose name starts with a dot, and [GUEST_DIR] runs
+     * through `.cache`, so the asset tree keeps only `<model>/prefix.bin` and this maps the guest
+     * path back to it. Staging the guest path verbatim ships a manifest whose files are not in the
+     * APK - measured: the manifest arrived, the 290 MB seed did not.
+     */
+    fun assetPath(guestPath: String): String = guestPath.removePrefix("$GUEST_DIR/")
+
     /** Its own record, so a seed update never invalidates the guest-overlay record and back. */
     const val STATE_FILE = ".guest-prefix-seed-state"
 
@@ -50,5 +60,5 @@ object GuestPrefixSeed {
 class GuestPrefixSeedAssets(private val assets: AssetManager) {
     fun manifest(): List<GuestOverlay.Entry> = assets.open(GuestPrefixSeed.MANIFEST_ASSET).use(GuestPrefixSeed::manifest)
 
-    fun open(path: String): InputStream = assets.open("${GuestPrefixSeed.ASSET_ROOT}/$path")
+    fun open(path: String): InputStream = assets.open("${GuestPrefixSeed.ASSET_ROOT}/${GuestPrefixSeed.assetPath(path)}")
 }

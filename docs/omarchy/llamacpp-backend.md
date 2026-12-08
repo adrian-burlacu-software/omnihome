@@ -234,7 +234,10 @@ start with the seed behaves like a second start - about 6 s instead of 95 s.
   wrote it could never be offered. Pinned models and the engine binary are hashed by content now.
 - **How it reaches the guest.** `stageGuestPrefixSeed` (`app/build.gradle.kts`) verifies the seed against its own
   manifest and against this tree's `warmup_system_prompt()` digest, and stages it in the **tensorfold** asset root
-  only: the desktop APK carries none of it. `GuestPrefixSeed` writes it into
+  only: the desktop APK carries none of it. The asset is `guest-prefix-seed/<catalogue path>/<file>`, not the guest
+  path: Android's asset merger skips every directory whose name starts with a dot, and the guest path runs through
+  `.cache`, so the first build shipped the manifest and dropped the 290 MB file. `GuestPrefixSeed.assetPath` maps
+  the guest path back to the asset, and the APK check below is what catches a regression. `GuestPrefixSeed` writes it into
   `~/.cache/omdroid/engine-kv-seed/<catalogue path>/` once per seed version (its own recorded state; later starts
   only stat the file), and `omdroid-prefix-state.sh` links it into `engine-kv/prefix-<key>-<digest>.bin` when the
   key of the launch matches the manifest. A symlink, not a copy: the restore reads it once, a failed restore unlinks

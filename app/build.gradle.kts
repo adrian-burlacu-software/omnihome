@@ -400,23 +400,33 @@ val stageGuestPrefixSeed =
                     "the baked prefix seed is unusable (exit $exit): ${values.getProperty("message") ?: output.trim()}",
                 )
             }
-            for (model in values.getProperty("models", "").split(",").filter { it.isNotBlank() }) {
+            // Android's asset merger skips any directory whose name starts with a dot, and the guest
+            // path runs through .cache, so the asset tree keeps only <model>/<name> and
+            // GuestPrefixSeed.assetPath maps the guest path back to it. Staging the guest path
+            // verbatim ships a manifest whose files are not in the APK - measured on this round: the
+            // manifest arrived, the 290 MB seed did not.
+            val guestSeedDir = "home/omarchy/.cache/omdroid/engine-kv-seed"
+            val stagedModels = values.getProperty("models", "").split(",").filter { it.isNotBlank() }
+            for (model in stagedModels) {
                 val source = File(prefixSeedDir, model)
-                val target = File(assets, "guest-prefix-seed/home/omarchy/.cache/omdroid/engine-kv-seed/$model")
+                val target = File(assets, "guest-prefix-seed/$model")
                 target.mkdirs()
                 for (name in listOf("prefix.bin", "seed.properties")) {
                     File(source, name).copyTo(File(target, name), overwrite = true)
                 }
             }
             // The manifest the app reads (GuestPrefixSeed.MANIFEST_ASSET) and verifies on the phone:
-            // the same format as the guest overlay one, so one reader covers both.
-            val staged = File(assets, "guest-prefix-seed")
+            // the same format as the guest overlay one, so one reader covers both. Its paths are the
+            // GUEST paths the app installs to, not the asset paths.
             val entries =
-                staged.walkTopDown().filter { it.isFile }.sortedBy { it.relativeTo(assets).invariantSeparatorsPath }.toList()
+                stagedModels.flatMap { model ->
+                    listOf("prefix.bin", "seed.properties").map { name ->
+                        "$guestSeedDir/$model/$name" to File(File(assets, "guest-prefix-seed/$model"), name)
+                    }
+                }
             File(assets, "guest-prefix-seed.manifest").bufferedWriter().use { writer ->
                 writer.appendLine("omdroid-overlay-v1")
-                for (file in entries) {
-                    val path = file.relativeTo(assets).invariantSeparatorsPath
+                for ((path, file) in entries) {
                     require(path.none { it == '\t' || it == '\n' || it == '\r' })
                     val digest = MessageDigest.getInstance("SHA-256")
                     file.inputStream().use { input ->
@@ -431,7 +441,7 @@ val stageGuestPrefixSeed =
                     writer.appendLine("$sha\t${file.length()}\t$path")
                 }
             }
-            val bytes = entries.sumOf { it.length() }
+            val bytes = entries.sumOf { (_, file) -> file.length() }
             logger.lifecycle(
                 "stageGuestPrefixSeed: shipping ${entries.size} seed file(s), $bytes bytes, prompt " +
                     "${values.getProperty("digest")} (${values.getProperty("models")})",
