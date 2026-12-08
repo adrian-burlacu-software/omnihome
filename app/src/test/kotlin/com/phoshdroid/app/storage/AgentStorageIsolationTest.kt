@@ -1,24 +1,45 @@
 package com.phoshdroid.app.storage
 
+import com.phoshdroid.app.ai.InferenceBackend
+import com.phoshdroid.app.ai.LlamaCppSpec
+import com.phoshdroid.app.ai.LlamaServerLaunch
 import com.phoshdroid.app.ai.ModelCatalogue
+import com.phoshdroid.app.ai.ModelDownloadPlan
+import com.phoshdroid.app.ai.ModelDownloadResult
+import com.phoshdroid.app.ai.ModelDownloadSpec
+import com.phoshdroid.app.ai.ModelDownloader
 import com.phoshdroid.app.ai.ModelEntry
+import com.phoshdroid.app.ai.ModelFileSpec
+import com.phoshdroid.app.ai.ModelSelection
+import com.phoshdroid.app.ai.MoePagerSpec
+import com.phoshdroid.app.ai.ThreadPlan
 import com.phoshdroid.app.launch.GuestRootUpdate
 import com.phoshdroid.app.proot.ProotCommandBuilder
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AgentStorageIsolationTest {
     @TempDir
@@ -164,34 +185,38 @@ class AgentStorageIsolationTest {
         assertFalse(File(filesDir, "models/agent").exists(), "desktop command must not create agent dirs")
         assertFalse(File(filesDir, "agent-state").exists(), "desktop command must not create agent-state")
 
-        val headlessCmd = builder.buildHeadlessCommand()
         val expectedModelsBind = "${File(filesDir, "models/agent").path}:/home/omarchy/models"
         val expectedStateBind = "${File(filesDir, "agent-state").path}:/home/omarchy/.local/share/tensorfold"
 
-        // The external models tree is empty here (legacy weights still live in the rootfs), so the
-        // models bind must be withheld: an empty bind would shadow the legacy weights the engine
-        // needs to see until the explicit one-time migration moves them.
+        // Defensive guard: if prepareStorage is skipped before migration, an empty external models
+        // tree must not shadow legacy in-rootfs weights.
+        val unmigratedCmd = builder.buildHeadlessCommand(prepareStorage = false)
         assertFalse(
-            headlessCmd.contains(expectedModelsBind),
-            "empty external models tree must not shadow legacy in-rootfs weights",
+            unmigratedCmd.contains(expectedModelsBind),
+            "empty external models tree must not shadow legacy in-rootfs weights when unmigrated",
         )
+
+        // Default headless launch migrates both chats/prefs and legacy in-rootfs models once
+        // (atomic rename), locks filesDir/models/agent read-only, and binds both directories.
+        val headlessCmd = builder.buildHeadlessCommand()
+        assertTrue(headlessCmd.contains(expectedModelsBind), "headless must bind models dir after atomic migration")
         assertTrue(headlessCmd.contains(expectedStateBind), "headless must bind agent-state dir")
         assertTrue(File(filesDir, "models/agent").isDirectory)
         assertTrue(AgentModelsLock.isReadOnly(File(filesDir, "models/agent")))
 
-        // Chats/prefs migrated once automatically; legacy multi-GB models MUST NOT be silently moved.
         assertTrue(File(filesDir, "agent-state/chats/abc123.json").isFile)
         assertTrue(File(filesDir, "agent-state/ui-prefs.json").isFile)
         assertTrue(File(filesDir, AgentStorageLayout.STATE_MIGRATION_MARKER_RELATIVE).isFile)
-        assertTrue(legacyWeight.isFile, "legacy in-rootfs models must not be silently moved on launch")
-        assertTrue(File(filesDir, "models/agent").list().isNullOrEmpty())
-
-        // Once the explicit migration moves the weights out, the read-only bind applies as designed.
-        AgentStorageMigration.migrateModelsOnce(AgentStorageLayout(filesDir), rootfs)
-        assertTrue(
-            builder.buildHeadlessCommand().contains(expectedModelsBind),
-            "models bind applies after the weights are externalized",
+        assertFalse(legacyWeight.exists(), "legacy in-rootfs model must be atomically moved to external dir")
+        assertEquals(
+            "legacy-weights",
+            File(filesDir, "models/agent/Qwen3.5-9B-MLX-4bit/weights.bin").readText(),
         )
+        assertTrue(File(filesDir, AgentStorageLayout.MODELS_MIGRATION_MARKER_RELATIVE).isFile)
+        val report = assertNotNull(builder.lastHeadlessStorageReport).let { builder.lastHeadlessStorageReport!! }
+        val migrated = assertInstanceOf(ModelsMigrationOutcome.Migrated::class.java, report.modelsMigration)
+        assertEquals(listOf("Qwen3.5-9B-MLX-4bit"), migrated.movedEntries)
+        assertTrue(report.modelsLockedReadOnly)
     }
 
     // ---- Models migration decision & execution -----------------------------------------------
@@ -459,5 +484,363 @@ class AgentStorageIsolationTest {
             setOf(model2b.path, model9b.path),
             com.phoshdroid.app.ai.ModelSelection.scanInstalledPaths(catalogue, rootfs),
         )
+    }
+
+    // ---- Real-device fix-forward: atomic migration + external listing + launch args ----------
+
+    @Test
+    fun `ensureModelsMigrated moves real multi-shard Qwen4 layout into pre-locked empty external dir and listing follows external dir`() {
+        val (filesDir, _, rootfs) = appFixture()
+        val layout = AgentStorageLayout(filesDir)
+
+        // Exact device state after booting an older build: filesDir/models/agent already exists
+        // empty and locked 0555, migration marker is absent, and legacy weights sit in rootfs.
+        AgentModelsLock.lockReadOnly(layout.modelsDir)
+        assertTrue(AgentModelsLock.isReadOnly(layout.modelsDir))
+        assertFalse(layout.modelsMigrationMarker.exists())
+
+        val qwenDirName = "Qwen4-35B-A3B-UD-IQ2_XXS-GGUF"
+        val shard1Bytes = ByteArray(16_384) { (it and 0xff).toByte() }
+        val shard2Bytes = ByteArray(8_192) { ((it * 7) and 0xff).toByte() }
+        val legacyShard1 =
+            File(rootfs, "home/omarchy/models/$qwenDirName/Qwen4-35B-00001-of-00002.gguf").apply {
+                parentFile!!.mkdirs()
+                writeBytes(shard1Bytes)
+            }
+        val legacyShard2 =
+            File(rootfs, "home/omarchy/models/$qwenDirName/Qwen4-35B-00002-of-00002.gguf").apply {
+                parentFile!!.mkdirs()
+                writeBytes(shard2Bytes)
+            }
+
+        val qwen4 =
+            ModelEntry(
+                id = "qwen4-35b-a3b-iq2xxs",
+                name = "Qwen4-35B-A3B",
+                arch = "qwen4_moe",
+                weightsGib = 21.79,
+                path = qwenDirName,
+                status = ModelEntry.STATUS_VERIFIED_ADRENO_840,
+                licence = "Apache-2.0",
+                backend = InferenceBackend.LLAMACPP,
+                download =
+                    ModelDownloadSpec(
+                        repo = "unsloth/Qwen4-35B-A3B-GGUF",
+                        revision = "0".repeat(40),
+                        files =
+                            listOf(
+                                ModelFileSpec("Qwen4-35B-00001-of-00002.gguf", shard1Bytes.size.toLong(), null),
+                                ModelFileSpec("Qwen4-35B-00002-of-00002.gguf", shard2Bytes.size.toLong(), null),
+                            ),
+                    ),
+                llamaCpp =
+                    LlamaCppSpec(
+                        modelFile = "Qwen4-35B-00001-of-00002.gguf",
+                        context = 4096,
+                        ubatch = 64,
+                        residentGib = 6.0,
+                        pager = MoePagerSpec(pool = 4096, bias = 0.5, readers = 2, overlap = true),
+                    ),
+            )
+        val catalogue = ModelCatalogue(version = 1, models = listOf(qwen4))
+
+        // Before migration, filesDir/models/agent is empty & unmigrated so modelsAreExternalized is false.
+        assertFalse(layout.modelsAreExternalized())
+        assertEquals(File(rootfs, "home/omarchy/models"), ModelSelection.resolveModelsDir(rootfs))
+
+        val logs = mutableListOf<String>()
+        val outcome = AgentStorage.ensureModelsMigrated(rootfs) { logs += it }
+        val migrated = assertInstanceOf(ModelsMigrationOutcome.Migrated::class.java, outcome)
+        assertEquals(listOf(qwenDirName), migrated.movedEntries)
+        assertEquals((shard1Bytes.size + shard2Bytes.size).toLong(), migrated.totalBytes)
+        assertEquals(outcome, AgentStorage.lastModelsMigrationOutcome)
+        assertTrue(logs.any { it.contains(qwenDirName) && it.contains(layout.modelsDir.path) })
+
+        // Atomic move emptied legacy location, populated external dir, locked RO, wrote marker.
+        assertFalse(legacyShard1.exists())
+        assertFalse(legacyShard2.exists())
+        assertTrue(layout.modelsMigrationMarker.isFile)
+        assertTrue(layout.modelsAreExternalized())
+        assertTrue(AgentModelsLock.isReadOnly(layout.modelsDir))
+        assertArrayEquals(
+            shard1Bytes,
+            File(layout.modelsDir, "$qwenDirName/Qwen4-35B-00001-of-00002.gguf").readBytes(),
+        )
+        assertArrayEquals(
+            shard2Bytes,
+            File(layout.modelsDir, "$qwenDirName/Qwen4-35B-00002-of-00002.gguf").readBytes(),
+        )
+
+        // Listing, download-plan paths, headless bind, and launch args all agree on the externalized model.
+        assertEquals(layout.modelsDir, ModelSelection.resolveModelsDir(rootfs))
+        assertEquals(setOf(qwenDirName), ModelSelection.scanInstalledPaths(catalogue, rootfs))
+        assertEquals(emptySet<String>(), ModelSelection.scanLegacyRootfsPaths(catalogue, rootfs))
+        assertEquals(layout.modelsDir, ModelDownloadPlan.modelsRootDir(rootfs))
+        assertEquals(File(layout.modelsDir, qwenDirName), ModelDownloadPlan.modelFinalDir(rootfs, qwenDirName))
+        assertEquals(
+            File(layout.modelsDir, ".staging/$qwenDirName"),
+            ModelDownloadPlan.modelStagingDir(rootfs, qwenDirName),
+        )
+        val builder = ProotCommandBuilder("/native", File(filesDir, "usr").path, "omarchy")
+        assertTrue(
+            builder.buildHeadlessCommand().contains("${layout.modelsDir.path}:${AgentStorageLayout.GUEST_MODELS_PATH}"),
+            "headless session must bind migrated external models dir",
+        )
+        val launch = LlamaServerLaunch.build(qwen4, 18080, ThreadPlan(threads = 4))
+        assertEquals(
+            "${AgentStorageLayout.GUEST_MODELS_PATH}/$qwenDirName/Qwen4-35B-00001-of-00002.gguf",
+            launch.args[launch.args.indexOf("-m") + 1],
+        )
+
+        // Second invocation is idempotent and skips cleanly.
+        assertInstanceOf(
+            ModelsMigrationOutcome.SkippedAlreadyMigrated::class.java,
+            AgentStorage.ensureModelsMigrated(rootfs),
+        )
+    }
+
+    // ---- Externalized ModelDownloader + .part resume + RO lock + delete/discard --------------
+
+    @Test
+    fun `ModelDownloader writes to external dir with part resume, restores read-only lock, and delete and discard honor lock`() {
+        val (filesDir, _, rootfs) = appFixture()
+        val layout = AgentStorageLayout(filesDir)
+
+        // Pre-populate an installed sibling model and lock filesDir/models/agent read-only.
+        val siblingPath = "Sibling-Model"
+        val siblingFile = writeFile(layout.modelsDir, "$siblingPath/weights.bin", "sibling-untouched")
+        AgentModelsLock.lockReadOnly(layout.modelsDir)
+        assertTrue(AgentModelsLock.isReadOnly(layout.modelsDir))
+
+        val payload = ByteArray(256 * 1024) { ((it * 17 + 3) and 0xff).toByte() }
+        val sha256 =
+            MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+        val model =
+            ModelEntry(
+                id = "ext-dl-test",
+                name = "Ext-Download-Test",
+                arch = "qwen35_hybrid",
+                weightsGib = 0.25,
+                path = "Ext-Download-Model",
+                status = ModelEntry.STATUS_EXPECTED,
+                licence = "Apache-2.0",
+                download =
+                    ModelDownloadSpec(
+                        repo = "org/ext-test",
+                        revision = "a".repeat(40),
+                        files = listOf(ModelFileSpec("model.safetensors", payload.size.toLong(), sha256)),
+                    ),
+            )
+        val catalogue = ModelCatalogue(version = 1, models = listOf(model, sampleModel(id = "sib", name = "Sib", path = siblingPath)))
+
+        val rangeHeadersSeen = mutableListOf<String?>()
+        val srv = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val serverThread =
+            Thread(
+                {
+                    while (!srv.isClosed) {
+                        val socket =
+                            try {
+                                srv.accept()
+                            } catch (_: SocketException) {
+                                break
+                            } catch (_: Exception) {
+                                break
+                            }
+                        try {
+                            socket.use { s ->
+                                val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.ISO_8859_1))
+                                reader.readLine() ?: return@use
+                                val headers = LinkedHashMap<String, String>()
+                                while (true) {
+                                    val line = reader.readLine() ?: break
+                                    if (line.isEmpty()) break
+                                    val idx = line.indexOf(':')
+                                    if (idx > 0) {
+                                        headers[line.substring(0, idx).trim().lowercase(Locale.US)] =
+                                            line.substring(idx + 1).trim()
+                                    }
+                                }
+                                val range = headers["range"]
+                                rangeHeadersSeen += range
+                                val offset =
+                                    range?.removePrefix("bytes=")?.substringBefore('-')?.toIntOrNull() ?: 0
+                                val slice = payload.copyOfRange(offset, payload.size)
+                                val status = if (offset > 0) 206 else 200
+                                val out = s.getOutputStream()
+                                val respHeaders =
+                                    buildString {
+                                        append("HTTP/1.1 ").append(status).append(" OK\r\n")
+                                        append("Content-Length: ").append(slice.size).append("\r\n")
+                                        if (offset > 0) {
+                                            append("Content-Range: bytes ")
+                                                .append(offset)
+                                                .append('-')
+                                                .append(payload.size - 1)
+                                                .append('/')
+                                                .append(payload.size)
+                                                .append("\r\n")
+                                        }
+                                        append("Connection: close\r\n\r\n")
+                                    }
+                                out.write(respHeaders.toByteArray(Charsets.ISO_8859_1))
+                                out.write(slice)
+                                out.flush()
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+                },
+                "AgentStorageDownloadTestHttp",
+            )
+        serverThread.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${srv.localPort}"
+
+            // 1. Cancel mid-download: .part lands under filesDir/models/agent/.staging, root stays locked RO.
+            val cancelFlag = AtomicBoolean(false)
+            var fakeClock = 0L
+            val cancelledResult =
+                ModelDownloader(
+                    baseUrl = baseUrl,
+                    sleepFn = {},
+                    clockMs = {
+                        fakeClock += 250L
+                        fakeClock
+                    },
+                ).downloadAndInstall(
+                    model = model,
+                    rootfsDir = rootfs,
+                    cancelled = cancelFlag,
+                    onProgress = { progress ->
+                        if (progress.downloadedBytes in 1L until payload.size.toLong()) {
+                            cancelFlag.set(true)
+                        }
+                    },
+                )
+            assertEquals(ModelDownloadResult.Cancelled, cancelledResult)
+            val stagedBytes = ModelDownloadPlan.scanStagedBytes(model, rootfs)
+            assertTrue(stagedBytes in 1L until payload.size.toLong(), "expected partial bytes in external .staging (got $stagedBytes)")
+            assertTrue(File(layout.modelsDir, ".staging/${model.path}/model.safetensors.part").isFile)
+            assertFalse(File(rootfs, "home/omarchy/models").exists(), "download must never write inside rootfs")
+            assertTrue(AgentModelsLock.isReadOnly(layout.modelsDir), "models dir must remain locked RO after cancel")
+            assertEquals(setOf(siblingPath), ModelSelection.scanInstalledPaths(catalogue, rootfs))
+
+            // 2. Resume download: sends Range header, installs into filesDir/models/agent, restores RO lock.
+            val installedResult =
+                ModelDownloader(baseUrl = baseUrl, sleepFn = {}).downloadAndInstall(
+                    model = model,
+                    rootfsDir = rootfs,
+                    cancelled = AtomicBoolean(false),
+                )
+            val installed = assertInstanceOf(ModelDownloadResult.Installed::class.java, installedResult)
+            val expectedFinalDir = File(layout.modelsDir, model.path)
+            assertEquals(expectedFinalDir, installed.finalDir)
+            assertTrue(rangeHeadersSeen.any { it != null && it.startsWith("bytes=") }, "expected HTTP Range resume")
+            assertArrayEquals(payload, File(expectedFinalDir, "model.safetensors").readBytes())
+            assertFalse(File(layout.modelsDir, ".staging").exists(), "empty .staging must be removed after install")
+            assertFalse(File(rootfs, "home/omarchy/models").exists())
+            assertTrue(AgentModelsLock.isReadOnly(layout.modelsDir), "models dir must be locked RO after install")
+            assertEquals(
+                "r-xr-xr-x",
+                PosixFilePermissions.toString(Files.getPosixFilePermissions(expectedFinalDir.toPath())),
+            )
+            assertEquals(
+                "r--r--r--",
+                PosixFilePermissions.toString(
+                    Files.getPosixFilePermissions(File(expectedFinalDir, "model.safetensors").toPath()),
+                ),
+            )
+            assertEquals(setOf(siblingPath, model.path), ModelSelection.scanInstalledPaths(catalogue, rootfs))
+
+            // 3. Delete installed model on a locked external dir succeeds and restores RO lock.
+            assertTrue(ModelDownloadPlan.deleteInstalledModel(rootfs, model.path))
+            assertFalse(expectedFinalDir.exists())
+            assertEquals("sibling-untouched", siblingFile.readText())
+            assertTrue(AgentModelsLock.isReadOnly(layout.modelsDir), "models dir must stay locked RO after delete")
+            assertEquals(setOf(siblingPath), ModelSelection.scanInstalledPaths(catalogue, rootfs))
+
+            // 4. Discard partial staging on a locked external dir cleans up .staging and restores RO lock.
+            AgentModelsLock.withWritable(layout.modelsDir) {
+                writeFile(layout.modelsDir, ".staging/${model.path}/model.safetensors.part", "partial")
+            }
+            assertTrue(AgentModelsLock.isReadOnly(layout.modelsDir))
+            assertTrue(ModelDownloadPlan.scanStagedBytes(model, rootfs) > 0L)
+            assertTrue(ModelDownloadPlan.discardStagedModel(rootfs, model.path))
+            assertEquals(0L, ModelDownloadPlan.scanStagedBytes(model, rootfs))
+            assertFalse(File(layout.modelsDir, ".staging").exists())
+            assertTrue(AgentModelsLock.isReadOnly(layout.modelsDir), "models dir must stay locked RO after discard")
+
+            // 5. Fresh install (empty filesDir/models/agent, no marker, no legacy models) still
+            //    downloads directly into filesDir/models/agent, enables externalization, and locks RO.
+            assertTrue(ModelDownloadPlan.deleteInstalledModel(rootfs, siblingPath))
+            assertFalse(layout.modelsMigrationMarker.exists())
+            assertFalse(layout.modelsAreExternalized())
+            assertEquals(layout.modelsDir, ModelDownloadPlan.modelsRootDir(rootfs))
+            val freshResult =
+                ModelDownloader(baseUrl = baseUrl, sleepFn = {}).downloadAndInstall(
+                    model = model,
+                    rootfsDir = rootfs,
+                    cancelled = AtomicBoolean(false),
+                )
+            val freshInstalled = assertInstanceOf(ModelDownloadResult.Installed::class.java, freshResult)
+            assertEquals(expectedFinalDir, freshInstalled.finalDir)
+            assertTrue(layout.modelsAreExternalized())
+            assertTrue(AgentModelsLock.isReadOnly(layout.modelsDir))
+            assertEquals(setOf(model.path), ModelSelection.scanInstalledPaths(catalogue, rootfs))
+            assertFalse(File(rootfs, "home/omarchy/models").exists())
+        } finally {
+            runCatching { srv.close() }
+            serverThread.join(1_000)
+        }
+    }
+
+    // ---- Desktop variant verification on a synthetic full app layout -------------------------
+
+    @Test
+    fun `desktop variant is completely unchanged on a full synthetic app layout`() {
+        val (filesDir, prefixDir, rootfs) = appFixture()
+        writeFile(rootfs, ".extraction_complete", "versionCode=45\nasset=rootfs.bin\n")
+        val desktopDoc = writeFile(rootfs, "home/omarchy/Documents/report.md", "desktop-doc")
+        val desktopUi = writeFile(rootfs, "home/omarchy/.config/omdroid/ui", "desktop\n")
+        val desktopUserModel = writeFile(rootfs, "home/omarchy/models/user-notes.txt", "desktop-user-file")
+
+        val builder =
+            ProotCommandBuilder(
+                nativeLibDir = "/native",
+                prefixDir = prefixDir.path,
+                distroName = "omarchy",
+            )
+
+        val loginCmd = builder.buildLoginCommand("/etc/phoshdroid/start.sh", bindSdcard = true)
+        val brokerCmd = builder.buildRootBrokerCommand(bindSdcard = true)
+        val env = builder.buildEnvironment(1920, 1080, 2, 60_000, bindSdcard = true)
+
+        for (cmd in listOf(loginCmd, brokerCmd)) {
+            assertFalse(cmd.any { it.endsWith(":/home/omarchy/models") }, "desktop/broker must not bind agent models")
+            assertFalse(
+                cmd.any { it.endsWith(":/home/omarchy/.local/share/tensorfold") },
+                "desktop/broker must not bind agent-state",
+            )
+            assertFalse(cmd.any { it.contains("models/agent") })
+            assertFalse(cmd.any { it.contains("agent-state") })
+        }
+        assertNull(builder.lastHeadlessStorageReport)
+        assertEquals("/home/omarchy", env["HOME"])
+        assertEquals("wayland", env["XDG_SESSION_TYPE"])
+
+        // Desktop launch creates neither externalized agent dir nor any migration marker.
+        assertFalse(File(filesDir, "models").exists())
+        assertFalse(File(filesDir, "agent-state").exists())
+        assertFalse(File(filesDir, AgentStorageLayout.STATE_MIGRATION_MARKER_RELATIVE).exists())
+
+        // Desktop home files (including any file inside home/omarchy/models) stay untouched and
+        // resolvable through GuestTree (the document provider backing desktop Files).
+        assertEquals("desktop-doc", desktopDoc.readText())
+        assertEquals("desktop\n", desktopUi.readText())
+        assertEquals("desktop-user-file", desktopUserModel.readText())
+        val tree = GuestTree(rootfs)
+        assertEquals(desktopDoc, tree.resolve("Documents/report.md"))
+        assertEquals(desktopUserModel, tree.resolve("models/user-notes.txt"))
     }
 }
