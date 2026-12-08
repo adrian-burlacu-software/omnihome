@@ -33,3 +33,7 @@ rootfs/overlay/etc/phoshdroid/ai/web/node_modules/
 
 # Generated per release by rootfs/image-update.py; the APK build syncs them in.
 rootfs/overlays/
+
+# The baked prefix-state seed (docs/omarchy/tools/bake-prefix-state.py): 290 MB of KV state, carried
+# by the Agent APK as an asset. Re-bake it, never commit it.
+rootfs/prefix-seed/

@@ -14,7 +14,22 @@ export LANG="${LANG:-C.UTF-8}"
 export LC_ALL="${LC_ALL:-C.UTF-8}"
 
 AI_BIN_DIR="/etc/phoshdroid/ai/bin"
+# The key derivation, the prefix-state helpers and the model catalogue live beside this script. The
+# guest always runs it by its absolute path (/etc/phoshdroid/ai/omdroid-ai.sh, ProotCommandBuilder),
+# so this is that directory there; a checkout or a harness that runs a copy then reads its own tree
+# instead of a directory that does not exist. A session that cannot resolve it keeps prefilling.
+AI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
+[ -n "${AI_DIR:-}" ] || AI_DIR="/etc/phoshdroid/ai"
 export PATH="$AI_BIN_DIR:$HOME/.local/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
+
+# Prefix-state helpers: the key derivation lives in prefix_state_key.py, the migration after the
+# key became content based and the shipped seed placement live in omdroid-prefix-state.sh. Both
+# travel in the same overlay tree as this script, so a guest that has one has all three. A guest
+# without them keeps prefilling; the engine start says so once, further down.
+PREFIX_STATE_HELPERS="$AI_DIR/omdroid-prefix-state.sh"
+if [ -r "$PREFIX_STATE_HELPERS" ]; then
+    . "$PREFIX_STATE_HELPERS"
+fi
 
 # Fake root: /etc/phoshdroid/sudo is the client of the root broker, the second
 # proot (-0) the host app starts next to this session (launch contract section 7).
@@ -62,6 +77,7 @@ ENGINE_CONF="$HOME/.config/omdroid/ai-engine"
 BACKEND="tensorfold"
 ENGINE_PORT=8080
 LLAMA_ARGS=()
+LLAMA_ENV=()
 if [ -f "$ENGINE_CONF" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
@@ -72,7 +88,7 @@ if [ -f "$ENGINE_CONF" ]; then
                 kv="${line#env=}"
                 case "${kv%%=*}" in
                     *[!A-Z0-9_]*) echo "omdroid-ai: ignoring invalid key in $ENGINE_CONF: ${kv%%=*}" >&2 ;;
-                    *) export "$kv" ;;
+                    *) export "$kv"; LLAMA_ENV+=("$kv") ;;
                 esac
                 ;;
             arg=*) LLAMA_ARGS+=("${line#arg=}") ;;
@@ -376,6 +392,68 @@ esac
 UI_LOG="$STATE_DIR/ai-ui.log"
 AI_LOG="$STATE_DIR/ai.log"
 
+# Prefix state on disk (docs/omarchy/llamacpp-backend.md, "Prefix state"). A cold prefill costs about
+# 90 ms per token and the agent system prompt is 982 tokens, so every engine start used to spend about
+# 88 s recomputing the same KV state. llama-server can write a slot to a file and load it back: the
+# proxy saves the prefix after the first warm-up and loads it on every later launch. The key says what
+# a file belongs to (the model files, the engine binary and the launch), so a state is never offered
+# to anything but what wrote it. Thread count, pinning and the socket are left out of the key: they do
+# not change what a prefill computes, and a docked start must not throw the handheld state away.
+ENGINE_KV_DIR=""
+ENGINE_KV_KEY=""
+if [ "$BACKEND" = "llamacpp" ]; then
+    kv_dir="$HOME/.cache/omdroid/engine-kv"
+    kv_from_launch=0
+    kv_args=()
+    prev=""
+    skip_next=0
+    for a in "${LLAMA_ARGS[@]}"; do
+        if [ "$prev" = "--slot-save-path" ]; then kv_dir="${a%/}"; kv_from_launch=1; fi
+        prev="$a"
+        if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
+        case "$a" in
+            --host|--port|-t|--threads|-tb|--threads-batch|-C|--cpu-mask|-Cr|--cpu-range|--cpu-strict|--slot-save-path)
+                skip_next=1 ;;
+            *) kv_args+=("$a") ;;
+        esac
+    done
+    if mkdir -p "$kv_dir" 2>/dev/null && [ -w "$kv_dir" ]; then
+        kv_key=""
+        if command -v python3 >/dev/null 2>&1; then
+            kv_env_args=()
+            for kv_env in "${LLAMA_ENV[@]}"; do kv_env_args+=(--env "$kv_env"); done
+            kv_out="$(python3 "$AI_DIR/prefix_state_key.py" \
+                --catalogue "$AI_DIR/models.json" \
+                --model "$model_arg" \
+                --bin "$LLAMA_BIN" \
+                "${kv_env_args[@]}" \
+                -- "${kv_args[@]}" 2>"$STATE_DIR/prefix-state.log" | tail -n 1)"
+            case "$kv_out" in
+                key=*) kv_key="${kv_out#key=}" ;;
+            esac
+        fi
+        case "$kv_key" in
+            *[!0-9a-f]*|"") kv_key="" ;;
+        esac
+        if [ "${#kv_key}" -eq 16 ]; then
+            ENGINE_KV_DIR="$kv_dir"
+            ENGINE_KV_KEY="$kv_key"
+            [ "$kv_from_launch" -eq 1 ] || LLAMA_ARGS+=(--slot-save-path "$kv_dir/")
+            echo "omdroid-ai: prefix state key=$kv_key" >&2
+            if command -v prefix_state_migrate >/dev/null 2>&1; then
+                prefix_state_migrate "$kv_dir" "$kv_key"
+                kv_seed_parent="${model_arg%/*}"
+                prefix_state_seed_link "$kv_dir" "$kv_key" "$HOME/.cache/omdroid/engine-kv-seed/${kv_seed_parent##*/}"
+            else
+                echo "omdroid-ai: prefix state helpers are missing ($PREFIX_STATE_HELPERS); saved states are neither migrated nor seeded" >&2
+            fi
+        fi
+    fi
+    if [ -z "$ENGINE_KV_DIR" ]; then
+        echo "omdroid-ai: no prefix state directory ($kv_dir); every engine start prefills the system prompt" >&2
+    fi
+fi
+
 # Keep Agent packages in a private environment. Arch marks its system Python as externally
 # managed, so ensurepip against that interpreter fails even with the bundled offline wheel.
 # venv uses that same wheel offline and leaves the packaged Python files unchanged. Retry a
@@ -396,6 +474,14 @@ PROXY_SOCKET="${XDG_RUNTIME_DIR:-/run/user/1000}/omdroid-proxy.sock"
 PROXY_ARGS=(--port 8081 --engine "$ENGINE_CLIENT" --unix-socket "$PROXY_SOCKET")
 if [ "$BACKEND" = "llamacpp" ]; then
     PROXY_ARGS+=(--engine-control "$ENGINE_CONTROL" --engine-idle-timeout "$ENGINE_IDLE_TIMEOUT")
+    if [ -n "$ENGINE_KV_DIR" ]; then
+        PROXY_ARGS+=(--engine-kv-dir "$ENGINE_KV_DIR" --engine-kv-key "$ENGINE_KV_KEY")
+        # Seconds of quiet before the idle conversation is saved; unset leaves the proxy its default.
+        case "${OMDROID_AI_CONVERSATION_IDLE_S:-}" in
+            ""|*[!0-9]*) ;;
+            *) PROXY_ARGS+=(--engine-conversation-idle "$OMDROID_AI_CONVERSATION_IDLE_S") ;;
+        esac
+    fi
 fi
 python3 "$PROXY_SCRIPT" "${PROXY_ARGS[@]}" > "$UI_LOG" 2>&1 &
 PROXY_PID=$!

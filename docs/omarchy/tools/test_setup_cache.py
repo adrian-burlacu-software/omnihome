@@ -359,5 +359,39 @@ class SetupCacheTest(unittest.TestCase):
         self.assertEqual(["omdroid-ui: mode desktop unchanged (pin desktop, cached)"], desktop2.stdout.splitlines())
 
 
+    def test_omdroid_ui_rerun_without_diffutils_leaves_unchanged_files_alone(self):
+        # The guest image has no diffutils, so neither cmp nor diff. A rerun that changes
+        # nothing still has to notice that, and must not replace shell.json or looknfeel.lua.
+        shutil.copytree(SOURCE / "omamobile", self.directory.parent / "omamobile")
+        (self.home / ".config/omdroid/ui").write_text("mobile\n")
+        stubs = self.root / "no-diffutils"
+        stubs.mkdir()
+        called = self.root / "diffutils-called"
+        for tool in ("cmp", "diff"):
+            stub = stubs / tool
+            stub.write_text(f'#!/bin/sh\necho "{tool} $*" >> "{called}"\nexit 127\n')
+            stub.chmod(0o755)
+        path = f"{stubs}{os.pathsep}{os.environ['PATH']}"
+
+        first = self.run_setup("ui", PATH=path)
+        self.assertEqual(0, first.returncode, first.stderr)
+        shell_json = self.home / ".config/omarchy/shell.json"
+        look = self.home / ".config/hypr/looknfeel.lua"
+        self.assertIn("omamobile.bar", shell_json.read_text())
+        self.assertIn("omdroid mobile ui", look.read_text())
+
+        def identity():
+            return [(item.stat().st_ino, item.stat().st_mtime_ns, item.read_bytes()) for item in (shell_json, look)]
+
+        before = identity()
+        forced = self.run_setup("ui", args=("--force",), PATH=path)
+        self.assertEqual(0, forced.returncode, forced.stderr)
+        self.assertNotIn("unchanged", forced.stdout)
+        self.assertEqual(before, identity())
+        self.assertNotIn("shell.json: bar.id", forced.stdout)
+        self.assertNotIn("looknfeel.lua: mobile rules in place", forced.stdout)
+        self.assertFalse(called.exists(), called.read_text() if called.exists() else "")
+
+
 if __name__ == "__main__":
     unittest.main()

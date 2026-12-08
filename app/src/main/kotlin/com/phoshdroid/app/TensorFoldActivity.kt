@@ -108,6 +108,8 @@ import com.phoshdroid.app.launch.GuestOverlay
 import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.proot.ProotLinkStorage
 import com.phoshdroid.app.launch.GuestOverlayAssets
+import com.phoshdroid.app.launch.GuestPrefixSeed
+import com.phoshdroid.app.launch.GuestPrefixSeedAssets
 import com.phoshdroid.app.launch.SessionPrep
 import com.phoshdroid.app.proot.HeadlessExitEvent
 import com.phoshdroid.app.proot.ProotService
@@ -2024,6 +2026,25 @@ class TensorFoldActivity : AppCompatActivity() {
                         TAG,
                         "tensorfold: guest-overlay files=${files.size} changed=${changed.size} elapsed_ms=$elapsedMs",
                     )
+                    // The baked prefix seed, written once per seed version so the first engine start
+                    // loads the system prompt instead of prefilling it. An APK without a seed (the
+                    // desktop flavour's headless mode, CI) or a guest that cannot take it only costs
+                    // that prefill: never the session.
+                    try {
+                        val seedAssets = GuestPrefixSeedAssets(assets)
+                        val seedFiles = seedAssets.manifest()
+                        val seedStart = SystemClock.elapsedRealtime()
+                        val placed = GuestPrefixSeed.sync(seedFiles, rootfsDir, seedAssets::open)
+                        android.util.Log.i(
+                            TAG,
+                            "tensorfold: prefix-seed files=${seedFiles.size} changed=${placed.size} " +
+                                "elapsed_ms=${SystemClock.elapsedRealtime() - seedStart}",
+                        )
+                    } catch (missing: java.io.FileNotFoundException) {
+                        android.util.Log.i(TAG, "tensorfold: this APK carries no prefix seed; the first engine start prefills")
+                    } catch (e: Exception) {
+                        android.util.Log.w(TAG, "tensorfold: could not install the prefix seed: ${e.message}", e)
+                    }
                 }
             } catch (e: Exception) {
                 android.util.Log.w(TAG, "tensorfold: guest overlay sync failed: ${e.message}", e)

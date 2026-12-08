@@ -1,5 +1,7 @@
 package com.phoshdroid.app.extraction
 
+import com.github.luben.zstd.ZstdCompressCtx
+import com.github.luben.zstd.ZstdInputStream
 import com.github.luben.zstd.ZstdOutputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
@@ -458,6 +460,303 @@ class AssetExtractorTest {
             newExtractor().extract(ByteArrayInputStream(bogus), bogus.size.toLong(), tempDir)
         }
         assertTrue(thrown.message!!.contains("unknown image compression"), thrown.message)
+    }
+
+    /**
+     * A few hundred members around the small-file limit: empty files, files of exactly
+     * the limit, one byte over it and well over it, execute bits, and symlinks and hard
+     * links that name a file queued just before them.
+     */
+    private fun createBulkTar(codec: Codec): ByteArray {
+        val random = java.util.Random(7)
+        val baos = ByteArrayOutputStream()
+        wrap(baos, codec).use { gz ->
+            TarArchiveOutputStream(gz).use { tar ->
+                for (i in 0 until 400) {
+                    val size =
+                        when (i % 40) {
+                            0 -> 0
+                            1 -> 256 * 1024
+                            2 -> 256 * 1024 + 1
+                            3 -> 300 * 1024
+                            else -> random.nextInt(9000)
+                        }
+                    val content = ByteArray(size).also(random::nextBytes)
+                    val name = "./tree/d${i % 23}/file$i"
+                    val entry = TarArchiveEntry(name)
+                    entry.mode = if (i % 3 == 0) 0b111_101_101 else 0b110_100_100
+                    entry.size = size.toLong()
+                    tar.putArchiveEntry(entry)
+                    tar.write(content)
+                    tar.closeArchiveEntry()
+                    if (i % 25 == 7) {
+                        val link = TarArchiveEntry("./tree/links/copy$i", TarConstants.LF_LINK)
+                        link.linkName = name
+                        tar.putArchiveEntry(link)
+                        tar.closeArchiveEntry()
+                    }
+                    if (i % 30 == 9) {
+                        val symlink = TarArchiveEntry("./tree/links/sym$i", TarConstants.LF_SYMLINK)
+                        symlink.linkName = "../d${i % 23}/file$i"
+                        tar.putArchiveEntry(symlink)
+                        tar.closeArchiveEntry()
+                    }
+                }
+            }
+        }
+        return baos.toByteArray()
+    }
+
+    /** Every path under [root] with what tells two trees apart: kind, bytes or link target, execute bits. */
+    private fun snapshot(root: File): Map<String, String> {
+        val base = root.toPath()
+        val result = sortedMapOf<String, String>()
+        Files.walkFileTree(base, object : SimpleFileVisitor<Path>() {
+            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                result[base.relativize(dir).toString()] = "dir"
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                result[base.relativize(file).toString()] =
+                    if (attrs.isSymbolicLink) {
+                        "link ${Files.readSymbolicLink(file)}"
+                    } else {
+                        val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file))
+                        val execute = Files.getPosixFilePermissions(file)
+                            .filter { it == OWNER_EXECUTE || it == GROUP_EXECUTE || it == OTHERS_EXECUTE }
+                            .sorted()
+                        "file ${digest.joinToString("") { "%02x".format(it) }} $execute"
+                    }
+                return FileVisitResult.CONTINUE
+            }
+        })
+        return result
+    }
+
+    @Test
+    fun `small file writers leave the same tree and digest as the serial path`() {
+        for (codec in Codec.values()) {
+            val bytes = createBulkTar(codec)
+            val serialDir = File(tempDir, "serial-$codec")
+            val pooledDir = File(tempDir, "pooled-$codec")
+            val serial = AssetExtractor(RecordingLinkCreator(), 0)
+            val pooled = AssetExtractor(RecordingLinkCreator(), 4)
+
+            val serialSha = serial.extract(ByteArrayInputStream(bytes), bytes.size.toLong(), serialDir)
+            val pooledSha = pooled.extract(ByteArrayInputStream(bytes), bytes.size.toLong(), pooledDir)
+
+            assertEquals(serialSha, pooledSha, "digest must not depend on who writes the files")
+            assertEquals(0, serial.skippedLinks)
+            assertEquals(0, pooled.skippedLinks)
+            val expected = snapshot(serialDir)
+            // 400 files, 16 hard-link copies, 14 symlinks, 23 + 2 directories and the root.
+            assertEquals(400 + 16 + 14 + 23 + 2 + 1, expected.size)
+            assertEquals(expected, snapshot(pooledDir))
+        }
+    }
+
+    @Test
+    fun `a repeated member name keeps archive order with writers`() {
+        val baos = ByteArrayOutputStream()
+        GZIPOutputStream(baos).use { gz ->
+            TarArchiveOutputStream(gz).use { tar ->
+                fun file(name: String, text: String) {
+                    val entry = TarArchiveEntry(name)
+                    entry.size = text.toByteArray().size.toLong()
+                    tar.putArchiveEntry(entry)
+                    tar.write(text.toByteArray())
+                    tar.closeArchiveEntry()
+                }
+                file("anchor.txt", "anchor")
+                for (round in 0 until 40) {
+                    // The same name twice in a row: the second arrives while the first is queued.
+                    file("dup$round.txt", "first")
+                    file("./dup$round.txt", "second")
+                    // A file replaced by a symlink of the same name.
+                    file("swap$round", "file")
+                    val symlink = TarArchiveEntry("swap$round", TarConstants.LF_SYMLINK)
+                    symlink.linkName = "anchor.txt"
+                    tar.putArchiveEntry(symlink)
+                    tar.closeArchiveEntry()
+                }
+            }
+        }
+        val bytes = baos.toByteArray()
+        val target = File(tempDir, "repeated")
+
+        AssetExtractor(RecordingLinkCreator(), 4).extract(ByteArrayInputStream(bytes), bytes.size.toLong(), target)
+
+        for (round in 0 until 40) {
+            assertEquals("second", File(target, "dup$round.txt").readText(), "dup$round.txt")
+            assertTrue(Files.isSymbolicLink(File(target, "swap$round").toPath()), "swap$round must end as the link")
+        }
+    }
+
+    @Test
+    fun `a failed small file write fails the extraction on either path`() {
+        val bytes =
+            createTar(
+                linkedMapOf(
+                    "a.txt" to "a".toByteArray(),
+                    "blocked" to "cannot be created".toByteArray(),
+                    "b.txt" to "b".toByteArray(),
+                ),
+            )
+        for (threads in listOf(0, 4)) {
+            // A directory already sits where the member has to be written.
+            val target = File(tempDir, "blocked-$threads")
+            File(target, "blocked").mkdirs()
+            assertThrows(IOException::class.java) {
+                AssetExtractor(RecordingLinkCreator(), threads)
+                    .extract(ByteArrayInputStream(bytes), bytes.size.toLong(), target)
+            }
+        }
+    }
+
+    /** No thread of a finished extraction is still alive. */
+    private fun assertNoExtractionThreads() {
+        var live = emptyList<String>()
+        repeat(400) {
+            live = Thread.getAllStackTraces().keys.filter { it.isAlive && it.name.startsWith("guest-image-") }.map { it.name }
+            if (live.isEmpty()) return
+            Thread.sleep(5)
+        }
+        fail<Unit>("extraction threads still alive: $live")
+    }
+
+    @Test
+    fun `a source that fails part-way fails the extraction and ends its threads`() {
+        val bytes = createBulkTar(Codec.GZIP)
+        val failure = IOException("asset gone")
+        val source =
+            object : java.io.InputStream() {
+                private val wrapped = ByteArrayInputStream(bytes, 0, bytes.size / 2)
+
+                override fun read(): Int = throw UnsupportedOperationException()
+
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    val count = wrapped.read(b, off, len)
+                    if (count < 0) throw failure
+                    return count
+                }
+            }
+
+        val thrown = assertThrows(IOException::class.java) {
+            AssetExtractor(RecordingLinkCreator(), 4).extract(source, bytes.size.toLong(), File(tempDir, "half"))
+        }
+
+        assertSame(failure, thrown)
+        assertNoExtractionThreads()
+    }
+
+    @Test
+    fun `an unknown stream and a finished extraction leave no thread behind`() {
+        assertThrows(IOException::class.java) {
+            AssetExtractor(RecordingLinkCreator(), 4)
+                .extract(ByteArrayInputStream(ByteArray(4096) { 0x42 }), 4096, File(tempDir, "unknown"))
+        }
+        assertNoExtractionThreads()
+
+        val bytes = createBulkTar(Codec.ZSTD)
+        AssetExtractor(RecordingLinkCreator(), 4).extract(ByteArrayInputStream(bytes), bytes.size.toLong(), File(tempDir, "done"))
+        assertNoExtractionThreads()
+    }
+
+    @Test
+    fun `an image cut short fails the extraction on either path and ends its threads`() {
+        for (codec in Codec.values()) {
+            val whole = createBulkTar(codec)
+            val bytes = whole.copyOf(whole.size / 2)
+            for (threads in listOf(0, 4)) {
+                assertThrows(IOException::class.java, {
+                    AssetExtractor(RecordingLinkCreator(), threads)
+                        .extract(ByteArrayInputStream(bytes), bytes.size.toLong(), File(tempDir, "cut-$codec-$threads"))
+                }, "$codec with $threads writers")
+            }
+            assertNoExtractionThreads()
+        }
+    }
+
+    /** The decompressed stream of [image] again, cut into zstd frames of [frameBytes] that declare their size. */
+    private fun reframe(image: ByteArray, frameBytes: Int): ByteArray {
+        val stream = ZstdInputStream(ByteArrayInputStream(image)).use { it.readBytes() }
+        val out = ByteArrayOutputStream()
+        ZstdCompressCtx().use { context ->
+            context.setLevel(3)
+            context.setChecksum(true)
+            context.setContentSize(true)
+            var at = 0
+            while (at < stream.size) {
+                val end = minOf(stream.size, at + frameBytes)
+                out.write(context.compress(stream.copyOfRange(at, end)))
+                at = end
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `a framed image unpacks to the same tree as its single frame twin`() {
+        val single = createBulkTar(Codec.ZSTD)
+        // Cut wherever the bytes fall: in the middle of members and of their headers.
+        val framed = reframe(single, 48 * 1024 + 7)
+        val expected = File(tempDir, "single")
+        AssetExtractor(RecordingLinkCreator(), 4).extract(ByteArrayInputStream(single), single.size.toLong(), expected)
+        val tree = snapshot(expected)
+
+        val side = AssetExtractor(RecordingLinkCreator(), 4, 3, 1L shl 20)
+        val digest = side.extract(ByteArrayInputStream(framed), framed.size.toLong(), File(tempDir, "framed"))
+        assertEquals(tree, snapshot(File(tempDir, "framed")))
+        assertEquals(sha256(framed), digest, "the digest is the framed asset's")
+        assertTrue(side.parallelFrames > 100, "frames decoded side by side: ${side.parallelFrames}")
+
+        // One decoder, and the serial path: the same frames through the streaming decoder.
+        for ((name, extractor) in listOf(
+            "one-decoder" to AssetExtractor(RecordingLinkCreator(), 4, 1, 1L shl 20),
+            "serial" to AssetExtractor(RecordingLinkCreator(), 0),
+        )) {
+            assertEquals(sha256(framed), extractor.extract(ByteArrayInputStream(framed), framed.size.toLong(), File(tempDir, name)))
+            assertEquals(tree, snapshot(File(tempDir, name)), name)
+            assertEquals(0, extractor.parallelFrames, name)
+        }
+        assertNoExtractionThreads()
+    }
+
+    @Test
+    fun `a framed image cut short fails the extraction and ends its threads`() {
+        val framed = reframe(createBulkTar(Codec.ZSTD), 48 * 1024 + 7)
+        for (keep in listOf(framed.size / 2, framed.size - 9)) {
+            val bytes = framed.copyOf(keep)
+            assertThrows(IOException::class.java, {
+                AssetExtractor(RecordingLinkCreator(), 4, 3, 1L shl 20)
+                    .extract(ByteArrayInputStream(bytes), bytes.size.toLong(), File(tempDir, "cut-$keep"))
+            }, "cut at $keep of ${framed.size}")
+            assertNoExtractionThreads()
+        }
+    }
+
+    @Test
+    fun `progress is reported on the calling thread when another thread reads`() {
+        val bytes = createBulkTar(Codec.GZIP)
+        val caller = Thread.currentThread()
+        val threads = HashSet<Thread>()
+        val values = mutableListOf<Int>()
+
+        AssetExtractor(RecordingLinkCreator(), 4).extract(
+            input = ByteArrayInputStream(bytes),
+            totalBytes = bytes.size.toLong(),
+            targetDir = File(tempDir, "progress"),
+            onProgress = { percent ->
+                threads += Thread.currentThread()
+                values += percent
+            },
+        )
+
+        assertEquals(setOf(caller), threads)
+        assertEquals(100, values.last())
+        assertEquals(values.sorted(), values)
+        assertTrue(values.size > 2, "progress moved in steps: $values")
     }
 
     /**
