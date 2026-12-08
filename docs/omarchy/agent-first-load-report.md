@@ -166,15 +166,63 @@ later start 0.90 s. The reply text is the same in all three.
 
 ### On the Fold
 
-PENDING: the phone left adb at 12:25 UTC, before the bench existed. The chain is
-written (`agent-engine-bench.sh`): `main`'s scripts against this branch's, alternating,
-each start from a dropped page cache and again from a warm one, with the first message
-sent the moment the proxy turns warm.
+PENDING, and the reason is the phone, not the method. It left adb at 12:25 UTC. The
+device chain was armed with the owner's gate (screen off, no Agent session, no
+`llama-server` of any app, 5 GiB free) and a 45-minute limit. It waited from 12:39:45 to
+13:24:45 UTC, never saw the phone, logged `gave up after 2700s` and staged nothing. The
+tablet was on adb throughout and has the Agent app installed; it was not used, because
+it was running the owner's desktop session with its screen on.
 
-What the numbers above already bound: the restore replaces an 88,360 ms prefill of 982
-tokens. The state file holds 2 x 512 x 2 bytes per token and layer for this model
-(40 layers, from the tensor sizes in `ai.log`), about 80 MB for the prefix, which is
-arithmetic until the phone writes one.
+The run is one command once the phone is back:
+
+```bash
+TABLET_SERIAL=<the Fold's adb serial> docs/omarchy/tools/agent-first-load-chain.sh
+```
+
+It keeps the same gate and gives up after 45 minutes. It alternates `main`'s scripts
+with this branch's (three starts per arm, from a dropped page cache and from a warm
+one), sends a first message and a greedy question with log-probabilities after every
+start, hashes the installed guest before and after, removes what it staged, waits for
+the thermal status it started with and prints the median table
+(`agent-first-load-summary.py`).
+
+The same chain steps and the same table on the host, for the shape of the answer only:
+the committed engine under qemu, the 175 MB fixture, 13:06 to 13:31 UTC. Times are from
+the session start.
+
+| scripts | page cache | prefix | runs | engine up | warm | first token of the first reply | warm-up tokens evaluated | state read: engine / digest | greedy answer equal to `main`'s |
+|---|---|---|---|---|---|---|---|---|---|
+| `main` | dropped | prefilled | 1 | 0.58 s | 6.67 s | 6.85 s | 757 | | reference |
+| this branch | dropped | from disk | 2 | 0.64 s | 0.95 s | 1.12 s | 4 | 10 ms / 2 ms | 2 of 2 |
+| this branch | warm | from disk | 1 | 0.51 s | 0.71 s | 0.89 s | 4 | 9 ms / 7 ms | 1 of 1 |
+
+## The question behind this round: can a warm engine be loaded from disk
+
+"Why can we not persist the state of a warm engine to disk and load it back, so the only
+cost is the load." It can, for the part that was being rebuilt. A warm engine is two
+things:
+
+| part of "warm" | on the phone | how it comes back |
+|---|---|---|
+| the weights | 23.4 GB file, 4.49 GB resident at peak | Never copied. `-lm mmap` maps the file, and pages come from flash when touched. Nothing to persist. |
+| the KV state of the prompt | about 82 KB per token (derived below) | `llama-server` writes a slot to a file and loads it back. `main` recomputes it on every engine start: 88.4 s for the 982-token prefix. |
+
+The four questions, with what is measured, what is derived and what is PENDING:
+
+| question | measured | on the Fold |
+|---|---|---|
+| 1. How big is a saved state, and what do saving and loading cost? | qemu, fixture: 1,733,948 bytes for 757 tokens (2,291 per token). Engine save 4 ms, engine restore 9 to 11 ms, digest check 1 to 7 ms (4 runs). | **PENDING.** Derived: 40 layers x (512 + 512) values x 2 bytes = 81,920 bytes per token, so 80.4 MB for the 982-token prefix and 335.5 MB for a full 4,096-token context. The fixture's file is 12 % larger than the same count for its own shape, and that remainder was not traced: read 80 MB as 80 to 90. |
+| 2. What does launch to first token become, cold page cache included? | qemu, fixture, cache dropped: 6.85 s with `main`, 1.12 s with a restore (table above). | **PENDING.** Measured on the phone so far, one start each: 0.58 s to the engine launch, 6.41 s model load, 88.36 s prefill; and a four-token warm-up on a running engine, 448 ms. The restore replaces the 88.36 s with one file read and those four tokens, which puts the start near 7.5 s plus the read. That is arithmetic, not a measurement. |
+| 3. What makes a state file stale, and who notices? | The next section: 17 cases on the shipped engine. | Nothing device-specific. |
+| 4. Does a restore skip the prefill, or does llama.cpp re-run part of it? | It re-runs 4 tokens of 757 and reuses 753. The first message then evaluates its own 16 tokens and nothing of the prefix. The greedy answer is equal to the one after a prefill, log-probabilities included (4 of 4 restores). | **PENDING**: the chain asserts the same two numbers and the same equality. |
+
+The floor, as far as it is known: a state file cannot touch the model load, 6.4 s on the
+one phone start that was read, and whether that start found the weights in the page
+cache is not known. Below that sits the message itself, about 90 ms per prompt token.
+
+The state is saved once, after the first prefill, not on every exit. After a warm-up the
+slot holds the same tokens every time, so one 80 MB write gives what a write per session
+would.
 
 ## What invalidates a state file, and who notices
 
@@ -233,7 +281,7 @@ prefill, a false hit costs wrong answers.
 
 | finding | evidence | status |
 |---|---|---|
-| The load reads the whole model file before `listening`. | Host, fixture, cache dropped first: `read_bytes` is 175,476,736 when the engine first answers; the file is 175,474,560 bytes. `--numa distribute` does not change it. | The phone number (`io.engine_up.read_bytes` on the 23.4 GB model) is PENDING. A fix is in the binary, not in a flag. |
+| The load asks the kernel for the mapped model up front. | `llama-mmap.cpp`: `MAP_POPULATE` when no range is lazy, `POSIX_MADV_WILLNEED` on every range that is not. Host, fixture, cache dropped first: `read_bytes` is 175 to 194 MB when the engine first answers; the file is 175,474,560 bytes. `--numa distribute` does not change it. With both requests removed (`engine-noprefetch.c` preloaded, one prefill start and one restore start): 35 to 58 MB read at that point, engine up at 0.49 s against 0.64 s, first token after a restore at 0.86 s against 1.12 s, greedy answers equal. | Host only. On the phone the pager already keeps the expert tables out of that request, so what is left to gain there is unknown; `ENGINE_PRELOAD=<so>` adds the arm to the device chain. A measurement aid, not a change to the engine. |
 | `docs/omarchy/llamacpp-backend.md` budgeted the prefix at 200 tokens and 20 s. | The app's prefix is 982 tokens and took 88.4 s. | Corrected in that file. |
 | The older qemu test never warmed up. | The fixture caps the slot at 256 tokens; the 757-token prefix is answered with `exceed_context_size`, and that test does not look. | The new test overrides the context length and asserts on the warm-up. |
 | The release watcher and the wake wait poll once a second. | `omdroid-ai.sh`: `sleep 1` loops on `engine.release` and `engine.want`. | Up to 1 s on a wake from idle. Not changed. |
@@ -262,11 +310,11 @@ the behaviour it pins: the engine's argv is now the launch file's arguments foll
 
 | claim | why it is not proven |
 |---|---|
-| The restore saves about 88 s per engine start on the Fold | Mechanism and equivalence are proven on the shipped engine under qemu. No phone run yet. |
+| The restore saves about 88 s per engine start on the Fold | Mechanism and equivalence are proven on the shipped engine under qemu. The phone was off adb for the whole 45-minute window (12:39 to 13:24 UTC); `agent-first-load-chain.sh` is the run. |
 | The first reply after a restore is as fast as after a prefill | After a prefill the page cache holds what the prefill touched; after a restore it may not. The bench sends a first message in both arms to measure exactly this. |
-| The state file is about 80 MB | Arithmetic from tensor sizes; the fixture's file is 1.7 MB for 757 tokens. |
+| The state file is about 80 MB | 81,920 bytes per token by arithmetic from tensor sizes. The fixture's file is 12 % larger than the same arithmetic for its shape, and the remainder was not traced. |
 | The phase table holds for `main`'s supervisor | Read from the installed 0.1.16 (`r20/integration`). Same binary and prompt; the script and proxy differ. |
-| The model load on the phone reads the whole 23.4 GB | Seen on the host with the fixture. `read_bytes` on the phone was only read after the warm-up. |
+| What the model load reads on the phone | The source asks for every range the pager does not own. `read_bytes` on the phone was only read after the warm-up (21.2 GB), so the load's own share is not known. |
 | A process-cold app start adds little | The app process was already alive for the start that was read. |
 | The change merges cleanly into `r20/integration` | That branch rewrote the supervisor (`engine.status`, `/api/agent/warm`). The restore is guarded against a second warm-up in one engine life, but no merge was tried. |
 | Phase 1 on the phone | Host numbers only so far, and the host's file system decides them. |
