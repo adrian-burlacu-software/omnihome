@@ -115,7 +115,7 @@ class OmdroidAiSupervisorTest {
                 setExecutable(true)
             }
         val venvPython = File(home, ".local/share/omdroid/python/bin/python3")
-        venvPython.parentFile.mkdirs()
+        venvPython.parentFile?.mkdirs()
         venvPython.writeText("#!/bin/bash\nexec \"${binPython.absolutePath}\" \"\$@\"\n")
         venvPython.setExecutable(true)
 
@@ -354,7 +354,7 @@ class OmdroidAiSupervisorTest {
 
             // Exercise the exact host->guest marker writer from ProotService.
             val fakeRoot = File(sandbox.root, "fake-rootfs")
-            val homeLink = File(fakeRoot, "home/omarchy").apply { parentFile.mkdirs() }
+            val homeLink = File(fakeRoot, "home/omarchy").apply { parentFile?.mkdirs() }
             java.nio.file.Files.createSymbolicLink(homeLink.toPath(), sandbox.home.toPath())
             EngineMemoryRelease.writeReleaseMarker(fakeRoot, epochSeconds = 1_700_000_001L)
 
