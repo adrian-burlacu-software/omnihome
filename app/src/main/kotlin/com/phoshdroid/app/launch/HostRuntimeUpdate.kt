@@ -4,12 +4,14 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.FileVisitResult
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 import java.util.Properties
 
@@ -39,7 +41,9 @@ class HostRuntimeUpdate(private val parent: File) {
         check(parent.isDirectory || parent.mkdirs()) { "Cannot create host runtime directory" }
         val live = File(parent, manifest.sha256)
         if (ready(live, manifest)) return live
-        check(!Files.exists(live.toPath(), NOFOLLOW_LINKS)) { "Existing host runtime is incomplete" }
+        // Clear an incomplete live directory (or stale symlink without traversing it)
+        // instead of permanently wedging future launches.
+        remove(live)
         val stage = File(parent, ".stage-${manifest.sha256}")
         val archive = File(parent, ".download-${manifest.sha256}")
         remove(stage)
@@ -94,10 +98,34 @@ class HostRuntimeUpdate(private val parent: File) {
     private fun remove(file: File) {
         if (!Files.exists(file.toPath(), NOFOLLOW_LINKS)) return
         Files.walkFileTree(file.toPath(), object : SimpleFileVisitor<Path>() {
+            private fun allowOwnerAccess(path: Path): Boolean {
+                val modes = Files.getPosixFilePermissions(path, NOFOLLOW_LINKS).toMutableSet()
+                val changed = modes.addAll(setOf(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE,
+                ))
+                if (changed) Files.setPosixFilePermissions(path, modes)
+                return changed
+            }
+
+            override fun preVisitDirectory(path: Path, attributes: BasicFileAttributes): FileVisitResult {
+                allowOwnerAccess(path)
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(path: Path, error: IOException): FileVisitResult {
+                if (error !is AccessDeniedException ||
+                    !Files.isDirectory(path, NOFOLLOW_LINKS) || !allowOwnerAccess(path)) throw error
+                Files.walkFileTree(path, this)
+                return FileVisitResult.CONTINUE
+            }
+
             override fun visitFile(path: Path, attributes: BasicFileAttributes): FileVisitResult {
                 Files.delete(path)
                 return FileVisitResult.CONTINUE
             }
+
             override fun postVisitDirectory(path: Path, error: IOException?): FileVisitResult {
                 if (error != null) throw error
                 Files.delete(path)

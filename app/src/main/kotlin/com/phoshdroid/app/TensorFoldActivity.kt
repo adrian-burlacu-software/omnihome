@@ -103,7 +103,6 @@ import com.phoshdroid.app.extraction.GuestImageInstaller
 import com.phoshdroid.app.extraction.OverlayBackup
 import com.phoshdroid.app.launch.GuestOverlay
 import com.phoshdroid.app.launch.GuestRuntimeAccess
-import com.phoshdroid.app.launch.HostRuntimeUpdate
 import com.phoshdroid.app.proot.ProotLinkStorage
 import com.phoshdroid.app.launch.GuestOverlayAssets
 import com.phoshdroid.app.launch.SessionPrep
@@ -1937,13 +1936,9 @@ class TensorFoldActivity : AppCompatActivity() {
             )
             try {
                 withContext(Dispatchers.IO) {
-                    val manifest = assets.open(HostRuntimeUpdate.MANIFEST_ASSET).use(HostRuntimeUpdate.Manifest::read)
-                    HostRuntimeUpdate(File(filesDir, "host-runtime")).prepare(manifest, { assets.open("bootstrap.bin") }) { input, target ->
-                        GuestImageInstaller.installFresh(
-                            target, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
-                            { input }, extractor,
-                        )
-                    }
+                    // Headless sessions never start NativeAudio (ProotService.startSession returns
+                    // before NativeAudio for SessionKind.AI), so skip HostRuntimeUpdate here.
+                    // Desktop sessions still prepare files/host-runtime/<sha> in LauncherActivity.
                     ProotLinkStorage.prepare(rootfsDir)
                     val t0 = SystemClock.elapsedRealtime()
                     val overlay = GuestOverlayAssets(assets)
@@ -1956,9 +1951,9 @@ class TensorFoldActivity : AppCompatActivity() {
                     )
                 }
             } catch (e: Exception) {
-                android.util.Log.w(TAG, "tensorfold: guest preparation failed: ${e.message}", e)
+                android.util.Log.w(TAG, "tensorfold: guest overlay sync failed: ${e.message}", e)
                 showFailure(
-                    detail = getString(R.string.error_host_runtime_update),
+                    detail = "Could not update guest scripts: ${e.message ?: e.javaClass.simpleName}",
                     starting = false,
                     headlessRunning = false,
                 )

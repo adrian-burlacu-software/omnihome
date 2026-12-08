@@ -66,19 +66,33 @@ class HostRuntimeUpdateTest {
         assertEquals("keep", File(outside, "user.txt").readText())
     }
 
-    @Test fun `a symlink parent or existing unverified runtime is rejected`() {
+    @Test fun `a symlink parent is rejected while an incomplete live dir or live symlink is cleared and replaced`() {
         val outside = File(directory, "preserved").apply { mkdir() }
+        File(outside, "user.txt").writeText("keep")
         val parent = File(directory, "host-runtime")
         Files.createSymbolicLink(parent.toPath(), outside.toPath())
         assertThrows(IllegalStateException::class.java) {
             HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { _, target -> extracted(target) }
         }
         Files.delete(parent.toPath())
+
+        // An incomplete live directory (even with a read-only subdir) is deleted and replaced cleanly.
         val live = File(parent, manifest().sha256).apply { mkdirs() }
-        File(live, "existing.txt").writeText("keep")
-        assertThrows(IllegalStateException::class.java) {
-            HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { _, target -> extracted(target) }
-        }
-        assertEquals("keep", File(live, "existing.txt").readText())
+        val roDir = File(live, "bin").apply { mkdirs() }
+        File(roDir, "partial.txt").writeText("incomplete")
+        roDir.setWritable(false)
+        val result = HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { _, target -> extracted(target) }
+        assertEquals(live, result)
+        assertEquals(live, HostRuntimeUpdate(parent).installed(manifest()))
+        assertFalse(File(live, "bin/partial.txt").exists())
+
+        // A stale symlink at live is unlinked without touching files in its target.
+        val next = "next archive after symlink".toByteArray()
+        val nextManifest = manifest(next)
+        val liveLink = File(parent, nextManifest.sha256)
+        Files.createSymbolicLink(liveLink.toPath(), outside.toPath())
+        val nextResult = HostRuntimeUpdate(parent).prepare(nextManifest, { next.inputStream() }) { _, target -> extracted(target) }
+        assertEquals(liveLink, nextResult)
+        assertEquals("keep", File(outside, "user.txt").readText())
     }
 }
