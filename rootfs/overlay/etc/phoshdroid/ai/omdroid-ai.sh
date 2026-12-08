@@ -14,7 +14,19 @@ export LANG="${LANG:-C.UTF-8}"
 export LC_ALL="${LC_ALL:-C.UTF-8}"
 
 AI_BIN_DIR="/etc/phoshdroid/ai/bin"
+AI_DIR="${AI_BIN_DIR%/bin}"
 export PATH="$AI_BIN_DIR:$HOME/.local/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
+
+# Prefix-state helpers: the key derivation lives in prefix_state_key.py, the migration after the
+# key became content based and the shipped seed placement live in omdroid-prefix-state.sh. Both
+# travel in the same overlay tree as this script; a guest without them keeps prefilling instead.
+if [ -r "$AI_DIR/omdroid-prefix-state.sh" ]; then
+    . "$AI_DIR/omdroid-prefix-state.sh"
+else
+    echo "omdroid-ai: prefix state helpers are missing ($AI_DIR/omdroid-prefix-state.sh); saved states are neither migrated nor seeded" >&2
+    prefix_state_migrate() { :; }
+    prefix_state_seed_link() { :; }
+fi
 
 # Fake root: /etc/phoshdroid/sudo is the client of the root broker, the second
 # proot (-0) the host app starts next to this session (launch contract section 7).
@@ -403,14 +415,20 @@ if [ "$BACKEND" = "llamacpp" ]; then
         esac
     done
     if mkdir -p "$kv_dir" 2>/dev/null && [ -w "$kv_dir" ]; then
-        kv_key="$(
-            {
-                printf 'arg=%s\n' "${kv_args[@]}"
-                printf 'env=%s\n' "${LLAMA_ENV[@]}"
-                stat -L -c '%n %s %Y' "${model_arg%/*}"/*.gguf "$LLAMA_BIN"
-            } 2>/dev/null | sha256sum 2>/dev/null
-        )"
-        kv_key="${kv_key:0:16}"
+        kv_key=""
+        if command -v python3 >/dev/null 2>&1; then
+            kv_env_args=()
+            for kv_env in "${LLAMA_ENV[@]}"; do kv_env_args+=(--env "$kv_env"); done
+            kv_out="$(python3 "$AI_DIR/prefix_state_key.py" \
+                --catalogue "$AI_DIR/models.json" \
+                --model "$model_arg" \
+                --bin "$LLAMA_BIN" \
+                "${kv_env_args[@]}" \
+                -- "${kv_args[@]}" 2>"$STATE_DIR/prefix-state.log" | tail -n 1)"
+            case "$kv_out" in
+                key=*) kv_key="${kv_out#key=}" ;;
+            esac
+        fi
         case "$kv_key" in
             *[!0-9a-f]*|"") kv_key="" ;;
         esac
@@ -418,6 +436,10 @@ if [ "$BACKEND" = "llamacpp" ]; then
             ENGINE_KV_DIR="$kv_dir"
             ENGINE_KV_KEY="$kv_key"
             [ "$kv_from_launch" -eq 1 ] || LLAMA_ARGS+=(--slot-save-path "$kv_dir/")
+            echo "omdroid-ai: prefix state key=$kv_key" >&2
+            prefix_state_migrate "$kv_dir" "$kv_key"
+            kv_seed_parent="${model_arg%/*}"
+            prefix_state_seed_link "$kv_dir" "$kv_key" "$HOME/.cache/omdroid/engine-kv-seed/${kv_seed_parent##*/}"
         fi
     fi
     if [ -z "$ENGINE_KV_DIR" ]; then

@@ -128,7 +128,9 @@ install_ai_overlay() {
     if [ -d "$OVERLAY_DIR/etc/phoshdroid/ai" ]; then
         cp -a "$OVERLAY_DIR/etc/phoshdroid/ai" "$WORK/stage/etc/phoshdroid/ai"
         chmod 755 "$WORK/stage/etc/phoshdroid/ai/omdroid-ai.sh" \
-            "$WORK/stage/etc/phoshdroid/ai/qwen-demo-server.py"
+            "$WORK/stage/etc/phoshdroid/ai/qwen-demo-server.py" \
+            "$WORK/stage/etc/phoshdroid/ai/omdroid-prefix-state.sh" \
+            "$WORK/stage/etc/phoshdroid/ai/prefix_state_key.py"
         chmod 644 "$WORK/stage/etc/phoshdroid/ai/models.json"
         # Belt and braces: a host-side import of the proxy writes __pycache__ here.
         find "$WORK/stage/etc/phoshdroid" \( -name '__pycache__' -o -name '*.pyc' \) \
