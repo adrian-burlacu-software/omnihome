@@ -184,7 +184,7 @@ with this branch's (three starts per arm, from a dropped page cache and from a w
 one), sends a first message and a greedy question with log-probabilities after every
 start, hashes the installed guest before and after, removes what it staged, waits for
 the thermal status it started with and prints the median table
-(`agent-first-load-summary.py`).
+(`agent-first-load-summary.py`). It ends with three conversation pairs (Change 2).
 
 The same chain steps and the same table on the host, for the shape of the answer only:
 the committed engine under qemu, the 175 MB fixture, 13:06 to 13:31 UTC. Times are from
@@ -259,11 +259,22 @@ the real script, proxy and engine under qemu on the fixture, one run.
 With the prefix state alone the same turn would have had 745 tokens to reuse (the
 `cache_n` of a first message, above) and 164 to evaluate.
 
-On the Fold: **PENDING**, and the device chain does not cover it yet: the bench sends one
-message per start, not a second turn after a restart. Derived, not measured: the saving
-is the history's tokens times ~90 ms, and the cost is one write of the slot per turn that
-is followed by 60 s of quiet, about 82 KB per token, so up to about 335 MB at `-c 4096`.
-How long that write keeps the slot busy on the phone is not known.
+The same steps through the bench on the host (`--conversation save`, then
+`--conversation continue` in a new session with the page cache dropped), qemu and
+fixture again:
+
+| step | runs | measured |
+|---|---|---|
+| the idle slot is written | 3 | 2,133,520 / 2,133,520 / 2,138,284 bytes for 897 / 897 / 900 tokens, 8 / 9 / 9 ms (engine 4.6 / 4.6 / 5.0 ms) |
+| new session, conversation loaded | 3 | 25 ms median (engine 11, digest 3), no warm-up request |
+| next message of that chat: session start to its first token | 3 | 0.93 s median (0.95 / 0.89 / 0.93) |
+| tokens that message evaluated / reused | 3 | 23 / 886 ; 23 / 886 ; 23 / 889 |
+
+On the Fold: **PENDING**. The device chain ends with three such pairs. Derived, not
+measured: the saving is the history's tokens times ~90 ms, and the cost is one write of
+the slot per turn that is followed by 60 s of quiet, about 82 KB per token, so up to
+about 335 MB at `-c 4096`. How long that write keeps the slot busy on the phone is not
+known.
 
 ## What invalidates a state file, and who notices
 
@@ -356,7 +367,7 @@ the behaviour it pins: the engine's argv is now the launch file's arguments foll
 | The state file is about 80 MB | 81,920 bytes per token by arithmetic from tensor sizes. The fixture's files are 12 % and 16 % larger than the same arithmetic for its shape, and the remainder was not traced. |
 | The phase table holds for `main`'s supervisor | Read from the installed 0.1.16 (`r20/integration`). Same binary and prompt; the script and proxy differ. |
 | What the model load reads on the phone | The source asks for every range the pager does not own. `read_bytes` on the phone was only read after the warm-up (21.2 GB), so the load's own share is not known. |
-| What the conversation state costs and saves on the Fold | Mechanism proven on the shipped engine under qemu. No phone run, and the device chain has no second-turn step yet. The write holds the slot for its duration; that time is unknown on the phone. |
+| What the conversation state costs and saves on the Fold | Mechanism proven on the shipped engine under qemu. No phone run. The write holds the slot for its duration; that time is unknown on the phone. |
 | A process-cold app start adds little | The app process was already alive for the start that was read. |
 | The change merges cleanly into `r20/integration` | That branch rewrote the supervisor (`engine.status`, `/api/agent/warm`). The restore is guarded against a second warm-up in one engine life, but no merge was tried. |
 | Phase 1 on the phone | Host numbers only so far, and the host's file system decides them. |
