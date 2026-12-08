@@ -193,7 +193,13 @@ arithmetic until the phone writes one.
 | `docs/omarchy/tools/test_llamacpp_backend.py` with the sysroot rebuilt from `rootfs-agent.bin` (`LLAMACPP_TEST_SYSROOT`) | 52 run, 0 failed, 0 skipped (two of them on the real engine under qemu) |
 | the same file without a sysroot, as CI sees it | the two qemu tests skip; the other 50 run |
 | `test_agent_image_runtime.py`, `test_agents.py` | 2 and 10 run, 0 failed |
+| `docs/omarchy/tools/run-guest-tests.sh` (what CI's guest script job runs) | 16 of 16 harnesses pass |
 | `:app:test`, `:app:lintDebug` | not run yet on this branch: no Kotlin changed |
+
+CI's guest script harnesses were red on this branch's first push: the overlay proxy is an
+image copy of `docs/omarchy/tech-demos/qwen/qwen-demo-server.py`, `ai-mode-test.sh` compares
+the two, and the change had gone into the copy only. Both carry it now, and
+`run-guest-tests.sh` passes 16 of 16 locally.
 
 `test_the_launch_file_becomes_exactly_that_argv_and_pager_environment` was changed with
 the behaviour it pins: the engine's argv is now the launch file's arguments followed by
