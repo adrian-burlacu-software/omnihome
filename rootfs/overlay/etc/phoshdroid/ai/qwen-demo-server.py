@@ -6226,6 +6226,7 @@ class Handler(BaseHTTPRequestHandler):
                         "idle_timeout_s": snap.get("idle_timeout_s"),
                         "warmup_ttft_s": snap.get("warmup_ttft_s"),
                         "prefix_state": snap.get("prefix_state"),
+                        "conversation_state": snap.get("conversation_state"),
                         "last_turn": snap.get("last_turn"),
                     })
                 self._json(200, body)
