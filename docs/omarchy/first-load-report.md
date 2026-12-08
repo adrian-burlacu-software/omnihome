@@ -1,8 +1,8 @@
 # First-load time: where it goes and what was cut
 
-Measured 2026-12-08 on `perf/first-load` (base `43dee9c`), in two rounds. Two cases: the
+Measured 2026-12-08 on `perf/first-load` (base `43dee9c`), in three rounds. Two cases: the
 first start after an install, which unpacks the images, and every cold start after it.
-Round 2 is steps 4 to 6 under "What changed" and the section on a multi-frame image.
+Round 2 is steps 4 to 6 under "What changed"; round 3 is step 7 and "A framed image".
 
 No APK can be built from this tree (the signed graphics package is not published,
 issue #129), so nothing here was measured inside the app. The extraction numbers come
@@ -43,8 +43,10 @@ clears it.
 | `:app:test`, `:app:lintDebug` | PASS |
 | Round 2: image read and hashed ahead of the decoder, timed on the Fold | PASS for the bootstrap (−8 %); the guest-image series warmed the phone, see step 4 |
 | Round 2: decoder on its own thread | Same tree: PASS. On the Fold: **PENDING**, the phone left the network before its series |
-| Round 2: multi-frame image | Size cost measured. Image and parallel decode **STOPPED**: the packager refuses without the signed graphics package (issue #129) |
+| Round 2: a framed image through the packager | **STOPPED**: the packager refuses without the signed graphics package (issue #129). Size cost measured |
 | Round 2: guest scripts without `cmp` | PASS in the harness with `cmp` and `diff` shadowed. In a guest: **PENDING**, same reason |
+| Round 3: the current image in frames, without the packager | PASS: same decompressed stream (sha256), same tree (`52154ad5e22fa07f`, 68,343 entries) |
+| Round 3: frames decompressed side by side | PASS on the host: decompression 3.46 s → 1.33 s with three decoders, extraction 5.4 s → 4.6 s. On the Fold: **PENDING**, the phone is still off the network |
 
 ## The images
 
@@ -335,6 +337,34 @@ reason as step 5.
 This item was to be done only if both round-2 items landed. The second one stopped at a
 blocker instead (next section), so it was done anyway. It is its own commit (`4c3ff8d`).
 
+### 7. The frames of a framed image are decompressed side by side (round 3)
+
+`ZstdFrameInputStream`, which `AssetExtractor` now puts behind every zstd image on the
+full-image path.
+
+A zstd stream is one frame or several, and no frame refers to another. A frame that
+declares its content size, and is small enough, is read whole and handed to one of the
+decoding threads while the walk is still busy with an earlier frame. The frames come out
+in stream order. Where a frame ends is found by walking its block headers, three bytes
+each.
+
+- **Memory is bounded.** What is held for the frames in flight, compressed and decoded,
+  stays within a budget: a quarter of what the process may allocate, 128 MiB at most. A
+  frame may be a quarter of the budget, so that two are being decoded while a third is
+  read. The frames sit in direct buffers, and Android takes those from the Java heap: with
+  the usual 256 MiB heap limit the budget is 64 MiB and the largest frame 16 MiB.
+- **Everything else is decoded as before.** A frame that does not declare its size or is
+  too large, bytes that do not parse as such a frame, a stream that ends inside one: from
+  there the streaming decoder gets the rest of the stream on one thread, with what was
+  already read in front of it, and it is the one to report what is wrong.
+- **Nothing changes for the images that exist.** They are one frame without a declared
+  size, so they take the streaming path from their first byte and no frame thread is
+  started. On the host the shipped image unpacks in the same time as with step 5
+  (5,442 and 5,430 ms against 6,480 and 5,394 ms). This step only does something for an
+  image written in frames.
+
+What it does for such an image is in "A framed image" below.
+
 ### What a first start should cost now
 
 Arithmetic from the medians above, not a measurement:
@@ -355,25 +385,26 @@ larger; the in-app figure is PENDING.
 Round 2 leaves this table as it is. Step 4's gain on the guest image is not cleanly
 measured and step 5 has no device number yet. The table is also made of warm-phone
 medians: on a rested phone round 1's build unpacked the guest image in 4.7 s (one run).
+Round 3 is not in it either: step 7 needs a framed image, and the phone to time it on.
 
-## A multi-frame image: size cost measured, the rest stopped
+## A framed image
+
+### Through the packager: stopped (round 2)
 
 Round 2's second item was to split `rootfs.bin` into independent zstd frames and decode
-them in parallel. That needs a rebuilt image, and the packager refuses to build one here:
+them in parallel. Rebuilding the image through the packager is not possible here:
 
 ```text
 $ ./rootfs/package-omarchy-rootfs.sh
 ./rootfs/package-omarchy-rootfs.sh: line 78: OMDROID_GRAPHICS_PACKAGE: Set the signed current graphics package path
 ```
 
-That is the signed graphics package of issue #129. The item stopped there, as
-instructed: the packager is untouched, no image was built or re-framed for a device, and
-no parallel decoder was written, because there is nothing real to run it on.
-
-The size cost needs no image, so it was measured (`tools/frame-size-cost.sh`): the
-shipped image's own tar stream, cut every N MiB, each piece compressed on its own with
-the packager's level and window (`-19 --long=26`, zstd 1.5.7). The one-frame control
-reproduces the shipped size to the byte.
+That is the signed graphics package of issue #129. Round 2 stopped there, as instructed:
+the packager is untouched and no image was built. It measured the size cost, which needs
+no image (`tools/frame-size-cost.sh`): the shipped image's own tar stream, cut every
+N MiB, each piece compressed on its own with the packager's level and window
+(`-19 --long=26`, zstd 1.5.7). The one-frame control reproduces the shipped size to the
+byte.
 
 | Frame size | Frames | Image size | Against one frame |
 | --- | ---: | ---: | ---: |
@@ -387,16 +418,93 @@ reproduces the shipped size to the byte.
 The window is 64 MiB, so a frame of 64 MiB or more still sees a whole window of its own
 data. Below that the cost rises faster.
 
-A framed stream stays readable by the extractor as it is today. Checked on the host JVM
-with the app's own classes: a two-frame archive of a small directory (its tar stream cut
-mid-member, each half a frame of its own) unpacked to the same tree as its one-frame
-twin (`4c07cfbf2bff8f9b`, 165 entries). So an image could ship in frames before the app
-learns to decode them in parallel. That is a toy archive, not an image.
+### Without the packager: the same image in another container (round 3)
 
-What a parallel decode would save is not known. Decoding is 4.9 s of a warm run on one
-thread, and if step 5 holds it is what remains of the critical path, so it is the next
-thing to cut. How far several decoders run beside the writers on this phone's mixed
-cores has to be measured on a real image.
+Round 3's instruction was to leave the packager out: re-container the tar stream that is
+already inside the current asset, prove the content equal, implement the parallel decode
+against that file and time old against new on the Fold. It proposed this command:
+
+```text
+zstd -dc app/src/main/assets/rootfs.bin | zstd -T0 -19 -o rootfs-multiframe.bin
+```
+
+**That command does not write frames.** zstd's threads compress one frame on several
+threads; they do not cut the stream into several. Checked before building on it:
+`zstd -l` reports `Frames 1` for `-T0` and for `-T8`, from a file and from a pipe (on
+600 MiB of the image's own stream), and the shipped image, which the packager writes
+with `-T8`, is one frame itself. One frame decodes front to back on one thread, whoever
+wrote it. So the frames are cut explicitly, which the instruction named as the
+alternative: `tools/reframe-image.py` reads the decompressed stream, cuts it every N MiB
+and compresses each piece as a frame of its own that declares its size
+(`zstd -19 --long=26 --stream-size=<bytes>`).
+
+**Same content.** The tool hashes the stream on the way in, reads its own output back
+and fails unless the two digests are equal.
+
+| Image | Frames | Size | Decompressed stream |
+| --- | ---: | ---: | --- |
+| shipped | 1 | 999,547,702 B | 3,568,015,360 B, sha256 `83941e9a054c…cb99d055` |
+| 64 MiB frames | 54 | 1,028,584,928 B (+2.91 %) | the same bytes, the same sha256 |
+| 32 MiB frames | 107 | 1,050,044,486 B (+5.05 %) | the same bytes, the same sha256 |
+| 16 MiB frames | 213 | 1,082,206,853 B (+8.27 %) | the same bytes, the same sha256 |
+
+**Same tree.** Unpacked by the new extractor with all 213 frames decoded side by side,
+the 16 MiB image gives `52154ad5e22fa07f`, 68,343 entries: round 1's digest, taken the
+same way, over every path, kind, size, execute bits, content hash and link target (host
+JVM).
+
+**Decompression alone, on the host** (`ExtractBench frames`, 24 threads, load about 12,
+one run each):
+
+| Image | Decoders | Budget | Time | Held at most |
+| --- | ---: | ---: | ---: | ---: |
+| shipped, streaming decoder | 1 | | 3,460 ms | |
+| 16 MiB frames, streaming decoder | 1 | | 3,417 ms | |
+| shipped, through the frame reader | 1 | | 3,504 ms | nothing |
+| 16 MiB frames | 2 | 64 MiB | 1,952 ms | 64 MiB |
+| 16 MiB frames | 3 | 96 MiB | 1,328 ms | 96 MiB |
+| 16 MiB frames | 4 | 128 MiB | 1,147 ms | 128 MiB |
+| 16 MiB frames | 6 | 256 MiB | 889 ms | 255 MiB |
+
+**The whole extraction, on the host** (two rounds in this order, load about 12):
+
+| Build and image | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| step 5, shipped image | 6,480 ms | 5,394 ms |
+| step 7, shipped image (streams, `frames=0`) | 5,442 ms | 5,430 ms |
+| step 7, 16 MiB frames, the extractor's own settings (`frames=213`) | 4,613 ms | 4,531 ms |
+| step 7, 64 MiB frames, three decoders and a 256 MiB budget (`frames=54`) | 5,166 ms | 5,035 ms |
+
+The host spends its time in its file system, not in the decoder, and still gains about
+0.9 s from the 16 MiB frames. On the phone the decoder is the larger part: 4.9 s of a
+warm run that took 8.07 s.
+
+**On the Fold: PENDING.** The phone has been off the network since 08:46 UTC, before any
+of this existed. A watcher is waiting for it with the series written: the framed image
+pushed beside the bench, then step 4, step 5 and step 7 on a rested phone, step 7 with a
+96 MiB budget, the decoders alone at two, three and four threads, and the framed image's
+tree digest as unpacked on the phone. Whatever it gets is added here; the command is in
+the Unverified table.
+
+**What shipping it would take.**
+
+- **The packager writes the frames.** A framed asset has to come out of the build, so the
+  packager should do at build time what `reframe-image.py` does to a built image, once
+  issue #129 lets it run. Until then the tool is the documented way to make one, and its
+  check is the proof to repeat: same stream digest, same tree digest.
+- **A frame size.** Smaller frames cost download size, larger ones memory:
+
+  | Frames | Size cost | Held for three decoders | With the heap budget as it is |
+  | --- | ---: | ---: | --- |
+  | 16 MiB | +8.27 % (82.7 MB) | 96 MiB | Two decoders on a 256 MiB heap (64 MiB budget), three on a 512 MiB heap |
+  | 32 MiB | +5.05 % (50.5 MB) | about 190 MiB | Streams on a 256 MiB heap; two decoders on a 512 MiB heap |
+  | 64 MiB | +2.91 % (29.0 MB) | about 380 MiB | Always streams |
+
+  Frames of 32 or 64 MiB would need their buffers outside the Java heap
+  (`android.os.SharedMemory`). That is not built: it cannot run on a JVM, and the phone
+  was away.
+- **The digest moves with the container.** The asset's sha256 is the framed file's, so
+  whatever pins the image digest has to be produced from the framed file.
 
 ## Unverified
 
@@ -411,13 +519,20 @@ cores has to be measured on a real image.
 | Step 5 on the Fold (decoder on its own thread), and whether it beats step 4 | The phone left the network at 08:46 UTC, two runs into the series | Build each commit's bench with `extract-bench/build.sh`, then `GAP=40 TABLET_SERIAL=<serial> docs/omarchy/tools/extract-bench/series.sh rootfs.bin 4 r1=<dir> step4=<dir> step5=<dir> floor=<dir>:decode`. Revert `f53ad82` if step 5 is not the faster one |
 | Step 4's gain on the guest image | Its series warmed the phone from thermal status 0 to 2 | The same series: it rests the phone before every run |
 | The `cmp` fix inside a guest, and what its `sha256sum` starts cost on a miss | The phone was gone before the probe | Put `ui-miss-probe.sh` and the old and new `omdroid-ui.sh` in the guest's `/tmp`, then `gx.sh 'UI_SCRIPTS="old=/tmp/old.sh new=/tmp/new.sh" RUNS=5 bash /tmp/ui-miss-probe.sh'`. It works on a scratch copy and removes it |
-| What decoding frames in parallel saves | No image can be built (issue #129), so no decoder was written | Once #129 is resolved: have the packager write frames, add the decoder, time it with the same series. The new image must unpack to the tree digest above |
+| What decoding frames side by side saves on the Fold (step 7) | The phone has been off the network since 08:46 UTC | `reframe-image.py rootfs.bin rootfs-f16.bin`, `adb push` it to `/data/local/tmp/omdroid-extract-bench/`, then `GAP=40 TABLET_SERIAL=<serial> docs/omarchy/tools/extract-bench/series.sh rootfs.bin 4 step5=<dir> step7=<dir>:extract:/data/local/tmp/omdroid-extract-bench/rootfs-f16.bin`. Remove the pushed file afterwards |
+| The frame budget inside the app: 64 MiB of a 256 MiB heap, beside everything else a first start allocates | No APK (issue #129) | A first start of a build that carries a framed image |
+| The packager writing the frames | The packager cannot run here (issue #129) | Have it write frames at build time. The image must give the stream digest and the tree digest above |
 | Any other device, including the slower tablet where a first start took minutes | Not touched | Run the bench there: it needs no install and no wipe |
 
 ## Left on the table
 
-- **Decompression is one frame on one thread** (4.9 s warm). The size cost of frames is
-  measured above; the image and the parallel decoder wait for issue #129.
+- **The shipped image is still one frame**, decoded on one thread (4.9 s warm). The
+  extractor decodes frames side by side (step 7) and `reframe-image.py` makes a framed
+  image from a built one, but the packager does not write frames (issue #129), and what
+  the frames save on the phone is not measured yet.
+- **Frame buffers come out of the Java heap**, which holds a framed image to 16 MiB
+  frames (+8.3 % size) on a 256 MiB heap. Buffers outside the heap would allow 64 MiB
+  frames (+2.9 %).
 - **The bootstrap is still unpacked twice**, into the prefix and into the host runtime.
   It is off the critical path now, not gone.
 - **A miss of `omdroid-ui.sh` starts a process for most of what it does** (`jq`,
@@ -436,7 +551,10 @@ All under `docs/omarchy/tools/`.
 
 - `extract-bench/` — `build.sh` packs the compiled extractor classes with
   `ExtractBench` into a jar and a dex; `run-device.sh` runs a mode on the phone
-  (`digest`, `decode`, `parse`, `extract`), reading the image from the installed APK.
+  (`digest`, `decode`, `parse`, `frames`, `extract`), reading the image from the installed APK
+  or, given an absolute path, from a file pushed to the phone. `frames` is the extractor's
+  frame reader alone; `OMDROID_BENCH_DECODERS` and `OMDROID_BENCH_FRAME_MIB` set its
+  decoders and budget.
   `OMDROID_BENCH_CLASSES` points it at classes saved from another commit, which is how
   old and new were timed side by side; `OMDROID_BENCH_TREE_DIGEST=1` prints the tree
   digest. It refuses to start while a model server is running on the phone, and says
@@ -452,6 +570,9 @@ All under `docs/omarchy/tools/`.
 - `host-floor.sh` — decompress, hash and `tar -x` timings for both assets.
 - `frame-size-cost.sh` — the size of an image's tar stream cut into independent zstd
   frames of several sizes. Byte counts only; nothing is kept.
+- `reframe-image.py` — writes an image in frames: the same decompressed stream, cut every
+  N MiB, each piece a zstd frame that declares its size. It reads its output back and
+  fails unless the stream digest is unchanged. No packager, no package.
 - `ui-miss-probe.sh` — forced reruns of one or more `omdroid-ui.sh` on a scratch copy of
   the configuration: time, files replaced, "command not found" lines.
 
@@ -464,7 +585,7 @@ GAP=40 TABLET_SERIAL=<serial> docs/omarchy/tools/extract-bench/series.sh rootfs.
 
 ## Checks
 
-`:app:test` passes at `4c3ff8d` (657 tests in each variant, 2 existing skips) and
+`:app:test` passes at `88d2877` (672 tests in each variant, 2 existing skips) and
 `:app:lintDebug` reports 0 errors. Round 1's unit tests: the pipelined path against the
 serial one on a generated archive (same tree, same digest, both codecs), repeated
 member names, a failed write on either path, `TarReader` against the commons-compress
@@ -477,6 +598,17 @@ ahead than its chunks, the thread ended by close, by stop and at the end of the 
 and four for the extractor (a source that fails part-way, no thread left behind, an
 image cut short on either path, progress on the calling thread while another thread
 reads). The guest-script harnesses pass too, with the new case in `test_setup_cache.py`.
+
+Round 3 added fifteen. Thirteen for the frame reader: frames against the streaming
+decoder, a stream whose frames hold raw, run-length and compressed blocks (each measured
+its own way, and the test fails if a frame is not cut where it ends), short reads across
+frames, each way into the streaming path (no declared size, too large for the budget,
+one decoder, a single undeclared frame with no frame thread started), a failed checksum,
+a frame that holds more than it declares, a stream cut inside a frame, the budget, stop
+and close. Two through the extractor: a framed image against its single-frame twin
+(same tree, the framed asset's digest, on the pipelined path, with one decoder and on
+the serial path), and a framed image cut short. The extraction tests were run seven
+times over without a failure.
 
 The pull request's `Secret scan` check is red for a reason outside this branch: gitleaks
 scans every commit in the repository and stops at a test fixture in commit `caacc736` on
