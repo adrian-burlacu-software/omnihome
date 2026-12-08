@@ -1,5 +1,8 @@
 import com.github.luben.zstd.ZstdInputStream;
 import com.phoshdroid.app.extraction.AssetExtractor;
+import com.phoshdroid.app.extraction.LinkCreator;
+import com.phoshdroid.app.extraction.OsLinkCreator;
+import com.phoshdroid.app.extraction.ZstdFrameInputStream;
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -39,9 +42,13 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
  *   digest   read the asset and hash it
  *   decode   read and decompress it
  *   parse    decompress and walk the tar members, reading every byte, writing nothing
+ *   frames   decompress through the extractor's frame reader, which decodes the frames
+ *            of a framed image side by side
  *   extract  AssetExtractor.extract into <scratch dir>/tree
  * With OMDROID_BENCH_TREE_DIGEST set, extract also prints one digest of the whole tree, so
  * two builds of the extractor can be shown to write the same files.
+ * OMDROID_BENCH_DECODERS and OMDROID_BENCH_FRAME_MIB set the frame decoders and the frame
+ * budget in MiB for frames and extract; without them extract uses the extractor's own.
  * The tree is removed before and after each extract run. Only a scratch directory whose
  * name contains "omdroid-extract-bench" is accepted, and nothing outside it is touched.
  */
@@ -50,7 +57,7 @@ public final class ExtractBench {
 
     public static void main(String[] args) throws Exception {
         if (args.length < 4) {
-            System.err.println("usage: ExtractBench <digest|decode|parse|extract> <archive> <entry|-> <scratch dir> [runs]");
+            System.err.println("usage: ExtractBench <digest|decode|parse|frames|extract> <archive> <entry|-> <scratch dir> [runs]");
             System.exit(2);
         }
         String mode = args[0];
@@ -70,6 +77,7 @@ public final class ExtractBench {
                 case "digest": detail = digest(archive, entry); break;
                 case "decode": detail = decode(archive, entry); break;
                 case "parse": detail = parse(archive, entry); break;
+                case "frames": detail = frames(archive, entry); break;
                 case "extract": detail = extract(archive, entry, scratch); break;
                 default: throw new IllegalArgumentException("unknown mode " + mode);
             }
@@ -140,6 +148,29 @@ public final class ExtractBench {
         return "ms=" + ms(started) + " members=" + members + " file_bytes=" + bytes;
     }
 
+    private static String frames(File archive, String entry) throws Exception {
+        byte[] buffer = new byte[CHUNK];
+        long bytes = 0;
+        int decoders = envInt("OMDROID_BENCH_DECODERS", 3);
+        long budget = (long) envInt("OMDROID_BENCH_FRAME_MIB", 64) << 20;
+        long started = System.nanoTime();
+        ZstdFrameInputStream in = new ZstdFrameInputStream(
+            new BufferedInputStream(open(archive, entry)), decoders, budget, "guest-image-decoder");
+        try {
+            for (int n; (n = in.read(buffer)) >= 0; ) bytes += n;
+        } finally {
+            in.close();
+        }
+        return "ms=" + ms(started) + " expanded_bytes=" + bytes + " frames=" + in.getParallelFrames()
+            + " streamed=" + in.getStreamed() + " peak_mib=" + (in.getPeakHeldBytes() >> 20)
+            + " decoders=" + decoders + " budget_mib=" + (budget >> 20);
+    }
+
+    private static int envInt(String name, int fallback) {
+        String value = System.getenv(name);
+        return value == null || value.isEmpty() ? fallback : Integer.parseInt(value);
+    }
+
     private static String extract(File archive, String entry, File scratch) throws Exception {
         File tree = new File(scratch, "tree");
         long started = System.nanoTime();
@@ -164,7 +195,8 @@ public final class ExtractBench {
         started = System.nanoTime();
         removeTree(tree);
         return "ms=" + extractMs + digest + " files=" + counts[0] + " symlinks=" + counts[1] + " file_bytes=" + counts[2]
-            + " skipped_links=" + extractor.getSkippedLinks() + " sha256=" + sha.substring(0, 12)
+            + " skipped_links=" + extractor.getSkippedLinks() + " frames=" + extractor.getParallelFrames()
+            + " sha256=" + sha.substring(0, 12)
             + " cleanup_ms=" + (removedBefore + ms(started));
     }
 
@@ -173,23 +205,26 @@ public final class ExtractBench {
      * there the links are made through java.nio with the same replace-if-present rule.
      */
     private static AssetExtractor newExtractor() {
-        if ("Dalvik".equals(System.getProperty("java.vm.name"))) {
-            return new AssetExtractor();
-        } else {
-            return new AssetExtractor((target, link) -> {
-                Path path = Paths.get(link);
+        boolean device = "Dalvik".equals(System.getProperty("java.vm.name"));
+        boolean tuned = System.getenv("OMDROID_BENCH_DECODERS") != null || System.getenv("OMDROID_BENCH_FRAME_MIB") != null;
+        if (device && !tuned) return new AssetExtractor();
+        LinkCreator links = device ? OsLinkCreator.INSTANCE : (target, link) -> {
+            Path path = Paths.get(link);
+            try {
                 try {
-                    try {
-                        Files.createSymbolicLink(path, Paths.get(target));
-                    } catch (FileAlreadyExistsException present) {
-                        Files.delete(path);
-                        Files.createSymbolicLink(path, Paths.get(target));
-                    }
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
+                    Files.createSymbolicLink(path, Paths.get(target));
+                } catch (FileAlreadyExistsException present) {
+                    Files.delete(path);
+                    Files.createSymbolicLink(path, Paths.get(target));
                 }
-            });
-        }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        };
+        if (!tuned) return new AssetExtractor(links);
+        int writers = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 1));
+        return new AssetExtractor(links, writers, envInt("OMDROID_BENCH_DECODERS", 3),
+            (long) envInt("OMDROID_BENCH_FRAME_MIB", 64) << 20);
     }
 
     /**

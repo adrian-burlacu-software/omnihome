@@ -25,5 +25,15 @@ APK=$(adb -s "$D" shell pm path "$PKG" | head -1 | sed 's/package://' | tr -d '\
 adb -s "$D" shell "mkdir -p $S"
 adb -s "$D" push "$OUT/extract-bench.dex" "$S/$LABEL.dex" > /dev/null
 adb -s "$D" push "$OUT/libzstd-jni.so" "$S/libzstd-jni.so" > /dev/null
-adb -s "$D" shell "cd $S && CLASSPATH=$S/$LABEL.dex app_process -DZstdNativePath=$S/libzstd-jni.so /data/local/tmp ExtractBench $MODE $APK assets/$ASSET $S $RUNS" 2>&1 \
-    | sed "s#^#$LABEL $ASSET #"
+# An asset given as an absolute path is a file already on the device, e.g. a framed copy
+# of the image pushed beside the bench; anything else is an asset of the installed APK.
+case "$ASSET" in
+    /*) SOURCE="$ASSET -"; NAME=$(basename "$ASSET") ;;
+    *) SOURCE="$APK assets/$ASSET"; NAME=$ASSET ;;
+esac
+FORWARD=""
+for name in OMDROID_BENCH_TREE_DIGEST OMDROID_BENCH_DECODERS OMDROID_BENCH_FRAME_MIB; do
+    if [ -n "${!name:-}" ]; then FORWARD="$FORWARD $name=${!name}"; fi
+done
+adb -s "$D" shell "cd $S && $FORWARD CLASSPATH=$S/$LABEL.dex app_process -DZstdNativePath=$S/libzstd-jni.so /data/local/tmp ExtractBench $MODE $SOURCE $S $RUNS" 2>&1 \
+    | sed "s#^#$LABEL $NAME #"

@@ -1,5 +1,5 @@
 #!/bin/bash
-# series.sh <asset> <rounds> <label>=<out dir>[:<mode>] ...
+# series.sh <asset> <rounds> <label>=<out dir>[:<mode>[:<asset>[:<decoders>[:<budget MiB>]]]] ...
 #
 # Times several builds of the extractor on the test device under the same conditions.
 #
@@ -10,7 +10,9 @@
 # phone has to report thermal status 0 and then rest for GAP seconds.
 #
 # <out dir> is a build.sh output. <mode> is extract unless given; decode times the
-# decompression alone, the floor for an image that is one zstd frame.
+# decompression alone, the floor for an image that is one zstd frame. A variant may name
+# its own asset, for instance a framed copy of the image pushed to the device (an absolute
+# path there), and the frame decoders and frame budget its run gets.
 #
 # The series ends early, between two runs and never inside one, when the device cannot be
 # reached or when STOP_AFTER seconds have passed (0, the default, means no limit).
@@ -37,9 +39,9 @@ for ((round = 0; round < ROUNDS; round++)); do
         variant=${VARIANTS[$(((round + slot) % COUNT))]}
         label=${variant%%=*}
         rest=${variant#*=}
-        dir=${rest%%:*}
-        mode=extract
-        case "$rest" in *:*) mode=${rest##*:} ;; esac
+        IFS=: read -r dir mode asset decoders budget <<< "$rest"
+        mode=${mode:-extract}
+        asset=${asset:-$ASSET}
         if [ "$(adb -s "$D" get-state 2> /dev/null | tr -d '\r')" != "device" ]; then
             echo "round=$((round + 1)) $(date -u +%T) device not reachable; stopping"
             exit 4
@@ -55,7 +57,7 @@ for ((round = 0; round < ROUNDS; round++)); do
             waited=$((waited + 10))
         done
         sleep "$GAP"
-        echo "round=$((round + 1)) $(date -u +%T) thermal=$(thermal) cooled_s=$waited $("$HERE/run-device.sh" "$dir" "$mode" "$ASSET" 1 "$label" 2>&1 | tail -1)"
+        echo "round=$((round + 1)) $(date -u +%T) thermal=$(thermal) cooled_s=$waited $(env ${decoders:+OMDROID_BENCH_DECODERS=$decoders} ${budget:+OMDROID_BENCH_FRAME_MIB=$budget} "$HERE/run-device.sh" "$dir" "$mode" "$asset" 1 "$label" 2>&1 | tail -1)"
     done
 done
 echo "ALLDONE $(date -u +%FT%T)"
