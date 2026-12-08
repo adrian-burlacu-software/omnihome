@@ -22,6 +22,7 @@ import http.client
 import importlib.util
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -1197,6 +1198,132 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
                 if str(stage).encode() in cmd and b"omdroid-ai.sh" not in cmd:
                     leftovers.append(cmd.replace(b"\0", b" ").decode(errors="replace")[:120])
         self.assertEqual(leftovers, [], "the session left processes behind")
+
+    def test_the_second_start_loads_the_prefix_the_first_one_saved(self):
+        """Two sessions of the real script, proxy and engine: prefill and save, then restore.
+
+        The equivalence check is the first reply after each start, asked for with its token
+        log-probabilities: a restored KV state that differed from the prefilled one in any way would
+        move them. The times printed are qemu on the fixture model, not a phone.
+        """
+        root = Path(tempfile.mkdtemp(dir=TMP))
+        home, stage = root / "home", root / "ai"
+        (stage / "bin").mkdir(parents=True)
+        shutil.copy(AI / "bin/llama-server", stage / "bin/llama-server")
+        shutil.copy(AI / "qwen-demo-server.py", stage / "qwen-demo-server.py")
+        model_dir = home / "models" / MODEL_DIR_NAME
+        model_dir.mkdir(parents=True)
+        (home / ".config/omdroid").mkdir(parents=True)
+        (home / ".config/omdroid/ai-model").write_text(MODEL_DIR_NAME + "\n")
+        gguf = model_dir / MODEL_FILE_NAME
+        gguf.symlink_to(FIXTURE)
+        write_shim(stage / "bin/vulkan_tf", "exit 99\n")
+        port, proxy_port = free_port(), free_port()
+        socket_path = str(root / "llama.sock")
+        # The fixture declares a 256-token training context and llama-server caps the slot to it, which
+        # the 700-odd tokens of the real agent prefix do not fit. Position is rotary, so the declared
+        # length is the only thing in the way; the launch file overrides it for this test.
+        (home / ".config/omdroid/ai-engine").write_text(
+            GOLDEN.read_text().replace(GOLDEN_MODEL, str(gguf))
+            .replace("port=" + GOLDEN_PORT, "port=%d" % port).replace(GOLDEN_SOCKET, socket_path).rstrip("\n")
+            + "\narg=--override-kv\narg=qwen4exp.context_length=int:4096\n")
+        script = stage / "omdroid-ai.sh"
+        script.write_text((AI / "omdroid-ai.sh").read_text()
+                          .replace("/etc/phoshdroid/ai", str(stage))
+                          .replace("--port 8081", "--port %d" % proxy_port))
+        env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8",
+               "QEMU_LD_PREFIX": str(SYSROOT)}
+        log = home / ".local/state/omdroid/ai.log"
+        ui_log = home / ".local/state/omdroid/ai-ui.log"
+
+        def tail(path):
+            return path.read_text()[-3000:] if path.exists() else "(no %s)" % path.name
+
+        def run_session():
+            """Start the session, wait until the app would show the chat, ask the first question, stop."""
+            started = time.monotonic()
+            proc = subprocess.Popen(["bash", str(script)], env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                status = None
+                deadline = time.monotonic() + 900
+                while time.monotonic() < deadline and proc.poll() is None:
+                    try:
+                        conn = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=5)
+                        conn.request("GET", "/api/status")
+                        resp = conn.getresponse()
+                        body = json.loads(resp.read() or b"{}")
+                        conn.close()
+                        if resp.status == 200 and body.get("engine_state") == "warm":
+                            status = body
+                            break
+                    except (OSError, ValueError):
+                        pass
+                    time.sleep(0.25)
+                self.assertIsNotNone(status, "never warm; engine log:\n%s\nproxy log:\n%s" % (tail(log), tail(ui_log)))
+                warm_s = time.monotonic() - started
+                payload = {
+                    "messages": [{"role": "system", "content": qds.warmup_system_prompt()},
+                                 {"role": "user", "content": "List the files in my home directory."}],
+                    "max_tokens": 12, "temperature": 0, "stream": False, "cache_prompt": True,
+                    "logprobs": True, "top_logprobs": 1,
+                }
+                asked = time.monotonic()
+                with qds.open_engine("unix:" + socket_path, "/v1/chat/completions",
+                                     data=json.dumps(payload).encode(), headers={"content-type": "application/json"},
+                                     timeout=600) as r:
+                    reply = json.loads(r.read())
+                reply_s = time.monotonic() - asked
+                choice = reply["choices"][0]
+                tokens = [(item.get("token"), item.get("logprob")) for item in (choice.get("logprobs") or {}).get("content") or []]
+                return {"status": status, "warm_s": warm_s, "reply_s": reply_s, "tokens": tokens,
+                        "text": choice["message"].get("content"), "timings": reply.get("timings") or {},
+                        "engine_log": log.read_text()}
+            finally:
+                proc.send_signal(signal.SIGTERM)
+                try:
+                    proc.wait(timeout=90)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+
+        def prompt_evals(engine_log):
+            return [int(m) for m in re.findall(r"prompt eval time =\s*[0-9.]+ ms /\s*(\d+) tokens", engine_log)]
+
+        first = run_session()
+        kv = home / ".cache/omdroid/engine-kv"
+        files = sorted(p.name for p in kv.iterdir())
+        self.assertEqual(len(files), 2, files)
+        state_file = kv / files[0]
+        self.assertEqual((kv / files[1]).read_text().split()[0], hashlib.sha256(state_file.read_bytes()).hexdigest())
+        saved = first["status"]["prefix_state"]
+        self.assertEqual(saved["source"], "prefill", first["status"])
+        self.assertEqual(saved["bytes"], state_file.stat().st_size)
+        prefix_tokens = saved["tokens"]
+        self.assertGreater(prefix_tokens, 500, "the agent system prompt is several hundred tokens")
+        self.assertGreaterEqual(prompt_evals(first["engine_log"])[0], prefix_tokens - 2, "the first start prefills the prefix")
+
+        second = run_session()
+        loaded = second["status"]["prefix_state"]
+        self.assertEqual(loaded["source"], "disk", "proxy log:\n" + tail(ui_log))
+        self.assertEqual(loaded["tokens"], prefix_tokens)
+        self.assertEqual(sorted(p.name for p in kv.iterdir()), files, "a restored state is not written again")
+        evals = prompt_evals(second["engine_log"])
+        self.assertLess(max(evals), 0.1 * prefix_tokens, "the second start must not prefill the prefix: %s" % evals)
+        self.assertTrue(first["tokens"], first)
+        self.assertEqual(second["tokens"], first["tokens"],
+                         "the first reply after a restore must be the reply after a prefill, log-probabilities included")
+        self.assertEqual(second["timings"].get("cache_n"), first["timings"].get("cache_n"))
+        print("\n[real] prefix %d tokens, state file %d bytes (%.1f KiB per token)"
+              % (prefix_tokens, state_file.stat().st_size, state_file.stat().st_size / 1024 / prefix_tokens), file=sys.stderr)
+        print("[real] start 1 (prefill + save): warm after %.1f s, warm-up %.2f s, save %s ms; first reply %.2f s, cache_n %s"
+              % (first["warm_s"], first["status"]["warmup_ttft_s"], saved.get("save_ms"), first["reply_s"],
+                 first["timings"].get("cache_n")), file=sys.stderr)
+        print("[real] start 2 (restore): warm after %.1f s, warm-up %.2f s, restore %s ms; first reply %.2f s, cache_n %s"
+              % (second["warm_s"], second["status"]["warmup_ttft_s"], loaded.get("restore_ms"), second["reply_s"],
+                 second["timings"].get("cache_n")), file=sys.stderr)
+        print("[real] prompt evals per start: %s then %s; first reply tokens equal: %s"
+              % (prompt_evals(first["engine_log"]), evals, [tok for tok, _ in first["tokens"]][:6]), file=sys.stderr)
 
 
 if __name__ == "__main__":
