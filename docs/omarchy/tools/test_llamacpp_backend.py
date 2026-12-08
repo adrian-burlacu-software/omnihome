@@ -345,6 +345,22 @@ def write_shim(path, body):
     path.chmod(0o755)
 
 
+# Everything omdroid-ai.sh reads from its own directory (AI_DIR): the script, the proxy it starts,
+# the prefix-state helper it sources, and the key module and catalogue it runs to derive the key.
+# A harness stages all of them with the guest path rewritten, so a helper added beside the script
+# is one line here - the fixture then keeps exercising the real derivation instead of silently
+# prefilling because a sibling is missing.
+AI_DIR_FILES = ("omdroid-ai.sh", "qwen-demo-server.py", "omdroid-prefix-state.sh", "prefix_state_key.py",
+                "models.json")
+
+
+def stage_ai(stage):
+    """Copy the ai tree into `stage` as the guest sees it, `/etc/phoshdroid/ai` -> `stage`."""
+    for name in AI_DIR_FILES:
+        text = (AI / name).read_text().replace("/etc/phoshdroid/ai", str(stage))
+        (stage / name).write_text(text)
+
+
 class GuestScript(unittest.TestCase):
     """omdroid-ai.sh with the binaries replaced by shims that record what they were given."""
 
@@ -362,10 +378,8 @@ class GuestScript(unittest.TestCase):
         (self.home / ".config/omdroid/ai-model").write_text(MODEL_DIR_NAME + "\n")
         self.gguf = self.model_dir / MODEL_FILE_NAME
         self.gguf.write_bytes(b"GGUF")
-        text = (AI / "omdroid-ai.sh").read_text().replace("/etc/phoshdroid/ai", str(self.stage))
+        stage_ai(self.stage)
         self.script = self.stage / "omdroid-ai.sh"
-        self.script.write_text(text)
-        shutil.copy(AI / "qwen-demo-server.py", self.stage / "qwen-demo-server.py")
         bin_ = self.home / ".local/bin"
         real_python = shutil.which("python3")
         write_shim(bin_ / "python3", f"""case "$*" in
@@ -1278,7 +1292,7 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
         home, stage = root / "home", root / "ai"
         (stage / "bin").mkdir(parents=True)
         shutil.copy(AI / "bin/llama-server", stage / "bin/llama-server")
-        shutil.copy(AI / "qwen-demo-server.py", stage / "qwen-demo-server.py")
+        stage_ai(stage)
         model_dir = home / "models" / MODEL_DIR_NAME
         model_dir.mkdir(parents=True)
         (home / ".config/omdroid").mkdir(parents=True)
@@ -1294,9 +1308,7 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
                 .replace(GOLDEN_SOCKET, socket_path))
         (home / ".config/omdroid/ai-engine").write_text(text)
         script = stage / "omdroid-ai.sh"
-        script.write_text((AI / "omdroid-ai.sh").read_text()
-                          .replace("/etc/phoshdroid/ai", str(stage))
-                          .replace("--port 8081", "--port %d" % proxy_port))
+        script.write_text(script.read_text().replace("--port 8081", "--port %d" % proxy_port))
         env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8",
                "QEMU_LD_PREFIX": str(SYSROOT), "GGML_MOE_STATS": "1"}
         proc = subprocess.Popen(["bash", str(script)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -1376,7 +1388,7 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
         home, stage = root / "home", root / "ai"
         (stage / "bin").mkdir(parents=True)
         shutil.copy(AI / "bin/llama-server", stage / "bin/llama-server")
-        shutil.copy(AI / "qwen-demo-server.py", stage / "qwen-demo-server.py")
+        stage_ai(stage)
         model_dir = home / "models" / MODEL_DIR_NAME
         model_dir.mkdir(parents=True)
         (home / ".config/omdroid").mkdir(parents=True)
@@ -1394,9 +1406,7 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
             .replace("port=" + GOLDEN_PORT, "port=%d" % port).replace(GOLDEN_SOCKET, socket_path).rstrip("\n")
             + "\narg=--override-kv\narg=qwen4exp.context_length=int:4096\n")
         script = stage / "omdroid-ai.sh"
-        script.write_text((AI / "omdroid-ai.sh").read_text()
-                          .replace("/etc/phoshdroid/ai", str(stage))
-                          .replace("--port 8081", "--port %d" % proxy_port))
+        script.write_text(script.read_text().replace("--port 8081", "--port %d" % proxy_port))
         env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8",
                "QEMU_LD_PREFIX": str(SYSROOT)}
         log = home / ".local/state/omdroid/ai.log"
