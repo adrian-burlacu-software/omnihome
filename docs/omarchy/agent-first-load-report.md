@@ -79,11 +79,42 @@ tokens, and the warm-up costs 88 s on a rested phone.
 
 ## Phase 1: first start of the app and guest
 
-PENDING. `rootfs-agent.bin` (229,881,918 bytes in the `r20` tree, one zstd frame) and
-`bootstrap.bin` through `extract-bench` with `OMDROID_PACKAGE=com.phoshdroid.tensorfold`,
-shipped form and framed form, on the Fold. The extractor on this branch is `main`'s: none
-of PR #161 (tar reader, read-ahead, frame decoders, in-place host verification) is here,
-so the agent app inherits nothing until that PR merges.
+`TensorFoldActivity.prepareGuestEnvironment()` unpacks `bootstrap.bin`, then
+`rootfs-agent.bin`, then the versioned host runtime, one after the other, through the
+same `AssetExtractor` and `HostRuntimeUpdate` classes the desktop launcher uses.
+
+The image measured here is the `r20` tree's `rootfs-agent.bin` (sha256 `6e6c1127b3bc…`),
+because that is the branch the installed app was built from. Whether it is byte for
+byte the asset inside the installed APK is checked by the device chain, not here.
+
+| | value | source |
+|---|---|---|
+| asset | 229,881,918 bytes, one zstd frame | `zstd -l` |
+| decompressed tar | 1,031,434,240 bytes | `zstd -dc \| wc -c` |
+| members | 25,004: 19,375 files (1,020,078,474 bytes), 3,718 symlinks | `extract-bench` |
+| the desktop image, for scale | 1.0 GB asset, 68,343 members | PR #161 |
+| framed copy, 16 MiB frames | 234,669,772 bytes (+2.08 %), 62 frames, same stream sha256 `fc4d025c…` | `reframe-image.py` from PR #161 |
+
+Unpack time **on the host**, three runs each, tree digest `12a1d3ecc14553fc/25004` in
+all nine. The host's file system decides these, as it did in PR #161, so they say the
+tree is preserved and little else; the phone series is PENDING.
+
+| extractor | image | runs (ms) | median |
+|---|---|---|---|
+| `main` (this branch) | shipped | 2,134 / 2,052 / 2,057 | 2,057 |
+| PR #161 | shipped | 2,814 / 2,710 / 1,915 | 2,710 |
+| PR #161, 3 frame decoders | framed | 1,639 / 1,675 / 1,643 | 1,643 |
+
+What the agent app gets from PR #161 when it merges, and what it does not:
+
+| from PR #161 | reaches the agent app? | why |
+|---|---|---|
+| new tar reader, bulk writers, read-ahead and hashing off the decoder's path | yes | same `AssetExtractor`, used for all three unpack steps |
+| host runtime verified in place instead of unpacked twice | yes | same `HostRuntimeUpdate.prepare` |
+| frames decoded side by side | only with a framed `rootfs-agent.bin` | the shipped asset is one frame; `reframe-image.py` makes the framed one at +2.08 % |
+| host prefix and guest unpacked at the same time | **no** | that is `LauncherActivity.extractHostAndGuest`; PR #161 does not touch `TensorFoldActivity`, which still runs the steps in sequence |
+
+Phase 1 runs once per install. Phase 2 runs on every start, and is 95 s of them.
 
 ## Change 1: the prefix is computed once per model, not once per start
 
@@ -179,4 +210,5 @@ the behaviour it pins: the engine's argv is now the launch file's arguments foll
 | The model load on the phone reads the whole 23.4 GB | Seen on the host with the fixture. `read_bytes` on the phone was only read after the warm-up. |
 | A process-cold app start adds little | The app process was already alive for the start that was read. |
 | The change merges cleanly into `r20/integration` | That branch rewrote the supervisor (`engine.status`, `/api/agent/warm`). The restore is guarded against a second warm-up in one engine life, but no merge was tried. |
-| Phase 1 numbers for the agent image | Not measured yet. |
+| Phase 1 on the phone | Host numbers only so far, and the host's file system decides them. |
+| The measured image is the installed APK's asset | It is the `r20` tree's file; the chain compares its sha256 with the asset in the installed APK. |
