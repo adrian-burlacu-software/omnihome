@@ -10,8 +10,11 @@ for p in patches/termux-x11/*.patch; do git -C termux-x11 apply "../$p"; done
 ```
 
 - `termux-x11/0001-soft-keyboard-shifted-characters.patch`: on-screen keyboards (Gboard,
-  Samsung Keyboard) send a shifted character as its base key plus a Shift state. With
-  `preferScancodes` on, Termux:X11 forwarded only the base key, so `$`, `_` and capitals
-  arrived as `4`, `-` and lowercase. Soft keys that carry a printable character now go
-  through the text path, which presses the modifiers the character needs. Hardware
-  keyboards keep their scancodes.
+  Samsung Keyboard) lost every shifted character. `aA_-` arrived as `aa--`. Termux:X11
+  injects on-screen text through the X server's keysym path, and in this stack (X server,
+  then cage on wlroots' X11 backend, then Hyprland) the temporary Shift that path presses
+  never reaches the compositor. The new `TypeAsKeys` types each character as the key presses
+  a US keyboard makes (`A` = Shift + A, `$` = Shift + 4), which is what a hardware keyboard
+  sends and works end to end. Characters a US keyboard has no keys for (accents, other
+  scripts, emoji) still use the text path. Hardware keyboards keep their scancodes.
+  Assumes the guest's default US keymap.

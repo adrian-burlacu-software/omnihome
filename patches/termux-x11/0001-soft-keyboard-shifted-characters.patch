@@ -1,5 +1,27 @@
+diff --git i/app/src/main/java/com/termux/x11/LorieView.java w/app/src/main/java/com/termux/x11/LorieView.java
+index 3048cff..ffa6d7b 100644
+--- i/app/src/main/java/com/termux/x11/LorieView.java
++++ w/app/src/main/java/com/termux/x11/LorieView.java
+@@ -469,13 +469,14 @@ public class LorieView extends SurfaceView implements InputStub {
+                     || newText.toString().startsWith(currentComposingText.toString()))) {
+                 for (int i=0; i < oldLen - newLen; i++)
+                     sendKey(KeyEvent.KEYCODE_DEL);
+-                for (int i=oldLen; i<newLen; i++)
+-                    sendTextEvent(String.valueOf(newText.charAt(i)).getBytes(UTF_8));
++                // Omnihome: as key presses where a US keyboard has them (TypeAsKeys).
++                if (newLen > oldLen)
++                    com.termux.x11.input.TypeAsKeys.typeText(LorieView.this, newText.subSequence(oldLen, newLen));
+             } else {
+                 for (int i = 0; i < oldLen; i++)
+                     sendKey(KeyEvent.KEYCODE_DEL);
+                 if (newText != null)
+-                    sendTextEvent(newText.toString().getBytes(UTF_8));
++                    com.termux.x11.input.TypeAsKeys.typeText(LorieView.this, newText);
+             }
+ 
+             currentComposingText = reuse ? newText : null;
 diff --git i/app/src/main/java/com/termux/x11/input/InputEventSender.java w/app/src/main/java/com/termux/x11/input/InputEventSender.java
-index 3d1eb3a..9dd8d58 100644
+index 3d1eb3a..53646d0 100644
 --- i/app/src/main/java/com/termux/x11/input/InputEventSender.java
 +++ w/app/src/main/java/com/termux/x11/input/InputEventSender.java
 @@ -11,6 +11,7 @@ import static com.termux.x11.input.InputStub.*;
@@ -10,16 +32,29 @@ index 3d1eb3a..9dd8d58 100644
  import android.view.KeyEvent;
  import android.view.MotionEvent;
  
-@@ -193,7 +194,15 @@ public final class InputEventSender {
+@@ -179,10 +180,11 @@ public final class InputEventSender {
+         // correspond to what user sees on the screen, while physical keyboard
+         // acts as if it is connected to the remote host.
+         if (e.getAction() == ACTION_MULTIPLE) {
++            // Omnihome: as key presses where a US keyboard has them (TypeAsKeys).
+             if (e.getCharacters() != null)
+-                mInjector.sendTextEvent(e.getCharacters().getBytes(UTF_8));
++                TypeAsKeys.typeText(mInjector, e.getCharacters());
+             else if (e.getUnicodeChar() != 0)
+-                mInjector.sendTextEvent(String.valueOf((char)e.getUnicodeChar()).getBytes(UTF_8));
++                TypeAsKeys.typeText(mInjector, String.valueOf((char)e.getUnicodeChar()));
+             return true;
+         }
+ 
+@@ -193,13 +195,20 @@ public final class InputEventSender {
          char unicode = keyCode != KEYCODE_ENTER ? (char) e.getUnicodeChar() : 0;
          int scancode = (preferScancodes || !no_modifiers) ? e.getScanCode(): 0;
  
 -        if (!preferScancodes) {
 +        // Omnihome: an on-screen keyboard (no hardware scancode, a virtual device) sends a shifted
-+        // character as its base key plus a Shift meta state; the scancode path below forwards only
-+        // the base key, so `$`, `_` and capitals arrived as `4`, `-` and lower case. A soft key that
-+        // carries a printable character takes the text path instead, which presses whatever
-+        // modifiers the character needs. Hardware keyboards keep their scancodes.
++        // character as its base key plus a Shift meta state, and the scancode path below forwards
++        // only the base key. A soft key that carries a printable character is typed as the key
++        // presses that make it, Shift included (TypeAsKeys). Hardware keyboards keep scancodes.
 +        InputDevice device = e.getDevice();
 +        boolean softKey = e.getScanCode() == 0 && (device == null || device.isVirtual());
 +        boolean printable = unicode >= 0x20 && unicode != 0x7f;
@@ -27,3 +62,80 @@ index 3d1eb3a..9dd8d58 100644
              if (pressed && unicode != 0 && no_modifiers) {
                  mPressedTextKeys.add(keyCode);
                  if ((e.getMetaState() & META_ALT_RIGHT_ON) != 0)
+                     mInjector.sendKeyEvent(0, KEYCODE_ALT_RIGHT, false); // For layouts with AltGr
+ 
+-                mInjector.sendTextEvent(String.valueOf(unicode).getBytes(UTF_8));
++                TypeAsKeys.typeText(mInjector, String.valueOf(unicode));
+ 
+                 if ((e.getMetaState() & META_ALT_RIGHT_ON) != 0)
+                     mInjector.sendKeyEvent(0, KEYCODE_ALT_RIGHT, true); // For layouts with AltGr
+diff --git i/app/src/main/java/com/termux/x11/input/TypeAsKeys.java w/app/src/main/java/com/termux/x11/input/TypeAsKeys.java
+new file mode 100644
+index 0000000..d6c6eed
+--- /dev/null
++++ w/app/src/main/java/com/termux/x11/input/TypeAsKeys.java
+@@ -0,0 +1,64 @@
++package com.termux.x11.input;
++
++import static java.nio.charset.StandardCharsets.UTF_8;
++
++import android.view.KeyCharacterMap;
++import android.view.KeyEvent;
++
++/**
++ * Omnihome: types characters as the key presses a US keyboard would make, so `A` is Shift + A,
++ * `_` is Shift + minus and `$` is Shift + 4.
++ *
++ * On-screen keyboards hand over text (commitText) or soft key events, and Termux:X11 used to
++ * inject those as keysyms through the X server's text path. In the Omdroid stack (X server, then
++ * cage on wlroots' X11 backend, then Hyprland) the temporary Shift that path presses never reaches
++ * the compositor, so every shifted character arrived unshifted: `aa--` for `aA_-`. Real key
++ * presses with a real Shift are what a hardware keyboard sends, and that path works end to end.
++ *
++ * Android's virtual-keyboard character map is a US layout; it is also the guest's default. A
++ * character it has no keys for (accents, other scripts, emoji) still goes through the text path.
++ */
++public final class TypeAsKeys {
++    private static KeyCharacterMap map;
++
++    private TypeAsKeys() {}
++
++    private static synchronized KeyCharacterMap map() {
++        if (map == null)
++            map = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
++        return map;
++    }
++
++    /** Presses and releases the keys that type {@code c}; false (nothing sent) if there are none. */
++    public static boolean typeChar(InputStub out, char c) {
++        KeyEvent[] events;
++        try {
++            events = map().getEvents(new char[] { c });
++        } catch (RuntimeException e) {
++            return false;
++        }
++        if (events == null || events.length == 0)
++            return false;
++        for (KeyEvent e : events)
++            if (e.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN
++                    || (e.getAction() != KeyEvent.ACTION_DOWN && e.getAction() != KeyEvent.ACTION_UP))
++                return false;
++        for (KeyEvent e : events)
++            out.sendKeyEvent(0, e.getKeyCode(), e.getAction() == KeyEvent.ACTION_DOWN);
++        return true;
++    }
++
++    /** Types {@code text}: each character as keys where it has them, as text otherwise. */
++    public static void typeText(InputStub out, CharSequence text) {
++        if (text == null)
++            return;
++        String s = text.toString();
++        for (int i = 0; i < s.length(); ) {
++            int cp = s.codePointAt(i);
++            int n = Character.charCount(cp);
++            if (n != 1 || !typeChar(out, (char) cp))
++                out.sendTextEvent(s.substring(i, i + n).getBytes(UTF_8));
++            i += n;
++        }
++    }
++}
