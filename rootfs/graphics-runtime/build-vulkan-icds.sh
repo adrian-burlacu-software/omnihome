@@ -76,8 +76,10 @@ radv-xclipse)
         mkdir -p "$src"
         bsdtar -xf "$archive" -C "$src" --strip-components 1
     fi
-    # ACO only, as in the branch's own build-radv.sh.
-    options=(-Dvulkan-drivers=amd -Dllvm=disabled)
+    # As the project's own build-glibc.sh: ACO only, and its libdrm (which knows Samsung's sgpu
+    # DRM 3.42) built in statically rather than the guest's.
+    options=(-Dvulkan-drivers=amd -Dllvm=disabled -Dzstd=disabled
+        -Dallow-fallback-for=libdrm --force-fallback-for=libdrm -Dlibdrm:default_library=static)
     built=src/amd/vulkan/libvulkan_radeon.so
     manifest=radeon_icd.json
     ;;
