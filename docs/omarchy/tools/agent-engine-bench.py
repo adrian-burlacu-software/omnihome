@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+"""Time one cold start of the Agent engine, from the session script to the first token of a reply.
+
+Runs inside the guest (or on a desktop against a staged tree): starts the real session script,
+polls the engine and the proxy on their unix sockets, sends one message through the proxy the way the
+chat page does, stops the session, and prints one JSON object.
+
+What it records, all on one monotonic clock that starts when the script is spawned:
+  engine_up_s      llama-server answers /v1/models (the model is loaded)
+  warm_s           the proxy answers /api/status 200 "warm" (the app would now show the chat)
+  first_token_s    the first token of the reply to a message sent the moment the proxy turned warm
+  io.*             /proc/<engine pid>/io at engine-up, warm and after the reply
+  page_cache.*     how much of the model files the page cache held before the start (mincore)
+
+--drop-cache asks the kernel to drop the model files' clean pages first (POSIX_FADV_DONTNEED), so a
+run starts from what a start after a reboot sees. It needs no root: the files belong to the caller.
+
+The bench never touches a running session: it refuses to start while another llama-server is alive,
+and stops its own session at once if one appears.
+"""
+
+import argparse
+import ctypes
+import http.client
+import json
+import mmap
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+
+class UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, path, timeout):
+        super().__init__("localhost", timeout=timeout)
+        self._path = path
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        try:
+            sock.connect(self._path)
+        except OSError:
+            sock.close()
+            raise
+        self.sock = sock
+
+
+def get_json(path, url, timeout=1.0):
+    """(status, body) of a GET on a unix socket, or (None, None) while nothing answers."""
+    conn = UnixHTTPConnection(path, timeout)
+    try:
+        conn.request("GET", url)
+        resp = conn.getresponse()
+        raw = resp.read()
+        try:
+            body = json.loads(raw or b"{}")
+        except ValueError:
+            body = {}
+        return resp.status, body
+    except (OSError, http.client.HTTPException):
+        return None, None
+    finally:
+        conn.close()
+
+
+def launch_file(home):
+    """The model path and the engine socket named by ~/.config/omdroid/ai-engine."""
+    args = []
+    with open(os.path.join(home, ".config/omdroid/ai-engine")) as fh:
+        for line in fh:
+            if line.startswith("arg="):
+                args.append(line[4:].rstrip("\n"))
+    model = args[args.index("-m") + 1]
+    engine_socket = args[args.index("--host") + 1]
+    return model, engine_socket
+
+
+def model_files(model):
+    folder = os.path.dirname(model)
+    return sorted(os.path.join(folder, name) for name in os.listdir(folder) if name.endswith(".gguf"))
+
+
+_LIBC = ctypes.CDLL(None, use_errno=True)
+_LIBC.mmap.restype = ctypes.c_void_p
+_LIBC.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+_LIBC.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+_LIBC.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
+
+
+def cached_bytes(path):
+    """Bytes of `path` the page cache holds right now, or None where mincore is not allowed."""
+    size = os.path.getsize(path)
+    if size == 0:
+        return 0
+    page = mmap.PAGESIZE
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        addr = _LIBC.mmap(None, size, mmap.PROT_READ, mmap.MAP_SHARED, fd, 0)
+        if addr in (None, ctypes.c_void_p(-1).value):
+            return None
+        try:
+            pages = (size + page - 1) // page
+            vec = (ctypes.c_ubyte * pages)()
+            if _LIBC.mincore(addr, size, vec) != 0:
+                return None
+            resident = sum(1 for flag in bytes(vec) if flag & 1)
+            return min(size, resident * page)
+        finally:
+            _LIBC.munmap(addr, size)
+    finally:
+        os.close(fd)
+
+
+def drop_cache(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    finally:
+        os.close(fd)
+
+
+def proc_io(pid):
+    out = {}
+    try:
+        with open("/proc/%d/io" % pid) as fh:
+            for line in fh:
+                key, _, value = line.partition(":")
+                if key in ("rchar", "read_bytes", "write_bytes"):
+                    out[key] = int(value)
+        with open("/proc/%d/status" % pid) as fh:
+            for line in fh:
+                if line.startswith(("VmHWM:", "VmRSS:")):
+                    out[line.split(":")[0]] = int(line.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def other_engines(own_pid):
+    """Pids of llama-server processes that are not this bench's engine."""
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit() or int(name) == own_pid:
+            continue
+        try:
+            with open("/proc/%s/comm" % name) as fh:
+                if fh.read().strip() == "llama-server":
+                    found.append(int(name))
+        except OSError:
+            continue
+    return found
+
+
+def read_pid(state_dir):
+    try:
+        with open(os.path.join(state_dir, "engine/engine.pid")) as fh:
+            return int(fh.read().strip() or "0") or None
+    except (OSError, ValueError):
+        return None
+
+
+def first_reply(proxy_socket, prompt, max_tokens, agent, timeout):
+    """Send one message through the proxy; (seconds to the first token, text, events seen)."""
+    conn = UnixHTTPConnection(proxy_socket, timeout)
+    body = json.dumps({"prompt": prompt, "agent": agent, "max_tokens": max_tokens})
+    asked = time.monotonic()
+    first = None
+    pieces, kinds, stats = [], [], None
+    try:
+        conn.request("POST", "/api/chat/stream", body=body, headers={"content-type": "application/json"})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return None, "", ["http %s: %s" % (resp.status, resp.read()[:300])], None, asked
+        buf = b""
+        while True:
+            chunk = resp.read1(4096)
+            if not chunk:
+                break
+            buf += chunk
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    kinds.append("done")
+                    continue
+                try:
+                    event = json.loads(payload)
+                except ValueError:
+                    continue
+                piece = None
+                if isinstance(event.get("choices"), list) and event["choices"]:
+                    piece = (event["choices"][0].get("delta") or {}).get("content")
+                elif event.get("type") == "delta":
+                    piece = event.get("content")
+                else:
+                    kinds.append(str(event.get("type")))
+                    if isinstance(event.get("stats"), dict):
+                        stats = event["stats"]
+                if piece:
+                    if first is None:
+                        first = time.monotonic()
+                    pieces.append(piece)
+            if "done" in kinds or len(pieces) >= max_tokens:
+                break
+    except (OSError, http.client.HTTPException) as failure:
+        kinds.append("error: %s" % failure)
+    finally:
+        conn.close()
+    return (first - asked if first is not None else None), "".join(pieces), kinds, stats, asked
+
+
+def engine_log_facts(text):
+    """What llama-server's own log says: its clock at `listening`, and every prompt evaluation."""
+    def clock(stamp):
+        # llama-server stamps its lines minutes.seconds.milliseconds.microseconds since its own start.
+        minutes, seconds, millis, micros = (int(part) for part in stamp.split("."))
+        return minutes * 60 + seconds + millis / 1000.0 + micros / 1e6
+
+    facts: dict = {"prompt_evals": []}
+    for line in text.splitlines():
+        match = re.match(r"(\d+\.\d\d\.\d\d\d\.\d\d\d) ", line)
+        if match and "loading model" in line:
+            facts["load_start_s"] = clock(match.group(1))
+        if match and "listening on" in line:
+            facts["listening_s"] = clock(match.group(1))
+        found = re.search(r"prompt eval time =\s*([0-9.]+) ms /\s*(\d+) tokens", line)
+        if found:
+            facts["prompt_evals"].append({"ms": float(found.group(1)), "tokens": int(found.group(2))})
+    return facts
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--label", required=True)
+    ap.add_argument("--script", default="/etc/phoshdroid/ai/omdroid-ai.sh")
+    ap.add_argument("--prompt", default="What is the kernel version of this system?")
+    ap.add_argument("--max-tokens", type=int, default=16)
+    ap.add_argument("--no-agent", action="store_true", help="send the message as a plain chat turn")
+    ap.add_argument("--drop-cache", action="store_true")
+    ap.add_argument("--timeout", type=float, default=600.0)
+    ap.add_argument("--out", default="")
+    args = ap.parse_args()
+
+    home = os.environ["HOME"]
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")
+    proxy_socket = os.path.join(runtime, "omdroid-proxy.sock")
+    state_dir = os.path.join(home, ".local/state/omdroid")
+    model, engine_socket = launch_file(home)
+    files = model_files(model)
+    kv_dir = os.path.join(home, ".cache/omdroid/engine-kv")
+    result = {"label": args.label, "drop_cache": args.drop_cache, "model_bytes": sum(os.path.getsize(f) for f in files)}
+
+    foreign = other_engines(0)
+    if foreign:
+        result["refused"] = "another llama-server is running (pid %s)" % foreign
+        print(json.dumps(result))
+        return 3
+
+    kv_files = [os.path.join(kv_dir, name) for name in os.listdir(kv_dir)] if os.path.isdir(kv_dir) else []
+    result["state_files"] = {os.path.basename(f): os.path.getsize(f) for f in kv_files}
+    if args.drop_cache:
+        for path in files + kv_files:
+            drop_cache(path)
+    cached = [cached_bytes(f) for f in files]
+    result["page_cache"] = {"model_cached_bytes": None if None in cached else sum(c or 0 for c in cached)}
+
+    # engine.pid outlives a stopped session; an old pid here would be read as this run's engine.
+    for stale in (proxy_socket, engine_socket, os.path.join(state_dir, "engine/engine.pid")):
+        try:
+            os.unlink(stale)
+        except OSError:
+            pass
+    session_log = open(os.path.join(home, "bench-session-%s.log" % args.label), "ab")
+    started = time.monotonic()
+    result["started_unix"] = time.time()
+    proc = subprocess.Popen(["bash", args.script], stdout=session_log, stderr=subprocess.STDOUT, start_new_session=True)
+    marks, io = {}, {}
+    status = None
+    aborted = None
+    try:
+        deadline = started + args.timeout
+        next_foreign_check = started + 1.0
+        engine_pid = None
+        while time.monotonic() < deadline and proc.poll() is None:
+            now = time.monotonic()
+            if engine_pid is None:
+                engine_pid = read_pid(state_dir)
+                if engine_pid:
+                    marks["engine_spawned_s"] = now - started
+            if "proxy_up_s" not in marks or "engine_up_s" in marks:
+                code, body = get_json(proxy_socket, "/api/status")
+                if code is not None and "proxy_up_s" not in marks:
+                    marks["proxy_up_s"] = time.monotonic() - started
+                if code == 200 and (body or {}).get("engine_state") == "warm":
+                    marks["warm_s"] = time.monotonic() - started
+                    status = body
+                    break
+            if "engine_up_s" not in marks:
+                code, _ = get_json(engine_socket, "/v1/models", timeout=0.5)
+                if code == 200:
+                    marks["engine_up_s"] = time.monotonic() - started
+                    if engine_pid:
+                        io["engine_up"] = proc_io(engine_pid)
+            if now >= next_foreign_check:
+                next_foreign_check = now + 1.0
+                foreign = other_engines(engine_pid or 0)
+                if foreign:
+                    aborted = "another llama-server appeared (pid %s); this bench stopped its own" % foreign
+                    break
+            time.sleep(0.02 if "engine_up_s" not in marks else 0.05)
+        if status is None and aborted is None:
+            aborted = "never warm (session exit %s)" % proc.poll()
+        if status is not None:
+            if engine_pid:
+                io["warm"] = proc_io(engine_pid)
+            ttft, text, kinds, stats, asked = first_reply(
+                proxy_socket, args.prompt, args.max_tokens, not args.no_agent, args.timeout
+            )
+            marks["message_sent_s"] = asked - started
+            result["first_reply"] = {
+                "ttft_s": ttft, "text": text, "events": kinds[:12], "stats": stats, "prompt": args.prompt,
+            }
+            if ttft is not None:
+                marks["first_token_s"] = asked - started + ttft
+            if engine_pid:
+                io["after_reply"] = proc_io(engine_pid)
+            _, final = get_json(proxy_socket, "/api/status", timeout=5.0)
+            result["status"] = final or status
+    finally:
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        session_log.close()
+    if aborted:
+        result["aborted"] = aborted
+    result["marks"] = {key: round(value, 3) for key, value in marks.items()}
+    result["io"] = io
+    for name in ("ai.log", "ai-ui.log"):
+        try:
+            with open(os.path.join(state_dir, name), errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        if name == "ai.log":
+            result["engine_log"] = engine_log_facts(text)
+        else:
+            result["proxy_log"] = [
+                line for line in text.splitlines()
+                if line.startswith("demo: ") and '"' not in line and "serving on" not in line
+            ][:20]
+    result["state_files_after"] = (
+        {name: os.path.getsize(os.path.join(kv_dir, name)) for name in os.listdir(kv_dir)} if os.path.isdir(kv_dir) else {}
+    )
+    result["leftover_engines"] = other_engines(0)
+    line = json.dumps(result, sort_keys=True)
+    print(line)
+    if args.out:
+        with open(args.out, "a") as fh:
+            fh.write(line + "\n")
+    return 0 if not aborted else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

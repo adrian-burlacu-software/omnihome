@@ -139,7 +139,9 @@ across messages and conversations; the proxy never launches or restarts it. What
 | warm, again | 201 | 197 | 402 ms |
 | control, `cache_prompt: false` | 201 | 0 | 18,846 ms |
 
-Cold prefill is flat at ~95-110 ms per token, so 200 tokens of system prompt cost ~20 s of TTFT. Three rules follow,
+Cold prefill is flat at ~90-110 ms per token. The table above used a 201-token bench prompt; the prefix the app
+really sends (`warmup_system_prompt()`) is 3,683 characters, 982 tokens in the engine's own count, and a real start
+of the installed app prefilled it in 88.4 s (`docs/omarchy/agent-first-load-report.md`). Three rules follow,
 each enforced by code and a test:
 
 1. **The prefix is byte-stable per conversation.** The first message is `build_system_prompt(chat.system, agent_mode)`;
@@ -149,8 +151,9 @@ each enforced by code and a test:
    sends `cache_prompt: false` nowhere.
 3. **The prefix is warmed once at startup.** After the engine answers `/v1/models`, the proxy sends one throwaway
    completion (`max_tokens: 1`, `stream: true`, `cache_prompt: true`) whose system message is exactly
-   `warmup_system_prompt()`, and logs the cold TTFT it measures. The first real message then hits the cache.
+   `warmup_system_prompt()`, and logs the TTFT it measures. The first real message then hits the cache.
    `/api/status` stays 503 until that warm-up has finished, so the app's own progress card covers it, not the user.
+4. **The prefix is computed once per model, not once per start** ("Prefix state on disk" below).
 
 **Idle release.** A 4.5 GiB resident engine is not free, so after `ENGINE_IDLE_TIMEOUT_S` without a chat (default
 900 s = fifteen minutes) the proxy releases it: it writes `engine.release` into `~/.local/state/omdroid/engine/`, the
@@ -168,6 +171,43 @@ SIGKILL hint included.
 engine reports its `timings` frame — `prompt_tokens` and `cached_tokens` (`prompt_n`, `cache_n`). One line per turn goes
 to `ai-ui.log`: `demo: turn ttft=0.43s prompt=201 cached=197 tokens=12 tok/s=9.1`. A regression that loses the cache
 shows as `cached` collapsing to 0 next to a 20-30 s TTFT.
+
+## Prefix state on disk
+
+The warm-up used to prefill the same 982 tokens on every engine start: about 88 s on a rested Fold, and 21 GB read from
+flash, before the app could show the chat. The KV state that prefill produces depends only on the model, the engine
+and the prompt, so it is now kept in a file.
+
+- **Where.** `omdroid-ai.sh` creates `~/.cache/omdroid/engine-kv/` in the guest and appends `--slot-save-path <dir>/` to
+  the launch (unless the launch file already names one, which is then used). The proxy gets the same directory as
+  `--engine-kv-dir` and a key as `--engine-kv-key`.
+- **The key** is the first 16 hex digits of a sha256 over the launch arguments, the `GGML_MOE_*` lines, and
+  `stat` (name, size, mtime) of every `.gguf` beside the model and of the engine binary. `--host`, `--port`, `-t`,
+  `-tb`, `-C`, `-Cr` and `--cpu-strict` are left out: they do not change what a prefill computes, and a docked start
+  (six threads, pinned) must not throw away the state a handheld start saved. The file name is
+  `prefix-<key>-<sha256 of the prefix, 16 hex>.bin`, so another model, launch or prompt never finds this file.
+- **First start.** No file: the warm-up prefills as before, then the proxy asks the engine to save the slot
+  (`POST /slots/0?action=save`) to `<name>.part`, hashes it, writes `<name>.sha256` and renames both into place. Other
+  `prefix-*` files are removed, so one state is on disk.
+- **Every later launch** (a new session, or the relaunch after an idle release). The proxy checks the file against its
+  digest, asks the engine to load it (`POST /slots/0?action=restore`), and sends the same one-token warm-up. That
+  request is the proof: the engine must report at least 90 % of the restored tokens as reused (`cache_n`), and the
+  first real message then starts from the same slot it would have had after a prefill.
+- **What can go wrong, and what happens.** A missing file, a digest mismatch, a refusal by the engine, or a restored
+  state the warm-up does not reuse: the file is dropped and the warm-up prefills and saves again. Nothing is retried,
+  and no failure here ends the session or leaves `/api/status` at 503 longer than the prefill itself would.
+- **What is in the file.** The system prompt and the fixed warm-up turn, nothing else. The save runs under the lock
+  every chat request takes, and it is discarded when the slot's token count is not the warm-up's own
+  (`save_prefix(expect_tokens=...)`), so a conversation is never written there.
+- **A process that kept its pid keeps its slot.** The restore after a wait in `ensure_ready` only happens when
+  `engine.pid` changed. A slow probe on a swapped-out engine does not replace the conversation in the slot.
+- **Observability.** `/api/status` carries `prefix_state`: `source` (`disk` or `prefill`), `tokens`, `bytes`,
+  `restore_ms` or `save_ms`. `ai-ui.log` has one line per save and per restore.
+
+Proved on the committed aarch64 `llama-server` under qemu with the fixture model
+(`RealLlamaServerThroughTheRealScript.test_the_second_start_loads_the_prefix_the_first_one_saved`): the second start
+evaluates 4 prompt tokens where the first evaluated 757, and the first reply after each start is equal token for token,
+log-probabilities included. Device numbers are in `docs/omarchy/agent-first-load-report.md`.
 
 ## Page-size guard
 

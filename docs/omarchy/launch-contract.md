@@ -1126,3 +1126,7 @@ same mutation gate used by model downloads and reset.
   chat is usable then, and the next message relaunches the engine. The proxy on 8081 is probed as before.
 - The format is pinned by `docs/omarchy/tools/fixtures/ai-engine.golden`, rendered by `LlamaServerLaunchTest` and
   consumed by `test_llamacpp_backend.py`.
+- The guest adds one argument the host does not write: `--slot-save-path ~/.cache/omdroid/engine-kv/`, where the
+  proxy keeps the KV state of the agent system prefix between starts (`docs/omarchy/llamacpp-backend.md`, "Prefix
+  state on disk"). A launch file that names its own `--slot-save-path` is used as written. The directory is guest
+  data the host never reads; removing it costs one prefill on the next start and nothing else.
