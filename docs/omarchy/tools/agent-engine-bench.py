@@ -67,6 +67,73 @@ def get_json(path, url, timeout=1.0):
         conn.close()
 
 
+def post_json(path, url, payload, timeout):
+    """(status, body) of a JSON POST on a unix socket."""
+    conn = UnixHTTPConnection(path, timeout)
+    try:
+        conn.request("POST", url, body=json.dumps(payload), headers={"content-type": "application/json"})
+        resp = conn.getresponse()
+        raw = resp.read()
+        try:
+            return resp.status, json.loads(raw or b"{}")
+        except ValueError:
+            return resp.status, {"raw": raw[:300].decode("utf-8", "replace")}
+    except (OSError, http.client.HTTPException) as failure:
+        return None, {"error": str(failure)}
+    finally:
+        conn.close()
+
+
+def system_prefix(script):
+    """The agent system prompt, read from the proxy that sits beside the session script."""
+    import importlib.util
+
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location(
+        "bench_proxy", os.path.join(os.path.dirname(script), "qwen-demo-server.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    saved_argv, sys.argv = sys.argv, ["bench"]
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.argv = saved_argv
+    return module.warmup_system_prompt()
+
+
+def equivalence_probe(engine_socket, script, timeout):
+    """One greedy question straight at the engine, with the log-probability of every token it picks.
+
+    Two starts whose slots hold the same prefix state answer it the same way. It runs after the
+    measured reply, so it costs the run nothing that is reported.
+    """
+    try:
+        prefix = system_prefix(script)
+    except Exception as failure:
+        return {"error": "no prefix: %s" % failure}
+    payload = {
+        "messages": [{"role": "system", "content": prefix},
+                     {"role": "user", "content": "List the files in my home directory."}],
+        "max_tokens": 12, "temperature": 0, "stream": False, "cache_prompt": True,
+        "logprobs": True, "top_logprobs": 1,
+    }
+    code, body = post_json(engine_socket, "/v1/chat/completions", payload, timeout)
+    if code != 200:
+        return {"error": "http %s: %s" % (code, str(body)[:200])}
+    try:
+        items = body["choices"][0]["logprobs"]["content"]
+        timings = body.get("timings") or {}
+        return {
+            "tokens": [item.get("token") for item in items],
+            "logprobs": [item.get("logprob") for item in items],
+            "prompt_n": timings.get("prompt_n"), "cache_n": timings.get("cache_n"),
+            "prompt_ms": timings.get("prompt_ms"), "predicted_ms": timings.get("predicted_ms"),
+            "predicted_n": timings.get("predicted_n"),
+        }
+    except (KeyError, IndexError, TypeError) as failure:
+        return {"error": "unexpected reply: %s" % failure}
+
+
 def launch_file(home):
     """The model path and the engine socket named by ~/.config/omdroid/ai-engine."""
     args = []
@@ -244,6 +311,7 @@ def main():
     ap.add_argument("--max-tokens", type=int, default=16)
     ap.add_argument("--no-agent", action="store_true", help="send the message as a plain chat turn")
     ap.add_argument("--drop-cache", action="store_true")
+    ap.add_argument("--no-probe", action="store_true", help="skip the greedy equivalence question after the reply")
     ap.add_argument("--timeout", type=float, default=600.0)
     ap.add_argument("--out", default="")
     args = ap.parse_args()
@@ -333,6 +401,10 @@ def main():
                 io["after_reply"] = proc_io(engine_pid)
             _, final = get_json(proxy_socket, "/api/status", timeout=5.0)
             result["status"] = final or status
+            if not args.no_probe:
+                result["probe"] = equivalence_probe(engine_socket, args.script, args.timeout)
+                if engine_pid:
+                    io["after_probe"] = proc_io(engine_pid)
     finally:
         proc.send_signal(signal.SIGTERM)
         try:

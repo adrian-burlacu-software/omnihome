@@ -1082,6 +1082,15 @@ def file_sha256(path, chunk=1 << 20):
     return digest.hexdigest()
 
 
+def slot_action_ms(reply, key):
+    """The engine's own time for a slot save or restore, from the reply's `timings`, or None."""
+    timings = reply.get("timings") if isinstance(reply, dict) else None
+    value = timings.get(key) if isinstance(timings, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return round(float(value), 1)
+
+
 class EngineState:
     """Where the engine behind this proxy is: loading, warm, or cold.
 
@@ -1356,6 +1365,7 @@ class EngineState:
             actual = file_sha256(path)
         except OSError:
             actual = None
+        digest_ms = int((time.monotonic() - started) * 1000)
         if expected is None or actual != expected:
             self.log("demo: saved prefix state %s does not match its digest; dropping it" % name)
             self._remove_quietly(path, path + ".sha256")
@@ -1379,6 +1389,8 @@ class EngineState:
             "tokens": tokens,
             "bytes": timing_int(reply, "n_read"),
             "restore_ms": int((time.monotonic() - started) * 1000),
+            "digest_ms": digest_ms,
+            "engine_ms": slot_action_ms(reply, "restore_ms"),
         }
         self.log(
             "demo: prefix state restored from disk: %d tokens, %s bytes in %d ms"
@@ -1430,6 +1442,7 @@ class EngineState:
             "tokens": tokens,
             "bytes": timing_int(reply, "n_written"),
             "save_ms": int((time.monotonic() - started) * 1000),
+            "engine_ms": slot_action_ms(reply, "save_ms"),
         }
         self.log(
             "demo: prefix state saved: %d tokens, %s bytes in %d ms; later starts load it instead of prefilling"
