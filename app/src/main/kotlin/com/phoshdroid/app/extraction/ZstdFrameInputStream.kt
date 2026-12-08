@@ -31,8 +31,8 @@ import kotlin.concurrent.withLock
  * frame may be a quarter of the budget at most, so that two can be decoded while a third
  * is being read.
  *
- * Everything else goes through the streaming decoder on one thread, a
- * [ReadAheadInputStream] stage: a frame that does not declare its size or is too large,
+ * Everything else goes through the streaming decoder on the consuming thread: a frame
+ * that does not declare its size or is too large,
  * bytes that do not parse as such a frame, a stream that ends inside one, and every
  * stream when there are fewer than two decoders. From that point the streaming decoder
  * gets the rest of the stream, with whatever was already read of that frame in front of
@@ -46,8 +46,7 @@ internal class ZstdFrameInputStream(
     private val source: BufferedInputStream,
     decoders: Int,
     budgetBytes: Long,
-    private val streamThreadName: String,
-) : StagedInputStream() {
+) : InputStream() {
     private class Frame(val contentSize: Int, var compressed: ByteBuffer) {
         var decoded: ByteBuffer? = null
 
@@ -125,8 +124,7 @@ internal class ZstdFrameInputStream(
 
     // The consuming thread's.
     private var current: Frame? = null
-
-    @Volatile private var tail: ReadAheadInputStream? = null
+    private var tail: InputStream? = null
     private var ended = false
     private var failed: IOException? = null
     private var stopped = false
@@ -177,7 +175,7 @@ internal class ZstdFrameInputStream(
         }
     }
 
-    override fun stop() {
+    fun stop() {
         if (stopped) return
         stopped = true
         stopping = true
@@ -203,7 +201,6 @@ internal class ZstdFrameInputStream(
                 }
             }
         }
-        tail?.stop()
         current = null
         queue.clear()
         freeDecoded.clear()
@@ -259,7 +256,7 @@ internal class ZstdFrameInputStream(
 
     private fun startTail(prefix: ByteArray) {
         val rest: InputStream = if (prefix.isEmpty()) source else SequenceInputStream(ByteArrayInputStream(prefix), source)
-        tail = ReadAheadInputStream(ZstdInputStream(rest), streamThreadName)
+        tail = ZstdInputStream(rest)
     }
 
     private fun take(): Any {

@@ -155,7 +155,7 @@ public final class ExtractBench {
         long budget = (long) envInt("OMDROID_BENCH_FRAME_MIB", 64) << 20;
         long started = System.nanoTime();
         ZstdFrameInputStream in = new ZstdFrameInputStream(
-            new BufferedInputStream(open(archive, entry)), decoders, budget, "guest-image-decoder");
+            new BufferedInputStream(open(archive, entry)), decoders, budget);
         try {
             for (int n; (n = in.read(buffer)) >= 0; ) bytes += n;
         } finally {

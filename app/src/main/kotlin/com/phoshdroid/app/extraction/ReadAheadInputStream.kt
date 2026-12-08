@@ -4,11 +4,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.ArrayBlockingQueue
 
-/** An input stream that runs threads of its own. [stop] ends them and leaves open what they read from. */
-internal abstract class StagedInputStream : InputStream() {
-    abstract fun stop()
-}
-
 /**
  * Reads [source] on a thread of its own and hands the bytes over in order.
  *
@@ -31,7 +26,7 @@ internal class ReadAheadInputStream(
     threadName: String,
     private val chunkBytes: Int = CHUNK_BYTES,
     private val chunks: Int = CHUNKS,
-) : StagedInputStream() {
+) : InputStream() {
     private class Chunk(val bytes: ByteArray) {
         var length = 0
     }
@@ -80,7 +75,7 @@ internal class ReadAheadInputStream(
     }
 
     /** Ends the reading thread. The source stays open, wherever that thread left it. */
-    override fun stop() {
+    fun stop() {
         if (stopped) return
         stopped = true
         thread.interrupt()

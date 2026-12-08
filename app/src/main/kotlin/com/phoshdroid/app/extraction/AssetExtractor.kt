@@ -124,11 +124,11 @@ class AssetExtractor internal constructor(
      * still read, so the digest is unaffected.
      *
      * A full image is unpacked by a pipeline. One thread reads the asset and
-     * hashes it, a second decompresses what the first read (two
-     * [ReadAheadInputStream] stages), or several do when the image is written
-     * as zstd frames ([ZstdFrameInputStream]). The calling thread walks the decoded
-     * archive in order with [TarReader] and creates every directory, symlink
-     * and hard-link copy itself. It writes no file data:
+     * hashes it ([ReadAheadInputStream]). The calling thread decompresses what
+     * that thread read - on one thread, or several when the image is written as
+     * zstd frames ([ZstdFrameInputStream]) - walks the archive in order with
+     * [TarReader], and creates every directory, symlink and hard-link copy
+     * itself. It writes no file data:
      * small regular files (nearly all of the members, a fifth of the bytes) go
      * whole to [writerThreads] writers, and a larger file goes chunk by chunk to
      * one more thread that keeps its chunks in order. So neither the tens of
@@ -180,30 +180,31 @@ class AssetExtractor internal constructor(
         val reader = if (pipelined) ReadAheadInputStream(counting, READER_THREAD) else null
         try {
             val buffered = BufferedInputStream(reader ?: counting)
-            if (pipelined) {
-                // Decompressing has threads of its own as well, so it overlaps the walk
-                // instead of taking turns with it. A zstd image goes through the frame
-                // reader: frames that can be handed over whole are decompressed side by
-                // side, anything else on one thread, as a gzip image is.
-                val decoded: StagedInputStream =
-                    if (peekMagic(buffered).contentEquals(ZSTD_MAGIC)) {
-                        ZstdFrameInputStream(buffered, frameDecoders, frameBudgetBytes, DECODER_THREAD)
-                    } else {
-                        ReadAheadInputStream(decompress(buffered), DECODER_THREAD)
-                    }
-                // Closing ends the decoding threads first, then closes the decoder and with
-                // it the caller's stream underneath, as before.
-                decoded.use {
-                    extractPipelined(decoded, targetDir, keepExisting) { report(counting.count) }
+            if (pipelined && peekMagic(buffered).contentEquals(ZSTD_MAGIC)) {
+                // A zstd image goes through the frame reader: a frame that can be handed
+                // over whole is decompressed on a thread of its own, beside the walk.
+                // Closing it ends those threads first, then closes what is underneath.
+                ZstdFrameInputStream(buffered, frameDecoders, frameBudgetBytes).use { decoded ->
+                    extractPipelined(decoded, targetDir, keepExisting, DECODED_BUFFER_BYTES) { report(counting.count) }
                     // The decoders may be a little past the end of the archive. Their
                     // threads have to end before this one reads the compressed side below.
                     decoded.stop()
-                    if (decoded is ZstdFrameInputStream) parallelFrames = decoded.parallelFrames
+                    parallelFrames = decoded.parallelFrames
                     drain(buffered)
                 }
             } else {
+                // As in step 4: the decoder runs on this thread, and the read-ahead stage
+                // serves it. Giving the decoder a thread of its own behind a second stage
+                // was measured on the test phone and did not pay: only a fifth of a warm
+                // extraction is left beside it, and the copy between the two costs that.
                 decompress(buffered).use { decoder ->
-                    extractSerial(decoder, targetDir, keepExisting, hooks)
+                    if (pipelined) {
+                        extractPipelined(decoder, targetDir, keepExisting, DECODED_BUFFER_BYTES) {
+                            report(counting.count)
+                        }
+                    } else {
+                        extractSerial(decoder, targetDir, keepExisting, hooks)
+                    }
                     drain(buffered)
                 }
             }
@@ -220,21 +221,24 @@ class AssetExtractor internal constructor(
     /**
      * The full-image path. This thread walks the decoded archive with [TarReader] and
      * creates every directory, symlink and hard-link copy itself, in archive order. It
-     * neither decompresses nor writes file data: [decoded] is fed by the decoding
-     * thread, and [FileWriters] writes on its own threads.
+     * writes no file data: [FileWriters] writes on its own threads. Where the decoding
+     * happens depends on the image: on this thread for a single stream, on the frame
+     * reader's threads for a framed image.
      */
     private fun extractPipelined(
         decoded: InputStream,
         targetDir: File,
         keepExisting: (member: String) -> Boolean,
+        bufferBytes: Int,
         onMember: () -> Unit,
     ) {
         val createdDirs = HashSet<String>()
         val writers = FileWriters(writerThreads, ::applyMode)
         try {
-            // No buffer of its own: the read-ahead stage serves the 512-byte headers
-            // and the small files out of the chunk it holds.
-            val tar = TarReader(decoded)
+            // A buffer in front of the decoder, so the 512-byte headers and the small
+            // files cost an array copy instead of a call into it. A framed image has its
+            // frames in memory already and reads them without one.
+            val tar = TarReader(if (bufferBytes > 0) BufferedInputStream(decoded, bufferBytes) else decoded)
             var member = tar.next()
             while (member != null) {
                 onMember()
@@ -511,7 +515,11 @@ class AssetExtractor internal constructor(
         const val GZIP_BUFFER_BYTES = 64 * 1024
 
         const val READER_THREAD = "guest-image-reader"
-        const val DECODER_THREAD = "guest-image-decoder"
+        /**
+         * Decoded bytes are read through a buffer this size, so the 512-byte headers and
+         * the small files cost an array copy each instead of a call into the decoder.
+         */
+        const val DECODED_BUFFER_BYTES = 256 * 1024
 
         /**
          * One core stays with the reader. More than four writers bought nothing:

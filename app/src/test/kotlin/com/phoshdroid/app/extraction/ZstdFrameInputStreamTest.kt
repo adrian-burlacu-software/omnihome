@@ -60,7 +60,7 @@ class ZstdFrameInputStreamTest {
         ByteArrayOutputStream().also { out -> frames.forEach(out::write) }.toByteArray()
 
     private fun open(bytes: ByteArray, decoders: Int = 3, budget: Long = 8L shl 20) =
-        ZstdFrameInputStream(BufferedInputStream(ByteArrayInputStream(bytes)), decoders, budget, "guest-image-decoder")
+        ZstdFrameInputStream(BufferedInputStream(ByteArrayInputStream(bytes)), decoders, budget)
 
     /** Where a frame's content size field starts, and how many bytes it has. */
     private fun sizeField(frame: ByteArray): Pair<Int, Int> {
@@ -290,7 +290,7 @@ class ZstdFrameInputStreamTest {
     fun `stop ends the threads and leaves the source open`() {
         val source = TrackedSource(join(frames(mixed(2_500_000), 100_000)))
         val buffered = BufferedInputStream(source)
-        val stream = ZstdFrameInputStream(buffered, 3, 8L shl 20, "guest-image-decoder")
+        val stream = ZstdFrameInputStream(buffered, 3, 8L shl 20)
         assertEquals(1000, stream.read(ByteArray(1000)))
 
         stream.stop()
@@ -309,7 +309,7 @@ class ZstdFrameInputStreamTest {
         val data = mixed(600_000)
         for (bytes in listOf(join(frames(data, 100_000)), frame(data, declareSize = false))) {
             val source = TrackedSource(bytes)
-            val stream = ZstdFrameInputStream(BufferedInputStream(source), 3, 8L shl 20, "guest-image-decoder")
+            val stream = ZstdFrameInputStream(BufferedInputStream(source), 3, 8L shl 20)
             stream.read()
 
             stream.close()
