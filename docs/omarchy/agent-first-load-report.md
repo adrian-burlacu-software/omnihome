@@ -50,9 +50,10 @@ process was already alive, so this is a session start, not a process-cold app st
 Engine start to warm: **95.4 s**, of which the warm-up prefill is 88.4 s (93 %), the
 model load 6.4 s (7 %), and everything the supervisor adds under one second.
 
-Storage: by the time the warm-up finished the engine had read **21.2 GB from flash**
-(`read_bytes` 21,200,265,216; 8.5 GB of it through `read()`, the rest through page
-faults) for a 23.4 GB model on a 12 GB phone. Peak RSS 4.49 GB (`VmHWM`).
+Storage: read at 12:13:30, after both warm-ups and before any message had been sent,
+the engine had read **21.2 GB from flash** (`read_bytes` 21,200,265,216; 8.5 GB of it
+through `read()`, the rest through page faults) for a 23.4 GB model on a 12 GB phone.
+Peak RSS 4.49 GB (`VmHWM`).
 
 ### Ranking
 
@@ -78,18 +79,103 @@ tokens, and the warm-up costs 88 s on a rested phone.
 
 ## Phase 1: first start of the app and guest
 
-PENDING. `rootfs-agent.bin` and `bootstrap.bin` through `extract-bench`, shipped form
-and framed form, on the Fold.
+PENDING. `rootfs-agent.bin` (229,881,918 bytes in the `r20` tree, one zstd frame) and
+`bootstrap.bin` through `extract-bench` with `OMDROID_PACKAGE=com.phoshdroid.tensorfold`,
+shipped form and framed form, on the Fold. The extractor on this branch is `main`'s: none
+of PR #161 (tar reader, read-ahead, frame decoders, in-place host verification) is here,
+so the agent app inherits nothing until that PR merges.
 
-## Changes
+## Change 1: the prefix is computed once per model, not once per start
 
-None yet.
+`d83ebb7` (proxy and session script), `b6c226b` (test on the real engine), `550cfab`
+(bench and documentation).
+
+The KV state a prefill produces depends on the model, the engine and the prompt, and
+none of them changes between two starts. `llama-server` can write a slot to a file and
+load it back (`--slot-save-path`, `POST /slots/0?action=save|restore`); the committed
+binary has both (`--help` under qemu, and the strings in the binary).
+
+- `omdroid-ai.sh` gives the engine `--slot-save-path ~/.cache/omdroid/engine-kv/` and the
+  proxy the same directory with a key: sha256 over the launch arguments, the `GGML_MOE_*`
+  lines and `stat` of the model files and the engine binary. Thread count, pinning and
+  the socket are left out of the key.
+- First start: the warm-up prefills as before, then the proxy has the engine save the
+  slot, hashes the file and renames it into place.
+- Every later engine launch, including the relaunch after an idle release: the proxy
+  checks the file's digest, has the engine load it, and sends the same one-token
+  warm-up. The engine must report at least 90 % of the restored tokens as reused.
+- Any failure (no file, digest mismatch, refusal, a state the engine does not reuse)
+  drops the file and prefills as before.
+
+### Proof on the shipped engine, off the phone
+
+`RealLlamaServerThroughTheRealScript.test_the_second_start_loads_the_prefix_the_first_one_saved`:
+the real `omdroid-ai.sh`, the real proxy and the committed aarch64 `llama-server` under
+qemu-user, on the fixture model with its context length overridden to 4096 (it declares
+256, which the real prefix does not fit). One run. **These are qemu times on a 175 MB
+fixture, not phone times**; they prove the mechanism and the equivalence, not the saving.
+
+| | start 1: prefill, then save | start 2: restore |
+|---|---|---|
+| prompt tokens evaluated by the warm-up | 757 | 4 |
+| warm-up | 6,070 ms | 80 ms |
+| save / restore of the state | 8 ms | 25 ms |
+| state file | 1,733,948 bytes | the same file, not rewritten |
+| session start to `warm` | 8.0 s (1.4 s of it creating the test's Python environment) | 0.8 s |
+| first reply, 12 tokens with log-probabilities | reference | equal token for token, log-probabilities included |
+| `cache_n` of that first reply | 745 | 745 |
+
+Negative controls on the same engine: a truncated state file and a missing one are both
+refused with HTTP 400, which the proxy turns into a prefill.
+
+`agent-engine-bench.py` on the host, same engine and fixture, one run each, page cache
+of the model dropped first: `main`'s scripts reach the first token of the first reply
+8.14 s after the session starts, this branch's first start 8.13 s (it saves in 8 ms), a
+later start 0.90 s. The reply text is the same in all three.
+
+### On the Fold
+
+PENDING: the phone left adb at 12:25 UTC, before the bench existed. The chain is
+written (`agent-engine-bench.sh`): `main`'s scripts against this branch's, alternating,
+each start from a dropped page cache and again from a warm one, with the first message
+sent the moment the proxy turns warm.
+
+What the numbers above already bound: the restore replaces an 88,360 ms prefill of 982
+tokens. The state file holds 2 x 512 x 2 bytes per token and layer for this model
+(40 layers, from the tensor sizes in `ai.log`), about 80 MB for the prefix, which is
+arithmetic until the phone writes one.
+
+## Other findings
+
+| finding | evidence | status |
+|---|---|---|
+| The load reads the whole model file before `listening`. | Host, fixture, cache dropped first: `read_bytes` is 175,476,736 when the engine first answers; the file is 175,474,560 bytes. `--numa distribute` does not change it. | The phone number (`io.engine_up.read_bytes` on the 23.4 GB model) is PENDING. A fix is in the binary, not in a flag. |
+| `docs/omarchy/llamacpp-backend.md` budgeted the prefix at 200 tokens and 20 s. | The app's prefix is 982 tokens and took 88.4 s. | Corrected in that file. |
+| The older qemu test never warmed up. | The fixture caps the slot at 256 tokens; the 757-token prefix is answered with `exceed_context_size`, and that test does not look. | The new test overrides the context length and asserts on the warm-up. |
+| The release watcher and the wake wait poll once a second. | `omdroid-ai.sh`: `sleep 1` loops on `engine.release` and `engine.want`. | Up to 1 s on a wake from idle. Not changed. |
+| The low-RAM confirmation was shown on this start. | logcat: 4.81 GiB free against 6.00 recommended; the owner took 2.07 s to confirm. | Observation only. |
+
+## Tests
+
+| suite | result |
+|---|---|
+| `docs/omarchy/tools/test_llamacpp_backend.py`, stub engine and script shims | 51 run, 0 failed, with the two qemu tests skipped (no sysroot) |
+| the two qemu tests, sysroot rebuilt from `rootfs-agent.bin` (`LLAMACPP_TEST_SYSROOT`) | 2 run, 0 failed |
+| `:app:test`, `:app:lintDebug` | not run yet on this branch: no Kotlin changed |
+
+`test_the_launch_file_becomes_exactly_that_argv_and_pager_environment` was changed with
+the behaviour it pins: the engine's argv is now the launch file's arguments followed by
+`--slot-save-path <dir>/`.
 
 ## Unverified
 
 | claim | why it is not proven |
 |---|---|
+| The restore saves about 88 s per engine start on the Fold | Mechanism and equivalence are proven on the shipped engine under qemu. No phone run yet. |
+| The first reply after a restore is as fast as after a prefill | After a prefill the page cache holds what the prefill touched; after a restore it may not. The bench sends a first message in both arms to measure exactly this. |
+| The state file is about 80 MB | Arithmetic from tensor sizes; the fixture's file is 1.7 MB for 757 tokens. |
 | The phase table holds for `main`'s supervisor | Read from the installed 0.1.16 (`r20/integration`). Same binary and prompt; the script and proxy differ. |
-| 6.4 s of model load is mmap set-up and not a read of the weights | `read_bytes` was only read after the warm-up, not at `listening`. |
-| First-message TTFT after the warm-up is about 0.4 s plus 90 ms per new token | From `docs/omarchy/qwen4-ttft-tuning.md`; the owner had sent no message when this was read. |
-| A process-cold app start adds little | The app process was already alive for this start. |
+| The model load on the phone reads the whole 23.4 GB | Seen on the host with the fixture. `read_bytes` on the phone was only read after the warm-up. |
+| A process-cold app start adds little | The app process was already alive for the start that was read. |
+| The change merges cleanly into `r20/integration` | That branch rewrote the supervisor (`engine.status`, `/api/agent/warm`). The restore is guarded against a second warm-up in one engine life, but no merge was tried. |
+| Phase 1 numbers for the agent image | Not measured yet. |
