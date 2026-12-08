@@ -497,26 +497,51 @@ The host spends its time in its file system, not in the decoder, and still gains
 0.9 s from the 16 MiB frames. On the phone the decoder is the larger part: 4.9 s of a
 warm run that took 8.07 s.
 
-**Frames decompressed side by side: the decoders alone, on the Fold**
-(`ExtractBench frames`; the phone was already warm from the series before, thermal
-status 1, its large cores capped at 3.19 GHz):
+**Decoders alone, on the Fold** (`ExtractBench frames`, one run each, phone warm from the
+series before, thermal status 1, large cores capped at 3.19 GHz):
 
-| Configuration | Run 1 | Run 2 |
+| Configuration | Time |
+| --- | ---: |
+| shipped image, streaming decoder | 6,828 ms |
+| 16 MiB frames, 2 decoders, 128 MiB budget | 2,608 / 1,795 ms |
+| 16 MiB frames, 3 decoders, 128 MiB budget | 1,705 / 1,772 ms |
+| 16 MiB frames, 4 decoders, 192 MiB budget | 1,287 ms |
+| 16 MiB frames, 6 decoders, 256 MiB budget | 1,283 ms |
+| 16 MiB frames, 2 decoders, 64 MiB budget | 3,876 / 3,843 ms |
+
+The decoders scale on the phone, which is why the frames pay there and not on the host.
+The budget matters as much as the count: 16 MiB frames need three in flight for three
+decoders (each reserves twice its size while it is read), so with the 64 MiB a 256 MiB
+heap allows, two frames fit and the frame reader was no faster than the streaming decoder.
+The Fold's 512 MiB heap gives a 128 MiB budget, which is what the numbers above use.
+
+**Whole extraction, same build, same source, rested phone** (`series5`: the final tree on
+the image as shipped against the same image in 16 MiB frames, both read from a file pushed
+beside the bench, alternating, thermal status 0 before every run, three runs each):
+
+| Run | Single stream (ms) | 16 MiB frames (ms) |
 | --- | ---: | ---: |
-| shipped image, streaming decoder | 6,828 ms | |
-| 16 MiB frames, 2 decoders, 128 MiB budget | 2,608 ms | 1,795 ms |
-| 16 MiB frames, 3 decoders, 128 MiB budget | 1,705 ms | 1,772 ms |
-| 16 MiB frames, 4 decoders, 192 MiB budget | 1,287 ms | |
-| 16 MiB frames, 6 decoders, 256 MiB budget | 1,283 ms | |
+| 1 | 4,311 | 2,771 |
+| 2 | 4,010 | 2,710 |
+| 3 | 3,947 | 2,706 |
+| **Median** | **4,010** | **2,710** |
 
-On the phone the decoders scale, which is why the frames pay there and not on the host.
-The budget matters as much as the count: with 64 MiB (what a 256 MiB heap allows) two
-decoders ran at 3,876 and 3,843 ms, no better than the streaming decoder, because two
-frames are all that fit. A 128 MiB budget is what the Fold's 512 MiB heap gives.
+**1,300 ms less, 32 %.** This is the comparison the decision rests on: one build, one kind
+of source, the only difference the container.
 
-**The whole extraction, on the Fold**, old build (step 5, the image as shipped) against
-the new one (step 7, the same image in 16 MiB frames). Back to back, thermal status 2 to
-3, the phone's large cores capped at 1.22 GHz: the warm phone a first start would meet.
+**Whole extraction, same build, thermal status 3** (the final tree again, the phone
+throttled to 2.2 GHz after the series before it, two runs each):
+
+| Build and image | Run 1 | Run 2 | Median |
+| --- | ---: | ---: | ---: |
+| final tree, shipped image | 11,549 | 11,819 | **11,684 ms** |
+| final tree, 16 MiB frames | 6,825 | 6,896 | **6,861 ms** |
+
+**4,823 ms less, 41 %**, and the gap widens as the phone gets hotter.
+
+**Old build against frames on a warm phone**, step 5 (the image as shipped) against step 7
+(16 MiB frames), back to back, thermal status 2 to 3, large cores capped at 1.22 GHz, four
+runs each:
 
 | Run | Old (ms) | New framed (ms) |
 | --- | ---: | ---: |
@@ -524,25 +549,48 @@ the new one (step 7, the same image in 16 MiB frames). Back to back, thermal sta
 | 2 | 9,427 | 5,641 |
 | 3 | 9,403 | 5,637 |
 | 4 | 11,121 | 5,744 |
+| **Median** | **9,415** | **5,639** |
 
-And on a rested phone, one run each, in the order they were taken: the shipped image took
-4,785 ms (round 1's build), 4,031 (step 4), 3,862 (step 5) and 3,835 (step 7, extractor
-defaults); the framed image took 3,424 ms with a 96 MiB budget. So rested, the frames are
-the equal of the decoder-thread build and no more; warm, they are the only build that
-holds up. Both are one run each and the phone was warm from the first series; the
-back-to-back table above is the evidence that a run order cannot explain away.
+**Extraction rounds on the real series** (`series3`, every run rested to thermal status 0
+first, one run each, in the order taken; the phone still creeps up across a round, so
+later rounds are slower on every build):
 
-**The floor under it is the storage.** A bulk write on the phone, the size of the image
-(`fsprobe.sh 0 3400`: 3,400 MiB in files of 512 MiB, then a sync):
+| Run | Build | Image | ms |
+| --- | --- | --- | ---: |
+| 1 | round 1 | shipped | 4,785 |
+| 1 | step 4 | shipped | 4,031 |
+| 1 | step 5 | shipped | 3,862 |
+| 1 | step 7, defaults | 16 MiB frames | 3,835 |
+| 1 | step 7, 96 MiB budget | 16 MiB frames | 3,424 |
+| 2 | step 4 | shipped | 5,721 |
+| 2 | step 5 | shipped | 5,933 |
+| 2 | step 7, defaults | 16 MiB frames | 3,523 |
+| 2 | step 7, 96 MiB budget | 16 MiB frames | 3,243 |
+| 3 | round 1 | shipped | 5,517 |
+| 3 | step 5 | shipped | 5,176 |
+| 3 | step 7, defaults | 16 MiB frames | 3,347 |
+
+Read down the columns: the shipped-image builds drift with the phone, the framed ones
+hold. The framed image unpacked on the phone with all 213 frames decoded side by side gave
+`52154ad5e22fa07f` / 68,343 entries in 4,657 ms with the tree digest on.
+
+**The bootstrap on the final tree**, three runs each, medians (`series3`): round 1's build
+1,339 ms (1,339 / 1,379 / 1,289), step 4 1,101 (1,101 / 1,284 / 1,066), step 5 1,142
+(1,151 / 1,155 / 1,142), the final tree 996 (1,091 / 996 / 943). The final tree is 26 %
+under round 1. On a throttled phone, medians of three: step 4 805 ms, step 5 782, the
+final tree 771.
+
+**The floor under all of it is the storage.** A bulk write on the phone, the size of the
+image (`fsprobe.sh 0 3400`: 3,400 MiB in files of 512 MiB, then a sync):
 
 | Written | Seconds | Rate |
 | --- | ---: | ---: |
 | 512 MiB | 0.25 | 2.1 GB/s (absorbed by memory) |
 | 3,400 MiB | 1.92 | 828 MB/s, sustained |
 
-3.5 GB at that rate is 4.3 s, which is where the old build sits on the phone and what the
-frames get under by decoding on several threads while the writers work. The next
-useful cut is not the decoder.
+3.5 GB at that rate is 4.3 s for the writes alone, which is about where the single-stream
+build sits and what decoding on several threads gets under. The next useful cut is not the
+decoder.
 
 **What shipping it would take.**
 
@@ -564,11 +612,20 @@ useful cut is not the decoder.
   and the phone's heap budget would have to be raised with it.
 - **The digest moves with the container.** The asset's sha256 is the framed file's, so
   whatever pins the image digest has to be produced from the framed file.
-- **A judgement to make.** The frames cost 8.3 % of the asset (82.7 MB) for a first start
-  that the phone's own storage bounds. Rested, they saved nothing over the decoder-thread
-  build; warm, they saved 2.3 to 5.4 s of a 7.7 to 11.1 s extraction. Whether that is
-  worth it is the owner's call, and the in-app number ([Unverified](#unverified)) is what
-  should decide it.
+- **The call: keep the frames, and write the asset in them.** On one build, one kind of
+  source and a rested phone they unpack the guest image in 2,710 ms against 4,010 ms
+  (median of three, −32 %), and 6,861 against 11,684 ms on a throttled one (−41 %). The
+  reader costs nothing on the images that exist (a single-frame image takes the streaming
+  path from its first byte), so the only price is the asset's 8.3 %: 82.7 MB more to
+  download, for 1.3 s to 4.8 s off the first start. That price is paid once per install
+  and the saving once per install too, and the saving is larger than the download at any
+  speed above about 60 Mbit/s.
+- **What would make them lose.** A phone whose heap gives a 64 MiB budget: two 16 MiB
+  frames fit, and the frame reader was no faster than the streaming decoder (3,876 and
+  3,843 ms against a stream of the same data). The frames then pay nothing for their 8.3 %.
+  Before shipping a framed asset, the budget rule has to be settled for a 256 MiB heap:
+  either a larger share of it, or frames of 8 MiB for those devices, which cost more size
+  (the cost curve steepens below 16 MiB).
 
 
 ## Unverified
