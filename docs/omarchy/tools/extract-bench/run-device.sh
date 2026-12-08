@@ -1,0 +1,25 @@
+#!/bin/bash
+# run-device.sh <out dir from build.sh> <mode> <asset> [runs] [label]
+#
+# Times the app's extractor on the test device with app_process, as the shell user, in
+# /data/local/tmp/omdroid-extract-bench. The image is read out of the installed APK
+# (asset = bootstrap.bin or rootfs.bin), so nothing large is pushed and the installed
+# guest is never opened. The bench removes only its own tree.
+#
+# It refuses to run while a model server is up on the device: a measurement series there
+# must not share the cores with this one.
+set -euo pipefail
+export PATH="$HOME/Android/Sdk/platform-tools:$PATH"
+D=${TABLET_SERIAL:?set TABLET_SERIAL to the adb serial of the test device}
+OUT=${1:?out dir}; MODE=${2:?mode}; ASSET=${3:?asset}; RUNS=${4:-1}; LABEL=${5:-bench}
+PKG=${OMDROID_PACKAGE:-com.phoshdroid.app}
+S=/data/local/tmp/omdroid-extract-bench
+if [ "$(adb -s "$D" shell 'ps -A -o NAME | grep -c llama-server' | tr -d '\r')" != "0" ]; then
+    echo "a model server is running on the device; not starting" >&2; exit 3
+fi
+APK=$(adb -s "$D" shell pm path "$PKG" | head -1 | sed 's/package://' | tr -d '\r')
+adb -s "$D" shell "mkdir -p $S"
+adb -s "$D" push "$OUT/extract-bench.dex" "$S/$LABEL.dex" > /dev/null
+adb -s "$D" push "$OUT/libzstd-jni.so" "$S/libzstd-jni.so" > /dev/null
+adb -s "$D" shell "cd $S && CLASSPATH=$S/$LABEL.dex app_process -DZstdNativePath=$S/libzstd-jni.so /data/local/tmp ExtractBench $MODE $APK assets/$ASSET $S $RUNS" 2>&1 \
+    | sed "s#^#$LABEL $ASSET #"
