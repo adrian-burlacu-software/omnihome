@@ -218,7 +218,7 @@ class ProotService : Service() {
             com.phoshdroid.app.launch.GpuDetector.forSession(
                 this,
                 gpuPreference,
-                runCatching { GuestRuntimeAccess.selectedRoot(this) }.getOrNull(),
+                runCatching { com.phoshdroid.app.launch.GuestRuntimeAccess.selectedRoot(this) }.getOrNull(),
             )
         gpu = resolvedGpu
         gpuSource = GpuModeRule.source(gpuPreference)
@@ -1135,6 +1135,9 @@ class ProotService : Service() {
         // guest (finishSession).
         @Volatile
         private var active = false
+
+        /** Whether a desktop or headless session is running (Omnihome's home screen status line). */
+        fun hasLiveProcesses(): Boolean = active
 
         @Volatile
         private var currentKind: SessionKind? = null

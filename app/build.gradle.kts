@@ -29,8 +29,9 @@ android {
         applicationId = "io.github.adrianburlacusoftware.omnihome"
         minSdk = 31
         targetSdk = 35
-        versionCode = 37
-        versionName = "0.0.37-alpha"
+        // Omnihome 0.1.x is built on Omdroid 0.0.37's guest image (release-0.1 branch).
+        versionCode = 38
+        versionName = "0.1.0-alpha"
         // Self-update (update/AppUpdater.kt): releases of this repository, APKs named
         // <UPDATE_FLAVOR>-<versionName>-<versionCode>.apk with a .sha256 file next to each.
         buildConfigField("String", "UPDATE_REPO", "\"adrian-burlacu-software/omnihome\"")
@@ -90,13 +91,24 @@ android {
         noCompress += listOf("zst", "gz", "tar", "bin")
     }
 
+    // Omnihome releases are signed with the project key, which only CI holds
+    // (.github/workflows/release.yml decodes it from repository secrets). Without it,
+    // release builds fall back to the debug keystore so `assembleRelease` still works locally.
+    signingConfigs {
+        System.getenv("OMNIHOME_KEYSTORE")?.let { keystore ->
+            create("omnihome") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("OMNIHOME_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("OMNIHOME_KEY_ALIAS") ?: "omnihome"
+                keyPassword = System.getenv("OMNIHOME_KEY_PASSWORD") ?: storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Sign release with the debug keystore so `gradlew assembleRelease`
-            // produces an installable APK out of the box. Replace with a real
-            // signing config before publishing to a store.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("omnihome") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -106,6 +118,8 @@ android {
         // detector (known AGP/Kotlin IncompatibleClassChangeError). Don't abort
         // on either; still produce the report.
         abortOnError = false
+        // The same crashes hit lintVital in a release build; CI runs lint separately.
+        checkReleaseBuilds = false
         checkReleaseBuilds = false
         disable += listOf("NullSafeMutableLiveData", "SuspiciousIndentation")
         // Only lint our own sources, not the transitive submodule outputs.

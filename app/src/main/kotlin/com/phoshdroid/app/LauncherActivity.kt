@@ -688,7 +688,7 @@ class LauncherActivity : AppCompatActivity() {
             com.phoshdroid.app.launch.GpuDetector.forSession(
                 this,
                 sessionPrefs.gpuMode,
-                runCatching { GuestRuntimeAccess.selectedRoot(this) }.getOrNull(),
+                runCatching { com.phoshdroid.app.launch.GuestRuntimeAccess.selectedRoot(this) }.getOrNull(),
             ).first
         val sessionDisplay =
             SoftwareResolution.forSession(
