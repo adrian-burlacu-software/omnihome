@@ -16,15 +16,27 @@ class HeadlessProotCommandTest {
         )
 
     @Test
-    fun `headless command reuses proot sandbox plumbing and runs omdroid-ai_sh as uid 1000`() {
+    fun `headless command reuses proot sandbox plumbing, binds agent storage, and runs omdroid-ai_sh as uid 1000`() {
         val headless = builder().buildHeadlessCommand()
         val desktop = builder().buildLoginCommand(ProotCommandBuilder.HEADLESS_AI_SCRIPT)
 
-        assertEquals(desktop, headless)
+        val expectedHeadless =
+            desktop.dropLast(2) +
+                listOf(
+                    "-b",
+                    "/prefix/models/agent:/home/omarchy/models",
+                    "-b",
+                    "/prefix/agent-state:/home/omarchy/.local/share/tensorfold",
+                ) +
+                desktop.takeLast(2)
+
+        assertEquals(expectedHeadless, headless)
         assertEquals(listOf("/bin/bash", "/etc/phoshdroid/ai/omdroid-ai.sh"), headless.takeLast(2))
         assertTrue(headless.contains("1000:1000"))
         assertTrue(headless.contains("--kill-on-exit"))
         assertTrue(headless.contains("/prefix/tmp:/tmp"))
+        assertFalse(desktop.any { it.endsWith(":/home/omarchy/models") })
+        assertFalse(desktop.any { it.endsWith(":/home/omarchy/.local/share/tensorfold") })
     }
 
     @Test

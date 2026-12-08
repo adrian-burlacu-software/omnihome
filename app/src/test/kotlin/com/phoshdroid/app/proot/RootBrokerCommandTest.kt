@@ -36,15 +36,37 @@ class RootBrokerCommandTest {
     }
 
     @Test
-    fun `agent session broker is the headless session command with the same three differences`() {
-        // ProotService starts this broker for the headless session too: same rootfs, binds and
-        // shared /tmp as that session, so its sudo reaches /tmp/omdroid-root/sock.
+    fun `agent session broker matches headless sandbox plumbing without exposing agent-only storage binds`() {
+        // ProotService starts this broker for the headless session too: same rootfs, base binds
+        // and shared /tmp as that session, so its sudo reaches /tmp/omdroid-root/sock. The
+        // headless-only models and agent-state binds stay out of the broker so root commands
+        // cannot mutate externalized weights or chats.
+        val agentBindSpecs =
+            setOf(
+                "/prefix/models/agent:/home/omarchy/models",
+                "/prefix/agent-state:/home/omarchy/.local/share/tensorfold",
+            )
         for (share in listOf(false, true)) {
             val headless = builder().buildHeadlessCommand(bindSdcard = share)
             val broker = builder().buildRootBrokerCommand(bindSdcard = share)
 
-            assertEquals(sessionAsBroker(headless), broker)
+            val headlessWithoutAgentBinds = mutableListOf<String>()
+            var i = 0
+            while (i < headless.size) {
+                if (headless[i] == "-b" && i + 1 < headless.size && headless[i + 1] in agentBindSpecs) {
+                    i += 2
+                } else {
+                    headlessWithoutAgentBinds += headless[i]
+                    i++
+                }
+            }
+
+            assertEquals(sessionAsBroker(headlessWithoutAgentBinds), broker)
             assertTrue(headless.contains("/prefix/tmp:/tmp") && broker.contains("/prefix/tmp:/tmp"))
+            for (spec in agentBindSpecs) {
+                assertTrue(headless.contains(spec), "headless must bind $spec")
+                assertFalse(broker.contains(spec), "root broker must not bind $spec")
+            }
         }
     }
 
