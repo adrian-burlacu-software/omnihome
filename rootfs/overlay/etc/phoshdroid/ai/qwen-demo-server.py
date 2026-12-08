@@ -18,6 +18,7 @@ be reached over an AF_UNIX socket (`--engine unix:<path>`) and the UI can also b
 """
 import argparse
 import datetime
+import errno
 import http.client
 import io
 import json
@@ -1486,6 +1487,85 @@ class ThreadingUnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStre
         return request, ("unix", 0)
 
 
+_UNSUPPORTED_DIR_FSYNC_ERRNOS = tuple(
+    code
+    for code in (
+        getattr(errno, "EINVAL", None),
+        getattr(errno, "EBADF", None),
+        getattr(errno, "ENOTSUP", None),
+        getattr(errno, "EOPNOTSUPP", None),
+    )
+    if code is not None
+)
+
+
+def _fsync_dir(directory):
+    """Fsync a directory descriptor so renames/unlinks inside it survive power loss or LMK kills."""
+    if not directory or not os.path.isdir(directory):
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    dir_fd = None
+    try:
+        dir_fd = os.open(directory, flags)
+        os.fsync(dir_fd)
+    except OSError as error:
+        if error.errno not in _UNSUPPORTED_DIR_FSYNC_ERRNOS:
+            raise
+    finally:
+        if dir_fd is not None:
+            try:
+                os.close(dir_fd)
+            except OSError:
+                pass
+
+
+def _prune_stale_temps(directory):
+    """Remove leftover `.tmp-*` regular files in `directory` from interrupted atomic writes."""
+    if not directory or not os.path.isdir(directory):
+        return []
+    pruned = []
+    for name in sorted(os.listdir(directory)):
+        if not name.startswith(".tmp-"):
+            continue
+        full = os.path.join(directory, name)
+        if os.path.islink(full) or not os.path.isfile(full):
+            continue
+        try:
+            os.unlink(full)
+            pruned.append(name)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            print("demo: could not prune stale temp %s: %s" % (full, error), flush=True)
+    if pruned:
+        _fsync_dir(directory)
+    return pruned
+
+
+def _quarantine_file(path, reason):
+    """Move a corrupt JSON file into `<parent>/.corrupt/` so subsequent reads do not 500."""
+    parent = os.path.dirname(path)
+    base = os.path.basename(path)
+    corrupt_dir = os.path.join(parent, ".corrupt")
+    try:
+        os.makedirs(corrupt_dir, exist_ok=True)
+        dest = os.path.join(corrupt_dir, base)
+        if os.path.exists(dest):
+            stem, ext = os.path.splitext(base)
+            stamp = "%d-%s" % (int(time.time() * 1000), uuid.uuid4().hex[:6])
+            dest = os.path.join(corrupt_dir, "%s-%s%s" % (stem, stamp, ext))
+        os.replace(path, dest)
+        _fsync_dir(corrupt_dir)
+        _fsync_dir(parent)
+        print("demo: quarantined corrupt file %s -> %s (%s)" % (path, dest, reason), flush=True)
+        return dest
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        print("demo: failed to quarantine corrupt file %s (%s): %s" % (path, reason, error), flush=True)
+        return None
+
+
 class ChatStore:
     """Thread-safe atomic JSON chat store under $HOME/.local/share/tensorfold/chats/."""
 
@@ -1513,6 +1593,7 @@ class ChatStore:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_path, path)
+            _fsync_dir(directory)
         except Exception:
             try:
                 os.unlink(tmp_path)
@@ -1595,6 +1676,10 @@ class ChatStore:
             "messages": messages,
         }
 
+    def prune_stale_temps(self):
+        with self._lock:
+            return _prune_stale_temps(self.root)
+
     def list_chats(self):
         with self._lock:
             directory = self.root
@@ -1612,6 +1697,7 @@ class ChatStore:
                     with open(path, "r", encoding="utf-8") as fh:
                         raw = json.load(fh)
                     if not isinstance(raw, dict):
+                        _quarantine_file(path, "root JSON value is not an object")
                         continue
                     chat = self._normalize(raw, cid)
                     items.append({
@@ -1621,7 +1707,10 @@ class ChatStore:
                         "message_count": len(chat["messages"]),
                         "auto_run": bool(chat.get("auto_run", False)),
                     })
-                except Exception:
+                except FileNotFoundError:
+                    continue
+                except Exception as error:
+                    _quarantine_file(path, str(error))
                     continue
             items.sort(key=lambda c: c["updated"], reverse=True)
             return items
@@ -1661,11 +1750,18 @@ class ChatStore:
             path = self._path_for(chat_id)
             if not os.path.isfile(path):
                 return None
-            with open(path, "r", encoding="utf-8") as fh:
-                raw = json.load(fh)
-            if not isinstance(raw, dict):
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    raw = json.load(fh)
+                if not isinstance(raw, dict):
+                    _quarantine_file(path, "root JSON value is not an object")
+                    return None
+                return self._normalize(raw, chat_id)
+            except FileNotFoundError:
                 return None
-            return self._normalize(raw, chat_id)
+            except Exception as error:
+                _quarantine_file(path, str(error))
+                return None
 
     def update(self, chat_id, fields):
         with self._lock:
@@ -1848,6 +1944,7 @@ class ChatStore:
             if not os.path.isfile(path):
                 return False
             os.unlink(path)
+            _fsync_dir(os.path.dirname(path))
             return True
 
 
@@ -1862,6 +1959,10 @@ class UiPrefsStore:
     def path(self):
         return self._path if self._path is not None else get_prefs_path()
 
+    def prune_stale_temps(self):
+        with self._lock:
+            return _prune_stale_temps(os.path.dirname(self.path))
+
     def get(self):
         with self._lock:
             p = self.path
@@ -1872,7 +1973,12 @@ class UiPrefsStore:
                         raw = json.load(fh)
                     if isinstance(raw, dict):
                         data = raw
-                except Exception:
+                    else:
+                        _quarantine_file(p, "ui prefs JSON root is not an object")
+                except FileNotFoundError:
+                    data = {}
+                except Exception as error:
+                    _quarantine_file(p, str(error))
                     data = {}
             return {
                 "agent_intro_seen": bool(data.get("agent_intro_seen", False)),
@@ -1896,6 +2002,7 @@ class UiPrefsStore:
                     fh.flush()
                     os.fsync(fh.fileno())
                 os.replace(tmp_path, p)
+                _fsync_dir(directory)
             except Exception:
                 try:
                     os.unlink(tmp_path)
@@ -6111,6 +6218,18 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"deleted": chat_id})
 
 
+def prune_startup_temps(store=None, prefs=None):
+    """Prune stale `.tmp-*` files left behind by interrupted writes in chat and prefs dirs."""
+    active_store = store if store is not None else Handler.store
+    active_prefs = prefs if prefs is not None else Handler.prefs
+    pruned_chats = active_store.prune_stale_temps()
+    pruned_prefs = active_prefs.prune_stale_temps()
+    total = len(pruned_chats) + len(pruned_prefs)
+    if total:
+        print("demo: pruned %d stale .tmp-* file(s) at startup" % total, flush=True)
+    return {"chats": pruned_chats, "prefs": pruned_prefs}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
@@ -6130,6 +6249,7 @@ def main():
     )
     ap.add_argument("--no-engine-warmup", action="store_true", help="do not prefill the system prefix at startup")
     args = ap.parse_args()
+    prune_startup_temps(Handler.store, Handler.prefs)
     Handler.engine = args.engine if engine_unix_path(args.engine) is not None else args.engine.rstrip("/")
     if args.engine_control:
         state = EngineState(Handler.engine, args.engine_control, idle_timeout_s=args.engine_idle_timeout)
