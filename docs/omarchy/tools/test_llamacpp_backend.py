@@ -32,6 +32,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import urllib.error
 import urllib.request
@@ -980,6 +981,162 @@ class EngineLifecycle(unittest.TestCase):
         self.assertEqual(RecordingEngine.events, ["completion"])
         self.assertEqual(state.snapshot()["prefix_state"], {})
 
+    # -- the idle conversation ------------------------------------------------------------------
+    def agent_turn(self, state, system=None, finished=True):
+        """What the proxy tells the state around one turn: the request, the stream, its end."""
+        system = qds.warmup_system_prompt() if system is None else system
+        state.note_slot({"messages": [{"role": "system", "content": system}, {"role": "user", "content": "hello"}]})
+        state.begin_stream()
+        if finished:
+            state.note_turn({})
+        RecordingEngine.slot_tokens = 1400  # the slot now holds the prefix and a conversation
+
+    def talked_state(self, idle=0.01):
+        state = self.kv_state()
+        state.conversation_idle_s = idle
+        (self.control / "engine.pid").write_text("100\n")
+        state.warm_up()
+        self.agent_turn(state)
+        RecordingEngine.events = []
+        if idle < 1:
+            time.sleep(idle * 3)  # the engine has now been quiet for longer than the save wait
+        return state
+
+    def test_an_idle_conversation_is_written_once_per_turn(self):
+        state = self.talked_state()
+        self.assertTrue(state.conversation_save_due(now=time.monotonic() + 1))
+        saved = state.save_conversation()
+        self.assertFalse(state.conversation_save_due(now=time.monotonic() + 1), "the slot on disk is the slot in memory")
+        self.assertIsNone(state.save_conversation())
+        name = state.conversation_state_name()
+        self.assertEqual(RecordingEngine.events, ["save %s.part" % name])
+        self.assertEqual(saved["tokens"], 1400)
+        prefix = state.prefix_state_name()
+        self.assertEqual(self.state_files(), sorted([name, name + ".sha256", prefix, prefix + ".sha256"]))
+        self.assert_digest_matches(name)
+        self.assertEqual(state.snapshot()["conversation_state"]["tokens"], 1400)
+
+    def test_a_conversation_is_not_written_before_the_engine_has_been_quiet(self):
+        state = self.talked_state(idle=60.0)
+        self.assertFalse(state.conversation_save_due())
+        self.assertIsNone(state.save_conversation())
+        self.assertEqual(RecordingEngine.events, [])
+
+    def test_a_turn_that_is_still_being_generated_is_not_written(self):
+        state = self.talked_state()
+        self.agent_turn(state, finished=False)
+        self.assertFalse(state.conversation_save_due(now=time.monotonic() + 1))
+
+    def test_a_slot_that_does_not_start_with_the_prefix_is_not_written(self):
+        state = self.talked_state()
+        self.agent_turn(state, system="You are a pirate.")
+        self.assertFalse(state.conversation_save_due(now=time.monotonic() + 1))
+        self.assertIsNone(state.save_conversation(force=True))
+
+    def test_a_warm_up_alone_leaves_nothing_to_write(self):
+        state = self.kv_state()
+        state.conversation_idle_s = 0.01
+        state.warm_up()
+        self.assertFalse(state.conversation_save_due(now=time.monotonic() + 1))
+
+    def test_a_later_start_loads_the_conversation_and_sends_no_warm_up(self):
+        self.talked_state().save_conversation()
+        state = self.new_session()
+        self.assertTrue(state.warm_up())
+        self.assertEqual(
+            RecordingEngine.events, ["restore " + state.conversation_state_name()],
+            "a warm-up request would cut the restored slot back to the prefix",
+        )
+        snapshot = state.snapshot()
+        self.assertEqual(snapshot["state"], "warm")
+        self.assertEqual(snapshot["prefix_state"]["source"], "conversation")
+        self.assertEqual(snapshot["prefix_state"]["tokens"], 1400)
+        self.assertFalse(state.conversation_save_due(now=time.monotonic() + 1), "nothing new to write")
+
+    def test_a_conversation_file_that_fails_its_digest_falls_back_to_the_prefix(self):
+        first = self.talked_state()
+        first.save_conversation()
+        name = first.conversation_state_name()
+        (RecordingEngine.slot_dir / name).write_bytes(b"not what was saved")
+        state = self.new_session()
+        self.assertTrue(state.warm_up())
+        self.assertEqual(RecordingEngine.events, ["restore " + state.prefix_state_name(), "completion"])
+        self.assertEqual(state.snapshot()["prefix_state"]["source"], "disk")
+        self.assertNotIn(name, self.state_files())
+        self.assertNotIn(name + ".sha256", self.state_files())
+
+    def test_an_engine_that_refuses_the_conversation_still_gets_the_prefix(self):
+        first = self.talked_state()
+        first.save_conversation()
+        state = self.new_session()
+        refused = state.conversation_state_name()
+        original = RecordingEngine._slot
+
+        def refuse_the_conversation(handler, action, filename):
+            if action == "restore" and filename == refused:
+                RecordingEngine.events.append("refused " + filename)
+                handler._send_json(400, {"error": {"message": "Unable to restore slot, invalid slot save file"}})
+            else:
+                original(handler, action, filename)
+
+        RecordingEngine._slot = refuse_the_conversation
+        self.addCleanup(setattr, RecordingEngine, "_slot", original)
+        self.assertTrue(state.warm_up())
+        self.assertEqual(
+            RecordingEngine.events, ["refused " + refused, "restore " + state.prefix_state_name(), "completion"]
+        )
+        self.assertNotIn(refused, self.state_files())
+
+    def test_a_relaunched_engine_gets_the_conversation_back_before_the_message(self):
+        state = self.talked_state()
+        state.save_conversation()
+        self.assertTrue(state.release())
+        RecordingEngine.ready = False
+        RecordingEngine.events = []
+        RecordingEngine.restored = False
+
+        def relaunch():
+            deadline = time.monotonic() + 10
+            while not (self.control / "engine.want").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            (self.control / "engine.pid").write_text("200\n")
+
+        self.wake(state, relaunch)
+        self.assertEqual(RecordingEngine.events, ["restore " + state.conversation_state_name()])
+        self.assertEqual(state.snapshot()["prefix_state"]["source"], "conversation")
+
+    def test_an_idle_release_shorter_than_the_save_wait_writes_the_conversation_first(self):
+        state = self.talked_state(idle=60.0)
+        state.idle_timeout_s = 0.01
+        time.sleep(0.05)
+        state._idle_tick()
+        self.assertEqual(RecordingEngine.events, ["save %s.part" % state.conversation_state_name()])
+        self.assertTrue((self.control / "engine.release").exists())
+        self.assertEqual(state.snapshot()["state"], "cold")
+
+    def test_deleting_a_chat_drops_the_saved_conversation_and_does_not_write_it_again(self):
+        state = self.talked_state()
+        state.save_conversation()
+        name = state.conversation_state_name()
+        self.agent_turn(state)
+        state.drop_conversation()
+        self.assertNotIn(name, self.state_files())
+        self.assertNotIn(name + ".sha256", self.state_files())
+        self.assertFalse(state.conversation_save_due(now=time.monotonic() + 1), "the slot may still hold the deleted chat")
+        self.assertEqual(state.snapshot()["conversation_state"], {})
+        self.agent_turn(state)
+        self.assertTrue(state.conversation_save_due(now=time.monotonic() + 1), "another turn has replaced it")
+
+    def test_a_new_prefix_state_drops_a_conversation_built_on_another_one(self):
+        RecordingEngine.slot_dir = Path(tempfile.mkdtemp(dir=TMP))
+        stale = RecordingEngine.slot_dir / "conversation-ffffffffffffffff-0000000000000000.bin"
+        stale.write_bytes(b"another model")
+        (RecordingEngine.slot_dir / (stale.name + ".sha256")).write_text("0  %s\n" % stale.name)
+        state = self.kv_state()
+        state.warm_up()
+        prefix = state.prefix_state_name()
+        self.assertEqual(self.state_files(), [prefix, prefix + ".sha256"])
+
 
 class WarmEngineThroughTheProxy(unittest.TestCase):
     """The proxy over a warm EngineState: status, prefix stability, telemetry, release and wake."""
@@ -1065,6 +1222,20 @@ class WarmEngineThroughTheProxy(unittest.TestCase):
         self.assertIsNotNone(stats["ttft_s"])
         self.assertEqual(stats["prompt_tokens"], RecordingEngine.prompt_tokens)
         self.assertEqual(stats["cached_tokens"], RecordingEngine.cached_tokens)
+
+    def test_an_agent_turn_leaves_a_slot_worth_keeping_and_a_plain_chat_does_not(self):
+        RecordingEngine.slot_dir = Path(tempfile.mkdtemp(dir=TMP))
+        self.state.kv_dir = str(RecordingEngine.slot_dir)
+        self.state.conversation_idle_s = 0.01
+        self.state.warm_up()
+        self.assertFalse(self.state.conversation_save_due(now=time.monotonic() + 1))
+        self.turn("list my files")
+        self.assertTrue(self.state.conversation_save_due(now=time.monotonic() + 1))
+        self.turn("hello", agent=False)
+        self.assertFalse(
+            self.state.conversation_save_due(now=time.monotonic() + 1),
+            "a chat without the agent prefix has replaced the slot",
+        )
 
     def test_a_released_engine_reports_cold_and_the_next_message_wakes_it(self):
         self.state.warm_up()
@@ -1199,13 +1370,8 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
                     leftovers.append(cmd.replace(b"\0", b" ").decode(errors="replace")[:120])
         self.assertEqual(leftovers, [], "the session left processes behind")
 
-    def test_the_second_start_loads_the_prefix_the_first_one_saved(self):
-        """Two sessions of the real script, proxy and engine: prefill and save, then restore.
-
-        The equivalence check is the first reply after each start, asked for with its token
-        log-probabilities: a restored KV state that differed from the prefilled one in any way would
-        move them. The times printed are qemu on the fixture model, not a phone.
-        """
+    def stage_real_session(self):
+        """A home, a launch file and a copy of the session script that run the real engine under qemu."""
         root = Path(tempfile.mkdtemp(dir=TMP))
         home, stage = root / "home", root / "ai"
         (stage / "bin").mkdir(parents=True)
@@ -1235,6 +1401,20 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
                "QEMU_LD_PREFIX": str(SYSROOT)}
         log = home / ".local/state/omdroid/ai.log"
         ui_log = home / ".local/state/omdroid/ai-ui.log"
+        return types.SimpleNamespace(root=root, home=home, script=script, env=env, log=log, ui_log=ui_log,
+                                     proxy_port=proxy_port, socket_path=socket_path,
+                                     kv=home / ".cache/omdroid/engine-kv")
+
+    def test_the_second_start_loads_the_prefix_the_first_one_saved(self):
+        """Two sessions of the real script, proxy and engine: prefill and save, then restore.
+
+        The equivalence check is the first reply after each start, asked for with its token
+        log-probabilities: a restored KV state that differed from the prefilled one in any way would
+        move them. The times printed are qemu on the fixture model, not a phone.
+        """
+        s = self.stage_real_session()
+        home, script, env, log, ui_log = s.home, s.script, s.env, s.log, s.ui_log
+        proxy_port, socket_path = s.proxy_port, s.socket_path
 
         def tail(path):
             return path.read_text()[-3000:] if path.exists() else "(no %s)" % path.name
@@ -1324,6 +1504,108 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
                  second["timings"].get("cache_n")), file=sys.stderr)
         print("[real] prompt evals per start: %s then %s; first reply tokens equal: %s"
               % (prompt_evals(first["engine_log"]), evals, [tok for tok, _ in first["tokens"]][:6]), file=sys.stderr)
+
+    def test_a_conversation_survives_an_engine_restart(self):
+        """Two sessions of the real script, proxy and engine: a turn, the idle save, the chat continued.
+
+        The second engine is a new process. It must come up holding the first one's slot, send no
+        warm-up request, and evaluate only what the second turn adds to the conversation.
+        """
+        s = self.stage_real_session()
+        env = dict(s.env, OMDROID_AI_CONVERSATION_IDLE_S="1")
+
+        def tail(path):
+            return path.read_text()[-3000:] if path.exists() else "(no %s)" % path.name
+
+        def api(method, path, body=None):
+            conn = http.client.HTTPConnection("127.0.0.1", s.proxy_port, timeout=600)
+            try:
+                conn.request(method, path, body=json.dumps(body) if body is not None else None,
+                             headers={"content-type": "application/json"})
+                resp = conn.getresponse()
+                if resp.getheader("content-type", "").startswith("text/event-stream"):
+                    read_sse(resp)
+                    return resp.status, resp.getheader("x-chat-id")
+                return resp.status, json.loads(resp.read() or b"{}")
+            finally:
+                conn.close()
+
+        def start():
+            proc = subprocess.Popen(["bash", str(s.script)], env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+            self.addCleanup(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
+            deadline = time.monotonic() + 900
+            while time.monotonic() < deadline and proc.poll() is None:
+                try:
+                    code, body = api("GET", "/api/status")
+                    if code == 200 and body.get("engine_state") == "warm":
+                        return proc, body
+                except (OSError, ValueError):
+                    pass
+                time.sleep(0.25)
+            self.fail("never warm; engine log:\n%s\nproxy log:\n%s" % (tail(s.log), tail(s.ui_log)))
+
+        def stop(proc):
+            proc.send_signal(signal.SIGTERM)
+            try:
+                proc.wait(timeout=90)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+
+        def turn(prompt, chat_id=None):
+            body = {"prompt": prompt, "agent": True, "max_tokens": 8}
+            if chat_id:
+                body["chat_id"] = chat_id
+            code, chat = api("POST", "/api/chat/stream", body)
+            self.assertEqual(code, 200, tail(s.ui_log))
+            code, stored = api("GET", "/api/chats/" + chat)
+            self.assertEqual(code, 200)
+            stats = [m for m in stored["messages"] if m.get("role") == "assistant"][-1].get("stats") or {}
+            return chat, stats
+
+        def prompt_evals():
+            return [int(m) for m in re.findall(r"prompt eval time =\s*[0-9.]+ ms /\s*(\d+) tokens", s.log.read_text())]
+
+        # A first message long enough that a state holding only the prefix could not account for it.
+        question = "List the files in my home directory. " + " ".join(
+            "Then tell me which of them changed in week %d." % week for week in range(1, 15))
+        proc, status = start()
+        try:
+            prefix_tokens = status["prefix_state"]["tokens"]
+            self.assertEqual(status["prefix_state"]["source"], "prefill", status)
+            chat, first = turn(question)
+            first_prompt = first["prompt_tokens"] + first.get("cached_tokens", 0)
+            self.assertGreater(first_prompt, prefix_tokens + 100, first)
+            deadline = time.monotonic() + 120
+            saved = []
+            while time.monotonic() < deadline and not saved:
+                saved = [p for p in s.kv.iterdir() if p.name.startswith("conversation-") and p.name.endswith(".sha256")]
+                time.sleep(0.25)
+            self.assertTrue(saved, "the idle conversation was never written; proxy log:\n" + tail(s.ui_log))
+            state_file = s.kv / saved[0].name[: -len(".sha256")]
+            self.assertEqual(saved[0].read_text().split()[0], hashlib.sha256(state_file.read_bytes()).hexdigest())
+        finally:
+            stop(proc)
+
+        proc, status = start()
+        try:
+            loaded = status["prefix_state"]
+            self.assertEqual(loaded["source"], "conversation", "proxy log:\n" + tail(s.ui_log))
+            self.assertGreaterEqual(loaded["tokens"], first_prompt, "the slot holds the first turn, not only the prefix")
+            self.assertEqual(prompt_evals(), [], "no warm-up request after a restored conversation")
+            _, second = turn("And the hidden ones?", chat_id=chat)
+            self.assertGreaterEqual(second.get("cached_tokens", 0), first_prompt - 4,
+                                    "the continued chat must reuse the first turn across the restart: %s" % second)
+            self.assertLess(second["prompt_tokens"], 0.5 * prefix_tokens, second)
+            self.assertLess(max(prompt_evals()), 0.5 * prefix_tokens, "nothing of the prefix or the first turn is prefilled again")
+        finally:
+            stop(proc)
+        print("\n[real] conversation: prefix %d tokens, first prompt %d, state file %d bytes for %d tokens"
+              % (prefix_tokens, first_prompt, state_file.stat().st_size, loaded["tokens"]), file=sys.stderr)
+        print("[real] after the restart: restore %s ms (engine %s, digest %s); second turn evaluated %s tokens, reused %s"
+              % (loaded.get("restore_ms"), loaded.get("engine_ms"), loaded.get("digest_ms"),
+                 second["prompt_tokens"], second.get("cached_tokens")), file=sys.stderr)
 
 
 if __name__ == "__main__":

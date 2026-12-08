@@ -337,6 +337,11 @@ if [ "$BACKEND" = "llamacpp" ]; then
     PROXY_ARGS+=(--engine-control "$ENGINE_CONTROL" --engine-idle-timeout "$ENGINE_IDLE_TIMEOUT")
     if [ -n "$ENGINE_KV_DIR" ]; then
         PROXY_ARGS+=(--engine-kv-dir "$ENGINE_KV_DIR" --engine-kv-key "$ENGINE_KV_KEY")
+        # Seconds of quiet before the idle conversation is saved; unset leaves the proxy its default.
+        case "${OMDROID_AI_CONVERSATION_IDLE_S:-}" in
+            ""|*[!0-9]*) ;;
+            *) PROXY_ARGS+=(--engine-conversation-idle "$OMDROID_AI_CONVERSATION_IDLE_S") ;;
+        esac
     fi
 fi
 python3 "$PROXY_SCRIPT" "${PROXY_ARGS[@]}" > "$UI_LOG" 2>&1 &

@@ -209,6 +209,33 @@ Proved on the committed aarch64 `llama-server` under qemu with the fixture model
 evaluates 4 prompt tokens where the first evaluated 757, and the first reply after each start is equal token for token,
 log-probabilities included. Device numbers are in `docs/omarchy/agent-first-load-report.md`.
 
+## Conversation state on disk
+
+The prefix file covers a new chat. The chat page opens the most recent chat instead (`loadChats(true)`), and a message
+sent into it carries that chat's whole history. After an engine start everything behind the prefix was prefilled again,
+at the same ~90 ms per token.
+
+- **What.** One more file in the same directory, `conversation-<key>-<sha256 of the prefix, 16 hex>.bin` with its
+  `.sha256`: the idle slot as the engine holds it, the prefix followed by the conversation of the last agent turn.
+- **When it is written.** Once the engine has been quiet for 60 s after a turn (`OMDROID_AI_CONVERSATION_IDLE_S`, whole
+  seconds, passed on as `--engine-conversation-idle`; `0` turns it off), and right before an idle release that comes
+  sooner than that. One write per turn that changed the slot, replacing the previous file. Only a slot whose last
+  request began with the agent prefix is written: loaded into the next engine, a plain chat or a custom system prompt
+  would cost a new agent chat the whole prefix.
+- **When it is loaded.** By every engine launch that finds it, before the bare prefix is tried: at session start, and
+  when a released or killed engine is relaunched for a message. No warm-up request follows, because that request would
+  cut the slot back to the prefix. The engine keeps what the next prompt shares with the slot: a continued chat reuses
+  all of it, another agent chat the prefix.
+- **What can go wrong, and what happens.** A missing file, a digest mismatch or a refusal by the engine drops the file,
+  and the launch goes on with the prefix file as before. A state the next prompt does not match is not reused; it
+  cannot change an answer.
+- **Deleting a chat** removes the file, and the slot is not written again until another request has replaced what it
+  holds.
+- **A kill inside the 60 s** loses that turn's state, not the conversation: the previous file is still the beginning of
+  the chat, and the engine reuses it up to where the two part.
+- **Cost.** The file is the whole slot: about 82 KB per token on Qwen4 by arithmetic, so up to about 335 MB at
+  `-c 4096`. Size and write time on the phone are not measured yet (`docs/omarchy/agent-first-load-report.md`).
+
 ## Page-size guard
 
 `MP_PG = 4096` is a constant in the pager (`moe-pager-tv.inc:31`): it overlays experts with `mmap(MAP_FIXED)` at 4 KiB

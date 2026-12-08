@@ -66,6 +66,11 @@ ENGINE_WARMUP_MAX_TOKENS = 1
 ENGINE_PREFIX_STATE_MIN_CACHED = 0.9
 ENGINE_PREFIX_STATE_TIMEOUT_S = 120.0
 ENGINE_PREFIX_STATE_PREFIX = "prefix-"
+# The idle slot, prefix and conversation, is written once the engine has been quiet for this long
+# after a turn, so an engine that is released or killed later comes back with the conversation in its
+# KV cache. A shorter wait loses less to a kill; every save writes the whole slot (~82 KB per token).
+ENGINE_CONVERSATION_STATE_PREFIX = "conversation-"
+ENGINE_CONVERSATION_IDLE_S = 60.0
 ENGINE_STATE_LOADING = "loading"
 ENGINE_STATE_WARM = "warm"
 ENGINE_STATE_COLD = "cold"
@@ -1112,9 +1117,14 @@ class EngineState:
     every later engine launch loads that file back instead: a file read where the prefill costs
     about 90 ms per token. `kv_key` names what the state belongs to (model files, engine binary,
     launch); the prefix's own hash is the other half of the file name, so a state is only ever
-    offered to the engine and the prompt that produced it. The file holds the system prompt and the
-    fixed warm-up turn, never a conversation: the save runs under `_ready_lock`, before any chat
-    request can reach the slot.
+    offered to the engine and the prompt that produced it. The prefix file holds the system prompt
+    and the fixed warm-up turn, never a conversation: its save runs under `_ready_lock`, before any
+    chat request can reach the slot.
+
+    A second file holds the idle slot, the prefix with the conversation after it. It is written once
+    the engine has been quiet for `conversation_idle_s` after a turn, and the next engine launch
+    loads it in place of the bare prefix: the chat the user comes back to continues without its
+    history being prefilled again, and a new chat still finds the prefix.
     """
 
     def __init__(
@@ -1126,6 +1136,7 @@ class EngineState:
         log=print,
         kv_dir=None,
         kv_key="",
+        conversation_idle_s=ENGINE_CONVERSATION_IDLE_S,
     ):
         self.engine = engine
         self.control_dir = control_dir
@@ -1143,6 +1154,11 @@ class EngineState:
         self.kv_dir = kv_dir or None
         self.kv_key = str(kv_key or "")
         self.prefix_state = {}
+        self.conversation_idle_s = float(conversation_idle_s)
+        self.conversation_state = {}
+        self._slot_dirty = False  # a request reached the slot since it was last saved or restored
+        self._slot_on_prefix = False  # the slot's last request started with the warm-up prefix
+        self._conversation_drops = 0
         self._prefix_engine = None  # the engine launch (pid) whose slot was given the prefix
         self._lock = threading.RLock()
         self._ready_lock = threading.Lock()
@@ -1195,6 +1211,7 @@ class EngineState:
                 "warmup_ttft_s": self.warmup_ttft_s,
                 "warmup_prompt_tokens": self.warmup_prompt_tokens,
                 "prefix_state": dict(self.prefix_state),
+                "conversation_state": dict(self.conversation_state),
                 "last_turn": dict(self.last_turn),
                 "pid": self._read_pid(),
             }
@@ -1215,6 +1232,19 @@ class EngineState:
         with self._lock:
             self.streams += 1
             self.last_request_at = time.monotonic()
+
+    def note_slot(self, payload):
+        """A completion is about to replace what the slot holds: remember what it starts with.
+
+        Only a slot whose last request began with the warm-up prefix is worth keeping: loaded into
+        the next engine launch it serves a new agent chat as well as the saved prefix would.
+        """
+        messages = payload.get("messages") if isinstance(payload, dict) else None
+        first = messages[0] if isinstance(messages, list) and messages and isinstance(messages[0], dict) else {}
+        on_prefix = first.get("role") == "system" and first.get("content") == warmup_system_prompt()
+        with self._lock:
+            self._slot_on_prefix = on_prefix
+            self._slot_dirty = True
 
     def should_release(self, now=None):
         """True when the engine has been warm and unused for the whole idle timeout."""
@@ -1295,14 +1325,17 @@ class EngineState:
             self._set_state(ENGINE_STATE_LOADING, "waiting for the engine to load the model")
             if self._wait_for_engine(time.monotonic() + self.start_timeout_s):
                 # An engine that had to be waited for may be a new process with an empty slot. Give
-                # it the saved prefix before the message, so the wake pays a file read instead of
-                # the prefill. A process that kept its pid kept its slot, and is left alone.
+                # it the saved conversation, or else the saved prefix, before the message, so the
+                # wake pays a file read instead of the prefill. A process that kept its pid kept its
+                # slot, and is left alone.
                 if self._prefix_due():
-                    restored = self.restore_prefix()
+                    restored, source = self.restore_conversation(), "conversation"
+                    if not restored:
+                        restored, source = self.restore_prefix(), "disk"
                     self._prefix_given()
                     if restored:
                         with self._lock:
-                            self.prefix_state = dict(restored, source="disk")
+                            self.prefix_state = dict(restored, source=source)
                 self._set_state(ENGINE_STATE_WARM, "engine answers")
                 self.note_request()
                 return True
@@ -1320,11 +1353,19 @@ class EngineState:
     def _prefix_given(self):
         self._prefix_engine = self._read_pid() or 0
 
-    def prefix_state_name(self, prefix=None):
-        """The file, inside the engine's --slot-save-path, that holds this prefix's KV state."""
+    def _state_identity(self, prefix=None):
+        """What a state file belongs to: the launch key and the hash of the prefix it starts with."""
         prefix = warmup_system_prompt() if prefix is None else prefix
         digest = hashlib.sha256(prefix.encode("utf-8")).hexdigest()[:16]
-        return "%s%s-%s.bin" % (ENGINE_PREFIX_STATE_PREFIX, self.kv_key or "nokey", digest)
+        return "%s-%s" % (self.kv_key or "nokey", digest)
+
+    def prefix_state_name(self, prefix=None):
+        """The file, inside the engine's --slot-save-path, that holds this prefix's KV state."""
+        return "%s%s.bin" % (ENGINE_PREFIX_STATE_PREFIX, self._state_identity(prefix))
+
+    def conversation_state_name(self, prefix=None):
+        """The file that holds the idle slot: the same prefix with a conversation after it."""
+        return "%s%s.bin" % (ENGINE_CONVERSATION_STATE_PREFIX, self._state_identity(prefix))
 
     def _slot_action(self, action, filename):
         with open_engine(
@@ -1344,15 +1385,14 @@ class EngineState:
             except OSError:
                 pass
 
-    def restore_prefix(self, prefix=None):
-        """Load the saved KV state of the prefix into the engine's slot; None when nothing was loaded.
+    def _restore_state(self, name, what):
+        """Load one saved KV state into the engine's slot; None when nothing was loaded.
 
         A file that is missing, fails its digest or is refused by the engine is never an error: it is
-        dropped where it is known to be bad, and the caller prefills exactly as it did before.
+        dropped where it is known to be bad, and the caller goes on exactly as if it had not existed.
         """
         if not self.kv_dir:
             return None
-        name = self.prefix_state_name(prefix)
         path = os.path.join(self.kv_dir, name)
         if not os.path.isfile(path):
             return None
@@ -1368,18 +1408,18 @@ class EngineState:
             actual = None
         digest_ms = int((time.monotonic() - started) * 1000)
         if expected is None or actual != expected:
-            self.log("demo: saved prefix state %s does not match its digest; dropping it" % name)
+            self.log("demo: saved %s state %s does not match its digest; dropping it" % (what, name))
             self._remove_quietly(path, path + ".sha256")
             return None
         try:
             reply = self._slot_action("restore", name)
         except urllib.error.HTTPError as refusal:
             refusal.close()
-            self.log("demo: the engine refused the saved prefix state (HTTP %s); dropping it" % refusal.code)
+            self.log("demo: the engine refused the saved %s state (HTTP %s); dropping it" % (what, refusal.code))
             self._remove_quietly(path, path + ".sha256")
             return None
         except Exception as failure:
-            self.log("demo: could not restore the prefix state (%s)" % failure)
+            self.log("demo: could not restore the %s state (%s)" % (what, failure))
             return None
         tokens = timing_int(reply, "n_restored")
         if not tokens:
@@ -1394,20 +1434,29 @@ class EngineState:
             "engine_ms": slot_action_ms(reply, "restore_ms"),
         }
         self.log(
-            "demo: prefix state restored from disk: %d tokens, %s bytes in %d ms"
-            % (tokens, result["bytes"], result["restore_ms"])
+            "demo: %s state restored from disk: %d tokens, %s bytes in %d ms"
+            % (what, tokens, result["bytes"], result["restore_ms"])
         )
         return result
 
-    def save_prefix(self, prefix=None, expect_tokens=()):
-        """Write the slot the warm-up just prefilled to disk, for every later engine launch.
+    def restore_prefix(self, prefix=None):
+        """Load the saved KV state of the prefix into the engine's slot; None when nothing was loaded."""
+        return self._restore_state(self.prefix_state_name(prefix), "prefix")
 
-        `expect_tokens` are the token counts the warm-up itself can account for. A slot that holds
-        anything else was reached by another request in between, and is not kept.
+    def restore_conversation(self, prefix=None):
+        """Load the slot as the last idle save left it: the prefix and the conversation after it."""
+        restored = self._restore_state(self.conversation_state_name(prefix), "conversation")
+        if restored:
+            with self._lock:
+                self._slot_dirty = False
+                self._slot_on_prefix = True
+        return restored
+
+    def _save_state(self, name, expect_tokens=()):
+        """Have the engine write its slot to `name`, digest the file and rename both into place.
+
+        Returns (result, None), or (None, the failure) with nothing partial left behind.
         """
-        if not self.kv_dir:
-            return None
-        name = self.prefix_state_name(prefix)
         path = os.path.join(self.kv_dir, name)
         part = path + ".part"
         started = time.monotonic()
@@ -1429,82 +1478,143 @@ class EngineState:
         except Exception as failure:
             if isinstance(failure, urllib.error.HTTPError):
                 failure.close()
-            self.log("demo: could not save the prefix state (%s); the next start prefills again" % failure)
             self._remove_quietly(part, path + ".sha256.part")
-            return None
-        # One state on disk: a file for another model, launch or prompt can never be loaded again.
-        try:
-            for other in os.listdir(self.kv_dir):
-                if other.startswith(ENGINE_PREFIX_STATE_PREFIX) and other not in (name, name + ".sha256"):
-                    self._remove_quietly(os.path.join(self.kv_dir, other))
-        except OSError:
-            pass
-        result = {
+            return None, failure
+        return {
             "tokens": tokens,
             "bytes": timing_int(reply, "n_written"),
             "save_ms": int((time.monotonic() - started) * 1000),
             "engine_ms": slot_action_ms(reply, "save_ms"),
-        }
+        }, None
+
+    def _drop_other_states(self, identity):
+        """Remove every state file that belongs to another model, launch or prompt, and any leftover."""
+        kinds = (ENGINE_PREFIX_STATE_PREFIX, ENGINE_CONVERSATION_STATE_PREFIX)
+        try:
+            for other in os.listdir(self.kv_dir):
+                if other.startswith(kinds) and (identity not in other or other.endswith(".part")):
+                    self._remove_quietly(os.path.join(self.kv_dir, other))
+        except OSError:
+            pass
+
+    def save_prefix(self, prefix=None, expect_tokens=()):
+        """Write the slot the warm-up just prefilled to disk, for every later engine launch.
+
+        `expect_tokens` are the token counts the warm-up itself can account for. A slot that holds
+        anything else was reached by another request in between, and is not kept.
+        """
+        if not self.kv_dir:
+            return None
+        result, failure = self._save_state(self.prefix_state_name(prefix), expect_tokens)
+        if result is None:
+            self.log("demo: could not save the prefix state (%s); the next start prefills again" % failure)
+            return None
+        # One prefix on disk, and no conversation built on another one: a file for another model,
+        # launch or prompt can never be loaded again.
+        self._drop_other_states(self._state_identity(prefix))
         self.log(
             "demo: prefix state saved: %d tokens, %s bytes in %d ms; later starts load it instead of prefilling"
-            % (tokens, result["bytes"], result["save_ms"])
+            % (result["tokens"], result["bytes"], result["save_ms"])
         )
         return result
+
+    def conversation_save_due(self, now=None, idle_s=None):
+        """True when the slot holds a finished turn that is not on disk yet, and nothing is using it."""
+        now = time.monotonic() if now is None else now
+        idle_s = self.conversation_idle_s if idle_s is None else idle_s
+        with self._lock:
+            return bool(
+                self.kv_dir
+                and self.conversation_idle_s > 0
+                and self._slot_dirty
+                and self._slot_on_prefix
+                and self.streams == 0
+                and self.state == ENGINE_STATE_WARM
+                and now - self.last_request_at >= idle_s
+            )
+
+    def save_conversation(self, force=False):
+        """Write the idle slot to disk, so the next engine launch continues the conversation warm.
+
+        One attempt per change of the slot: a save that fails is not tried again until another turn
+        has run. `force` skips the wait, for an engine that is about to be released.
+        """
+        with self._ready_lock:
+            if not self.conversation_save_due(idle_s=0.0 if force else None):
+                return None
+            with self._lock:
+                drops = self._conversation_drops
+            name = self.conversation_state_name()
+            result, failure = self._save_state(name)
+            with self._lock:
+                self._slot_dirty = False
+                dropped = drops != self._conversation_drops
+                self.conversation_state = dict(result or {}) if not dropped else {}
+            if result is None:
+                self.log(
+                    "demo: could not save the conversation state (%s); a relaunched engine prefills it again" % failure
+                )
+                return None
+            if dropped:
+                # Its chat was deleted while the file was being written.
+                path = os.path.join(self.kv_dir, name)
+                self._remove_quietly(path, path + ".sha256")
+                return None
+            self.log(
+                "demo: conversation state saved: %d tokens, %s bytes in %d ms; a relaunched engine loads it"
+                % (result["tokens"], result["bytes"], result["save_ms"])
+            )
+            return result
+
+    def drop_conversation(self):
+        """Forget the saved conversation: a chat was deleted, and its tokens must not outlive it.
+
+        The slot in memory may still hold that chat, so it is not written again until another
+        request has replaced it.
+        """
+        with self._lock:
+            self._conversation_drops += 1
+            self._slot_dirty = False
+            self.conversation_state = {}
+        if self.kv_dir:
+            path = os.path.join(self.kv_dir, self.conversation_state_name())
+            self._remove_quietly(path, path + ".sha256")
 
     # -- warm-up -------------------------------------------------------------------------------
     def warm_up(self):
         """Put the stable system prefix in the engine's KV cache, so the first real message hits it.
 
-        The prefix comes from the saved state when there is one (a file read), and is otherwise
-        prefilled (~90 ms per token) and saved. The same one-token completion is sent either way:
-        after a restore it is the proof that the engine reuses the restored tokens.
+        A conversation the last engine left on disk comes first. It starts with the same prefix, so
+        it serves a new chat as well, and a continued one without prefilling its history; no warm-up
+        request follows it, because that request would cut the slot back to the prefix.
+
+        Otherwise the prefix comes from its own saved state when there is one (a file read), and is
+        prefilled (~90 ms per token) and saved when there is none. The same one-token completion is
+        sent either way: after a restore it is the proof that the engine reuses the restored tokens.
         """
         if not self._wait_for_engine(time.monotonic() + self.start_timeout_s):
             self._set_state(ENGINE_STATE_LOADING, "engine did not answer")
             return False
         prefix = warmup_system_prompt()
         # The lock keeps chat requests off the slot until the prefix is in it and saved, so the
-        # file on disk never holds anything but the prefix and this fixed turn.
+        # prefix file never holds anything but the prefix and this fixed turn.
         with self._ready_lock:
-            restored = self.restore_prefix(prefix) if self._prefix_due() else None
-            started = time.monotonic()
-            first_token, error, evaluated, cached = self._warm_up_request(prefix)
-            self._prefix_given()
-            if evaluated is not None:
-                self.warmup_prompt_tokens = evaluated
-            if first_token is not None:
-                self.warmup_ttft_s = round(first_token - started, 2)
-            from_disk = bool(
-                restored
-                and not error
-                and cached is not None
-                and cached >= ENGINE_PREFIX_STATE_MIN_CACHED * restored["tokens"]
-            )
-            if restored and not error and not from_disk:
-                self.log(
-                    "demo: the restored prefix state was not reused (%s of %s tokens cached); prefilled again"
-                    % (cached, restored["tokens"])
-                )
-                stale = os.path.join(self.kv_dir, self.prefix_state_name(prefix))
-                self._remove_quietly(stale, stale + ".sha256")
-            saved = None
-            if (
-                self.kv_dir
-                and not error
-                and not from_disk
-                and evaluated is not None
-                and not os.path.isfile(os.path.join(self.kv_dir, self.prefix_state_name(prefix)))
-            ):
-                # llama-server reports the tokens it evaluated and the ones it reused separately.
-                saved = self.save_prefix(prefix, expect_tokens=(evaluated + (cached or 0), evaluated))
-            if from_disk:
+            conversation = self.restore_conversation(prefix) if self._prefix_due() else None
+            if conversation:
+                self._prefix_given()
                 with self._lock:
-                    self.prefix_state = dict(restored, source="disk")
-            elif saved:
-                with self._lock:
-                    self.prefix_state = dict(saved, source="prefill")
+                    self.prefix_state = dict(conversation, source="conversation")
+                error = None
+            else:
+                error = self._warm_prefix(prefix)
         self.note_request()
         self._set_state(ENGINE_STATE_WARM, "warm-up finished")
+        if conversation:
+            self.log(
+                "demo: no warm-up request: the restored conversation holds the prefix (%d tokens in the slot)"
+                % conversation["tokens"]
+            )
+            return True
         if error:
             self.log("demo: warm-up failed (%s); the first message pays the cold prefill" % error)
         else:
@@ -1517,6 +1627,47 @@ class EngineState:
                 )
             )
         return True
+
+    def _warm_prefix(self, prefix):
+        """Restore or prefill the prefix, with `_ready_lock` held; returns the warm-up's error, if any."""
+        restored = self.restore_prefix(prefix) if self._prefix_due() else None
+        started = time.monotonic()
+        first_token, error, evaluated, cached = self._warm_up_request(prefix)
+        self._prefix_given()
+        if evaluated is not None:
+            self.warmup_prompt_tokens = evaluated
+        if first_token is not None:
+            self.warmup_ttft_s = round(first_token - started, 2)
+        from_disk = bool(
+            restored
+            and not error
+            and cached is not None
+            and cached >= ENGINE_PREFIX_STATE_MIN_CACHED * restored["tokens"]
+        )
+        if restored and not error and not from_disk:
+            self.log(
+                "demo: the restored prefix state was not reused (%s of %s tokens cached); prefilled again"
+                % (cached, restored["tokens"])
+            )
+            stale = os.path.join(self.kv_dir, self.prefix_state_name(prefix))
+            self._remove_quietly(stale, stale + ".sha256")
+        saved = None
+        if (
+            self.kv_dir
+            and not error
+            and not from_disk
+            and evaluated is not None
+            and not os.path.isfile(os.path.join(self.kv_dir, self.prefix_state_name(prefix)))
+        ):
+            # llama-server reports the tokens it evaluated and the ones it reused separately.
+            saved = self.save_prefix(prefix, expect_tokens=(evaluated + (cached or 0), evaluated))
+        if from_disk:
+            with self._lock:
+                self.prefix_state = dict(restored, source="disk")
+        elif saved:
+            with self._lock:
+                self.prefix_state = dict(saved, source="prefill")
+        return error
 
     def _warm_up_request(self, prefix):
         """One one-token completion on the prefix: (first token time, error, tokens evaluated, tokens cached)."""
@@ -1564,11 +1715,19 @@ class EngineState:
         return first_token, error, evaluated, cached
 
     # -- threads -------------------------------------------------------------------------------
+    def _idle_tick(self):
+        if self.conversation_save_due():
+            self.save_conversation()
+        if self.should_release():
+            # An idle release shorter than the save wait: write the conversation before it goes.
+            self.save_conversation(force=True)
+            self.release()
+
     def _idle_loop(self):
-        interval = min(5.0, max(0.05, self.idle_timeout_s / 4.0)) if self.idle_timeout_s > 0 else 5.0
+        waits = [w for w in (self.idle_timeout_s, self.conversation_idle_s if self.kv_dir else 0) if w > 0]
+        interval = min(5.0, max(0.05, min(waits) / 4.0)) if waits else 5.0
         while not self._stop.wait(interval):
-            if self.should_release():
-                self.release()
+            self._idle_tick()
 
     def start(self, warmup=True):
         if warmup:
@@ -5106,6 +5265,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _engine(self, path, payload=None, timeout=600):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        if payload is not None and self.engine_state is not None:
+            self.engine_state.note_slot(payload)
         with open_engine(
             self.engine, path, data=data, headers={"content-type": "application/json"}, timeout=timeout
         ) as resp:
@@ -5136,6 +5297,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _open_upstream_stream(self, payload):
         self._note_engine_request()
+        if self.engine_state is not None:
+            self.engine_state.note_slot(payload)
         data = json.dumps(payload).encode("utf-8")
         upstream = open_engine(
             self.engine,
@@ -6302,6 +6465,8 @@ class Handler(BaseHTTPRequestHandler):
         if not deleted:
             self._json(404, {"error": "chat not found"})
             return
+        if self.engine_state is not None:
+            self.engine_state.drop_conversation()
         self._json(200, {"deleted": chat_id})
 
 
@@ -6333,6 +6498,12 @@ def main():
         default="",
         help="what a saved state belongs to (model files, engine binary, launch), as omdroid-ai.sh computed it",
     )
+    ap.add_argument(
+        "--engine-conversation-idle",
+        type=float,
+        default=ENGINE_CONVERSATION_IDLE_S,
+        help="seconds of quiet after a turn before the idle conversation's KV state is saved (0: never)",
+    )
     args = ap.parse_args()
     Handler.engine = args.engine if engine_unix_path(args.engine) is not None else args.engine.rstrip("/")
     if args.engine_control:
@@ -6342,6 +6513,7 @@ def main():
             idle_timeout_s=args.engine_idle_timeout,
             kv_dir=args.engine_kv_dir,
             kv_key=args.engine_kv_key,
+            conversation_idle_s=args.engine_conversation_idle,
         )
         Handler.engine_state = state
         print(
