@@ -41,34 +41,24 @@ class HostRuntimeUpdate(private val parent: File) {
         if (ready(live, manifest)) return live
         check(!Files.exists(live.toPath(), NOFOLLOW_LINKS)) { "Existing host runtime is incomplete" }
         val stage = File(parent, ".stage-${manifest.sha256}")
-        val archive = File(parent, ".download-${manifest.sha256}")
         remove(stage)
-        remove(archive)
-        check(parent.usableSpace >= manifest.bytes + manifest.expandedBytes + 64 * 1024 * 1024) {
+        // Builds up to 0.0.37 copied the payload here before unpacking it.
+        remove(File(parent, ".download-${manifest.sha256}"))
+        check(parent.usableSpace >= manifest.expandedBytes + 64 * 1024 * 1024) {
             "Insufficient space for the host runtime update"
         }
         try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            var total = 0L
-            openPayload().use { input ->
-                FileOutputStream(archive).use { output ->
-                    val buffer = ByteArray(256 * 1024)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        check(total <= manifest.bytes) { "Host runtime archive exceeds declared size" }
-                        digest.update(buffer, 0, count)
-                        output.write(buffer, 0, count)
-                    }
-                    output.fd.sync()
-                }
-            }
-            check(total == manifest.bytes && digest.digest().joinToString("") { "%02x".format(it) } == manifest.sha256) {
-                "Host runtime checksum mismatch"
-            }
+            // The payload is an APK asset: it is verified where it lies and unpacked from a
+            // second read that is verified again, instead of being copied to a file first
+            // (a 90 MB write and an fsync on every first start). No byte is unpacked before
+            // the archive has matched its manifest, and no tree is published unless the
+            // bytes that were unpacked matched it too.
+            VerifiedPayload(openPayload(), manifest).use { it.requireMatch() }
             check(stage.mkdir()) { "Cannot stage host runtime" }
-            archive.inputStream().use { check(extract(it, stage)) { "Host runtime extraction failed" } }
+            VerifiedPayload(openPayload(), manifest).use { payload ->
+                check(extract(payload, stage)) { "Host runtime extraction failed" }
+                payload.requireMatch()
+            }
             check(REQUIRED.all { File(stage, it).isFile }) { "Incomplete host audio runtime" }
             FileOutputStream(File(stage, ID_FILE)).use {
                 it.write((manifest.sha256 + "\n").toByteArray())
@@ -78,7 +68,47 @@ class HostRuntimeUpdate(private val parent: File) {
             return live
         } finally {
             remove(stage)
-            remove(archive)
+        }
+    }
+
+    /**
+     * The payload as it is read: counted, hashed and held to the manifest's size. The
+     * extractor closes its input when it is done, so [requireMatch] reads on only while
+     * the stream is open and judges whatever was consumed.
+     */
+    private class VerifiedPayload(private val input: InputStream, private val manifest: Manifest) : InputStream() {
+        private val digest = MessageDigest.getInstance("SHA-256")
+        private var total = 0L
+        private var closed = false
+        private val single = ByteArray(1)
+
+        override fun read(): Int = if (read(single, 0, 1) < 0) -1 else single[0].toInt() and 0xff
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            val count = input.read(buffer, offset, length)
+            if (count > 0) {
+                total += count
+                check(total <= manifest.bytes) { "Host runtime archive exceeds declared size" }
+                digest.update(buffer, offset, count)
+            }
+            return count
+        }
+
+        fun requireMatch() {
+            if (!closed) {
+                val rest = ByteArray(256 * 1024)
+                while (read(rest, 0, rest.size) >= 0) {
+                    // counted and hashed by read()
+                }
+            }
+            check(total == manifest.bytes && digest.digest().joinToString("") { "%02x".format(it) } == manifest.sha256) {
+                "Host runtime checksum mismatch"
+            }
+        }
+
+        override fun close() {
+            closed = true
+            input.close()
         }
     }
 

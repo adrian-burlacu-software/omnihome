@@ -39,6 +39,51 @@ class HostRuntimeUpdateTest {
         assertTrue(parent.listFiles()!!.isEmpty())
     }
 
+    @Test fun `the payload is unpacked straight from the asset with no copy beside the stage`() {
+        val parent = File(directory, "host-runtime")
+        var during = emptyList<String>()
+        HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { input, target ->
+            assertArrayEquals(payload, input.readBytes())
+            during = parent.list()!!.sorted()
+            extracted(target)
+        }
+        assertEquals(listOf(".stage-${manifest().sha256}"), during)
+    }
+
+    @Test fun `a payload that changes between verification and unpacking is not published`() {
+        val parent = File(directory, "host-runtime")
+        var opened = 0
+        assertThrows(IllegalStateException::class.java) {
+            HostRuntimeUpdate(parent).prepare(
+                manifest(),
+                { if (opened++ == 0) payload.inputStream() else ByteArray(payload.size).inputStream() },
+            ) { input, target ->
+                input.readBytes()
+                extracted(target)
+            }
+        }
+        assertEquals(2, opened)
+        assertTrue(parent.listFiles()!!.isEmpty())
+    }
+
+    @Test fun `an extractor that closes the payload unread is not published`() {
+        val parent = File(directory, "host-runtime")
+        assertThrows(IllegalStateException::class.java) {
+            HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { input, target ->
+                input.close()
+                extracted(target)
+            }
+        }
+        assertTrue(parent.listFiles()!!.isEmpty())
+    }
+
+    @Test fun `a payload copy left by an older build is removed`() {
+        val parent = File(directory, "host-runtime").apply { mkdir() }
+        File(parent, ".download-${manifest().sha256}").writeText("stale copy")
+        HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { _, target -> extracted(target) }
+        assertEquals(listOf(manifest().sha256), parent.list()!!.toList())
+    }
+
     @Test fun `interrupted extraction keeps the previous version and retries cleanly`() {
         val parent = File(directory, "host-runtime")
         val update = HostRuntimeUpdate(parent)

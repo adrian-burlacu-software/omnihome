@@ -916,7 +916,8 @@ runtime now requires `ANDROID_NDK_HOME` (or `--ndk` for the native packager).
 The prefix does not claim to be a dpkg-managed Termux installation.
 
 The launcher prepares `files/host-runtime/<archive-sha256>` before starting the
-service. It verifies the compressed payload before extraction, publishes the
+service. It verifies the compressed payload before extraction and again as it is
+unpacked (the payload is read from the APK twice and never copied), publishes the
 completed directory by rename, and reuses it on subsequent launches. Interrupted
 staging is discarded without following symlinks. The audio server uses this
 versioned runtime; its state stays under `files/audio`. Older runtimes are retained
