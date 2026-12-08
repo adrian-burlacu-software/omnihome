@@ -409,6 +409,22 @@ val stageGuestPrefixSeed =
             // manifest arrived, the 290 MB seed did not.
             val guestSeedDir = "home/omarchy/.cache/omdroid/engine-kv-seed"
             val stagedModels = values.getProperty("models", "").split(",").filter { it.isNotBlank() }
+            // AGP's ignoreAssetsPattern includes `.*`: an asset file or directory whose name starts
+            // with a dot is dropped without a word, which is how the first build shipped the seed
+            // manifest and none of the seed. Fail here instead, before the copy, on any dotted
+            // component of a staged asset path.
+            for (model in stagedModels) {
+                for (name in listOf("prefix.bin", "seed.properties")) {
+                    val assetPath = "$model/$name"
+                    if (assetPath.split('/').any { it.startsWith(".") }) {
+                        throw GradleException(
+                            "stageGuestPrefixSeed: the seed asset path $assetPath has a dot component, and the " +
+                                "Android asset merger drops those silently: GuestPrefixSeed.assetPath must map the " +
+                                "guest path to a dotless asset path",
+                        )
+                    }
+                }
+            }
             for (model in stagedModels) {
                 val source = File(prefixSeedDir, model)
                 val target = File(assets, "guest-prefix-seed/$model")
