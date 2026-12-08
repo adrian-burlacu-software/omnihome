@@ -165,35 +165,59 @@ class TensorFoldBrandingTest {
     }
 
     @Test
-    fun `only the stored preference selects the palette, never the system configuration`() {
+    fun `one resolved appearance value drives both the palette and AppCompat night mode`() {
         val src = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/TensorFoldActivity.kt").readText()
+        val appearance = File(repoRoot, "app/src/main/kotlin/com/phoshdroid/app/ai/Appearance.kt").readText()
 
+        // The regression this guards: the panel and the resources resolving different nights left a
+        // night-dark masthead over a paper page. The cure is not to ignore the system bit (the panel
+        // now follows it by default) but to resolve it exactly once and feed both consumers from
+        // that single value.
+        assertEquals(
+            1,
+            Regex("UI_MODE_NIGHT_MASK").findAll(src).count(),
+            "the system night bit may be read in exactly one place (systemNight())",
+        )
         assertTrue(
-            src.contains("TensorFoldPalette.DEFAULT_IS_NIGHT"),
-            "The palette must be selected by the preference constant",
+            src.contains("resolveNight(AppearancePreferences.read(this), systemNight())"),
+            "the resolved appearance must come from the stored choice plus systemNight()",
         )
-        assertTrue(src.contains("MODE_NIGHT_NO"), "Paper must pin AppCompat's night mode")
-
-        // The exact regression this guards: reading the system night bit and repainting from it
-        // left the masthead night-dark over a paper page, because resources had already resolved
-        // light. Nothing but the preference may choose a palette.
-        assertFalse(src.contains("UI_MODE_NIGHT_MASK"), "The panel must not read the system night bit")
-        assertFalse(
-            src.contains("resources.configuration"),
-            "The panel must not derive colours from the live configuration",
+        assertTrue(
+            src.contains("delegate.localNightMode = appCompatNightMode(paletteIsNight)"),
+            "resources must follow the same resolved value as the palette",
         )
+        assertTrue(
+            src.contains("palette = TensorFoldPalette.forNightMode(paletteIsNight)"),
+            "the palette must be built from the same resolved value",
+        )
+        // Every palette is built from the resolved value or a helper parameter that carries it:
+        // never from an inline system read at the call site.
+        val paletteArgs =
+            Regex("""forNightMode\(([^)]*)\)""").findAll(src).map { it.groupValues[1].trim() }.toList()
+        assertTrue(paletteArgs.isNotEmpty(), "the panel must build a palette")
+        for (arg in paletteArgs) {
+            assertTrue(
+                arg in setOf("paletteIsNight", "isNight"),
+                "palette built from an unexpected argument: `$arg`",
+            )
+        }
+        val applyThemeArgs =
+            Regex("""applyTheme\(([^)]+)\)""").findAll(src).map { it.groupValues[1].trim() }.toList()
+        assertTrue(applyThemeArgs.isNotEmpty(), "the panel must apply its theme")
+        for (arg in applyThemeArgs) {
+            assertTrue(
+                arg == "paletteIsNight" || arg == "isNight" || arg.endsWith(": Boolean"),
+                "theme applied from an unexpected argument: `$arg`",
+            )
+        }
         assertFalse(
             src.contains("onConfigurationChanged"),
-            "A configuration change must not repaint the panel",
+            "a configuration change must not repaint the panel mid-session",
         )
 
-        // And the theme itself is fixed to light, so no theme attribute can resolve a night value.
-        val theme = File(repoRoot, "app/src/main/res/values/themes_tensorfold.xml").readText()
-        assertTrue(theme.contains("Theme.Material3.Light.NoActionBar"))
-        assertFalse(
-            Regex("""parent="Theme\.Material3\.DayNight""").containsMatchIn(theme),
-            "Canvas theme must not inherit a DayNight parent while paper is pinned",
-        )
+        // The resolver itself is pure so both directions are unit-tested without Android.
+        assertTrue(appearance.contains("fun resolveNight("))
+        assertTrue(appearance.contains("enum class Appearance"))
     }
 
     @Test
