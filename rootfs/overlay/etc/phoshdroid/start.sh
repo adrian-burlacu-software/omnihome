@@ -260,6 +260,8 @@ python3 /etc/phoshdroid/omarchy-watch.py > /tmp/omarchy-watch.log 2>&1 &
 # and runs under a restart loop, so nothing here blocks the session, and it
 # never grabs the keyboard: typing is untouched.
 bash /etc/phoshdroid/omdroid-text-focus-run.sh &
+# Omnihome: on-screen typing reaches Hyprland through wtype, Shift and all (omnihome-typer.py).
+bash /etc/phoshdroid/complete/omnihome-typer-run.sh &
 
 # Cursor-shape text-focus sensor (docs/omarchy/ime-text-focus.md): loads the
 # Hyprland plugin that watches wp_cursor_shape_v1, cursor surface SHM buffers,

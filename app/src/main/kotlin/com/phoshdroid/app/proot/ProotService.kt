@@ -68,6 +68,7 @@ class ProotService : Service() {
     // Omnihome: `omarchy update` in the guest also updates this app (update/AppUpdateWatcher.kt).
     private var appUpdates: com.phoshdroid.app.update.AppUpdateWatcher? = null
     private var androidApps: com.phoshdroid.app.androidapps.AndroidAppsBridge? = null
+    private var guestTyping: com.phoshdroid.app.input.GuestTyping? = null
 
     private var stopping = false
     private var destroyed = false
@@ -315,6 +316,9 @@ class ProotService : Service() {
                 File(prefixDir, "var/lib/proot-distro/installed-rootfs/$DISTRO_NAME"),
                 sessionDisplayId,
             ).also { it.start() }
+        // On-screen typing through the guest's typing helper (input/GuestTyping.kt).
+        com.phoshdroid.app.input.GuestTyping.uninstall(guestTyping)
+        guestTyping = com.phoshdroid.app.input.GuestTyping.install(File(prefixDir))
 
         startBroker()
         nativeAudio = NativeAudio(File(prefixDir)) { android.util.Log.i("ProotService", it) }.also { it.start() }
@@ -981,6 +985,8 @@ class ProotService : Service() {
         appUpdates = null
         androidApps?.stop()
         androidApps = null
+        com.phoshdroid.app.input.GuestTyping.uninstall(guestTyping)
+        guestTyping = null
         nativeAudio?.stop()
         nativeAudio = null
         val processes = mutableListOf<NamedStoppable>()

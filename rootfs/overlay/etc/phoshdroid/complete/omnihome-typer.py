@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Omnihome typing helper: types what the Android on-screen keyboard sends, with wtype.
+
+Between the X server and Hyprland (cage on wlroots' X11 backend, Hyprland nested on cage) Shift
+is lost, so on-screen typing arrived unshifted. wtype gives Hyprland a keymap holding the exact
+character, so no modifier is involved: capitals, symbols, accents and emoji arrive as typed.
+
+The host (app/.../input/GuestTyping.kt) writes one line per item into the FIFO, in order:
+  t <base64 utf-8>   text
+  k <keysym name>    a key: BackSpace, Return, Left, ...
+Anything else is ignored. The FIFO is opened read-write so the helper never sees end-of-file and
+the host can always open it while the helper runs; when the helper is gone, the host's open fails
+and Termux:X11 falls back to its own path.
+"""
+import base64
+import binascii
+import fcntl
+import json
+import os
+import re
+import select
+import stat
+import subprocess
+import sys
+
+FIFO = os.environ.get("OMNIHOME_TYPE_FIFO", "/tmp/omdroid-host/type.fifo")
+RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")
+WTYPE = os.environ.get("OMNIHOME_WTYPE", "wtype")
+KEY_NAME = re.compile(r"^[A-Za-z0-9_]{1,32}$")
+CONTROL_KEYS = {"\n": "Return", "\r": "Return", "\t": "Tab", "\b": "BackSpace"}
+
+
+def log(message):
+    print("omnihome-typer: " + message, file=sys.stderr, flush=True)
+
+
+def ensure_fifo():
+    os.makedirs(os.path.dirname(FIFO), exist_ok=True)
+    try:
+        st = os.lstat(FIFO)
+        if stat.S_ISFIFO(st.st_mode):
+            return
+        os.unlink(FIFO)
+    except FileNotFoundError:
+        pass
+    os.mkfifo(FIFO, 0o600)
+
+
+def parse(line):
+    """One FIFO line -> ("t", text) or ("k", name) items; nothing for anything malformed."""
+    kind, _, value = line.strip().partition(" ")
+    if kind == "k" and KEY_NAME.match(value):
+        return [("k", value)]
+    if kind != "t":
+        return []
+    try:
+        text = base64.b64decode(value, validate=True).decode("utf-8")
+    except (binascii.Error, ValueError):
+        return []
+    items, run = [], []
+    for ch in text:
+        if ch in CONTROL_KEYS:
+            if run:
+                items.append(("t", "".join(run)))
+                run = []
+            items.append(("k", CONTROL_KEYS[ch]))
+        elif ord(ch) >= 0x20 and ord(ch) != 0x7F:
+            run.append(ch)
+    if run:
+        items.append(("t", "".join(run)))
+    return items
+
+
+def batches(items):
+    """Consecutive items of one kind become one wtype run: texts joined, keys in sequence."""
+    out = []
+    for kind, value in items:
+        if out and out[-1][0] == kind:
+            out[-1][1].append(value)
+        else:
+            out.append((kind, [value]))
+    return [(kind, "".join(values) if kind == "t" else values) for kind, values in out]
+
+
+def wtype_command(kind, value):
+    if kind == "t":
+        return [WTYPE, "-"], value.encode("utf-8")
+    command = [WTYPE]
+    for name in value:
+        command += ["-k", name]
+    return command, None
+
+
+class Display:
+    """Hyprland's own Wayland socket (cage owns another one in this session)."""
+
+    def __init__(self):
+        self.name = os.environ.get("OMNIHOME_TYPE_DISPLAY")
+
+    def resolve(self):
+        try:
+            out = subprocess.run(["hyprctl", "instances", "-j"], capture_output=True, text=True, timeout=5).stdout
+            for instance in json.loads(out or "[]"):
+                sock = instance.get("wl_socket")
+                if sock and os.path.exists(os.path.join(RUNTIME, sock)):
+                    self.name = sock
+                    return
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        # Fallback: the newest wayland-N socket that is not cage's wayland-0.
+        names = [n for n in os.listdir(RUNTIME) if re.fullmatch(r"wayland-[1-9][0-9]*", n)]
+        if names:
+            self.name = max(names, key=lambda n: int(n.split("-")[1]))
+
+
+def run(display, kind, value):
+    command, stdin = wtype_command(kind, value)
+    for attempt in (0, 1):
+        if display.name is None or attempt == 1:
+            display.resolve()
+        if display.name is None:
+            log("no Hyprland display yet")
+            return
+        env = dict(os.environ, WAYLAND_DISPLAY=display.name, LC_ALL="C.UTF-8")
+        try:
+            done = subprocess.run(command, input=stdin, env=env, capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError) as e:
+            log("wtype failed: %s" % e)
+            return
+        if done.returncode == 0:
+            return
+        log("wtype exit %d on %s: %s" % (done.returncode, display.name, done.stderr.decode(errors="replace").strip()))
+
+
+def main():
+    lock = open(os.path.join(RUNTIME, "omnihome-typer.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log("already running")
+        return 3
+    ensure_fifo()
+    fd = os.open(FIFO, os.O_RDWR | os.O_NOFOLLOW)
+    display = Display()
+    pending = b""
+    while True:
+        chunk = os.read(fd, 65536)
+        # Take whatever else is already queued, so fast typing becomes few wtype runs.
+        while select.select([fd], [], [], 0)[0]:
+            more = os.read(fd, 65536)
+            if not more:
+                break
+            chunk += more
+        pending += chunk
+        *lines, pending = pending.split(b"\n")
+        if len(pending) > 65536:
+            pending = b""
+        items = []
+        for line in lines:
+            items += parse(line.decode("ascii", errors="replace"))
+        for kind, value in batches(items):
+            run(display, kind, value)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

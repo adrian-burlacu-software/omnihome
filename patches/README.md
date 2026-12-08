@@ -10,11 +10,12 @@ for p in patches/termux-x11/*.patch; do git -C termux-x11 apply "../$p"; done
 ```
 
 - `termux-x11/0001-soft-keyboard-shifted-characters.patch`: on-screen keyboards (Gboard,
-  Samsung Keyboard) lost every shifted character. `aA_-` arrived as `aa--`. Termux:X11
-  injects on-screen text through the X server's keysym path, and in this stack (X server,
-  then cage on wlroots' X11 backend, then Hyprland) the temporary Shift that path presses
-  never reaches the compositor. The new `TypeAsKeys` types each character as the key presses
-  a US keyboard makes (`A` = Shift + A, `$` = Shift + 4), which is what a hardware keyboard
-  sends and works end to end. Characters a US keyboard has no keys for (accents, other
-  scripts, emoji) still use the text path. Hardware keyboards keep their scancodes.
-  Assumes the guest's default US keymap.
+  Samsung Keyboard) lost every shifted character. `aA_-$` arrived as `aa--4`. Shift is lost
+  between the X server and Hyprland (cage on wlroots' X11 backend, Hyprland nested on cage),
+  whether Termux:X11 sent text or real Shift + key presses. The patch adds `TypeAsKeys.sink`.
+  The app installs `GuestTyping` there, and on-screen text, plus Backspace, Enter and arrows
+  so they stay in order, goes to the guest's `omnihome-typer.py`, which types it with wtype
+  straight into Hyprland: no modifier involved, so capitals, symbols, accents and emoji arrive
+  as typed. Without the helper (or with modifiers held, e.g. CTRL from the special-keys bar)
+  Termux:X11 sends keys itself, as key presses a US keyboard makes. Hardware keyboards keep
+  their scancodes.

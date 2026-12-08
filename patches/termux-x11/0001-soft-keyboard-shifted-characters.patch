@@ -1,8 +1,20 @@
 diff --git i/app/src/main/java/com/termux/x11/LorieView.java w/app/src/main/java/com/termux/x11/LorieView.java
-index 3048cff..ffa6d7b 100644
+index 3048cff..d53da66 100644
 --- i/app/src/main/java/com/termux/x11/LorieView.java
 +++ w/app/src/main/java/com/termux/x11/LorieView.java
-@@ -469,13 +469,14 @@ public class LorieView extends SurfaceView implements InputStub {
+@@ -425,6 +425,11 @@ public class LorieView extends SurfaceView implements InputStub {
+         }
+ 
+         void sendKey(int k) {
++            // Omnihome: in order with the text, through the sink when there is one.
++            if (com.termux.x11.input.TypeAsKeys.softKey(k, true)) {
++                com.termux.x11.input.TypeAsKeys.softKey(k, false);
++                return;
++            }
+             LorieView.this.sendKeyEvent(0, k, true);
+             LorieView.this.sendKeyEvent(0, k, false);
+         }
+@@ -469,13 +474,14 @@ public class LorieView extends SurfaceView implements InputStub {
                      || newText.toString().startsWith(currentComposingText.toString()))) {
                  for (int i=0; i < oldLen - newLen; i++)
                      sendKey(KeyEvent.KEYCODE_DEL);
@@ -21,7 +33,7 @@ index 3048cff..ffa6d7b 100644
  
              currentComposingText = reuse ? newText : null;
 diff --git i/app/src/main/java/com/termux/x11/input/InputEventSender.java w/app/src/main/java/com/termux/x11/input/InputEventSender.java
-index 3d1eb3a..53646d0 100644
+index 3d1eb3a..68695c8 100644
 --- i/app/src/main/java/com/termux/x11/input/InputEventSender.java
 +++ w/app/src/main/java/com/termux/x11/input/InputEventSender.java
 @@ -11,6 +11,7 @@ import static com.termux.x11.input.InputStub.*;
@@ -69,12 +81,24 @@ index 3d1eb3a..53646d0 100644
  
                  if ((e.getMetaState() & META_ALT_RIGHT_ON) != 0)
                      mInjector.sendKeyEvent(0, KEYCODE_ALT_RIGHT, true); // For layouts with AltGr
+@@ -249,6 +258,11 @@ public final class InputEventSender {
+         if (keyCode == KEYCODE_ESCAPE && !pressed && e.hasNoModifiers())
+             MainActivity.setCapturingEnabled(false);
+ 
++        // Omnihome: Backspace, Enter, arrows and the like from the on-screen keyboard follow its
++        // text through the sink, so a fast "ls" + Enter cannot arrive as Enter + "ls".
++        if (softKey && no_modifiers && TypeAsKeys.softKey(keyCode, pressed))
++            return true;
++
+         // We try to send all other key codes to the host directly.
+         return mInjector.sendKeyEvent(scancode, keyCode, pressed);
+     }
 diff --git i/app/src/main/java/com/termux/x11/input/TypeAsKeys.java w/app/src/main/java/com/termux/x11/input/TypeAsKeys.java
 new file mode 100644
-index 0000000..d6c6eed
+index 0000000..bcf2075
 --- /dev/null
 +++ w/app/src/main/java/com/termux/x11/input/TypeAsKeys.java
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,130 @@
 +package com.termux.x11.input;
 +
 +import static java.nio.charset.StandardCharsets.UTF_8;
@@ -96,6 +120,22 @@ index 0000000..d6c6eed
 + * character it has no keys for (accents, other scripts, emoji) still goes through the text path.
 + */
 +public final class TypeAsKeys {
++    /**
++     * Omnihome: where on-screen typing goes before the X server. The X path loses Shift in this
++     * stack, so the app installs a sink that types into the desktop's compositor directly (with
++     * wtype in the guest). A sink returns false when it cannot take the input right now; the X
++     * path below is then the fallback.
++     */
++    public interface Sink {
++        /** Types {@code text} exactly; false if it was not taken. */
++        boolean text(String text);
++
++        /** Taps the key named by its xkb keysym name (BackSpace, Return, Left, ...); false if not taken. */
++        boolean key(String keysymName);
++    }
++
++    public static volatile Sink sink;
++
 +    private static KeyCharacterMap map;
 +
 +    private TypeAsKeys() {}
@@ -125,11 +165,16 @@ index 0000000..d6c6eed
 +        return true;
 +    }
 +
-+    /** Types {@code text}: each character as keys where it has them, as text otherwise. */
++    /** Types {@code text}: through the sink if one takes it, else as keys, else as text. */
 +    public static void typeText(InputStub out, CharSequence text) {
 +        if (text == null)
 +            return;
 +        String s = text.toString();
++        if (s.isEmpty())
++            return;
++        Sink target = sink;
++        if (target != null && target.text(s))
++            return;
 +        for (int i = 0; i < s.length(); ) {
 +            int cp = s.codePointAt(i);
 +            int n = Character.charCount(cp);
@@ -138,4 +183,49 @@ index 0000000..d6c6eed
 +            i += n;
 +        }
 +    }
++
++    /** On-screen keyboard keys that go through the sink with the text, so they stay in order. */
++    public static String keysymName(int keyCode) {
++        switch (keyCode) {
++            case KeyEvent.KEYCODE_DEL: return "BackSpace";
++            case KeyEvent.KEYCODE_FORWARD_DEL: return "Delete";
++            case KeyEvent.KEYCODE_ENTER:
++            case KeyEvent.KEYCODE_NUMPAD_ENTER: return "Return";
++            case KeyEvent.KEYCODE_TAB: return "Tab";
++            case KeyEvent.KEYCODE_ESCAPE: return "Escape";
++            case KeyEvent.KEYCODE_DPAD_LEFT: return "Left";
++            case KeyEvent.KEYCODE_DPAD_RIGHT: return "Right";
++            case KeyEvent.KEYCODE_DPAD_UP: return "Up";
++            case KeyEvent.KEYCODE_DPAD_DOWN: return "Down";
++            case KeyEvent.KEYCODE_MOVE_HOME: return "Home";
++            case KeyEvent.KEYCODE_MOVE_END: return "End";
++            case KeyEvent.KEYCODE_PAGE_UP: return "Prior";
++            case KeyEvent.KEYCODE_PAGE_DOWN: return "Next";
++            default: return null;
++        }
++    }
++
++    /**
++     * A key from the on-screen keyboard without modifiers: tapped through the sink on press, and
++     * its release swallowed, so it lands in order with text typed the same way. False if the X
++     * path should send it (no sink, a key the sink does not carry, or the sink refused it).
++     */
++    public static boolean softKey(int keyCode, boolean pressed) {
++        if (!pressed) {
++            synchronized (SINK_DOWN) {
++                return SINK_DOWN.remove(keyCode);
++            }
++        }
++        Sink target = sink;
++        String name = keysymName(keyCode);
++        if (target == null || name == null || !target.key(name))
++            return false;
++        synchronized (SINK_DOWN) {
++            SINK_DOWN.add(keyCode);
++        }
++        return true;
++    }
++
++    /** Keys whose press went through the sink: only their release is swallowed. */
++    private static final java.util.Set<Integer> SINK_DOWN = new java.util.HashSet<>();
 +}

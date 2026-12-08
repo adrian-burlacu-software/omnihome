@@ -1,0 +1,125 @@
+package com.phoshdroid.app.input
+
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.util.Log
+import com.termux.x11.input.TypeAsKeys
+import java.io.File
+import java.io.FileDescriptor
+
+/**
+ * Omnihome: on-screen typing goes into the desktop through the guest's typing helper
+ * (omnihome-typer.py, which runs wtype against Hyprland) instead of the X server.
+ *
+ * Why: between the X server and Hyprland (cage on wlroots' X11 backend, then Hyprland nested
+ * on cage) Shift is lost, so `aA_-$` arrived as `aa--4`, whether Termux:X11 sent text or real
+ * Shift + key presses. wtype gives Hyprland a keymap that holds the exact character, so no
+ * modifier is involved at all: capitals, symbols, accents and emoji all arrive as typed.
+ *
+ * The channel is a FIFO the helper creates under the shared /tmp: one line per item, in order,
+ * `t <base64 utf-8>` for text and `k <keysym name>` for a key (BackSpace, Return, ...). Each line
+ * is written with a single write of at most PIPE_BUF bytes, so lines never interleave. When there
+ * is no reader (helper not running yet, desktop stopped) or the path is not a FIFO, the sink says
+ * so and Termux:X11 falls back to its own path.
+ */
+class GuestTyping(
+    private val fifo: File,
+) : TypeAsKeys.Sink {
+    private var fd: FileDescriptor? = null
+
+    @Synchronized
+    override fun text(text: String): Boolean {
+        if (text.isEmpty()) return true
+        // Pieces of at most 1 KiB of UTF-8 keep every line under PIPE_BUF (4 KiB) after base64.
+        return pieces(text).all { send(lineForText(it)) }
+    }
+
+    @Synchronized
+    override fun key(keysymName: String): Boolean = keysymName.matches(KEY_NAME) && send("k $keysymName\n")
+
+    @Synchronized
+    fun close() {
+        fd?.let { runCatching { Os.close(it) } }
+        fd = null
+    }
+
+    private fun send(line: String): Boolean {
+        val bytes = line.toByteArray()
+        repeat(2) {
+            val target = fd ?: open() ?: return false
+            try {
+                var off = 0
+                while (off < bytes.size) off += Os.write(target, bytes, off, bytes.size - off)
+                return true
+            } catch (e: ErrnoException) {
+                // EPIPE: the helper went away (a restart reopens it); EAGAIN: it is not reading.
+                close()
+            }
+        }
+        return false
+    }
+
+    private fun open(): FileDescriptor? {
+        val path = fifo.path
+        return try {
+            if (!OsConstants.S_ISFIFO(Os.lstat(path).st_mode)) return null
+            val opened =
+                Os.open(path, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
+            if (!OsConstants.S_ISFIFO(Os.fstat(opened).st_mode)) {
+                Os.close(opened)
+                return null
+            }
+            fd = opened
+            opened
+        } catch (e: ErrnoException) {
+            // ENOENT: no helper yet; ENXIO: nobody reading.
+            null
+        }
+    }
+
+    companion object {
+        private const val TAG = "OmnihomeTyping"
+        private val KEY_NAME = Regex("^[A-Za-z0-9_]{1,32}$")
+        private const val PIECE_BYTES = 1024
+
+        /** Under the Termux prefix; the guest sees it as /tmp/omdroid-host/type.fifo. */
+        const val FIFO = "tmp/omdroid-host/type.fifo"
+
+        fun install(prefixDir: File): GuestTyping =
+            GuestTyping(File(prefixDir, FIFO)).also {
+                TypeAsKeys.sink = it
+                Log.i(TAG, "on-screen typing goes through the guest typing helper when it runs")
+            }
+
+        fun uninstall(typing: GuestTyping?) {
+            if (TypeAsKeys.sink === typing) TypeAsKeys.sink = null
+            typing?.close()
+        }
+
+        fun lineForText(text: String): String = "t " + java.util.Base64.getEncoder().encodeToString(text.toByteArray()) + "\n"
+
+        /** Splits at code point boundaries into pieces of at most [PIECE_BYTES] bytes of UTF-8. */
+        fun pieces(text: String): List<String> {
+            val out = ArrayList<String>()
+            val piece = StringBuilder()
+            var size = 0
+            var i = 0
+            while (i < text.length) {
+                val cp = text.codePointAt(i)
+                val n = Character.charCount(cp)
+                val len = String(Character.toChars(cp)).toByteArray().size
+                if (size + len > PIECE_BYTES && piece.isNotEmpty()) {
+                    out += piece.toString()
+                    piece.setLength(0)
+                    size = 0
+                }
+                piece.appendCodePoint(cp)
+                size += len
+                i += n
+            }
+            if (piece.isNotEmpty()) out += piece.toString()
+            return out
+        }
+    }
+}
