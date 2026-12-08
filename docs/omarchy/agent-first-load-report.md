@@ -114,7 +114,7 @@ What the agent app gets from PR #161 when it merges, and what it does not:
 | frames decoded side by side | only with a framed `rootfs-agent.bin` | the shipped asset is one frame; `reframe-image.py` makes the framed one at +2.08 % |
 | host prefix and guest unpacked at the same time | **no** | that is `LauncherActivity.extractHostAndGuest`; PR #161 does not touch `TensorFoldActivity`, which still runs the steps in sequence |
 
-Phase 1 runs once per install. Phase 2 runs on every start, and is 95 s of them.
+Phase 1 runs once per install. Phase 2 runs on every start and took 95 s.
 
 ## Change 1: the prefix is computed once per model, not once per start
 
