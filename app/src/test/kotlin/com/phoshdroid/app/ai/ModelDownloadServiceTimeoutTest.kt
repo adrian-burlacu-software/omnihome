@@ -141,7 +141,7 @@ class ModelDownloadServiceTimeoutTest {
             } else {
                 exchange.sendResponseHeaders(200, payload.size.toLong())
                 exchange.responseBody.use { out ->
-                    // Stream in chunks so cancellation trips after the first chunk is written to .part.
+                    // Stream in 64 KiB chunks so deterministic clock ticks fire onProgress mid-file.
                     var offset = 0
                     val chunk = 64 * 1024
                     while (offset < payload.size) {
@@ -149,9 +149,6 @@ class ModelDownloadServiceTimeoutTest {
                         out.write(payload, offset, len)
                         out.flush()
                         offset += len
-                        if (offset >= chunk) {
-                            Thread.sleep(20)
-                        }
                     }
                 }
             }
@@ -159,7 +156,16 @@ class ModelDownloadServiceTimeoutTest {
         server.start()
         try {
             val baseUrl = "http://127.0.0.1:${server.address.port}"
-            val downloader = ModelDownloader(baseUrl = baseUrl, sleepFn = {})
+            var syntheticClock = 0L
+            val downloader =
+                ModelDownloader(
+                    baseUrl = baseUrl,
+                    sleepFn = {},
+                    clockMs = {
+                        syntheticClock += 500L
+                        syntheticClock
+                    },
+                )
 
             val firstResult =
                 downloader.downloadAndInstall(
