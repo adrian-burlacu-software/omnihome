@@ -45,7 +45,7 @@ clears it.
 | Round 2: image read and hashed ahead of the decoder, timed on the Fold | PASS for the bootstrap (−8 %); the guest-image series warmed the phone, see step 4 |
 | Round 2: decoder on its own thread | PASS, timed on the Fold: no gain (3,862 against 4,031 ms rested, 5,933 against 5,721 ms warm). Removed again in step 8 |
 | Round 2: a framed image through the packager | **STOPPED**: the packager refuses without the signed graphics package (issue #129). Size cost measured |
-| Round 2: guest scripts without `cmp` | PASS in the harness with `cmp` and `diff` shadowed. In a guest: **PENDING**, not run while the phone was back (it was busy with the series) |
+| Round 2: guest scripts without `cmp` | PASS, measured inside the live guest: the old script replaced both files 5/5 and logged ten "command not found"; the new one 0/5 and none (66 ms more per miss) |
 | Round 3: the current image in frames, without the packager | PASS: same decompressed stream (sha256), same tree (`52154ad5e22fa07f`, 68,343 entries) |
 | Round 3: frames decompressed side by side | PASS on the Fold: extraction 4,010 → 2,710 ms rested (median of three, same build and source) and 11,684 → 6,861 ms throttled (median of two); decompression 6,828 → 1,705 ms with three decoders. Same tree on the phone |
 | Round 3: the second decoding stage removed again | PASS: same tree on the phone for both real images and the framed image; extraction equal to step 5 rested, within the noise warm |
@@ -324,14 +324,20 @@ bookmarks file the same way. Both scripts now compare with `sha256sum`, as
 | `test_setup_cache.py`, new case: a forced rerun with `cmp` and `diff` shadowed by failing stubs | FAIL, both files replaced (new inode) | PASS |
 | `ui-miss-probe.sh` on the host, same stubs, three forced reruns | `shell.json` replaced 3/3, `looknfeel.lua` 3/3, six "command not found" | 0/3, 0/3, none |
 | The same probe with `cmp` present | 0/3, 0/3 | 0/3, 0/3 |
+| **The same probe inside the live guest** (`gx.sh`, five forced reruns each, on a copy of the configuration) | `shell.json` 5/5, `looknfeel.lua` 5/5, ten "command not found" | **0/5, 0/5, none** |
+
+The guest reports `cmp=missing` and `sha256sum=/usr/bin/sha256sum`, so the assumption the
+fix rests on is now measured rather than read off the member list.
 
 The harness suites pass on the new scripts: `test_setup_cache.py` 16 tests,
 `share-hook-test.py` 6, `complete-hook-test.sh` 79 checks, `mobile-ui-test.sh` 12.
 
 This does not make a miss faster. It stops a miss from replacing two files that did not
-change, and it costs six `sha256sum` starts per miss: about 18 ms at the 3 ms a process
-start costs under proot, by arithmetic. **Not run in a guest: PENDING**, for the same
-reason as step 5.
+change, and it costs six `sha256sum` starts: measured in the guest, five forced reruns took
+1,039 ms as the old script had it and 1,105 ms as the new one does, **66 ms more per miss**
+(medians of five). A size check before the hash would take that back on a rerun whose
+files did change, since then the sizes differ and no hash is needed; not done, so that what
+ships is what was measured.
 
 This item was to be done only if both round-2 items landed. The second one stopped at a
 blocker instead (next section), so it was done anyway. It is its own commit (`4c3ff8d`).

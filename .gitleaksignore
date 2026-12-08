@@ -1,0 +1,18 @@
+# gitleaks findings that must stay ignored on every scan of the full history.
+#
+# Two kinds, both verifiable from the repository itself. Nothing here widens or disables a rule and
+# nothing ignores a path: a new address or token in the same file still fails the scan.
+
+# The owner's mesh address. It is published in the commits below and history is not rewritten, so
+# the finding stands there; the current tree carries a placeholder instead.
+d6ca258ba2ee401824d3eb1e47b4cefb1c2565a9:docs/omarchy/tools/build-test-apk.sh:cg-nat-address:15
+0bd9734e6c38a64d4f863de7c155cfec1176a2a0:docs/omarchy/r20-device-test.md:cg-nat-address:4
+# The same address in a device bring-up script that existed for one commit and was then removed.
+19a1f03e4e2b02821f9b6b948fa0ebf039a1eed2:docs/omarchy/tools/r20-device/push-cohort.sh:cg-nat-address:8
+
+# Test fixtures, not credentials: a 40-character token the root broker test writes into a temporary
+# file it then reads back, and the 16-character slot key of a test double in the backend harness.
+# Each value is used only by the test that creates it.
+caacc736f422da143a41c50ce4903ed1a209300b:app/src/test/kotlin/com/phoshdroid/app/storage/RootBrokerTokenTest.kt:generic-api-key:61
+caacc736f422da143a41c50ce4903ed1a209300b:app/src/test/kotlin/com/phoshdroid/app/storage/RootBrokerTokenTest.kt:generic-api-key:214
+d83ebb7d0e4630b1572fa23d4a30ae52bf62a716:docs/omarchy/tools/test_llamacpp_backend.py:generic-api-key:834
