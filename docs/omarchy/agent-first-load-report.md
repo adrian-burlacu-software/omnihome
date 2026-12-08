@@ -159,8 +159,9 @@ arithmetic until the phone writes one.
 
 | suite | result |
 |---|---|
-| `docs/omarchy/tools/test_llamacpp_backend.py`, stub engine and script shims | 51 run, 0 failed, with the two qemu tests skipped (no sysroot) |
-| the two qemu tests, sysroot rebuilt from `rootfs-agent.bin` (`LLAMACPP_TEST_SYSROOT`) | 2 run, 0 failed |
+| `docs/omarchy/tools/test_llamacpp_backend.py` with the sysroot rebuilt from `rootfs-agent.bin` (`LLAMACPP_TEST_SYSROOT`) | 52 run, 0 failed, 0 skipped (two of them on the real engine under qemu) |
+| the same file without a sysroot, as CI sees it | the two qemu tests skip; the other 50 run |
+| `test_agent_image_runtime.py`, `test_agents.py` | 2 and 10 run, 0 failed |
 | `:app:test`, `:app:lintDebug` | not run yet on this branch: no Kotlin changed |
 
 `test_the_launch_file_becomes_exactly_that_argv_and_pager_environment` was changed with
