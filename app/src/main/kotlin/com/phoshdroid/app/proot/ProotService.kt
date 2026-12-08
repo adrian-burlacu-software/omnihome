@@ -67,6 +67,7 @@ class ProotService : Service() {
     private var androidControls: AndroidControls? = null
     // Omnihome: `omarchy update` in the guest also updates this app (update/AppUpdateWatcher.kt).
     private var appUpdates: com.phoshdroid.app.update.AppUpdateWatcher? = null
+    private var androidApps: com.phoshdroid.app.androidapps.AndroidAppsBridge? = null
 
     private var stopping = false
     private var destroyed = false
@@ -306,6 +307,14 @@ class ProotService : Service() {
             AndroidControls(applicationContext, File(prefixDir), sessionDisplayId).also { it.start() }
         appUpdates =
             com.phoshdroid.app.update.AppUpdateWatcher(applicationContext, File(prefixDir)).also { it.start() }
+        // Android apps in Omarchy's launcher, opened full screen on request (androidapps/).
+        androidApps =
+            com.phoshdroid.app.androidapps.AndroidAppsBridge(
+                applicationContext,
+                File(prefixDir),
+                File(prefixDir, "var/lib/proot-distro/installed-rootfs/$DISTRO_NAME"),
+                sessionDisplayId,
+            ).also { it.start() }
 
         startBroker()
         nativeAudio = NativeAudio(File(prefixDir)) { android.util.Log.i("ProotService", it) }.also { it.start() }
@@ -970,6 +979,8 @@ class ProotService : Service() {
         androidControls = null
         appUpdates?.stop()
         appUpdates = null
+        androidApps?.stop()
+        androidApps = null
         nativeAudio?.stop()
         nativeAudio = null
         val processes = mutableListOf<NamedStoppable>()
@@ -1081,9 +1092,7 @@ class ProotService : Service() {
             PendingIntent.getActivity(
                 this,
                 1,
-                Intent(this, LauncherActivity::class.java).apply {
-                    action = LauncherActivity.ACTION_SETTINGS
-                },
+                Intent(this, com.phoshdroid.app.OmnihomeSettingsActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE,
             )
 

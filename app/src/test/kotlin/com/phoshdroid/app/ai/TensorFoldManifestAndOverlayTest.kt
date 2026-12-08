@@ -84,6 +84,7 @@ class TensorFoldManifestAndOverlayTest {
                 assertEquals(setOf("com.phoshdroid.app.TensorFoldActivity"), launcherNames)
                 assertFalse("com.phoshdroid.app.LauncherActivity" in allActivityNames)
                 assertFalse("com.phoshdroid.app.HomeActivity" in allActivityNames)
+                assertFalse("com.phoshdroid.app.OmnihomeSettingsActivity" in allActivityNames)
                 assertFalse("com.termux.x11.MainActivity" in allActivityNames)
                 assertEquals("io.github.adrianburlacusoftware.omnihome.agent.documents", documentsProvider.getAttributeNS(androidNs, "authorities"))
             }

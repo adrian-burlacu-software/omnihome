@@ -78,6 +78,15 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Apply Omnihome's submodule patches
+        # Fixes carried on top of the pinned submodules (patches/README.md). A patch that no longer
+        # applies fails the release instead of shipping without the fix.
+        run: |
+          for p in patches/termux-x11/*.patch; do
+            echo "applying $p"
+            git -C termux-x11 apply --verbose "../$p"
+          done
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

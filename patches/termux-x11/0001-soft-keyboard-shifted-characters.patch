@@ -1,0 +1,29 @@
+diff --git i/app/src/main/java/com/termux/x11/input/InputEventSender.java w/app/src/main/java/com/termux/x11/input/InputEventSender.java
+index 3d1eb3a..9dd8d58 100644
+--- i/app/src/main/java/com/termux/x11/input/InputEventSender.java
++++ w/app/src/main/java/com/termux/x11/input/InputEventSender.java
+@@ -11,6 +11,7 @@ import static com.termux.x11.input.InputStub.*;
+ import static java.nio.charset.StandardCharsets.UTF_8;
+ 
+ import android.graphics.PointF;
++import android.view.InputDevice;
+ import android.view.KeyEvent;
+ import android.view.MotionEvent;
+ 
+@@ -193,7 +194,15 @@ public final class InputEventSender {
+         char unicode = keyCode != KEYCODE_ENTER ? (char) e.getUnicodeChar() : 0;
+         int scancode = (preferScancodes || !no_modifiers) ? e.getScanCode(): 0;
+ 
+-        if (!preferScancodes) {
++        // Omnihome: an on-screen keyboard (no hardware scancode, a virtual device) sends a shifted
++        // character as its base key plus a Shift meta state; the scancode path below forwards only
++        // the base key, so `$`, `_` and capitals arrived as `4`, `-` and lower case. A soft key that
++        // carries a printable character takes the text path instead, which presses whatever
++        // modifiers the character needs. Hardware keyboards keep their scancodes.
++        InputDevice device = e.getDevice();
++        boolean softKey = e.getScanCode() == 0 && (device == null || device.isVirtual());
++        boolean printable = unicode >= 0x20 && unicode != 0x7f;
++        if (!preferScancodes || (softKey && printable)) {
+             if (pressed && unicode != 0 && no_modifiers) {
+                 mPressedTextKeys.add(keyCode);
+                 if ((e.getMetaState() & META_ALT_RIGHT_ON) != 0)

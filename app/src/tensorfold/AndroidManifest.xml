@@ -17,6 +17,10 @@
         <activity
             android:name=".HomeActivity"
             tools:node="remove" />
+        <!-- Nor does it have desktop settings for App info's gear to open. -->
+        <activity
+            android:name=".OmnihomeSettingsActivity"
+            tools:node="remove" />
 
         <activity
             android:name="com.termux.x11.MainActivity"
