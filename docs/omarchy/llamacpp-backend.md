@@ -181,12 +181,23 @@ and the prompt, so it is now kept in a file.
 - **Where.** `omdroid-ai.sh` creates `~/.cache/omdroid/engine-kv/` in the guest and appends `--slot-save-path <dir>/` to
   the launch (unless the launch file already names one, which is then used). The proxy gets the same directory as
   `--engine-kv-dir` and a key as `--engine-kv-key`.
-- **The key** is the first 16 hex digits of a sha256 over the launch arguments, the `GGML_MOE_*` lines, and
-  `stat` (name, size, mtime) of every `.gguf` beside the model and of the engine binary. `--host`, `--port`, `-t`,
-  `-tb`, `-C`, `-Cr` and `--cpu-strict` are left out: they do not change what a prefill computes, and a docked start
-  (six threads, pinned) must not throw away the state a handheld start saved. The file name is
-  `prefix-<key>-<sha256 of the prefix, 16 hex>.bin`, so another model, launch or prompt never finds this file.
-- **First start.** No file: the warm-up prefills as before, then the proxy asks the engine to save the slot
+- **The key** is the first 16 hex digits of a sha256 over the launch arguments, the `GGML_MOE_*` lines, the model
+  and the engine binary. `ai/prefix_state_key.py` is the single derivation: `omdroid-ai.sh` runs it at every start
+  and logs `omdroid-ai: prefix state key=<16 hex>`, the bake tool imports it and the harness calls it, so a phone
+  and a workstation cannot disagree. It is content based: a model directory whose `*.gguf` names and byte sizes
+  equal a catalogue entry's `files` contributes that entry's `revision` and file sha256s, never an mtime, so the
+  same pinned download keys the same on every phone; any other model contributes the mtimes of its `*.gguf`, which
+  only the device holding the files can compute; the engine binary always contributes its content sha256 (16 MB,
+  well under a second). `--host`, `--port`, `-t`, `-tb`, `-C`, `-Cr`, `--cpu-strict` and `--slot-save-path` are
+  left out: they do not change what a prefill computes, and a docked start (six threads, pinned) must not throw
+  away the state a handheld start saved. The file name is `prefix-<key>-<sha256 of the prefix, 16 hex>.bin`, so
+  another model, launch or prompt never finds this file.
+- **After a key change** (r20 made the key content based) the states written under the previous key are renamed to
+  the new one, when exactly one old key is present in the directory: the update must not cost the user a saved
+  conversation. Two old keys mean states from different launches, and nothing can tell which one this launch
+  wrote, so nothing is renamed and the proxy drops the strangers on its next save.
+- **First start.** No file: the warm-up prefills as before, or - in the Agent APK - loads the baked seed below,
+  then the proxy asks the engine to save the slot
   (`POST /slots/0?action=save`) to `<name>.part`, hashes it, writes `<name>.sha256` and renames both into place. Other
   `prefix-*` files are removed, so one state is on disk.
 - **Every later launch** (a new session, or the relaunch after an idle release). The proxy checks the file against its
@@ -208,6 +219,46 @@ Proved on the committed aarch64 `llama-server` under qemu with the fixture model
 (`RealLlamaServerThroughTheRealScript.test_the_second_start_loads_the_prefix_the_first_one_saved`): the second start
 evaluates 4 prompt tokens where the first evaluated 757, and the first reply after each start is equal token for token,
 log-probabilities included. Device numbers are in `docs/omarchy/agent-first-load-report.md`.
+
+### The baked prefix seed
+
+Every later start loads a state the phone wrote. The first start of an install has nothing to load, so the Agent APK
+carries one: a prefix state baked on a workstation from the state a phone produced. Measured on the Fold, a first
+start with the seed behaves like a second start - about 6 s instead of 95 s.
+
+- **What it is.** `rootfs/prefix-seed/<catalogue path>/prefix.bin`, its `.sha256` sidecar and a `seed.properties`
+  manifest naming the launch key, the prompt digest, the byte count and the sha256. The directory is gitignored: it
+  is 290 MB of state, re-baked rather than committed.
+- **Why the key had to change first.** The key used to hash `stat %Y` of the weights and of `llama-server`, and both
+  differ on every phone (the download time, the overlay write time), so a state baked anywhere but the phone that
+  wrote it could never be offered. Pinned models and the engine binary are hashed by content now.
+- **How it reaches the guest.** `stageGuestPrefixSeed` (`app/build.gradle.kts`) verifies the seed against its own
+  manifest and against this tree's `warmup_system_prompt()` digest, and stages it in the **tensorfold** asset root
+  only: the desktop APK carries none of it. `GuestPrefixSeed` writes it into
+  `~/.cache/omdroid/engine-kv-seed/<catalogue path>/` once per seed version (its own recorded state; later starts
+  only stat the file), and `omdroid-prefix-state.sh` links it into `engine-kv/prefix-<key>-<digest>.bin` when the
+  key of the launch matches the manifest. A symlink, not a copy: the restore reads it once, a failed restore unlinks
+  only the link, and the next start offers the seed again. A real saved state at that name is never replaced.
+- **When it is used.** Only when the phone holds the pinned weights, nothing is saved yet, and the prompt digest of
+  the seed is this tree's. Any mismatch and the start prefills exactly as before, with one line saying why.
+- **When it must be re-baked.** Any change to the prompt (`AGENT_SYSTEM_PROMPT`, `build_system_prompt`, the warm-up
+  turn), to `ai/bin/llama-server`, to the catalogue pins, or to the launch arguments and pager environment. The
+  build checks the prompt digest and refuses to ship a stale seed with a warning, so forgetting costs the prefill
+  the seed was meant to remove, not a wrong state.
+
+```sh
+# one state file pulled off a phone that has the pinned model, and the launch file it ran under
+docs/omarchy/tools/bake-prefix-state.py \
+    --from-file ~/prefix-<key>-<digest>.bin \
+    --sha256 <the digest recorded for it> \
+    --launch ~/ai-engine            # the phone's ~/.config/omdroid/ai-engine
+docs/omarchy/tools/bake-prefix-state.py --verify-only   # what the build runs: ok, stale or corrupt
+```
+
+The file name of `--from-file` only labels where it came from: what must match is the digest in its name (the prompt
+it was written for) and its content. `--serial <serial>` pulls both files over adb instead (untested on a phone in
+this round). The tool refuses a state written for another prompt, a file whose name is not a state name, and a
+digest that does not match the bytes.
 
 ## Conversation state on disk
 

@@ -1133,3 +1133,8 @@ same mutation gate used by model downloads and reset.
   names its own `--slot-save-path` is used as written. The directory is guest data the host never reads; removing it
   costs one prefill on the next start and nothing else. `OMDROID_AI_CONVERSATION_IDLE_S` (whole seconds, `0` for never)
   overrides how long the engine must be quiet before the conversation is written.
+- The Agent APK carries a baked prefix state (its asset `guest-prefix-seed/`, installed as
+  `~/.cache/omdroid/engine-kv-seed/<catalogue path>/` once per seed version) so the FIRST engine start of an
+  install loads the system prompt instead of prefilling it. The guest links it into the state directory only when
+  the key it computes matches the seed manifest; any mismatch, and every other APK, prefills as before
+  (`docs/omarchy/llamacpp-backend.md`, "The baked prefix seed").

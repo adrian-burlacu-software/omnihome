@@ -14,18 +14,21 @@ export LANG="${LANG:-C.UTF-8}"
 export LC_ALL="${LC_ALL:-C.UTF-8}"
 
 AI_BIN_DIR="/etc/phoshdroid/ai/bin"
-AI_DIR="${AI_BIN_DIR%/bin}"
+# The key derivation, the prefix-state helpers and the model catalogue live beside this script. The
+# guest always runs it by its absolute path (/etc/phoshdroid/ai/omdroid-ai.sh, ProotCommandBuilder),
+# so this is that directory there; a checkout or a harness that runs a copy then reads its own tree
+# instead of a directory that does not exist. A session that cannot resolve it keeps prefilling.
+AI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
+[ -n "${AI_DIR:-}" ] || AI_DIR="/etc/phoshdroid/ai"
 export PATH="$AI_BIN_DIR:$HOME/.local/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
 
 # Prefix-state helpers: the key derivation lives in prefix_state_key.py, the migration after the
 # key became content based and the shipped seed placement live in omdroid-prefix-state.sh. Both
-# travel in the same overlay tree as this script; a guest without them keeps prefilling instead.
-if [ -r "$AI_DIR/omdroid-prefix-state.sh" ]; then
-    . "$AI_DIR/omdroid-prefix-state.sh"
-else
-    echo "omdroid-ai: prefix state helpers are missing ($AI_DIR/omdroid-prefix-state.sh); saved states are neither migrated nor seeded" >&2
-    prefix_state_migrate() { :; }
-    prefix_state_seed_link() { :; }
+# travel in the same overlay tree as this script, so a guest that has one has all three. A guest
+# without them keeps prefilling; the engine start says so once, further down.
+PREFIX_STATE_HELPERS="$AI_DIR/omdroid-prefix-state.sh"
+if [ -r "$PREFIX_STATE_HELPERS" ]; then
+    . "$PREFIX_STATE_HELPERS"
 fi
 
 # Fake root: /etc/phoshdroid/sudo is the client of the root broker, the second
@@ -437,9 +440,13 @@ if [ "$BACKEND" = "llamacpp" ]; then
             ENGINE_KV_KEY="$kv_key"
             [ "$kv_from_launch" -eq 1 ] || LLAMA_ARGS+=(--slot-save-path "$kv_dir/")
             echo "omdroid-ai: prefix state key=$kv_key" >&2
-            prefix_state_migrate "$kv_dir" "$kv_key"
-            kv_seed_parent="${model_arg%/*}"
-            prefix_state_seed_link "$kv_dir" "$kv_key" "$HOME/.cache/omdroid/engine-kv-seed/${kv_seed_parent##*/}"
+            if command -v prefix_state_migrate >/dev/null 2>&1; then
+                prefix_state_migrate "$kv_dir" "$kv_key"
+                kv_seed_parent="${model_arg%/*}"
+                prefix_state_seed_link "$kv_dir" "$kv_key" "$HOME/.cache/omdroid/engine-kv-seed/${kv_seed_parent##*/}"
+            else
+                echo "omdroid-ai: prefix state helpers are missing ($PREFIX_STATE_HELPERS); saved states are neither migrated nor seeded" >&2
+            fi
         fi
     fi
     if [ -z "$ENGINE_KV_DIR" ]; then
