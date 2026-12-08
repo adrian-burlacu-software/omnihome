@@ -6,7 +6,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.os.Build
 import android.os.Environment
 import android.os.FileObserver
 import android.os.Handler
@@ -44,7 +46,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.io.FileOutputStream
 import java.io.FileWriter
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.SecureRandom
 import java.util.TimeZone
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -55,6 +64,309 @@ data class HeadlessExitEvent(
     val outputTail: String,
     val atMs: Long,
 )
+
+/**
+ * Pure decision for releasing the headless AI engine under Android memory pressure.
+ *
+ * Kept free of Android framework calls so unit tests exercise every trim level,
+ * session state, and cooldown boundary directly on the JVM.
+ */
+object EngineMemoryRelease {
+    // ComponentCallbacks2 constants duplicated as plain ints so this object stays JVM-testable.
+    const val TRIM_MEMORY_RUNNING_MODERATE = 5
+    const val TRIM_MEMORY_RUNNING_LOW = 10
+    const val TRIM_MEMORY_RUNNING_CRITICAL = 15
+    const val TRIM_MEMORY_UI_HIDDEN = 20
+    const val TRIM_MEMORY_BACKGROUND = 40
+    const val TRIM_MEMORY_MODERATE = 60
+    const val TRIM_MEMORY_COMPLETE = 80
+
+    /** Minimum interval between automatic memory-pressure releases so repeated trims never thrash. */
+    const val COOLDOWN_MS = 2 * 60 * 1000L
+
+    /** Relative to the guest rootfs; `/etc/phoshdroid/ai/omdroid-ai.sh` polls this file. */
+    const val RELEASE_MARKER_PATH = "home/omarchy/.local/state/omdroid/engine/engine.release"
+
+    enum class Reason {
+        RELEASE,
+        NO_ACTIVE_AI_SESSION,
+        BELOW_CRITICAL_LEVEL,
+        IN_COOLDOWN,
+    }
+
+    data class Decision(
+        val shouldRelease: Boolean,
+        val reason: Reason,
+        val nextLastReleaseAtMs: Long?,
+    )
+
+    /**
+     * True for memory-pressure levels at or above [TRIM_MEMORY_RUNNING_CRITICAL].
+     *
+     * [TRIM_MEMORY_UI_HIDDEN] (20) sits numerically above [TRIM_MEMORY_RUNNING_CRITICAL] (15) in
+     * `ComponentCallbacks2`, but signals only that the user switched away from the UI — not memory
+     * pressure — so it must not evict a warm engine on every app switch.
+     */
+    fun isCriticalLevel(level: Int): Boolean =
+        level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND
+
+    fun decideOnTrimMemory(
+        level: Int,
+        sessionRunning: Boolean,
+        sessionKind: SessionKind?,
+        nowMs: Long,
+        lastReleaseAtMs: Long?,
+        cooldownMs: Long = COOLDOWN_MS,
+    ): Decision =
+        decide(
+            critical = isCriticalLevel(level),
+            sessionRunning = sessionRunning,
+            sessionKind = sessionKind,
+            nowMs = nowMs,
+            lastReleaseAtMs = lastReleaseAtMs,
+            cooldownMs = cooldownMs,
+        )
+
+    fun decideOnLowMemory(
+        sessionRunning: Boolean,
+        sessionKind: SessionKind?,
+        nowMs: Long,
+        lastReleaseAtMs: Long?,
+        cooldownMs: Long = COOLDOWN_MS,
+    ): Decision =
+        decide(
+            critical = true,
+            sessionRunning = sessionRunning,
+            sessionKind = sessionKind,
+            nowMs = nowMs,
+            lastReleaseAtMs = lastReleaseAtMs,
+            cooldownMs = cooldownMs,
+        )
+
+    private fun decide(
+        critical: Boolean,
+        sessionRunning: Boolean,
+        sessionKind: SessionKind?,
+        nowMs: Long,
+        lastReleaseAtMs: Long?,
+        cooldownMs: Long,
+    ): Decision {
+        if (!sessionRunning || sessionKind != SessionKind.AI) {
+            return Decision(
+                shouldRelease = false,
+                reason = Reason.NO_ACTIVE_AI_SESSION,
+                nextLastReleaseAtMs = lastReleaseAtMs,
+            )
+        }
+        if (!critical) {
+            return Decision(
+                shouldRelease = false,
+                reason = Reason.BELOW_CRITICAL_LEVEL,
+                nextLastReleaseAtMs = lastReleaseAtMs,
+            )
+        }
+        if (lastReleaseAtMs != null && nowMs >= lastReleaseAtMs && nowMs - lastReleaseAtMs < cooldownMs) {
+            return Decision(
+                shouldRelease = false,
+                reason = Reason.IN_COOLDOWN,
+                nextLastReleaseAtMs = lastReleaseAtMs,
+            )
+        }
+        return Decision(
+            shouldRelease = true,
+            reason = Reason.RELEASE,
+            nextLastReleaseAtMs = nowMs,
+        )
+    }
+
+    /** Writes `engine.release` atomically under [rootfsDir] so `omdroid-ai.sh` releases the engine. */
+    fun writeReleaseMarker(
+        rootfsDir: File,
+        epochSeconds: Long = System.currentTimeMillis() / 1000L,
+    ): File {
+        val file = File(rootfsDir, RELEASE_MARKER_PATH)
+        file.parentFile?.mkdirs()
+        val payload = "$epochSeconds\n"
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeText(payload)
+        if (!tmp.renameTo(file)) {
+            file.writeText(payload)
+            tmp.delete()
+        }
+        return file
+    }
+}
+
+/**
+ * Per-session token management, broker argument/environment wiring, and guest-shell sanitization
+ * for `omdroid-rootd.py` in headless AI sessions.
+ *
+ * Mirrors `RootBrokerToken` in `TensorFoldActivity.kt` (on `r20/durability-standalone`) using the
+ * same `<prefix>/tmp/omarchy-runtime/omdroid-root.token` path, mode `0600`, symlink checks, and
+ * 32-byte `SecureRandom` hex format so `ProotService` stays self-contained on this branch and
+ * collides with nothing when merged into `r20/integration`.
+ *
+ * Desktop sessions (`SessionKind.DESKTOP`) keep their existing unauthenticated broker command and
+ * environment unchanged.
+ */
+object RootBrokerAuth {
+    const val TOKEN_FILE_NAME = "omdroid-root.token"
+    const val GUEST_TOKEN_PATH = "/run/user/1000/$TOKEN_FILE_NAME"
+    const val FLAG_REQUIRE_TOKEN = "--require-token"
+    const val FLAG_TOKEN_FILE = "--token-file"
+    const val ENV_TOKEN_VALUE = "OMDROID_ROOTD_TOKEN"
+    const val ENV_TOKEN_FILE = "OMDROID_ROOTD_TOKEN_FILE"
+    const val ENV_REQUIRE_TOKEN = "OMDROID_ROOTD_REQUIRE_TOKEN"
+
+    val SENSITIVE_TOKEN_ENV_KEYS: Set<String> =
+        setOf(ENV_TOKEN_VALUE, ENV_TOKEN_FILE, ENV_REQUIRE_TOKEN)
+
+    private const val TOKEN_BYTES = 32
+    private val secureRandom = SecureRandom()
+
+    fun tokenFile(runtimeDir: File): File = File(runtimeDir, TOKEN_FILE_NAME)
+
+    /**
+     * Generates a fresh 32-byte random hex token and writes it atomically to
+     * `<runtimeDir>/omdroid-root.token` with mode `0600` (`rw-------`), failing closed if either
+     * the runtime directory or target file is a symlink.
+     */
+    fun writeFreshToken(runtimeDir: File): String {
+        val dirPath = runtimeDir.toPath()
+        check(!Files.isSymbolicLink(dirPath)) { "Session runtime directory is a symlink" }
+        check(runtimeDir.isDirectory || runtimeDir.mkdirs()) { "Cannot create session runtime directory" }
+        val ownerDir = PosixFilePermissions.fromString("rwx------")
+        Files.setPosixFilePermissions(dirPath, ownerDir)
+
+        val bytes = ByteArray(TOKEN_BYTES).also { secureRandom.nextBytes(it) }
+        val token = bytes.joinToString("") { "%02x".format(it) }
+        val target = tokenFile(runtimeDir)
+        val targetPath = target.toPath()
+        check(!Files.isSymbolicLink(targetPath)) { "Session broker token path is a symlink" }
+
+        val ownerOnly = PosixFilePermissions.fromString("rw-------")
+        val tmp = File(runtimeDir, ".$TOKEN_FILE_NAME.tmp.${System.nanoTime()}")
+        val tmpPath = tmp.toPath()
+        check(!Files.exists(tmpPath, LinkOption.NOFOLLOW_LINKS)) { "Temporary token path already exists" }
+        try {
+            Files.createFile(tmpPath, PosixFilePermissions.asFileAttribute(ownerOnly))
+            FileOutputStream(tmp).use { out ->
+                out.write((token + "\n").toByteArray(Charsets.US_ASCII))
+                out.fd.sync()
+            }
+            try {
+                Files.move(tmpPath, targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmpPath, targetPath, StandardCopyOption.REPLACE_EXISTING)
+            }
+            Files.setPosixFilePermissions(targetPath, ownerOnly)
+        } finally {
+            Files.deleteIfExists(tmpPath)
+        }
+        return token
+    }
+
+    /** Removes the per-session token file when not a symlink so desktop sessions never inherit it. */
+    fun clearToken(runtimeDir: File) {
+        val targetPath = tokenFile(runtimeDir).toPath()
+        if (!Files.isSymbolicLink(targetPath)) {
+            runCatching { Files.deleteIfExists(targetPath) }
+        }
+    }
+
+    /**
+     * Builds the root-broker argv for [sessionKind]. Headless AI sessions append
+     * `--require-token --token-file /run/user/1000/omdroid-root.token`; desktop sessions keep
+     * [baseCommand] untouched.
+     */
+    fun buildBrokerCommand(
+        baseCommand: List<String>,
+        sessionKind: SessionKind,
+    ): List<String> =
+        when (sessionKind) {
+            SessionKind.AI -> baseCommand + listOf(FLAG_REQUIRE_TOKEN, FLAG_TOKEN_FILE, GUEST_TOKEN_PATH)
+            SessionKind.DESKTOP -> baseCommand
+        }
+
+    /**
+     * Builds the root-broker environment for [sessionKind]. Never carries the raw secret value
+     * (`OMDROID_ROOTD_TOKEN`); for AI sessions sets `OMDROID_ROOTD_TOKEN_FILE` and
+     * `OMDROID_ROOTD_REQUIRE_TOKEN=1`, and for desktop strips all token keys.
+     */
+    fun buildBrokerEnvironment(
+        baseEnv: Map<String, String>,
+        sessionKind: SessionKind,
+    ): Map<String, String> {
+        val clean = stripTokenEnvironment(baseEnv)
+        return when (sessionKind) {
+            SessionKind.AI ->
+                clean +
+                    mapOf(
+                        ENV_TOKEN_FILE to GUEST_TOKEN_PATH,
+                        ENV_REQUIRE_TOKEN to "1",
+                    )
+            SessionKind.DESKTOP -> clean
+        }
+    }
+
+    /** Strips all root-broker token variables before an environment reaches the guest shell. */
+    fun stripTokenEnvironment(env: Map<String, String>): Map<String, String> =
+        env.filterKeys { it !in SENSITIVE_TOKEN_ENV_KEYS }
+
+    /** Strips any broker token CLI flags before an argv reaches the guest shell. */
+    fun stripTokenArguments(argv: List<String>): List<String> {
+        val out = ArrayList<String>(argv.size)
+        var i = 0
+        while (i < argv.size) {
+            val arg = argv[i]
+            when {
+                arg == FLAG_REQUIRE_TOKEN -> i += 1
+                arg == FLAG_TOKEN_FILE || arg == "--token" -> i += 2
+                arg.startsWith("$FLAG_TOKEN_FILE=") || arg.startsWith("--token=") -> i += 1
+                else -> {
+                    out.add(arg)
+                    i += 1
+                }
+            }
+        }
+        return out
+    }
+}
+
+/**
+ * [ProcessRunner] for guest proot sessions that strips broker token flags and environment
+ * variables (including any inherited from the host process) before launching the unprivileged
+ * guest shell.
+ */
+internal class SanitizedGuestProcessRunner : ProcessRunner {
+    override fun run(
+        command: List<String>,
+        environment: Map<String, String>,
+    ): ProcessResult {
+        val process = start(command, environment)
+        val output = process.inputStream.bufferedReader().readText()
+        val exitCode = process.waitFor()
+        return ProcessResult(exitCode, output)
+    }
+
+    override fun start(
+        command: List<String>,
+        environment: Map<String, String>,
+    ): Process = buildProcessBuilder(command, environment).start()
+
+    internal fun buildProcessBuilder(
+        command: List<String>,
+        environment: Map<String, String>,
+    ): ProcessBuilder {
+        val sanitizedCommand = RootBrokerAuth.stripTokenArguments(command)
+        val sanitizedEnv = RootBrokerAuth.stripTokenEnvironment(environment)
+        return ProcessBuilder(sanitizedCommand).apply {
+            redirectErrorStream(true)
+            RootBrokerAuth.SENSITIVE_TOKEN_ENV_KEYS.forEach { environment().remove(it) }
+            sanitizedEnv.forEach { (k, v) -> environment()[k] = v }
+        }
+    }
+}
 
 /**
  * Owns the host-side process of the desktop: the proot guest running the
@@ -72,6 +384,7 @@ class ProotService : Service() {
     private var androidControls: AndroidControls? = null
 
     @Volatile private var stopping = false
+    @Volatile private var lastMemoryReleaseAtMs: Long? = null
     private var destroyed = false
     private var lastStartId = 0
 
@@ -123,6 +436,7 @@ class ProotService : Service() {
                 commandBuilder = builder,
                 installedRootfsDir = File(prefixDir, "var/lib/proot-distro/installed-rootfs"),
                 distroName = GuestRuntimeAccess.selectedRoot(this).name,
+                processRunner = SanitizedGuestProcessRunner(),
             )
     }
 
@@ -178,7 +492,7 @@ class ProotService : Service() {
 
         // Same kind is already live: refresh the foreground notification and keep the session.
         if (prootProcess != null && sessionKind == requestedKind) {
-            startForeground(NOTIFICATION_ID, buildNotification())
+            promoteToForeground(buildNotification())
             return START_NOT_STICKY
         }
 
@@ -255,7 +569,7 @@ class ProotService : Service() {
             currentHeadlessModelPath = null
         }
 
-        startForeground(NOTIFICATION_ID, buildNotification())
+        promoteToForeground(buildNotification())
         coordinator.switchTo(oldProcesses) { gen ->
             if (!destroyed) startSession(gen)
         }
@@ -264,15 +578,64 @@ class ProotService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    // Log-only: whether Android ever asks this process to give memory back is a device-round question.
+    private fun promoteToForeground(notification: Notification) {
+        val serviceType =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
+            }
+        startForeground(NOTIFICATION_ID, notification, serviceType)
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        android.util.Log.i("Phoshdroid", "memory: onTrimMemory ${MemorySignals.trimLevelName(level)} ($level)")
+        val levelName = MemorySignals.trimLevelName(level)
+        android.util.Log.i("Phoshdroid", "memory: onTrimMemory $levelName ($level)")
+        val decision =
+            EngineMemoryRelease.decideOnTrimMemory(
+                level = level,
+                sessionRunning = isLiveAiSession(),
+                sessionKind = activeKind(),
+                nowMs = SystemClock.elapsedRealtime(),
+                lastReleaseAtMs = lastMemoryReleaseAtMs,
+            )
+        applyMemoryReleaseDecision(decision, "onTrimMemory($levelName/$level)")
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         android.util.Log.i("Phoshdroid", "memory: onLowMemory")
+        val decision =
+            EngineMemoryRelease.decideOnLowMemory(
+                sessionRunning = isLiveAiSession(),
+                sessionKind = activeKind(),
+                nowMs = SystemClock.elapsedRealtime(),
+                lastReleaseAtMs = lastMemoryReleaseAtMs,
+            )
+        applyMemoryReleaseDecision(decision, "onLowMemory")
+    }
+
+    private fun isLiveAiSession(): Boolean =
+        active && !stopping && currentKind == SessionKind.AI && prootProcess?.isAlive == true
+
+    private fun applyMemoryReleaseDecision(
+        decision: EngineMemoryRelease.Decision,
+        source: String,
+    ) {
+        if (!decision.shouldRelease) {
+            if (decision.reason == EngineMemoryRelease.Reason.IN_COOLDOWN) {
+                android.util.Log.i("Phoshdroid", "memory: $source skipped (engine release cooldown active)")
+            }
+            return
+        }
+        try {
+            val marker = EngineMemoryRelease.writeReleaseMarker(GuestRuntimeAccess.selectedRoot(this))
+            lastMemoryReleaseAtMs = decision.nextLastReleaseAtMs
+            android.util.Log.w("Phoshdroid", "memory: $source wrote ${marker.name} to release AI engine")
+        } catch (e: Exception) {
+            android.util.Log.w("Phoshdroid", "memory: $source could not write engine.release", e)
+        }
     }
 
     override fun onDestroy() {
@@ -552,10 +915,25 @@ class ProotService : Service() {
     private fun startBroker() {
         val builder = commandBuilder ?: return
         if (brokerProcess != null) return
+        val runtimeDir = File(builder.runtimeDir)
+        if (sessionKind == SessionKind.AI) {
+            try {
+                RootBrokerAuth.writeFreshToken(runtimeDir)
+            } catch (e: Exception) {
+                android.util.Log.w(
+                    "ProotService",
+                    "session: failed to create root-broker token; refusing to start broker: ${e.message}",
+                )
+                return
+            }
+        } else {
+            // Ensure desktop sessions never inherit an orphan AI broker token file.
+            RootBrokerAuth.clearToken(runtimeDir)
+        }
         // The session's own environment: proot needs its loader, temp dir and libraries
         // exactly as the session's proot gets them. The broker does not pass it on: every
         // command it runs gets the environment its request carries.
-        val env =
+        val baseEnv =
             when (sessionKind) {
                 SessionKind.AI ->
                     builder.buildHeadlessEnvironment(
@@ -574,11 +952,24 @@ class ProotService : Service() {
                         gpuSource = gpuSource,
                     )
             }
+        val brokerCommand =
+            RootBrokerAuth.buildBrokerCommand(
+                baseCommand = builder.buildRootBrokerCommand(bindSdcard),
+                sessionKind = sessionKind,
+            )
+        val brokerEnv =
+            RootBrokerAuth.buildBrokerEnvironment(
+                baseEnv = baseEnv,
+                sessionKind = sessionKind,
+            )
         val process =
             try {
-                ProcessBuilder(builder.buildRootBrokerCommand(bindSdcard))
+                ProcessBuilder(brokerCommand)
                     .redirectErrorStream(true)
-                    .apply { environment().putAll(env) }
+                    .apply {
+                        RootBrokerAuth.SENSITIVE_TOKEN_ENV_KEYS.forEach { environment().remove(it) }
+                        environment().putAll(brokerEnv)
+                    }
                     .start()
             } catch (e: Exception) {
                 android.util.Log.w("ProotService", "session: root-broker failed to start: ${e.message}")
@@ -663,6 +1054,7 @@ class ProotService : Service() {
     @Synchronized private fun startHeadlessProot(gen: Long) {
         val script = headlessScript
         android.util.Log.i("ProotService", "Starting headless TensorFold proot with script: $script")
+        lastMemoryReleaseAtMs = null
         active = true
         currentKind = SessionKind.AI
         currentHeadlessModelName = headlessModelName
@@ -750,6 +1142,7 @@ class ProotService : Service() {
             lastExitCode = exitCode
             lastExitAtMs = now
             lastHeadlessOutput = outputTail
+            lastMemoryReleaseAtMs = null
             active = false
             currentKind = null
             currentHeadlessModelName = null
@@ -997,11 +1390,15 @@ class ProotService : Service() {
             processes += NamedStoppable("BrokerStop", JavaProcessStoppable(proc))
         }
         brokerProcess = null
+        if (sessionKind == SessionKind.AI) {
+            commandBuilder?.let { RootBrokerAuth.clearToken(File(it.runtimeDir)) }
+        }
         return processes
     }
 
     @Synchronized private fun stopSession() {
         stopping = true
+        lastMemoryReleaseAtMs = null
         active = false
         currentKind = null
         currentHeadlessModelName = null

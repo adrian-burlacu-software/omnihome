@@ -237,16 +237,126 @@ fi
 STATE_DIR="$HOME/.local/state/omdroid"
 mkdir -p "$STATE_DIR"
 
-# Resident engine control (docs/omarchy/llamacpp-backend.md, "Warm engine"). The proxy decides when
-# the engine has been idle and writes engine.release; this script stops llama-server and waits, then
-# relaunches it when the proxy writes engine.want for the next message. The files are the whole
-# interface, so neither side needs a handle on the other process.
+# Resident engine control (docs/omarchy/llamacpp-backend.md, "Warm engine"). The proxy or host
+# writes engine.release to free engine RAM; this script stops the engine (SIGTERM then SIGKILL)
+# and waits, then relaunches on engine.want. engine.restart stops the engine, clears crash state,
+# and relaunches. engine.status records the current lifecycle state and last exit code atomically.
 ENGINE_CONTROL="$STATE_DIR/engine"
 ENGINE_PID_FILE="$ENGINE_CONTROL/engine.pid"
 ENGINE_WANT_FILE="$ENGINE_CONTROL/engine.want"
 ENGINE_RELEASE_FILE="$ENGINE_CONTROL/engine.release"
+ENGINE_RESTART_FILE="$ENGINE_CONTROL/engine.restart"
+ENGINE_STATUS_FILE="$ENGINE_CONTROL/engine.status"
 mkdir -p "$ENGINE_CONTROL"
-rm -f "$ENGINE_PID_FILE" "$ENGINE_WANT_FILE" "$ENGINE_RELEASE_FILE"
+rm -f "$ENGINE_PID_FILE" "$ENGINE_WANT_FILE" "$ENGINE_RELEASE_FILE" "$ENGINE_RESTART_FILE" "$ENGINE_STATUS_FILE"
+
+read_nonneg_int() {
+    local val="$1"
+    local def="$2"
+    case "$val" in
+        ""|*[!0-9]*) echo "$def" ;;
+        *) echo "$(( 10#$val ))" ;;
+    esac
+}
+
+read_pos_int() {
+    local val="$1"
+    local def="$2"
+    local parsed
+    parsed="$(read_nonneg_int "$val" "$def")"
+    if [ "$parsed" -gt 0 ]; then
+        echo "$parsed"
+    else
+        echo "$def"
+    fi
+}
+
+ENGINE_STOP_WAIT_S="$(read_pos_int "${OMDROID_AI_ENGINE_STOP_WAIT_S:-}" 5)"
+ENGINE_MAX_CRASHES="$(read_pos_int "${OMDROID_AI_ENGINE_MAX_CRASHES:-}" 3)"
+ENGINE_BACKOFF_BASE_S="$(read_nonneg_int "${OMDROID_AI_ENGINE_BACKOFF_BASE_S:-}" 2)"
+ENGINE_BACKOFF_MAX_S="$(read_nonneg_int "${OMDROID_AI_ENGINE_BACKOFF_MAX_S:-}" 30)"
+ENGINE_STABLE_RUN_S="$(read_pos_int "${OMDROID_AI_ENGINE_STABLE_RUN_S:-}" 60)"
+
+pid_alive() {
+    local pid="$1"
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    if [ -r "/proc/$pid/stat" ]; then
+        local stat_line rest proc_state
+        IFS= read -r stat_line < "/proc/$pid/stat" 2>/dev/null || return 1
+        rest="${stat_line##*) }"
+        proc_state="${rest%% *}"
+        [ "$proc_state" != "Z" ] || return 1
+    fi
+    return 0
+}
+
+stop_pid_escalate() {
+    local pid="$1"
+    local wait_s="$2"
+    local label="${3:-engine}"
+    local ticks=$(( wait_s * 5 ))
+    local i=0
+    pid_alive "$pid" || return 0
+    kill -TERM "$pid" 2>/dev/null || true
+    while [ "$i" -lt "$ticks" ]; do
+        pid_alive "$pid" || return 0
+        if sleep 0.2 2>/dev/null; then
+            i=$(( i + 1 ))
+        else
+            sleep 1
+            i=$(( i + 5 ))
+        fi
+    done
+    if pid_alive "$pid"; then
+        echo "omdroid-ai: $label pid $pid ignored SIGTERM after ${wait_s}s; sending SIGKILL" >&2
+        kill -KILL "$pid" 2>/dev/null || true
+    fi
+}
+
+compute_backoff_s() {
+    local crashes="$1"
+    local base="$ENGINE_BACKOFF_BASE_S"
+    local max="$ENGINE_BACKOFF_MAX_S"
+    if [ "$base" -le 0 ] || [ "$max" -le 0 ]; then
+        echo 0
+        return
+    fi
+    local delay="$base"
+    local step=1
+    while [ "$step" -lt "$crashes" ] && [ "$delay" -lt "$max" ]; do
+        delay=$(( delay * 2 ))
+        step=$(( step + 1 ))
+    done
+    if [ "$delay" -gt "$max" ]; then
+        delay="$max"
+    fi
+    echo "$delay"
+}
+
+write_engine_status() {
+    local st="$1"
+    local recoverable="$2"
+    local rc="$3"
+    local crashes="$4"
+    local backoff="$5"
+    local reason="$6"
+    local pid="$7"
+    local now tmp pid_json
+    now="$(date +%s 2>/dev/null || echo 0)"
+    tmp="$ENGINE_STATUS_FILE.tmp.$$"
+    if [ -n "$pid" ]; then
+        pid_json="$pid"
+    else
+        pid_json="null"
+    fi
+    if printf '{"state":"%s","recoverable":%s,"exit_code":%s,"crashes":%s,"max_crashes":%s,"backoff_s":%s,"pid":%s,"reason":"%s","updated_at":%s}\n' \
+        "$st" "$recoverable" "$rc" "$crashes" "$ENGINE_MAX_CRASHES" "$backoff" "$pid_json" "$reason" "$now" > "$tmp" 2>/dev/null; then
+        mv -f "$tmp" "$ENGINE_STATUS_FILE" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+    else
+        rm -f "$tmp" 2>/dev/null || true
+    fi
+}
 
 # Idle release, in seconds: OMDROID_AI_ENGINE_IDLE_TIMEOUT_S, else ~/.config/omdroid/ai-engine-idle,
 # else 900 (fifteen minutes). 0 keeps the engine resident for the whole session.
@@ -292,87 +402,216 @@ PROXY_PID=$!
 
 ENGINE_PID=""
 TEE_PID=""
-RELEASE_WATCH_PID=""
+CONTROL_POLL_PID=""
+ENGINE_NAME="vulkan_tf"
+if [ "$BACKEND" = "llamacpp" ]; then
+    ENGINE_NAME="llama-server"
+fi
+
 cleanup() {
-    if [ -n "$RELEASE_WATCH_PID" ]; then
-        kill "$RELEASE_WATCH_PID" 2>/dev/null || true
-        wait "$RELEASE_WATCH_PID" 2>/dev/null || true
+    if [ -n "$CONTROL_POLL_PID" ]; then
+        kill "$CONTROL_POLL_PID" 2>/dev/null || true
+        wait "$CONTROL_POLL_PID" 2>/dev/null || true
+        CONTROL_POLL_PID=""
     fi
     if [ -n "$ENGINE_PID" ]; then
-        kill "$ENGINE_PID" 2>/dev/null || true
+        stop_pid_escalate "$ENGINE_PID" "$ENGINE_STOP_WAIT_S" "$ENGINE_NAME"
         wait "$ENGINE_PID" 2>/dev/null || true
+        ENGINE_PID=""
+    fi
+    rm -f "$ENGINE_PID_FILE"
+    if [ -n "$ENGINE_SOCKET" ]; then
+        rm -f "$ENGINE_SOCKET"
     fi
     exec 4>&- 2>/dev/null || true
     if [ -n "$TEE_PID" ]; then
         wait "$TEE_PID" 2>/dev/null || true
+        TEE_PID=""
     fi
     if [ -n "${PROXY_PID:-}" ]; then
-        kill "$PROXY_PID" 2>/dev/null || true
+        stop_pid_escalate "$PROXY_PID" "$ENGINE_STOP_WAIT_S" "proxy"
         wait "$PROXY_PID" 2>/dev/null || true
+        PROXY_PID=""
     fi
 }
 trap cleanup EXIT
 trap "exit 130" INT
 trap "exit 143" TERM
 
+wait_for_relaunch() {
+    local capped="$1"
+    local backoff_s="$2"
+    local entered_at="$SECONDS"
+    while :; do
+        if ! pid_alive "$PROXY_PID"; then
+            return 1
+        fi
+        if [ -f "$ENGINE_RELEASE_FILE" ]; then
+            rm -f "$ENGINE_RELEASE_FILE" "$ENGINE_RESTART_FILE"
+            CRASH_COUNT=0
+            capped=0
+            backoff_s=0
+            write_engine_status "cold" "true" "$ENGINE_RC" "0" "0" "released" ""
+            echo "omdroid-ai: release marker received while stopped; engine state reset to cold" >&4
+            continue
+        fi
+        if [ -f "$ENGINE_RESTART_FILE" ]; then
+            rm -f "$ENGINE_RESTART_FILE" "$ENGINE_WANT_FILE"
+            CRASH_COUNT=0
+            write_engine_status "restarting" "true" "$ENGINE_RC" "0" "0" "restart" ""
+            echo "omdroid-ai: restart requested while stopped; clearing state and relaunching $ENGINE_NAME" >&4
+            return 0
+        fi
+        if [ -f "$ENGINE_WANT_FILE" ]; then
+            if [ "$capped" -eq 1 ]; then
+                rm -f "$ENGINE_WANT_FILE"
+                echo "omdroid-ai: ignoring engine.want after crash cap ($ENGINE_MAX_CRASHES); write engine.restart to retry" >&4
+            else
+                local elapsed=$(( SECONDS - entered_at ))
+                if [ "$elapsed" -lt "$backoff_s" ]; then
+                    local remain=$(( backoff_s - elapsed ))
+                    echo "omdroid-ai: waiting ${remain}s backoff before relaunching $ENGINE_NAME" >&4
+                    while [ "$(( SECONDS - entered_at ))" -lt "$backoff_s" ]; do
+                        pid_alive "$PROXY_PID" || return 1
+                        [ ! -f "$ENGINE_RELEASE_FILE" ] || break
+                        [ ! -f "$ENGINE_RESTART_FILE" ] || break
+                        sleep 0.2 2>/dev/null || sleep 1
+                    done
+                    if [ -f "$ENGINE_RELEASE_FILE" ] || [ -f "$ENGINE_RESTART_FILE" ]; then
+                        continue
+                    fi
+                fi
+                rm -f "$ENGINE_WANT_FILE"
+                echo "omdroid-ai: a message needs the engine; relaunching $ENGINE_NAME" >&4
+                return 0
+            fi
+        fi
+        sleep 0.2 2>/dev/null || sleep 1
+    done
+}
+
 # Tee engine output to ai.log while keeping cleanup traps active so the chat
-# proxy always exits when the engine ends or receives a signal.
+# proxy stays alive across recoverable engine exits and stops when the session ends.
 exec 3>&1
 exec 4> >(tee "$AI_LOG" >&3 3>&-)
 TEE_PID=$!
 exec 3>&-
 
 ENGINE_RC=0
+CRASH_COUNT=0
 if [ "$BACKEND" = "llamacpp" ]; then
     echo "omdroid-ai: llama-server for $MODEL_CHOICE on $ENGINE_DESC, pager pool ${GGML_MOE_POOL:-unset}, idle release ${ENGINE_IDLE_TIMEOUT}s" >&4
-    # The engine is resident: started once here, kept across messages and chats, never restarted per
-    # request. It is only stopped when the proxy says it has been idle, and this loop relaunches it
-    # when the next message asks for it. A death nobody asked for is a crash, and ends the session
-    # exactly as before.
-    while :; do
-        rm -f "$ENGINE_WANT_FILE"
+fi
+
+# The engine is resident: started once here, kept across messages and chats, never restarted per
+# request. Idle or memory-pressure release stops it with SIGTERM then SIGKILL and waits for
+# engine.want. An unexpected non-zero exit keeps the proxy alive, records status, and relaunches
+# on engine.want with bounded backoff until the consecutive crash cap is reached. engine.restart
+# stops the engine, clears crash state, and relaunches.
+while :; do
+    if [ -f "$ENGINE_RELEASE_FILE" ]; then
+        rm -f "$ENGINE_RELEASE_FILE" "$ENGINE_RESTART_FILE"
+        CRASH_COUNT=0
+        write_engine_status "cold" "true" "$ENGINE_RC" "0" "0" "released" ""
+        echo "omdroid-ai: engine released before launch; waiting for the next message" >&4
+        wait_for_relaunch 0 0 || break
+        continue
+    fi
+    rm -f "$ENGINE_WANT_FILE" "$ENGINE_RESTART_FILE" "$ENGINE_PID_FILE"
+    if [ -n "$ENGINE_SOCKET" ]; then
+        rm -f "$ENGINE_SOCKET"
+    fi
+    LAUNCH_AT="$SECONDS"
+    if [ "$BACKEND" = "llamacpp" ]; then
         (
             exec 4>&-
             exec "$LLAMA_BIN" "${LLAMA_ARGS[@]}"
         ) >&4 2>&1 &
-        ENGINE_PID=$!
-        printf '%s\n' "$ENGINE_PID" > "$ENGINE_PID_FILE"
+    else
         (
-            while [ ! -f "$ENGINE_RELEASE_FILE" ]; do sleep 1; done
-            kill -TERM "$ENGINE_PID" 2>/dev/null || true
-        ) &
-        RELEASE_WATCH_PID=$!
-        wait "$ENGINE_PID"
-        ENGINE_RC=$?
-        ENGINE_PID=""
-        rm -f "$ENGINE_PID_FILE"
-        kill "$RELEASE_WATCH_PID" 2>/dev/null || true
-        wait "$RELEASE_WATCH_PID" 2>/dev/null || true
-        RELEASE_WATCH_PID=""
-        [ -f "$ENGINE_RELEASE_FILE" ] || break
-        rm -f "$ENGINE_RELEASE_FILE"
-        echo "omdroid-ai: engine released after ${ENGINE_IDLE_TIMEOUT}s without a message (exit $ENGINE_RC); waiting for the next one" >&4
-        while [ ! -f "$ENGINE_WANT_FILE" ]; do sleep 1; done
-        rm -f "$ENGINE_WANT_FILE"
-        echo "omdroid-ai: a message needs the engine; relaunching llama-server" >&4
-    done
-else
+            exec 4>&-
+            exec "$TF_BIN" serve "$MODEL_DIR" \
+                --no-pack \
+                --max-context 2048 \
+                --host 127.0.0.1 \
+                --port 8080
+        ) >&4 2>&1 &
+    fi
+    ENGINE_PID=$!
+    printf '%s\n' "$ENGINE_PID" > "$ENGINE_PID_FILE"
+    write_engine_status "running" "true" "0" "$CRASH_COUNT" "0" "started" "$ENGINE_PID"
     (
         exec 4>&-
-        exec "$TF_BIN" serve "$MODEL_DIR" \
-            --no-pack \
-            --max-context 2048 \
-            --host 127.0.0.1 \
-            --port 8080
-    ) >&4 2>&1 &
-    ENGINE_PID=$!
-    exec 4>&-
+        while [ ! -f "$ENGINE_RELEASE_FILE" ] && [ ! -f "$ENGINE_RESTART_FILE" ]; do
+            pid_alive "$ENGINE_PID" || exit 0
+            sleep 0.2 2>/dev/null || sleep 1
+        done
+        stop_pid_escalate "$ENGINE_PID" "$ENGINE_STOP_WAIT_S" "$ENGINE_NAME"
+    ) &
+    CONTROL_POLL_PID=$!
     wait "$ENGINE_PID"
     ENGINE_RC=$?
     ENGINE_PID=""
-fi
+    rm -f "$ENGINE_PID_FILE"
+    if [ -n "$ENGINE_SOCKET" ]; then
+        rm -f "$ENGINE_SOCKET"
+    fi
+    if [ -n "$CONTROL_POLL_PID" ]; then
+        kill "$CONTROL_POLL_PID" 2>/dev/null || true
+        wait "$CONTROL_POLL_PID" 2>/dev/null || true
+        CONTROL_POLL_PID=""
+    fi
+
+    if [ -f "$ENGINE_RELEASE_FILE" ]; then
+        rm -f "$ENGINE_RELEASE_FILE" "$ENGINE_RESTART_FILE"
+        CRASH_COUNT=0
+        write_engine_status "cold" "true" "$ENGINE_RC" "0" "0" "released" ""
+        echo "omdroid-ai: engine released after ${ENGINE_IDLE_TIMEOUT}s without a message (exit $ENGINE_RC); waiting for the next one" >&4
+        wait_for_relaunch 0 0 || break
+        continue
+    fi
+
+    if [ -f "$ENGINE_RESTART_FILE" ]; then
+        rm -f "$ENGINE_RESTART_FILE" "$ENGINE_WANT_FILE"
+        CRASH_COUNT=0
+        write_engine_status "restarting" "true" "$ENGINE_RC" "0" "0" "restart" ""
+        echo "omdroid-ai: restart requested (exit $ENGINE_RC); clearing state and relaunching $ENGINE_NAME" >&4
+        continue
+    fi
+
+    if [ "$ENGINE_RC" -eq 0 ]; then
+        write_engine_status "stopped" "false" "0" "$CRASH_COUNT" "0" "clean_exit" ""
+        break
+    fi
+
+    if [ "$ENGINE_RC" -eq 137 ]; then
+        if [ "$BACKEND" = "llamacpp" ]; then
+            echo "omdroid-ai: llama-server was killed (SIGKILL), most likely by the low-memory killer: lower pager.pool for this model in models.json or close other apps" >&2
+        else
+            echo "omdroid-ai: vulkan_tf was killed (SIGKILL), most likely by the low-memory killer: close other apps or choose a smaller model" >&2
+        fi
+    fi
+
+    RUN_DURATION=$(( SECONDS - LAUNCH_AT ))
+    if [ "$RUN_DURATION" -ge "$ENGINE_STABLE_RUN_S" ]; then
+        CRASH_COUNT=0
+    fi
+    CRASH_COUNT=$(( CRASH_COUNT + 1 ))
+    CRASH_REASON="exit"
+    if [ "$ENGINE_RC" -eq 137 ]; then
+        CRASH_REASON="sigkill_lmk"
+    fi
+
+    if [ "$CRASH_COUNT" -ge "$ENGINE_MAX_CRASHES" ]; then
+        write_engine_status "failed" "false" "$ENGINE_RC" "$CRASH_COUNT" "0" "crash_limit" ""
+        echo "omdroid-ai: $ENGINE_NAME crashed (exit $ENGINE_RC), crash $CRASH_COUNT/$ENGINE_MAX_CRASHES; cap reached, keeping proxy alive without auto-relaunch" >&4
+        wait_for_relaunch 1 0 || break
+    else
+        BACKOFF_S="$(compute_backoff_s "$CRASH_COUNT")"
+        write_engine_status "crashed" "true" "$ENGINE_RC" "$CRASH_COUNT" "$BACKOFF_S" "$CRASH_REASON" ""
+        echo "omdroid-ai: $ENGINE_NAME exited unexpectedly (exit $ENGINE_RC, crash $CRASH_COUNT/$ENGINE_MAX_CRASHES); keeping proxy alive, waiting for engine.want (backoff ${BACKOFF_S}s)" >&4
+        wait_for_relaunch 0 "$BACKOFF_S" || break
+    fi
+done
 exec 4>&-
-if [ "$BACKEND" = "llamacpp" ] && [ "$ENGINE_RC" -eq 137 ]; then
-    echo "omdroid-ai: llama-server was killed (SIGKILL), most likely by the low-memory killer: lower pager.pool for this model in models.json or close other apps" >&2
-fi
 exit "$ENGINE_RC"
