@@ -236,7 +236,9 @@ fi
 # Android). Each is a plain bash script that returns within a few seconds and
 # starts any long-running helper in the background itself. A failing hook is
 # logged and never stops the session.
-# Omnihome: `omarchy update` also updates the Android app (post-update hook).
+# Omnihome: `omarchy update` updates the app, desktop included (omnihome-update-route.sh), and
+# Omarchy's post-update hook does the same where omarchy-update runs in full.
+bash /etc/phoshdroid/complete/omnihome-update-route.sh || echo "omnihome-update-route rc=$?"
 mkdir -p "$HOME/.config/omarchy/hooks/post-update.d"
 ln -sfn /etc/phoshdroid/complete/omnihome-post-update.sh "$HOME/.config/omarchy/hooks/post-update.d/90-omnihome-app"
 
