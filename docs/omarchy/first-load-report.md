@@ -2,7 +2,8 @@
 
 Measured 2026-12-08 on `perf/first-load` (base `43dee9c`), in three rounds. Two cases: the
 first start after an install, which unpacks the images, and every cold start after it.
-Round 2 is steps 4 to 6 under "What changed"; round 3 is step 7 and "A framed image".
+Round 2 is steps 4 to 6 under "What changed"; round 3 is steps 7 and 8 and "A framed
+image".
 
 No APK can be built from this tree (the signed graphics package is not published,
 issue #129), so nothing here was measured inside the app. The extraction numbers come
@@ -46,7 +47,8 @@ clears it.
 | Round 2: a framed image through the packager | **STOPPED**: the packager refuses without the signed graphics package (issue #129). Size cost measured |
 | Round 2: guest scripts without `cmp` | PASS in the harness with `cmp` and `diff` shadowed. In a guest: **PENDING**, same reason |
 | Round 3: the current image in frames, without the packager | PASS: same decompressed stream (sha256), same tree (`52154ad5e22fa07f`, 68,343 entries) |
-| Round 3: frames decompressed side by side | PASS on the host: decompression 3.46 s → 1.33 s with three decoders, extraction 5.4 s → 4.6 s. On the Fold: **PENDING**, the phone is still off the network |
+| Round 3: frames decompressed side by side | PASS on the Fold: decompression 6,828 ms streaming → 1,705 ms with three decoders (2,608 → 1,283 ms at two and six); extraction warm 7,660-11,121 ms → 5,408-5,744 ms. Same tree on the phone |
+| Round 3: the second decoding stage removed again | PASS: same tree on the phone for both real images and the framed image; extraction equal to step 5 rested, within the noise warm |
 
 ## The images
 
@@ -365,6 +367,24 @@ each.
 
 What it does for such an image is in "A framed image" below.
 
+### 8. The second decoding stage is gone again (round 3)
+
+Round 2 gave the decoder a thread of its own behind a read-ahead stage ([step 5]). It
+measured no gain on the phone, and this round's series said the same: on a rested phone
+the guest image took 4,031 ms with the reading thread alone and 3,862 ms with the decoder
+thread; on a warm one, 5,721 against 5,933 ms. Only about a fifth of a warm extraction is
+left beside the decoder, and the copy between the two threads costs that much. Step 5's
+own section said to revert it if the series did not show it faster, so it goes
+(`eb2fbc6`): a single-stream image is decoded on the walking thread behind a 256 KiB
+buffer again, as in step 4. The reading thread in front of the decoder ([step 4]) stays,
+because it measured a gain on the bootstrap (1,204 ms of round 1's build against
+1,067-1,101 ms). The frame reader ([step 7]) still decodes its frames on threads of its
+own, which the phone does show, below.
+
+Final tree, on the Fold: the guest image `52154ad5e22fa07f`, the bootstrap
+`c7bde8060c19da8c` and the framed image the same guest tree, all three unpacked on the
+phone, so the reverts changed nothing in what lands on disk.
+
 ### What a first start should cost now
 
 Arithmetic from the medians above, not a measurement:
@@ -385,7 +405,8 @@ larger; the in-app figure is PENDING.
 Round 2 leaves this table as it is. Step 4's gain on the guest image is not cleanly
 measured and step 5 has no device number yet. The table is also made of warm-phone
 medians: on a rested phone round 1's build unpacked the guest image in 4.7 s (one run).
-Round 3 is not in it either: step 7 needs a framed image, and the phone to time it on.
+Round 3 is not in it either: step 7 needs a framed image, and the phone's storage is
+the floor under those numbers (828 MB/s sustained, 4.3 s for the image alone).
 
 ## A framed image
 
@@ -479,12 +500,52 @@ The host spends its time in its file system, not in the decoder, and still gains
 0.9 s from the 16 MiB frames. On the phone the decoder is the larger part: 4.9 s of a
 warm run that took 8.07 s.
 
-**On the Fold: PENDING.** The phone has been off the network since 08:46 UTC, before any
-of this existed. A watcher is waiting for it with the series written: the framed image
-pushed beside the bench, then step 4, step 5 and step 7 on a rested phone, step 7 with a
-96 MiB budget, the decoders alone at two, three and four threads, and the framed image's
-tree digest as unpacked on the phone. Whatever it gets is added here; the command is in
-the Unverified table.
+**Frames decompressed side by side: the decoders alone, on the Fold**
+(`ExtractBench frames`; the phone was already warm from the series before, thermal
+status 1, its large cores capped at 3.19 GHz):
+
+| Configuration | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| shipped image, streaming decoder | 6,828 ms | |
+| 16 MiB frames, 2 decoders, 128 MiB budget | 2,608 ms | 1,795 ms |
+| 16 MiB frames, 3 decoders, 128 MiB budget | 1,705 ms | 1,772 ms |
+| 16 MiB frames, 4 decoders, 192 MiB budget | 1,287 ms | |
+| 16 MiB frames, 6 decoders, 256 MiB budget | 1,283 ms | |
+
+On the phone the decoders scale, which is why the frames pay there and not on the host.
+The budget matters as much as the count: with 64 MiB (what a 256 MiB heap allows) two
+decoders ran at 3,876 and 3,843 ms, no better than the streaming decoder, because two
+frames are all that fit. A 128 MiB budget is what the Fold's 512 MiB heap gives.
+
+**The whole extraction, on the Fold**, old build (step 5, the image as shipped) against
+the new one (step 7, the same image in 16 MiB frames). Back to back, thermal status 2 to
+3, the phone's large cores capped at 1.22 GHz: the warm phone a first start would meet.
+
+| Run | Old (ms) | New framed (ms) |
+| --- | ---: | ---: |
+| 1 | 7,660 | 5,408 |
+| 2 | 9,427 | 5,641 |
+| 3 | 9,403 | 5,637 |
+| 4 | 11,121 | 5,744 |
+
+And on a rested phone, one run each, in the order they were taken: the shipped image took
+4,785 ms (round 1's build), 4,031 (step 4), 3,862 (step 5) and 3,835 (step 7, extractor
+defaults); the framed image took 3,424 ms with a 96 MiB budget. So rested, the frames are
+the equal of the decoder-thread build and no more; warm, they are the only build that
+holds up. Both are one run each and the phone was warm from the first series; the
+back-to-back table above is the evidence that a run order cannot explain away.
+
+**The floor under it is the storage.** A bulk write on the phone, the size of the image
+(`fsprobe.sh 0 3400`: 3,400 MiB in files of 512 MiB, then a sync):
+
+| Written | Seconds | Rate |
+| --- | ---: | ---: |
+| 512 MiB | 0.25 | 2.1 GB/s (absorbed by memory) |
+| 3,400 MiB | 1.92 | 828 MB/s, sustained |
+
+3.5 GB at that rate is 4.3 s, which is where the old build sits on the phone and what the
+frames get under by decoding on several threads while the writers work. The next
+useful cut is not the decoder.
 
 **What shipping it would take.**
 
@@ -496,15 +557,22 @@ the Unverified table.
 
   | Frames | Size cost | Held for three decoders | With the heap budget as it is |
   | --- | ---: | ---: | --- |
-  | 16 MiB | +8.27 % (82.7 MB) | 96 MiB | Two decoders on a 256 MiB heap (64 MiB budget), three on a 512 MiB heap |
-  | 32 MiB | +5.05 % (50.5 MB) | about 190 MiB | Streams on a 256 MiB heap; two decoders on a 512 MiB heap |
-  | 64 MiB | +2.91 % (29.0 MB) | about 380 MiB | Always streams |
+  | 16 MiB | +8.27 % (82.7 MB) | 96 MiB | Three decoders on a 512 MiB heap (128 MiB budget); one stream on a 256 MiB heap |
+  | 32 MiB | +5.05 % (50.5 MB) | about 190 MiB | Three decoders on a 512 MiB heap (192 MiB budget is over the default); more than one stream on a 256 MiB heap |
+  | 64 MiB | +2.91 % (29.0 MB) | about 380 MiB | Streams on a 512 MiB heap |
 
-  Frames of 32 or 64 MiB would need their buffers outside the Java heap
-  (`android.os.SharedMemory`). That is not built: it cannot run on a JVM, and the phone
-  was away.
+  The budget is a quarter of the heap, 128 MiB at most, and a frame may be a quarter of
+  the budget. Frames of 32 or 64 MiB at three decoders would need their buffers outside
+  the Java heap (`android.os.SharedMemory`). That is not built: it cannot run on a JVM,
+  and the phone's heap budget would have to be raised with it.
 - **The digest moves with the container.** The asset's sha256 is the framed file's, so
   whatever pins the image digest has to be produced from the framed file.
+- **A judgement to make.** The frames cost 8.3 % of the asset (82.7 MB) for a first start
+  that the phone's own storage bounds. Rested, they saved nothing over the decoder-thread
+  build; warm, they saved 2.3 to 5.4 s of a 7.7 to 11.1 s extraction. Whether that is
+  worth it is the owner's call, and the in-app number ([Unverified](#unverified)) is what
+  should decide it.
+
 
 ## Unverified
 
@@ -519,7 +587,7 @@ the Unverified table.
 | Step 5 on the Fold (decoder on its own thread), and whether it beats step 4 | The phone left the network at 08:46 UTC, two runs into the series | Build each commit's bench with `extract-bench/build.sh`, then `GAP=40 TABLET_SERIAL=<serial> docs/omarchy/tools/extract-bench/series.sh rootfs.bin 4 r1=<dir> step4=<dir> step5=<dir> floor=<dir>:decode`. Revert `f53ad82` if step 5 is not the faster one |
 | Step 4's gain on the guest image | Its series warmed the phone from thermal status 0 to 2 | The same series: it rests the phone before every run |
 | The `cmp` fix inside a guest, and what its `sha256sum` starts cost on a miss | The phone was gone before the probe | Put `ui-miss-probe.sh` and the old and new `omdroid-ui.sh` in the guest's `/tmp`, then `gx.sh 'UI_SCRIPTS="old=/tmp/old.sh new=/tmp/new.sh" RUNS=5 bash /tmp/ui-miss-probe.sh'`. It works on a scratch copy and removes it |
-| What decoding frames side by side saves on the Fold (step 7) | The phone has been off the network since 08:46 UTC | `reframe-image.py rootfs.bin rootfs-f16.bin`, `adb push` it to `/data/local/tmp/omdroid-extract-bench/`, then `GAP=40 TABLET_SERIAL=<serial> docs/omarchy/tools/extract-bench/series.sh rootfs.bin 4 step5=<dir> step7=<dir>:extract:/data/local/tmp/omdroid-extract-bench/rootfs-f16.bin`. Remove the pushed file afterwards |
+| A first start inside the app with a framed image | No APK (issue #129), and the framed asset is not shipped | Build with the packager writing frames, install on a phone with no guest, read the same markers as above |
 | The frame budget inside the app: 64 MiB of a 256 MiB heap, beside everything else a first start allocates | No APK (issue #129) | A first start of a build that carries a framed image |
 | The packager writing the frames | The packager cannot run here (issue #129) | Have it write frames at build time. The image must give the stream digest and the tree digest above |
 | Any other device, including the slower tablet where a first start took minutes | Not touched | Run the bench there: it needs no install and no wipe |
@@ -527,9 +595,9 @@ the Unverified table.
 ## Left on the table
 
 - **The shipped image is still one frame**, decoded on one thread (4.9 s warm). The
-  extractor decodes frames side by side (step 7) and `reframe-image.py` makes a framed
-  image from a built one, but the packager does not write frames (issue #129), and what
-  the frames save on the phone is not measured yet.
+  extractor decodes frames side by side (step 7, 6,828 → 1,705 ms of decompression on
+  the phone) and `reframe-image.py` makes a framed image from a built one, but the
+  packager does not write frames (issue #129) and nothing ships a framed image yet.
 - **Frame buffers come out of the Java heap**, which holds a framed image to 16 MiB
   frames (+8.3 % size) on a 256 MiB heap. Buffers outside the heap would allow 64 MiB
   frames (+2.9 %).
