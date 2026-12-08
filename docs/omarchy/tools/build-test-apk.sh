@@ -12,7 +12,7 @@
 #
 # Never use this APK for a release: the cohort is not the desktop one.
 #
-#   TABLET_SERIAL=100.85.66.247:45591 docs/omarchy/tools/build-test-apk.sh
+#   TABLET_SERIAL=<tablet-adb-address> docs/omarchy/tools/build-test-apk.sh
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
