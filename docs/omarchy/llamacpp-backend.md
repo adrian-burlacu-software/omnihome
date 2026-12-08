@@ -223,8 +223,10 @@ log-probabilities included. Device numbers are in `docs/omarchy/agent-first-load
 ### The baked prefix seed
 
 Every later start loads a state the phone wrote. The first start of an install has nothing to load, so the Agent APK
-carries one: a prefix state baked on a workstation from the state a phone produced. Measured on the Fold, a first
-start with the seed behaves like a second start - about 6 s instead of 95 s.
+carries one: a prefix state baked on a workstation from the state a phone produced. Measured on the Fold with nothing
+saved on the phone (`0.1.23-alpha-test`), a first start with the seed had the engine ready after 6.27 s instead of
+95.2 s: model loaded in 5.29 s, the seed restored at 5.81 s, a 4-token tail in 0.45 s, and the one-time copy of the
+seed into the guest took 0.62 s.
 
 - **What it is.** `rootfs/prefix-seed/<catalogue path>/prefix.bin`, its `.sha256` sidecar and a `seed.properties`
   manifest naming the launch key, the prompt digest, the byte count and the sha256. The directory is gitignored: it

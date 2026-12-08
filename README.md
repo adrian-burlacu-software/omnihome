@@ -147,8 +147,12 @@ a stale state. It is used only when everything matches: the pinned weights
 present, nothing saved yet, this tree's prompt. Any mismatch and the start
 prefills as before and logs why. Re-bake it when the prompt, the engine binary,
 the catalogue pins or the launch arguments change; the build refuses to ship a
-seed whose prompt digest is stale. First start with the seed on the phone:
-<!-- MEASURED-FIRST-START --> The seed ships uncompressed, because zstd would
+seed whose prompt digest is stale. Measured on the owner's foldable with nothing
+saved on the phone (`0.1.23-alpha-test`, from the phone's own logs): the engine
+was ready **6.27 s** after it started -- model loaded in 5.29 s, the shipped state
+restored at 5.81 s and a 4-token tail in 0.45 s -- against 95.2 s for a first start
+without it, and copying the seed into the guest took 0.62 s, once. The seed ships
+uncompressed, because zstd would
 save only 7 %: the Agent APK grows from about 396 MB to about 686 MB, and on the
 phone it occupies about 290 MB of app data once. The desktop APK is unchanged.
 
@@ -360,7 +364,7 @@ foldable.
 | Qwen4-35B-A3B runs on a phone | real `llama-server` + real proxy in the guest, one streamed completion | health 200, answer streamed to the end, 8.8 tok/s generation, 10.2 tok/s prompt eval, no process left behind |
 | A first start unpacks the guest image in one streaming pass | the app's own extractor classes on the Fold under `app_process`, medians of 3-7 runs | 16.2 s plus a payload copy becomes about 8.1 s (prefix 0.94 s, host runtime 0.94 s, guest image 8.07 s); in-app start PENDING |
 | The agent skips the 982-token prefill after the first start | the phone's `ai.log`, `0.1.22-alpha-test` | engine ready 95.2 s (5.57 s weights, 89.5 s prefill at 11 tok/s), then 6.2 s (5.35 s load, state restored, 4-token tail in 0.46 s) |
-| The instructions' prefilled state ships in the Agent APK | first start on the phone with the seed | <!-- MEASURED-FIRST-START --> |
+| The instructions' prefilled state ships in the Agent APK | first start on the phone with nothing saved, `0.1.23-alpha-test`, the phone's `ai.log` and logcat | engine ready 6.27 s (5.29 s load, shipped state restored, 4-token tail in 0.45 s) against 95.2 s without it; seed copied into the guest in 0.62 s, once |
 
 The full evidence, per row, with the log lines and the reports they come from, is
 in `docs/omarchy/` -- the `r*`-report files for the desktop rounds and
@@ -503,10 +507,11 @@ and the terminal version:
 
 **Agent**
 
-- **The chat and the voice were verified on the host, not on a phone.** The r20
-  surface and the voice bridge's chunking ran against a harness and a stand-in
-  bridge; real microphone capture, the recogniser's cadence, text-to-speech and
-  the splash's motion have not been judged on hardware.
+- **Voice has not been judged on a phone.** The r20 chat has run on the owner's
+  foldable (`0.1.22-alpha-test` and `0.1.23-alpha-test`), but the voice bridge's
+  chunking ran against a harness and a stand-in bridge; real microphone capture,
+  the recogniser's cadence, text-to-speech and the splash's motion have not been
+  judged on hardware.
 - **The Qwen4 numbers come from one device.** 8.8 tok/s generation, 10.2 tok/s
   prompt evaluation and a seven-minute cold load were measured on a Galaxy Z Fold
   with 12 GB of RAM. A slower phone, a hotter phone or less free RAM changes all

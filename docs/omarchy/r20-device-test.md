@@ -1,7 +1,7 @@
 # r20 device bring-up — what blocked the agent APK and how it was cleared
 
 Round r20's code (voice bridge + chat UI) is host-verified. This records the device
-attempt on the tablet (SM-F976B, `<tablet-adb-address>`) and the runtime gates that
+attempt on the tablet (`<tablet-adb-address>`) and the runtime gates that
 stood between a built APK and a running session.
 
 ## Status
