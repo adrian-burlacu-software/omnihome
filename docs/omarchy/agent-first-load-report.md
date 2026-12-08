@@ -211,7 +211,7 @@ The four questions, with what is measured, what is derived and what is PENDING:
 
 | question | measured | on the Fold |
 |---|---|---|
-| 1. How big is a saved state, and what do saving and loading cost? | qemu, fixture: 1,733,948 bytes for 757 tokens (2,291 per token). Engine save 4 ms, engine restore 9 to 11 ms, digest check 1 to 7 ms (4 runs). | **PENDING.** Derived: 40 layers x (512 + 512) values x 2 bytes = 81,920 bytes per token, so 80.4 MB for the 982-token prefix and 335.5 MB for a full 4,096-token context. The fixture's file is 12 % larger than the same count for its own shape, and that remainder was not traced: read 80 MB as 80 to 90. |
+| 1. How big is a saved state, and what do saving and loading cost? | qemu, fixture: 1,733,948 bytes for 757 tokens and 2,133,520 for 897 (2,291 and 2,379 per token, so not a fixed number of bytes per token). Engine save 4 ms, engine restore 9 to 13 ms, digest check 1 to 7 ms (5 runs). | **PENDING.** Derived: 40 layers x (512 + 512) values x 2 bytes = 81,920 bytes per token, so 80.4 MB for the 982-token prefix and 335.5 MB for a full 4,096-token context. The fixture's files are 12 % and 16 % larger than the same count for its own shape, and that remainder was not traced: read 80 MB as a lower bound. |
 | 2. What does launch to first token become, cold page cache included? | qemu, fixture, cache dropped: 6.85 s with `main`, 1.12 s with a restore (table above). | **PENDING.** Measured on the phone so far, one start each: 0.58 s to the engine launch, 6.41 s model load, 88.36 s prefill; and a four-token warm-up on a running engine, 448 ms. The restore replaces the 88.36 s with one file read and those four tokens, which puts the start near 7.5 s plus the read. That is arithmetic, not a measurement. |
 | 3. What makes a state file stale, and who notices? | The next section: 17 cases on the shipped engine. | Nothing device-specific. |
 | 4. Does a restore skip the prefill, or does llama.cpp re-run part of it? | It re-runs 4 tokens of 757 and reuses 753. The first message then evaluates its own 16 tokens and nothing of the prefix. The greedy answer is equal to the one after a prefill, log-probabilities included (4 of 4 restores). | **PENDING**: the chain asserts the same two numbers and the same equality. |
@@ -220,9 +220,50 @@ The floor, as far as it is known: a state file cannot touch the model load, 6.4 
 one phone start that was read, and whether that start found the weights in the page
 cache is not known. Below that sits the message itself, about 90 ms per prompt token.
 
-The state is saved once, after the first prefill, not on every exit. After a warm-up the
-slot holds the same tokens every time, so one 80 MB write gives what a write per session
-would.
+Two states are kept, and neither is written on exit, because Android does not announce
+one. The prefix is saved once, after the first prefill: after a warm-up the slot holds
+the same tokens every time, so one 80 MB write gives what a write per session would. The
+conversation is saved when the engine goes quiet (Change 2).
+
+## Change 2: the idle conversation is kept too
+
+The prefix state covers a new chat. The chat page opens the most recent chat instead
+(`loadChats(true)`), and a message sent into it carries that chat's history. `main` and
+Change 1 both prefill that history again after any engine start, at the same ~90 ms per
+token: 1,000 tokens of history are another 90 s before the first token (arithmetic from
+the measured prefill rate). This is "persist the warm engine" taken literally.
+
+- When the engine has been quiet for 60 s after a turn, the proxy has it write the slot,
+  prefix and conversation, to `conversation-<key>-<prefix hash>.bin`, with the same
+  digest and rename as the prefix file. An idle release that comes sooner writes it
+  first.
+- Every engine launch loads that file before it tries the bare prefix, and then sends no
+  warm-up request: that request would cut the slot back to the prefix.
+- Only a slot whose last request began with the agent prefix is written, so the file is
+  never worse for a new chat than the prefix file. Deleting a chat removes it.
+- A kill inside the 60 s loses that turn's state, not the conversation: the previous file
+  is still the beginning of the chat, and the engine reuses it up to where the two part.
+
+Proof on the shipped engine, off the phone:
+`RealLlamaServerThroughTheRealScript.test_a_conversation_survives_an_engine_restart`,
+the real script, proxy and engine under qemu on the fixture, one run.
+
+| | measured |
+|---|---|
+| prefix | 757 tokens |
+| prompt of the first turn (the prefix and a long first message) | 890 tokens |
+| slot written after 1 s of quiet | 897 tokens, 2,133,520 bytes |
+| second engine process, state loaded | 27 ms (engine 12.6 ms, digest 2 ms), no warm-up request, nothing evaluated before the message |
+| second turn of the same chat, after the restart | 23 tokens evaluated, 886 reused |
+
+With the prefix state alone the same turn would have had 745 tokens to reuse (the
+`cache_n` of a first message, above) and 164 to evaluate.
+
+On the Fold: **PENDING**, and the device chain does not cover it yet: the bench sends one
+message per start, not a second turn after a restart. Derived, not measured: the saving
+is the history's tokens times ~90 ms, and the cost is one write of the slot per turn that
+is followed by 60 s of quiet, about 82 KB per token, so up to about 335 MB at `-c 4096`.
+How long that write keeps the slot busy on the phone is not known.
 
 ## What invalidates a state file, and who notices
 
@@ -291,8 +332,8 @@ prefill, a false hit costs wrong answers.
 
 | suite | result |
 |---|---|
-| `docs/omarchy/tools/test_llamacpp_backend.py` with the sysroot rebuilt from `rootfs-agent.bin` (`LLAMACPP_TEST_SYSROOT`) | 52 run, 0 failed, 0 skipped (two of them on the real engine under qemu) |
-| the same file without a sysroot, as CI sees it | the two qemu tests skip; the other 50 run |
+| `docs/omarchy/tools/test_llamacpp_backend.py` with the sysroot rebuilt from `rootfs-agent.bin` (`LLAMACPP_TEST_SYSROOT`) | 66 run, 0 failed, 0 skipped (three of them on the real engine under qemu) |
+| the same file without a sysroot, as CI sees it | the three qemu tests skip; the other 63 run |
 | `test_agent_image_runtime.py`, `test_agents.py` | 2 and 10 run, 0 failed |
 | `docs/omarchy/tools/run-guest-tests.sh` (what CI's guest script job runs) | 16 of 16 harnesses pass |
 | `:app:test`, `:app:lintDebug` | not run yet on this branch: no Kotlin changed |
@@ -312,9 +353,10 @@ the behaviour it pins: the engine's argv is now the launch file's arguments foll
 |---|---|
 | The restore saves about 88 s per engine start on the Fold | Mechanism and equivalence are proven on the shipped engine under qemu. The phone was off adb for the whole 45-minute window (12:39 to 13:24 UTC); `agent-first-load-chain.sh` is the run. |
 | The first reply after a restore is as fast as after a prefill | After a prefill the page cache holds what the prefill touched; after a restore it may not. The bench sends a first message in both arms to measure exactly this. |
-| The state file is about 80 MB | 81,920 bytes per token by arithmetic from tensor sizes. The fixture's file is 12 % larger than the same arithmetic for its shape, and the remainder was not traced. |
+| The state file is about 80 MB | 81,920 bytes per token by arithmetic from tensor sizes. The fixture's files are 12 % and 16 % larger than the same arithmetic for its shape, and the remainder was not traced. |
 | The phase table holds for `main`'s supervisor | Read from the installed 0.1.16 (`r20/integration`). Same binary and prompt; the script and proxy differ. |
 | What the model load reads on the phone | The source asks for every range the pager does not own. `read_bytes` on the phone was only read after the warm-up (21.2 GB), so the load's own share is not known. |
+| What the conversation state costs and saves on the Fold | Mechanism proven on the shipped engine under qemu. No phone run, and the device chain has no second-turn step yet. The write holds the slot for its duration; that time is unknown on the phone. |
 | A process-cold app start adds little | The app process was already alive for the start that was read. |
 | The change merges cleanly into `r20/integration` | That branch rewrote the supervisor (`engine.status`, `/api/agent/warm`). The restore is guarded against a second warm-up in one engine life, but no merge was tried. |
 | Phase 1 on the phone | Host numbers only so far, and the host's file system decides them. |
