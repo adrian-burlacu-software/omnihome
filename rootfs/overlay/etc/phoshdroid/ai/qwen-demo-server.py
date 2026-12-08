@@ -30,6 +30,7 @@ import shutil
 import signal
 import socket
 import socketserver
+import stat
 import subprocess
 import tempfile
 import threading
@@ -70,6 +71,14 @@ ENGINE_STATE_COLD = "cold"
 ENGINE_STATE_OFFLINE = "offline"
 ENGINE_LIFECYCLE_STATES = ("running", "cold", "crashed", "restarting", "failed", "stopped")
 ROOT_HELPER_HINT = "the guest sudo helper (/etc/phoshdroid/sudo, normally linked at /usr/local/bin/sudo)"
+# Per-session root broker token shared with omdroid-rootd.py and omdroid_root.py.
+# Inside the guest, XDG_RUNTIME_DIR (/run/user/1000) maps to <prefix>/tmp/omarchy-runtime.
+ROOT_BROKER_TOKEN_NAME = "omdroid-root.token"
+ROOT_BROKER_TOKEN_FILE_ENV = "OMDROID_ROOTD_TOKEN_FILE"
+ROOT_BROKER_TOKEN_FIELD = "token"
+ROOT_BROKER_MAX_TOKEN_BYTES = 4096
+ROOT_BROKER_STRIPPED_ENV = frozenset({"OMDROID_ROOTD_TOKEN", "OMDROID_ROOTD_TOKEN_FILE"})
+_ROOT_BROKER_UNAUTH_LOGGED = False
 NOTICE_PROSE_AND_COMMAND = "the model replied with text and a command; nothing was run"
 NOTICE_MULTIPLE_FENCES = "the model replied with multiple fenced blocks; nothing was run"
 AGENT_SYSTEM_PROMPT = (
@@ -430,6 +439,122 @@ def validate_agent_command(command, root=False):
     return None
 
 
+def default_root_token_path(env=None):
+    """Default per-session root broker token path inside the guest runtime dir."""
+    environ = os.environ if env is None else env
+    runtime_dir = environ.get("XDG_RUNTIME_DIR") or "/run/user/1000"
+    return os.path.join(runtime_dir, ROOT_BROKER_TOKEN_NAME)
+
+
+def root_token_path(env=None):
+    """Resolve the active root broker token file path (env override or default)."""
+    environ = os.environ if env is None else env
+    explicit = environ.get(ROOT_BROKER_TOKEN_FILE_ENV)
+    if explicit:
+        return explicit
+    return default_root_token_path(environ)
+
+
+def read_root_broker_token(path=None, env=None):
+    """Read the per-session root broker token without following symlinks or logging it.
+
+    Returns `(token, status)` where `status` is `"present"`, `"absent"`, or `"unreadable"`.
+    """
+    target = path if path is not None else root_token_path(env)
+    if not target:
+        return None, "absent"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(target, flags)
+    except FileNotFoundError:
+        return None, "absent"
+    except OSError:
+        return None, "unreadable"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None, "unreadable"
+        if st.st_size <= 0 or st.st_size > ROOT_BROKER_MAX_TOKEN_BYTES:
+            return None, "unreadable"
+        raw = os.read(fd, ROOT_BROKER_MAX_TOKEN_BYTES + 1)
+    except OSError:
+        return None, "unreadable"
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    if len(raw) > ROOT_BROKER_MAX_TOKEN_BYTES:
+        return None, "unreadable"
+    try:
+        token = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return None, "unreadable"
+    if not token or any(ch.isspace() or ord(ch) < 0x21 or ord(ch) > 0x7E for ch in token):
+        return None, "unreadable"
+    return token, "present"
+
+
+def _log_root_token_status(status, resolved_path, log=None):
+    global _ROOT_BROKER_UNAUTH_LOGGED
+    sink = log if log is not None else (lambda msg: print(msg, flush=True))
+    if status == "absent":
+        if not _ROOT_BROKER_UNAUTH_LOGGED:
+            _ROOT_BROKER_UNAUTH_LOGGED = True
+            sink(
+                "demo: INFO: root broker token file absent (%s); root calls are unauthenticated"
+                % resolved_path
+            )
+    elif status == "unreadable":
+        sink("demo: WARN: root broker token file unreadable (%s); omitting token" % resolved_path)
+
+
+def shape_root_broker_request(request, token_file=None, env=None, log=None):
+    """Return a copy of a broker request with the top-level `"token"` field attached when available.
+
+    - Token file present & readable: attaches top-level `"token"` (never logged).
+    - Token file absent: omits `"token"` and logs once at INFO that root calls are unauthenticated.
+    - Token file unreadable/invalid: omits `"token"` so a token-requiring broker fails closed.
+    Also strips secret token env vars from forwarded `env` / `env_extra` mappings.
+    """
+    shaped = dict(request)
+    for env_key in ("env", "env_extra"):
+        mapping = shaped.get(env_key)
+        if isinstance(mapping, dict):
+            shaped[env_key] = {
+                k: v for k, v in mapping.items() if k not in ROOT_BROKER_STRIPPED_ENV
+            }
+    resolved = token_file if token_file is not None else root_token_path(env)
+    token, status = read_root_broker_token(path=resolved, env=env)
+    if status == "present":
+        shaped[ROOT_BROKER_TOKEN_FIELD] = token
+    else:
+        shaped.pop(ROOT_BROKER_TOKEN_FIELD, None)
+        _log_root_token_status(status, resolved, log=log)
+    return shaped
+
+
+def _root_subprocess_env(token_file=None, env=None, log=None):
+    """Build subprocess env for an approved root helper invocation (never puts raw token in env)."""
+    base = dict(os.environ if env is None else env)
+    base.pop("OMDROID_ROOTD_TOKEN", None)
+    resolved = token_file if token_file is not None else root_token_path(base)
+    _, status = read_root_broker_token(path=resolved, env=base)
+    if status != "present":
+        _log_root_token_status(status, resolved, log=log)
+    if token_file is not None:
+        base[ROOT_BROKER_TOKEN_FILE_ENV] = token_file
+    return base
+
+
+def _unprivileged_subprocess_env(env=None):
+    """Strip root broker token env vars from unprivileged model shell executions."""
+    base = dict(os.environ if env is None else env)
+    for key in ROOT_BROKER_STRIPPED_ENV:
+        base.pop(key, None)
+    return base
+
+
 def resolve_sudo_path(sudo_path=None):
     """The guest sudo client to use for root calls, or None when it is not installed."""
     candidate = sudo_path if sudo_path else shutil.which("sudo")
@@ -440,7 +565,7 @@ def resolve_sudo_path(sudo_path=None):
     return candidate
 
 
-def check_root_helper(sudo_path=None, timeout=AGENT_ROOT_PREFLIGHT_TIMEOUT_S):
+def check_root_helper(sudo_path=None, timeout=AGENT_ROOT_PREFLIGHT_TIMEOUT_S, token_file=None):
     """Probe the guest sudo client and its broker. Returns (ok, reason).
 
     A missing client, a broker that is not running and a broker that never answers all
@@ -455,6 +580,7 @@ def check_root_helper(sudo_path=None, timeout=AGENT_ROOT_PREFLIGHT_TIMEOUT_S):
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            env=_root_subprocess_env(token_file=token_file),
             timeout=max(0.5, float(timeout)),
             start_new_session=True,
         )
@@ -644,6 +770,7 @@ def run_shell_command(
     allow_root=False,
     root=False,
     sudo_path=None,
+    token_file=None,
 ):
     """Run a single command with process-group isolation, timeout, and an 8 KB cap.
 
@@ -692,7 +819,7 @@ def run_shell_command(
                 "cancelled": False,
                 "cwd": run_cwd,
             }
-        helper_ok, helper_why = check_root_helper(sudo)
+        helper_ok, helper_why = check_root_helper(sudo, token_file=token_file)
         if not helper_ok:
             return {
                 "status": "error",
@@ -703,13 +830,16 @@ def run_shell_command(
                 "cwd": run_cwd,
             }
         argv = build_root_argv(command, sudo)
+        child_env = _root_subprocess_env(token_file=token_file)
     else:
         argv = ["/bin/bash", "-lc", command]
+        child_env = _unprivileged_subprocess_env()
 
     try:
         proc = subprocess.Popen(
             argv,
             cwd=run_cwd,
+            env=child_env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -5263,6 +5393,7 @@ class Handler(BaseHTTPRequestHandler):
     agent_decision_timeout_s = AGENT_DECISION_TIMEOUT_S
     agent_output_max_bytes = AGENT_OUTPUT_MAX_BYTES
     agent_sudo_path = None  # defaults to the first executable sudo on PATH
+    agent_root_token_file = None  # override for tests; defaults to OMDROID_ROOTD_TOKEN_FILE or $XDG_RUNTIME_DIR/omdroid-root.token
     engine_state = None  # an EngineState for a llama.cpp session; None keeps the old behaviour
     engine_status_path = None  # override for tests; defaults to engine_state.status_path() or ~/.local/state/omdroid/engine/engine.status
 
@@ -5940,6 +6071,7 @@ class Handler(BaseHTTPRequestHandler):
                             cancel_event=run.cancel_event,
                             root=root,
                             sudo_path=self.agent_sudo_path,
+                            token_file=self.agent_root_token_file,
                         )
                     finally:
                         exec_done.set()
