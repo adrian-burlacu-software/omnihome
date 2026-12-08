@@ -29,7 +29,7 @@ jobs:
     env:
       ROOT: ${{ github.workspace }}/alarm
       # Arch Linux ARM Build System <builder@archlinuxarm.org>
-      ALARM_KEY: 68B3537F39A313B3E574D06777193F152BDBE6A6
+      ALARM_KEY: 68B3537F39A313B3E574D06777193F152BDBE6A6  # gitleaks:allow (public GPG fingerprint)
     steps:
       - uses: actions/checkout@v4
 

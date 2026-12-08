@@ -1,0 +1,14 @@
+# Findings in history, baselined by exact fingerprint so the full-history scan can pass in this
+# fork without rewriting upstream commits. Anything new still fails the scan.
+#
+# Upstream Omdroid (zweck/omdroid), already public there: CG-NAT device addresses in device-test
+# notes, and test-only token literals.
+0bd9734e6c38a64d4f863de7c155cfec1176a2a0:docs/omarchy/r20-device-test.md:cg-nat-address:4
+19a1f03e4e2b02821f9b6b948fa0ebf039a1eed2:docs/omarchy/tools/r20-device/push-cohort.sh:cg-nat-address:8
+d6ca258ba2ee401824d3eb1e47b4cefb1c2565a9:docs/omarchy/tools/build-test-apk.sh:cg-nat-address:15
+caacc736f422da143a41c50ce4903ed1a209300b:app/src/test/kotlin/com/phoshdroid/app/storage/RootBrokerTokenTest.kt:generic-api-key:214
+caacc736f422da143a41c50ce4903ed1a209300b:app/src/test/kotlin/com/phoshdroid/app/storage/RootBrokerTokenTest.kt:generic-api-key:61
+d83ebb7d0e4630b1572fa23d4a30ae52bf62a716:docs/omarchy/tools/test_llamacpp_backend.py:generic-api-key:834
+# Omnihome: the Arch Linux ARM build key's public GPG fingerprint, as first committed (the line now
+# carries an inline gitleaks:allow).
+b753768ababa77954330a9c99e6649a2a3b41853:.github/workflows/gpu-drivers.yml:generic-api-key:32
