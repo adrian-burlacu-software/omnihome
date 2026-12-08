@@ -17,6 +17,7 @@
 Run: python3 docs/omarchy/tools/test_llamacpp_backend.py
 """
 
+import hashlib
 import http.client
 import importlib.util
 import json
@@ -418,7 +419,10 @@ exec /usr/bin/getconf "$@"
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         expected_args = [l[len("arg="):] for l in text.splitlines() if l.startswith("arg=")]
-        self.assertEqual(self.read_lines("llama-argv"), expected_args)
+        # The launch file's arguments in order, then the one the script adds: where the engine keeps
+        # the prefix state the proxy saves and restores.
+        kv_dir = self.home / ".cache/omdroid/engine-kv"
+        self.assertEqual(self.read_lines("llama-argv"), expected_args + ["--slot-save-path", str(kv_dir) + "/"])
         self.assertIn(str(self.socket), expected_args, "the engine starts on the runtime unix socket")
         self.assertNotIn("--port", expected_args, "--port is the explicit TCP fallback only")
         self.assertEqual(self.read_lines("llama-env"), [
@@ -471,6 +475,59 @@ exec /usr/bin/getconf "$@"
         self.assertEqual(proxy[proxy.index("--engine") + 1], "http://127.0.0.1:8080")
         self.assertNotIn("--engine-control", proxy, "TensorFold keeps the old lifecycle")
         self.assertIsNone(self.read_lines("llama-argv"))
+
+    def kv_arguments(self):
+        argv, proxy = self.read_lines("llama-argv"), self.read_lines("proxy-argv")
+        return (argv[argv.index("--slot-save-path") + 1], proxy[proxy.index("--engine-kv-dir") + 1],
+                proxy[proxy.index("--engine-kv-key") + 1])
+
+    def test_the_engine_and_the_proxy_are_given_the_same_prefix_state_directory(self):
+        self.write_launch_file()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        slot_path, kv_dir, key = self.kv_arguments()
+        self.assertEqual(kv_dir, str(self.home / ".cache/omdroid/engine-kv"))
+        self.assertEqual(slot_path, kv_dir + "/")
+        self.assertTrue(Path(kv_dir).is_dir(), "llama-server refuses a slot path that is not a directory")
+        self.assertRegex(key, r"^[0-9a-f]{16}$")
+
+    def test_the_prefix_state_key_follows_the_model_and_the_launch_but_not_the_threads(self):
+        def key(transform=None):
+            self.write_launch_file(transform)
+            result = self.run_script()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return self.kv_arguments()[2]
+
+        base = key()
+        self.assertEqual(key(), base, "the same launch gives the same key on every start")
+        docked = lambda t: t.replace("arg=-t\narg=4", "arg=-t\narg=6\narg=-C\narg=c0\narg=--cpu-strict\narg=1")
+        self.assertIn("arg=--cpu-strict", docked(GOLDEN.read_text()))
+        self.assertEqual(key(docked), base, "a docked start keeps the state the handheld start saved")
+        self.assertNotEqual(key(lambda t: t.replace("arg=-c\narg=4096", "arg=-c\narg=2048")), base)
+        self.assertNotEqual(key(lambda t: t.replace("GGML_MOE_BIAS=0.005", "GGML_MOE_BIAS=0.02")), base,
+                            "the bias reroutes experts, so it changes what a prefill computes")
+        self.gguf.write_bytes(b"GGUF, but another file")
+        self.assertNotEqual(key(), base, "a replaced model file never meets the old state")
+
+    def test_a_launch_file_that_names_its_own_slot_directory_is_respected(self):
+        own = self.root / "own-kv"
+        own.mkdir()
+        self.write_launch_file(lambda t: t.rstrip("\n") + "\narg=--slot-save-path\narg=%s\n" % own)
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read_lines("llama-argv").count("--slot-save-path"), 1)
+        slot_path, kv_dir, _ = self.kv_arguments()
+        self.assertEqual((slot_path, kv_dir), (str(own), str(own)))
+
+    def test_without_a_state_directory_the_engine_starts_as_it_did(self):
+        (self.home / ".cache").write_text("a file where the directory should be")
+        text = self.write_launch_file()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected_args = [l[len("arg="):] for l in text.splitlines() if l.startswith("arg=")]
+        self.assertEqual(self.read_lines("llama-argv"), expected_args)
+        self.assertNotIn("--engine-kv-dir", self.read_lines("proxy-argv"))
+        self.assertIn("no prefix state directory", result.stderr)
 
     def test_the_engine_is_started_once_and_kept_across_the_session(self):
         self.write_launch_file()
@@ -576,11 +633,42 @@ class RecordingEngine(BaseHTTPRequestHandler):
     ready = True
     prompt_tokens = 512
     cached_tokens = 480
+    # The stand-in for --slot-save-path and the slot behind it: what was saved, what was loaded back.
+    slot_dir = None
+    slot_tokens = 982
+    events = []
+    restored = False
+    refuse_restore = False
+    reuse_restored = True
 
     @classmethod
     def reset(cls, ready=True):
         cls.requests = []
         cls.ready = ready
+        cls.prompt_tokens, cls.cached_tokens = 512, 480
+        cls.slot_dir = None
+        cls.slot_tokens = 982
+        cls.events = []
+        cls.restored = False
+        cls.refuse_restore = False
+        cls.reuse_restored = True
+
+    def _slot(self, action, filename):
+        cls = RecordingEngine
+        cls.events.append("%s %s" % (action, filename))
+        path = Path(cls.slot_dir) / filename if cls.slot_dir else None
+        if path is None:
+            self._send_json(501, {"error": {"message": "This server does not support slots action."}})
+        elif action == "save":
+            path.write_bytes(b"KV" * 4096)
+            self._send_json(200, {"id_slot": 0, "filename": filename, "n_saved": cls.slot_tokens,
+                                  "n_written": 8192, "timings": {"save_ms": 1.5}})
+        elif action == "restore" and path.is_file() and not cls.refuse_restore:
+            cls.restored = True
+            self._send_json(200, {"id_slot": 0, "filename": filename, "n_restored": cls.slot_tokens,
+                                  "n_read": path.stat().st_size, "timings": {"restore_ms": 1.5}})
+        else:
+            self._send_json(400, {"error": {"message": "Unable to restore slot, invalid slot save file"}})
 
     def log_message(self, fmt, *args):
         pass
@@ -606,7 +694,15 @@ class RecordingEngine(BaseHTTPRequestHandler):
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+        if self.path.startswith("/slots/0?action="):
+            self._slot(self.path.split("=", 1)[1], request.get("filename") or "")
+            return
         RecordingEngine.requests.append(request)
+        RecordingEngine.events.append("completion")
+        evaluated, cached = RecordingEngine.prompt_tokens, RecordingEngine.cached_tokens
+        if RecordingEngine.restored and RecordingEngine.reuse_restored:
+            # llama-server evaluates only the tail of a prompt whose prefix is already in the slot.
+            evaluated, cached = 4, RecordingEngine.slot_tokens - 4
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.send_header("transfer-encoding", "chunked")
@@ -615,7 +711,7 @@ class RecordingEngine(BaseHTTPRequestHandler):
         frames = [
             b'data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"ok"}}]}\n\n',
             b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"timings":{"prompt_n":%d,"cache_n":%d}}\n\n'
-            % (RecordingEngine.prompt_tokens, RecordingEngine.cached_tokens),
+            % (evaluated, cached),
             b"data: [DONE]\n\n",
         ]
         try:
@@ -732,6 +828,156 @@ class EngineLifecycle(unittest.TestCase):
         self.assertIs(body["stream"], True)
         self.assertIsNotNone(state.warmup_ttft_s, "the cold TTFT is telemetry")
         self.assertEqual(state.warmup_prompt_tokens, RecordingEngine.prompt_tokens)
+
+    # -- the prefix state on disk: prefilled once, loaded on every later engine launch --------------
+
+    def kv_state(self, key="0123456789abcdef"):
+        if RecordingEngine.slot_dir is None:
+            RecordingEngine.slot_dir = Path(tempfile.mkdtemp(dir=TMP))
+        RecordingEngine.prompt_tokens, RecordingEngine.cached_tokens = 982, 0  # a cold prefill of the prefix
+        self.logs = []
+        return qds.EngineState(
+            self.engine, str(self.control), idle_timeout_s=900, start_timeout_s=5.0,
+            log=self.logs.append, kv_dir=str(RecordingEngine.slot_dir), kv_key=key,
+        )
+
+    def new_session(self):
+        """What a later start looks like to the engine: an empty slot, and the files still on disk."""
+        RecordingEngine.events = []
+        RecordingEngine.restored = False
+        return self.kv_state()
+
+    def state_files(self):
+        return sorted(p.name for p in RecordingEngine.slot_dir.iterdir())
+
+    def assert_digest_matches(self, name):
+        saved = RecordingEngine.slot_dir / name
+        recorded = (RecordingEngine.slot_dir / (name + ".sha256")).read_text().split()[0]
+        self.assertEqual(recorded, hashlib.sha256(saved.read_bytes()).hexdigest())
+
+    def test_the_first_start_prefills_the_prefix_and_saves_it(self):
+        state = self.kv_state()
+        self.assertTrue(state.warm_up())
+        name = state.prefix_state_name()
+        self.assertEqual(RecordingEngine.events, ["completion", "save %s.part" % name])
+        self.assertEqual(self.state_files(), [name, name + ".sha256"], "renamed into place, nothing partial left")
+        self.assert_digest_matches(name)
+        self.assertEqual(state.snapshot()["prefix_state"]["source"], "prefill")
+
+    def test_a_later_start_loads_the_prefix_from_disk_instead_of_prefilling_it(self):
+        self.kv_state().warm_up()
+        state = self.new_session()
+        self.assertTrue(state.warm_up())
+        name = state.prefix_state_name()
+        self.assertEqual(RecordingEngine.events, ["restore " + name, "completion"],
+                         "loaded first, proved by the same warm-up request, and not written again")
+        self.assertEqual(state.warmup_prompt_tokens, 4, "only the tail of the prompt was evaluated")
+        prefix_state = state.snapshot()["prefix_state"]
+        self.assertEqual((prefix_state["source"], prefix_state["tokens"]), ("disk", 982))
+        self.assertEqual(state.state, qds.ENGINE_STATE_WARM)
+
+    def test_a_state_file_that_fails_its_digest_is_never_offered_to_the_engine(self):
+        first = self.kv_state()
+        first.warm_up()
+        name = first.prefix_state_name()
+        (RecordingEngine.slot_dir / name).write_bytes(b"not what was saved")
+        state = self.new_session()
+        self.assertTrue(state.warm_up())
+        self.assertEqual(RecordingEngine.events, ["completion", "save %s.part" % name], "prefilled and saved again")
+        self.assertIn("does not match its digest", "\n".join(self.logs))
+        self.assert_digest_matches(name)
+
+    def test_a_restored_state_the_engine_does_not_reuse_is_prefilled_and_replaced(self):
+        self.kv_state().warm_up()
+        state = self.new_session()
+        RecordingEngine.reuse_restored = False  # the prompt no longer tokenises to what the file holds
+        self.assertTrue(state.warm_up())
+        name = state.prefix_state_name()
+        self.assertEqual(RecordingEngine.events, ["restore " + name, "completion", "save %s.part" % name])
+        self.assertIn("was not reused", "\n".join(self.logs))
+        self.assertEqual(state.snapshot()["prefix_state"]["source"], "prefill")
+        self.assert_digest_matches(name)
+
+    def test_an_engine_that_refuses_the_state_still_warms_up(self):
+        self.kv_state().warm_up()
+        state = self.new_session()
+        RecordingEngine.refuse_restore = True
+        self.assertTrue(state.warm_up())
+        name = state.prefix_state_name()
+        self.assertEqual(RecordingEngine.events, ["restore " + name, "completion", "save %s.part" % name])
+        self.assertEqual(state.state, qds.ENGINE_STATE_WARM)
+
+    def test_another_model_or_prompt_never_gets_this_state(self):
+        first = self.kv_state(key="aaaaaaaaaaaaaaaa")
+        first.warm_up()
+        RecordingEngine.events = []
+        RecordingEngine.restored = False
+        other = self.kv_state(key="bbbbbbbbbbbbbbbb")
+        self.assertNotEqual(other.prefix_state_name(), first.prefix_state_name())
+        self.assertNotEqual(other.prefix_state_name("another prompt"), other.prefix_state_name())
+        self.assertTrue(other.warm_up())
+        self.assertEqual([e.split()[0] for e in RecordingEngine.events], ["completion", "save"])
+        name = other.prefix_state_name()
+        self.assertEqual(self.state_files(), [name, name + ".sha256"], "one state on disk, the one in use")
+
+    def test_a_slot_another_request_reached_is_not_kept(self):
+        state = self.kv_state()
+        RecordingEngine.slot_tokens = 1400  # a chat got into the slot between the warm-up and the save
+        self.assertTrue(state.warm_up())
+        self.assertEqual(self.state_files(), [], "a conversation is never written to the state directory")
+        self.assertIn("the slot holds 1400 tokens", "\n".join(self.logs))
+        self.assertEqual(state.state, qds.ENGINE_STATE_WARM)
+
+    def test_a_second_warm_up_in_one_engine_life_neither_restores_nor_saves(self):
+        state = self.kv_state()
+        state.warm_up()
+        RecordingEngine.events = []
+        self.assertTrue(state.warm_up())
+        self.assertEqual(RecordingEngine.events, ["completion"])
+
+    def wake(self, state, between):
+        outcome = {}
+        worker = threading.Thread(target=lambda: outcome.update(ready=state.ensure_ready()), daemon=True)
+        worker.start()
+        between()
+        RecordingEngine.ready = True
+        worker.join(timeout=15)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(outcome.get("ready"))
+
+    def test_a_relaunched_engine_gets_the_prefix_back_before_the_message(self):
+        state = self.kv_state()
+        (self.control / "engine.pid").write_text("100\n")
+        state.warm_up()
+        self.assertTrue(state.release())
+        RecordingEngine.ready = False
+        RecordingEngine.events = []
+        RecordingEngine.restored = False
+
+        def relaunch():
+            deadline = time.monotonic() + 10
+            while not (self.control / "engine.want").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            (self.control / "engine.pid").write_text("200\n")  # the script started a new process
+
+        self.wake(state, relaunch)
+        self.assertEqual(RecordingEngine.events, ["restore " + state.prefix_state_name()])
+        self.assertEqual(state.snapshot()["prefix_state"]["source"], "disk")
+
+    def test_an_engine_that_kept_its_process_keeps_its_slot(self):
+        state = self.kv_state()
+        (self.control / "engine.pid").write_text("100\n")
+        state.warm_up()
+        RecordingEngine.events = []
+        RecordingEngine.ready = False  # one slow probe: the process was swapped out while the phone dozed
+        self.wake(state, lambda: time.sleep(0.5))
+        self.assertEqual(RecordingEngine.events, [], "the conversation in the slot is not replaced by the prefix")
+
+    def test_without_a_state_directory_the_warm_up_is_what_it_was(self):
+        state = self.state()
+        self.assertTrue(state.warm_up())
+        self.assertEqual(RecordingEngine.events, ["completion"])
+        self.assertEqual(state.snapshot()["prefix_state"], {})
 
 
 class WarmEngineThroughTheProxy(unittest.TestCase):
