@@ -14,6 +14,10 @@ D=${TABLET_SERIAL:?set TABLET_SERIAL to the adb serial of the test device}
 OUT=${1:?out dir}; MODE=${2:?mode}; ASSET=${3:?asset}; RUNS=${4:-1}; LABEL=${5:-bench}
 PKG=${OMDROID_PACKAGE:-com.phoshdroid.app}
 S=/data/local/tmp/omdroid-extract-bench
+# An unreachable device must not read as a busy one: the count below is empty then.
+if [ "$(adb -s "$D" get-state 2> /dev/null | tr -d '\r')" != "device" ]; then
+    echo "device not reachable; not starting" >&2; exit 4
+fi
 if [ "$(adb -s "$D" shell 'ps -A -o NAME | grep -c llama-server' | tr -d '\r')" != "0" ]; then
     echo "a model server is running on the device; not starting" >&2; exit 3
 fi
