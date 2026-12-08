@@ -1,25 +1,23 @@
 {
   "component": "radv-xclipse",
   "library": "libvulkan_radeon.so",
-  "sha256": "8108571482930f0aff04a43b95ec118fb4ac41c96ddb6810088cc60e45fc4fba",
-  "bytes": 18269016,
+  "sha256": "12ad92fbb6c44224070bab4a0b10c6625908592c2b7b296ad4e0753b5c3476d0",
+  "bytes": 20436656,
   "source": {
-    "description": "RADV for Samsung Xclipse (sgpu kernel driver), ACO, Vulkan ICD only",
-    "sha": "6664c4b7cca5ac1c087371f8d03d07d98c8ed080",
-    "branch": "xclipse",
-    "archive": "mesa-xclipse-6664c4b7cca5ac1c087371f8d03d07d98c8ed080.tar.gz",
-    "archive_sha256": "2c81d77a695dfa655dbb094b4ca1482bccfcb80f7d65b680d1e5b989d98eb736",
-    "source_url": "https://codeload.github.com/Miu-exe/mesa-for-android-container/tar.gz/6664c4b7cca5ac1c087371f8d03d07d98c8ed080"
+    "description": "RADV for Samsung Xclipse 920/530/940/540/550/950/960 (sgpu kernel driver), ACO, Vulkan ICD only",
+    "sha": "cc87fdf71267dd0acc3b470920a6566a1a46f0be",
+    "branch": "main",
+    "release": "v1.9.0",
+    "archive": "mesa-jimvulkan-cc87fdf71267dd0acc3b470920a6566a1a46f0be.tar.gz",
+    "archive_sha256": "a631c755c6d171650c1d12e904600a675af7cff78b8af832e81fa4a35fe76d69",
+    "source_url": "https://codeload.github.com/JimVulkan/radv-xclipse/tar.gz/cc87fdf71267dd0acc3b470920a6566a1a46f0be"
   },
   "needs_glibc": "2.38",
   "needed": [
-    "libdrm_amdgpu.so.1=libdrm 2.4.134-1",
     "libelf.so.1=libelf 0.197-1",
     "libxcb-dri3.so.0=libxcb 1.17.0-1",
     "libwayland-client.so.0=wayland 1.26.0-1",
     "libz.so.1=zlib 1:1.4-1",
-    "libzstd.so.1=zstd 1.6.0-1",
-    "libdrm.so.2=libdrm 2.4.134-1",
     "libxcb.so.1=libxcb 1.17.0-1",
     "libX11-xcb.so.1=libx11 1.8.14-1",
     "libxcb-present.so.0=libxcb 1.17.0-1",
@@ -30,8 +28,8 @@
     "libxshmfence.so.1=libxshmfence 1.3.3-1",
     "libxcb-keysyms.so.1=xcb-util-keysyms 0.4.1-5",
     "libudev.so.1=systemd-libs 262.2-1",
-    "libexpat.so.1=expat 2.10.0-1",
     "libSPIRV-Tools.so=spirv-tools 1:1.4.363.0-1",
+    "libexpat.so.1=expat 2.10.0-1",
     "libstdc++.so.6=libstdc++ 16.1.1+r12+g301eb08fa2c5-1",
     "libm.so.6=glibc 2.43+r22+g8362e8ce10b2-2",
     "libgcc_s.so.1=libgcc 16.1.1+r12+g301eb08fa2c5-1",
@@ -40,5 +38,5 @@
   ],
   "compiler": "cc (GCC) 16.1.1 20260430",
   "meson": "1.12.1",
-  "ci_run": "https://github.com/adrian-burlacu-software/omnihome/actions/runs/48093596356"
+  "ci_run": "https://github.com/adrian-burlacu-software/omnihome/actions/runs/48139109476"
 }
