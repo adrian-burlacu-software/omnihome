@@ -163,6 +163,16 @@ class SettingsFragment : PreferenceFragmentCompat() {
      * The Graphics row says what `auto` found on this phone: the GPU, the driver it maps to, and
      * whether that driver is still experimental there, so a user knows what they would override.
      */
+    /**
+     * What the current session really runs on. session-child.sh leaves `omdroid-gpu-fallback` in
+     * the guest's runtime dir (wiped before every launch) when the GPU start failed and it went on
+     * in software, so "Detected" never passes for "in use".
+     */
+    private fun runningNow(context: android.content.Context): String {
+        val marker = java.io.File(context.filesDir, "usr/tmp/omarchy-runtime/omdroid-gpu-fallback")
+        return if (marker.exists()) "\nRunning now: software. The GPU start failed this session, so the desktop fell back." else ""
+    }
+
     private fun bindGpuSummary() {
         val pref = findPreference<ListPreference>("gpu_mode") ?: return
         val context = requireContext().applicationContext
@@ -180,7 +190,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
             val chosen = pref.entries.getOrNull(pref.findIndexOfValue(value))?.toString() ?: "Auto"
             val found = detected ?: return chosen
             val tag = if (found.experimental) " (experimental, falls back to software if it fails)" else ""
-            return "$chosen\nDetected: ${found.reason}$tag"
+            return "$chosen\nDetected: ${found.reason}$tag" + runningNow(context)
         }
         pref.summaryProvider = null
         pref.summary = summary(pref.value)
