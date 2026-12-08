@@ -1781,6 +1781,7 @@ class EngineState:
                     self._write_marker(self.want_path())
                 self._set_state(ENGINE_STATE_LOADING, "waiting for the engine to load the model")
                 if self._wait_for_engine(time.monotonic() + self.start_timeout_s):
+                    self._restore_slot_for_new_launch()
                     self._set_state(ENGINE_STATE_WARM, "engine answers")
                     self.note_request()
                     return True
@@ -1797,6 +1798,7 @@ class EngineState:
                 self._set_state(ENGINE_STATE_LOADING, "restarting unresponsive engine")
                 wait_s = min(self.restart_timeout_s, self.start_timeout_s)
                 if self._wait_for_engine(time.monotonic() + wait_s):
+                    self._restore_slot_for_new_launch()
                     self._set_state(ENGINE_STATE_WARM, "engine answers")
                     self.note_request()
                     return True
@@ -1808,18 +1810,7 @@ class EngineState:
 
             self._set_state(ENGINE_STATE_LOADING, "waiting for the engine to load the model")
             if self._wait_for_engine(time.monotonic() + self.start_timeout_s):
-                # An engine that had to be waited for may be a new process with an empty slot. Give
-                # it the saved conversation, or else the saved prefix, before the message, so the
-                # wake pays a file read instead of the prefill. A process that kept its pid kept its
-                # slot, and is left alone.
-                if self._prefix_due():
-                    restored, source = self.restore_conversation(), "conversation"
-                    if not restored:
-                        restored, source = self.restore_prefix(), "disk"
-                    self._prefix_given()
-                    if restored:
-                        with self._lock:
-                            self.prefix_state = dict(restored, source=source)
+                self._restore_slot_for_new_launch()
                 self._set_state(ENGINE_STATE_WARM, "engine answers")
                 self.note_request()
                 return True
@@ -1836,6 +1827,22 @@ class EngineState:
 
     def _prefix_given(self):
         self._prefix_engine = self._read_pid() or 0
+
+    def _restore_slot_for_new_launch(self):
+        """Give a relaunched engine the saved conversation, or else the saved prefix, before a message.
+
+        Called with `_ready_lock` held, after an engine had to be waited for. That engine may be a
+        new process with an empty slot; a process that kept its pid kept its slot and is left alone.
+        """
+        if not self._prefix_due():
+            return
+        restored, source = self.restore_conversation(), "conversation"
+        if not restored:
+            restored, source = self.restore_prefix(), "disk"
+        self._prefix_given()
+        if restored:
+            with self._lock:
+                self.prefix_state = dict(restored, source=source)
 
     def _state_identity(self, prefix=None):
         """What a state file belongs to: the launch key and the hash of the prefix it starts with."""
