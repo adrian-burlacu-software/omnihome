@@ -15,7 +15,14 @@ import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.GZIPInputStream
+import kotlin.concurrent.withLock
 
 /**
  * Creates one symbolic link. `android.system.Os` exists only on Android, so the
@@ -77,7 +84,13 @@ internal interface MemberHooks {
     }
 }
 
-class AssetExtractor internal constructor(private val linkCreator: LinkCreator) {
+class AssetExtractor internal constructor(
+    private val linkCreator: LinkCreator,
+    /** Threads that write small files beside the reading thread; 0 writes everything on the reader. */
+    private val writerThreads: Int,
+) {
+
+    internal constructor(linkCreator: LinkCreator) : this(linkCreator, defaultWriterThreads())
 
     constructor() : this(OsLinkCreator)
 
@@ -98,6 +111,17 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
      * [keepExisting] decides per member whether an already-present file wins over
      * the image's copy (the guest launcher keeps the user's home); its bytes are
      * still read, so the digest is unaffected.
+     *
+     * A full image is unpacked by a pipeline. One thread reads, hashes,
+     * decompresses and walks the archive in order with [TarReader], and creates
+     * every directory, symlink and hard-link copy itself. It writes no file data:
+     * small regular files (nearly all of the members, a fifth of the bytes) go
+     * whole to [writerThreads] writers, and a larger file goes chunk by chunk to
+     * one more thread that keeps its chunks in order. So neither the tens of
+     * thousands of file creations nor the bulk writes wait behind the decoder, or
+     * make it wait. Archive order still decides the result: a member whose name is
+     * on its way to disk is waited for before anything else touches that path, and
+     * a hard link waits for every write.
      */
     fun extract(
         input: InputStream,
@@ -118,115 +142,33 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
     ): String {
         skippedLinks = 0
         targetDir.mkdirs()
-        var bytesRead = 0L
         var lastPercent = -1
-
-        // One digest, one copy buffer and one directory cache for the whole run:
-        // the guest images hold ~67k regular files and ~6.6k symlinks, so a
-        // fresh BufferedOutputStream plus a fresh copy buffer per file (what
-        // InputStream.copyTo allocates) and a mkdirs for every entry are paid
-        // tens of thousands of times.
         val digest = MessageDigest.getInstance("SHA-256")
-        val copyBuffer = ByteArray(COPY_BUFFER_BYTES)
-        val createdDirs = HashSet<String>()
 
-        CountingInputStream(DigestInputStream(input, digest)) { count ->
-            bytesRead = count
-            val percent = if (totalBytes > 0) ((count * 100) / totalBytes).toInt().coerceAtMost(100) else 0
-            if (percent != lastPercent) {
-                lastPercent = percent
-                onProgress(percent)
+        val counting =
+            CountingInputStream(DigestInputStream(input, digest)) { count ->
+                val percent = if (totalBytes > 0) ((count * 100) / totalBytes).toInt().coerceAtMost(100) else 0
+                if (percent != lastPercent) {
+                    lastPercent = percent
+                    onProgress(percent)
+                }
             }
-        }.let { counting ->
-            val buffered = BufferedInputStream(counting)
-            TarArchiveInputStream(decompress(buffered)).use { tar ->
-                var entry = tar.nextEntry
-                while (entry != null) {
-                    if (hooks.skip(entry.name)) {
-                        // The reader skips the member's data on the next call.
-                        entry = tar.nextEntry
-                        continue
-                    }
-                    val outFile = File(targetDir, entry.name)
-                    if (entry.isDirectory) {
-                        if (hooks.beforeWrite(entry, outFile, MemberKind.DIRECTORY)) {
-                            createdDirs.add(outFile.path)
-                            outFile.mkdirs()
-                        }
-                    } else if (entry.isSymbolicLink) {
-                        ensureParent(outFile, createdDirs)
-                        if (hooks.beforeWrite(entry, outFile, MemberKind.SYMLINK)) {
-                            try {
-                                linkCreator.create(entry.linkName, outFile.absolutePath)
-                            } catch (_: ErrnoException) {
-                                // `ln -sf` ignored its exit status, so a link the
-                                // kernel refuses leaves the member missing instead
-                                // of failing the whole extraction; count it so the
-                                // real-image test can see it.
-                                skippedLinks++
-                            }
-                        }
-                    } else if (entry.isLink) {
-                        // Hard-link member into the archive (terminfo and zoneinfo
-                        // aliases); the entry carries no data, so the member has to
-                        // be materialised from its target. Android denies apps hard
-                        // links inside app data, and the old `ln -f` failed without
-                        // throwing, which silently left these members missing on
-                        // device; copy the target instead (all copies together are
-                        // only a few megabytes).
-                        ensureParent(outFile, createdDirs)
-                        if (hooks.beforeWrite(entry, outFile, MemberKind.HARD_LINK)) {
-                            outFile.delete()
-                            val target = File(targetDir, entry.linkName)
-                            try {
-                                if (target.isFile) {
-                                    target.copyTo(outFile, overwrite = true)
-                                    restoreExecutePermissions(outFile, Files.getPosixFilePermissions(target.toPath()))
-                                } else {
-                                    skippedLinks++
-                                }
-                            } catch (_: Exception) {
-                                skippedLinks++
-                            }
-                        }
-                    } else {
-                        ensureParent(outFile, createdDirs)
-                        if ((outFile.exists() && keepExisting(entry.name)) ||
-                            !hooks.beforeWrite(entry, outFile, MemberKind.FILE)
-                        ) {
-                            // The user's file wins (or the overlay found the same
-                            // bytes already there). Its archive member still has
-                            // to be consumed so the next header lands right, and
-                            // the bytes still pass through the digest.
-                            var remaining = entry.size
-                            while (remaining > 0) {
-                                val read = tar.read(copyBuffer, 0, minOf(remaining, copyBuffer.size.toLong()).toInt())
-                                if (read < 0) break
-                                remaining -= read
-                            }
-                        } else {
-                            FileOutputStream(outFile).use { out ->
-                                var read = tar.read(copyBuffer)
-                                while (read > 0) {
-                                    out.write(copyBuffer, 0, read)
-                                    read = tar.read(copyBuffer)
-                                }
-                            }
-                            val mode = entry.mode
-                            if (mode and 0b001_001_001 != 0) {
-                                restoreExecutePermissions(outFile, EXECUTE_BITS.filterKeys { mode and it != 0 }.values.toSet())
-                            }
-                        }
-                    }
-                    entry = tar.nextEntry
-                }
-                // A decompressor stops where its last block ends, not
-                // necessarily at the stream's end; drain the rest so the digest
-                // covers every byte of the asset the caller will compare.
-                val sink = ByteArray(COPY_BUFFER_BYTES)
-                while (buffered.read(sink) >= 0) {
-                    // discard
-                }
+        val buffered = BufferedInputStream(counting)
+        // The overlay applier's hooks read the tree as it is being written and take the
+        // reference reader's entries, so an overlay keeps the strictly serial path.
+        // Closing the decoder closes the caller's stream underneath it, as before.
+        decompress(buffered).use { decoded ->
+            if (writerThreads > 0 && hooks === MemberHooks.NONE) {
+                extractPipelined(decoded, targetDir, keepExisting)
+            } else {
+                extractSerial(decoded, targetDir, keepExisting, hooks)
+            }
+            // A decompressor stops where its last block ends, not necessarily at
+            // the stream's end; drain the rest so the digest covers every byte of
+            // the asset the caller will compare.
+            val sink = ByteArray(COPY_BUFFER_BYTES)
+            while (buffered.read(sink) >= 0) {
+                // discard
             }
         }
 
@@ -235,12 +177,210 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
     }
 
     /**
+     * The full-image path. This thread decompresses and walks the archive with
+     * [TarReader], and creates every directory, symlink and hard-link copy itself, in
+     * archive order. It writes no file data: [FileWriters] does, on its own threads.
+     */
+    private fun extractPipelined(decoded: InputStream, targetDir: File, keepExisting: (member: String) -> Boolean) {
+        val createdDirs = HashSet<String>()
+        val writers = FileWriters(writerThreads, ::applyMode)
+        try {
+            val tar = TarReader(BufferedInputStream(decoded, DECODED_BUFFER_BYTES))
+            var member = tar.next()
+            while (member != null) {
+                val name = member.name
+                val outFile = File(targetDir, name)
+                when (member.kind) {
+                    TarKind.DIRECTORY -> {
+                        createdDirs.add(outFile.path)
+                        outFile.mkdirs()
+                    }
+                    TarKind.SYMLINK -> {
+                        ensureParent(outFile, createdDirs)
+                        writers.awaitMember(name)
+                        try {
+                            linkCreator.create(member.linkName, outFile.absolutePath)
+                        } catch (_: ErrnoException) {
+                            // As on the serial path: a refused link is counted, not fatal.
+                            skippedLinks++
+                        }
+                    }
+                    TarKind.HARD_LINK -> {
+                        ensureParent(outFile, createdDirs)
+                        // The target is an earlier member and may still be queued.
+                        writers.drain()
+                        outFile.delete()
+                        val target = File(targetDir, member.linkName)
+                        try {
+                            if (target.isFile) {
+                                target.copyTo(outFile, overwrite = true)
+                                restoreExecutePermissions(outFile, Files.getPosixFilePermissions(target.toPath()))
+                            } else {
+                                skippedLinks++
+                            }
+                        } catch (_: Exception) {
+                            skippedLinks++
+                        }
+                    }
+                    TarKind.FILE -> {
+                        ensureParent(outFile, createdDirs)
+                        writers.awaitMember(name)
+                        if (keepExisting(name) && outFile.exists()) {
+                            // The user's file wins; next() passes over the member's bytes.
+                        } else if (member.size <= SMALL_FILE_BYTES) {
+                            val buffer = writers.acquireBuffer()
+                            val size = member.size.toInt()
+                            var length = 0
+                            while (length < size) {
+                                val read = tar.read(buffer, length, size - length)
+                                if (read < 0) break
+                                length += read
+                            }
+                            writers.writeSmall(name, outFile, buffer, length, member.mode)
+                        } else {
+                            writers.beginLarge(name, outFile)
+                            var remaining = member.size
+                            while (remaining > 0) {
+                                val buffer = writers.acquireBuffer()
+                                val want = minOf(remaining, buffer.size.toLong()).toInt()
+                                var length = 0
+                                while (length < want) {
+                                    val read = tar.read(buffer, length, want - length)
+                                    if (read < 0) break
+                                    length += read
+                                }
+                                writers.writeLarge(buffer, length)
+                                if (length < want) break
+                                remaining -= length
+                            }
+                            writers.endLarge(name, outFile, member.mode)
+                        }
+                    }
+                }
+                member = tar.next()
+            }
+            // Every queued file is on disk, or its failure is thrown here.
+            writers.drain()
+        } finally {
+            writers.close()
+        }
+    }
+
+    /**
+     * The overlay path, and the reference the pipelined path is tested against: one
+     * thread, the commons-compress reader, every member written before the next is read.
+     */
+    private fun extractSerial(
+        decoded: InputStream,
+        targetDir: File,
+        keepExisting: (member: String) -> Boolean,
+        hooks: MemberHooks,
+    ) {
+        // One copy buffer and one directory cache for the whole run: a fresh
+        // BufferedOutputStream plus a fresh copy buffer per file (what
+        // InputStream.copyTo allocates) and a mkdirs for every entry are paid
+        // tens of thousands of times.
+        val copyBuffer = ByteArray(COPY_BUFFER_BYTES)
+        val createdDirs = HashSet<String>()
+        // Not closed here: extract() still drains the asset stream underneath it.
+        val tar = TarArchiveInputStream(decoded)
+        var entry = tar.nextEntry
+        while (entry != null) {
+            if (hooks.skip(entry.name)) {
+                // The reader skips the member's data on the next call.
+                entry = tar.nextEntry
+                continue
+            }
+            val outFile = File(targetDir, entry.name)
+            if (entry.isDirectory) {
+                if (hooks.beforeWrite(entry, outFile, MemberKind.DIRECTORY)) {
+                    createdDirs.add(outFile.path)
+                    outFile.mkdirs()
+                }
+            } else if (entry.isSymbolicLink) {
+                ensureParent(outFile, createdDirs)
+                if (hooks.beforeWrite(entry, outFile, MemberKind.SYMLINK)) {
+                    try {
+                        linkCreator.create(entry.linkName, outFile.absolutePath)
+                    } catch (_: ErrnoException) {
+                        // `ln -sf` ignored its exit status, so a link the
+                        // kernel refuses leaves the member missing instead
+                        // of failing the whole extraction; count it so the
+                        // real-image test can see it.
+                        skippedLinks++
+                    }
+                }
+            } else if (entry.isLink) {
+                // Hard-link member into the archive (terminfo and zoneinfo
+                // aliases); the entry carries no data, so the member has to
+                // be materialised from its target. Android denies apps hard
+                // links inside app data, and the old `ln -f` failed without
+                // throwing, which silently left these members missing on
+                // device; copy the target instead (all copies together are
+                // only a few megabytes).
+                ensureParent(outFile, createdDirs)
+                if (hooks.beforeWrite(entry, outFile, MemberKind.HARD_LINK)) {
+                    outFile.delete()
+                    val target = File(targetDir, entry.linkName)
+                    try {
+                        if (target.isFile) {
+                            target.copyTo(outFile, overwrite = true)
+                            restoreExecutePermissions(outFile, Files.getPosixFilePermissions(target.toPath()))
+                        } else {
+                            skippedLinks++
+                        }
+                    } catch (_: Exception) {
+                        skippedLinks++
+                    }
+                }
+            } else {
+                ensureParent(outFile, createdDirs)
+                // The name is tested first: it is a string compare, and for
+                // every member outside the kept tree it saves the stat.
+                if ((keepExisting(entry.name) && outFile.exists()) ||
+                    !hooks.beforeWrite(entry, outFile, MemberKind.FILE)
+                ) {
+                    // The user's file wins (or the overlay found the same
+                    // bytes already there). Its archive member still has
+                    // to be consumed so the next header lands right, and
+                    // the bytes still pass through the digest.
+                    var remaining = entry.size
+                    while (remaining > 0) {
+                        val read = tar.read(copyBuffer, 0, minOf(remaining, copyBuffer.size.toLong()).toInt())
+                        if (read < 0) break
+                        remaining -= read
+                    }
+                } else {
+                    FileOutputStream(outFile).use { out ->
+                        var read = tar.read(copyBuffer)
+                        while (read > 0) {
+                            out.write(copyBuffer, 0, read)
+                            read = tar.read(copyBuffer)
+                        }
+                    }
+                    applyMode(outFile, entry.mode)
+                }
+            }
+            entry = tar.nextEntry
+        }
+    }
+
+    private fun applyMode(file: File, mode: Int) {
+        if (mode and 0b001_001_001 != 0) {
+            restoreExecutePermissions(file, EXECUTE_BITS.filterKeys { mode and it != 0 }.values.toSet())
+        }
+    }
+
+    /**
      * Creates [file]'s parent directory once per run instead of once per entry:
      * every member of the same directory shares the cache key.
      */
     private fun ensureParent(file: File, createdDirs: MutableSet<String>) {
         val parent = file.parentFile ?: return
-        if (createdDirs.add(parent.toPath().normalize().toString())) {
+        // The path as written is the key, the same form a directory member records.
+        // Building a normalised Path for each of ~70k members cost more than the
+        // few repeated mkdirs it avoided.
+        if (createdDirs.add(parent.path)) {
             parent.mkdirs()
         }
     }
@@ -277,7 +417,8 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
         input.reset()
         return when {
             read >= 2 && magic[0] == GZIP_MAGIC_0 && magic[1] == GZIP_MAGIC_1 ->
-                GZIPInputStream(input)
+                // The default inflater input buffer is 512 bytes: 180k refills for the bootstrap.
+                GZIPInputStream(input, GZIP_BUFFER_BYTES)
             read >= 4 && magic.copyOf(4).contentEquals(ZSTD_MAGIC) ->
                 ZstdInputStream(input)
             else ->
@@ -299,6 +440,19 @@ class AssetExtractor internal constructor(private val linkCreator: LinkCreator) 
 
         /** Large enough that a whole regular file usually lands in one write. */
         const val COPY_BUFFER_BYTES = 256 * 1024
+        const val GZIP_BUFFER_BYTES = 64 * 1024
+
+        /**
+         * Decoded bytes are read through a buffer this size, so the 512-byte headers and
+         * the small files cost an array copy each instead of a call into the decoder.
+         */
+        const val DECODED_BUFFER_BYTES = 256 * 1024
+
+        /**
+         * One core stays with the reader. More than four writers bought nothing:
+         * the reader cannot feed them faster.
+         */
+        fun defaultWriterThreads(): Int = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
 
         val GZIP_MAGIC_0: Byte = 0x1f
         val GZIP_MAGIC_1: Byte = 0x8b.toByte()
@@ -332,4 +486,151 @@ private class CountingInputStream(
     }
 
     override fun close() = wrapped.close()
+}
+
+/** A file this size or smaller is read whole and written by one of the small-file threads. */
+private const val SMALL_FILE_BYTES = 256 * 1024
+
+/**
+ * Writes regular files off the extractor's reading thread.
+ *
+ * The reader fills one of a fixed set of buffers and queues it. A small file is one
+ * buffer, and any of the small-file threads creates it, writes it and applies its mode.
+ * A larger file is a run of buffers on the single bulk thread, which opens it, writes
+ * the chunks in the order they were queued and closes it. Every thread returns its
+ * buffer when it is done, and the buffer set is the back-pressure: with all of them
+ * queued the reader waits, so a few megabytes at most are ever in flight.
+ *
+ * A failed write is kept and thrown on the reading thread, at the next hand-off or at
+ * [drain]; whatever is queued behind it is skipped.
+ */
+private class FileWriters(threads: Int, private val applyMode: (File, Int) -> Unit) {
+    private val capacity = (threads + 1) * BUFFERS_PER_THREAD
+    private val free = ArrayBlockingQueue<ByteArray>(capacity)
+    private var allocated = 0
+    private val small = Executors.newFixedThreadPool(threads) { task -> worker(task, "guest-image-writer") }
+    private val bulk = Executors.newSingleThreadExecutor { task -> worker(task, "guest-image-bulk") }
+    private val inFlight: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val lock = ReentrantLock()
+    private val idle = lock.newCondition()
+    private var active = 0
+    private val failure = AtomicReference<Throwable?>(null)
+
+    /** The large file being written: the bulk thread's, and [close]'s once that thread has ended. */
+    @Volatile private var bulkOut: FileOutputStream? = null
+
+    /** Reader only. Blocks while every buffer is queued. */
+    fun acquireBuffer(): ByteArray {
+        rethrow()
+        free.poll()?.let { return it }
+        if (allocated < capacity) {
+            allocated++
+            return ByteArray(SMALL_FILE_BYTES)
+        }
+        var interrupted = false
+        try {
+            while (true) {
+                try {
+                    return free.take()
+                } catch (_: InterruptedException) {
+                    // Extraction is not cancellable part-way; keep the flag for the caller.
+                    interrupted = true
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    fun writeSmall(name: String, file: File, buffer: ByteArray, length: Int, mode: Int) {
+        val key = key(name)
+        inFlight.add(key)
+        submit(small, key, buffer) {
+            FileOutputStream(file).use { it.write(buffer, 0, length) }
+            applyMode(file, mode)
+        }
+    }
+
+    fun beginLarge(name: String, file: File) {
+        inFlight.add(key(name))
+        submit(bulk, null, null) { bulkOut = FileOutputStream(file) }
+    }
+
+    fun writeLarge(buffer: ByteArray, length: Int) {
+        submit(bulk, null, buffer) { checkNotNull(bulkOut).write(buffer, 0, length) }
+    }
+
+    fun endLarge(name: String, file: File, mode: Int) {
+        submit(bulk, key(name), null) {
+            bulkOut?.close()
+            bulkOut = null
+            applyMode(file, mode)
+        }
+    }
+
+    /** Waits when a member of this name is still queued, so a repeated name keeps archive order. */
+    fun awaitMember(name: String) {
+        if (inFlight.contains(key(name))) drain()
+    }
+
+    /** Returns once nothing is queued or being written; throws the first write failure. */
+    fun drain() {
+        lock.withLock { while (active > 0) idle.awaitUninterruptibly() }
+        rethrow()
+    }
+
+    fun close() {
+        small.shutdownNow()
+        bulk.shutdownNow()
+        try {
+            small.awaitTermination(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS)
+            bulk.awaitTermination(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        // Left open only when the run was abandoned part-way through a large file.
+        try {
+            bulkOut?.close()
+        } catch (_: IOException) {
+            // The run has already failed with its own error.
+        }
+        bulkOut = null
+    }
+
+    /**
+     * Queues [work]; when it has run, been skipped or failed, [doneKey] stops being in
+     * flight and [buffer] goes back to the reader.
+     */
+    private fun submit(
+        executor: java.util.concurrent.Executor,
+        doneKey: String?,
+        buffer: ByteArray?,
+        work: () -> Unit,
+    ) {
+        lock.withLock { active++ }
+        executor.execute {
+            try {
+                if (failure.get() == null) work()
+            } catch (error: Throwable) {
+                failure.compareAndSet(null, error)
+            } finally {
+                if (doneKey != null) inFlight.remove(doneKey)
+                if (buffer != null) free.offer(buffer)
+                lock.withLock { if (--active == 0) idle.signalAll() }
+            }
+        }
+    }
+
+    private fun worker(task: Runnable, name: String) = Thread(task, name).apply { isDaemon = true }
+
+    private fun rethrow() {
+        failure.get()?.let { throw it }
+    }
+
+    private fun key(name: String): String = name.removePrefix("./")
+
+    private companion object {
+        const val BUFFERS_PER_THREAD = 8
+        const val CLOSE_WAIT_SECONDS = 60L
+    }
 }
