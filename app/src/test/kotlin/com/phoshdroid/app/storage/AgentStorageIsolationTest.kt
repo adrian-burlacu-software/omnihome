@@ -106,7 +106,7 @@ class AgentStorageIsolationTest {
         assertEquals("r-xr-xr-x", PosixFilePermissions.toString(Files.getPosixFilePermissions(layout.modelsDir.toPath())))
         assertEquals(
             "r-xr-xr-x",
-            PosixFilePermissions.toString(Files.getPosixFilePermissions(weightFile.parentFile.toPath())),
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(weightFile.parentFile!!.toPath())),
         )
         assertEquals("r--r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(weightFile.toPath())))
         // Reads succeed (required for llama-server mmap and vulkan_tf).
@@ -222,7 +222,7 @@ class AgentStorageIsolationTest {
         assertTrue(File(rootfs, "home/omarchy/models/Qwen3.5-9B-MLX-4bit/shard1.bin").isFile)
 
         // 4. Clear target -> one-time migration succeeds, locks target RO, writes marker.
-        existingTarget.parentFile.deleteRecursively()
+        existingTarget.parentFile!!.deleteRecursively()
         val migrated = assertInstanceOf(
             ModelsMigrationOutcome.Migrated::class.java,
             AgentStorageMigration.migrateModelsOnce(layout, rootfs),

@@ -4,6 +4,7 @@ import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
 import com.phoshdroid.app.storage.AgentStorage
 import com.phoshdroid.app.storage.AgentStorageLayout
+import com.phoshdroid.app.storage.HeadlessStorageReport
 import java.io.File
 
 /**
@@ -46,6 +47,14 @@ class ProotCommandBuilder(
         )
 
     /**
+     * Ensures app-private agent storage directories exist, migrates legacy chats/prefs once,
+     * inspects (without moving) legacy in-rootfs models, and locks `filesDir/models/agent`
+     * read-only (`0555`/`0444`).
+     */
+    fun prepareHeadlessStorage(log: (String) -> Unit = {}): HeadlessStorageReport =
+        AgentStorage.prepareForHeadlessSession(agentStorage, File(rootfsDir), log)
+
+    /**
      * Headless session command (e.g. TensorFold local inference): reuses the same
      * proot sandbox and uid 1000 identity as [buildLoginCommand], without starting cage,
      * Hyprland or Quickshell, and binds the app-private agent storage outside the rootfs:
@@ -62,7 +71,7 @@ class ProotCommandBuilder(
     ): List<String> {
         val storage = agentStorage
         if (prepareStorage && storage.filesDir.isDirectory) {
-            AgentStorage.prepareForHeadlessSession(storage, File(rootfsDir))
+            prepareHeadlessStorage()
         }
         return buildCommand(
             identityArgs = listOf("-i", "1000:1000"),
