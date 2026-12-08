@@ -118,10 +118,11 @@ sealed class StateMigrationOutcome {
  * state out of the guest rootfs into app-private directories.
  *
  * Key safety invariants:
- * - **Models (gigabytes)**: never moved implicitly during inspection or session start.
- *   [planModelsMigration] reports legacy in-rootfs models; [migrateModelsOnce] only runs when
- *   explicitly called, the marker is absent, the target directory is empty, and the source exists,
- *   using atomic same-filesystem moves with rollback on error.
+ * - **Models (gigabytes)**: [migrateModelsOnce] runs automatically before any model listing,
+ *   download, delete, or headless session start when the marker is absent, the target directory is
+ *   empty, and the legacy source exists, using atomic same-filesystem `ATOMIC_MOVE` renames (zero
+ *   extra disk space) with rollback on error, then locks `filesDir/models/agent` read-only and
+ *   durably writes the marker.
  * - **Chats & UI prefs (small JSONs)**: [migrateStateOnce] stages verified copies with `fsync`
  *   before promoting into `filesDir/agent-state` and writing the marker, leaving the legacy source
  *   intact and never overwriting non-empty target state or re-importing after the marker exists.
@@ -243,6 +244,11 @@ object AgentStorageMigration {
                 restorePermsQuietly(srcPath, prior)
             }
             restorePermsQuietly(legacyPath, priorLegacyPerms)
+            runCatching {
+                if (Files.isDirectory(targetPath, NOFOLLOW_LINKS)) {
+                    AgentModelsLock.lockReadOnly(targetDir)
+                }
+            }
             throw error
         }
 

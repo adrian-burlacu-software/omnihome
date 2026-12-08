@@ -40,6 +40,7 @@ object AgentModelsLock {
      * Ensures [modelsDir] exists (refusing symlinks) and locks it and its installed model entries
      * read-only (`0555` directories, `0444` files), skipping `.staging` if a host download is staged.
      */
+    @Synchronized
     fun lockReadOnly(modelsDir: File) {
         val rootPath = modelsDir.toPath()
         check(!Files.isSymbolicLink(rootPath)) { "Agent models directory must not be a symlink" }
@@ -93,6 +94,7 @@ object AgentModelsLock {
      * Restores owner write permissions (`0755` directories, `0644` files) across [modelsDir] so
      * host-side model installs, migrations or deletions can modify the tree. Never follows symlinks.
      */
+    @Synchronized
     fun unlockForWrite(modelsDir: File) {
         val rootPath = modelsDir.toPath()
         if (!Files.exists(rootPath, NOFOLLOW_LINKS)) return
@@ -126,6 +128,7 @@ object AgentModelsLock {
     }
 
     /** Runs [block] with [modelsDir] writable and re-locks it read-only even if [block] throws. */
+    @Synchronized
     fun <T> withWritable(
         modelsDir: File,
         block: () -> T,

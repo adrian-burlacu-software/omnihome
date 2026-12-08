@@ -46,13 +46,20 @@ class ProotCommandBuilder(
             bindSdcard = bindSdcard,
         )
 
+    /** Last storage report produced by [prepareHeadlessStorage] or [buildHeadlessCommand]. */
+    @Volatile
+    var lastHeadlessStorageReport: HeadlessStorageReport? = null
+        private set
+
     /**
-     * Ensures app-private agent storage directories exist, migrates legacy chats/prefs once,
-     * inspects (without moving) legacy in-rootfs models, and locks `filesDir/models/agent`
+     * Ensures app-private agent storage directories exist, migrates legacy chats/prefs and legacy
+     * in-rootfs models once (atomic same-filesystem rename), and locks `filesDir/models/agent`
      * read-only (`0555`/`0444`).
      */
     fun prepareHeadlessStorage(log: (String) -> Unit = {}): HeadlessStorageReport =
-        AgentStorage.prepareForHeadlessSession(agentStorage, File(rootfsDir), log)
+        AgentStorage.prepareForHeadlessSession(agentStorage, File(rootfsDir), log).also {
+            lastHeadlessStorageReport = it
+        }
 
     /**
      * Headless session command (e.g. TensorFold local inference): reuses the same
