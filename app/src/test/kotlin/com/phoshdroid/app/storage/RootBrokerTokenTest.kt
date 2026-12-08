@@ -50,7 +50,7 @@ class RootBrokerTokenTest {
             qds = load_mod("qds_token_test", proxy_path)
             omr = load_mod("omr_token_test", root_client_path)
 
-            # Default path matches omdroid-rootd.py: $XDG_RUNTIME_DIR/omdroid-root.token (or /run/user/1000/omdroid-root.token).
+            # Default path matches omdroid-rootd.py: XDG_RUNTIME_DIR/omdroid-root.token (or /run/user/1000/omdroid-root.token).
             assert qds.default_root_token_path({"XDG_RUNTIME_DIR": "/run/user/1000"}) == "/run/user/1000/omdroid-root.token"
             assert qds.default_root_token_path({}) == "/run/user/1000/omdroid-root.token"
             assert qds.root_token_path({"OMDROID_ROOTD_TOKEN_FILE": "/custom/t.tok"}) == "/custom/t.tok"
@@ -269,11 +269,11 @@ class RootBrokerTokenTest {
 
                 # 4. Unprivileged shell command has OMDROID_ROOTD_TOKEN* stripped from env.
                 res4 = qds.run_shell_command(
-                    'printf "%s|%s" "${OMDROID_ROOTD_TOKEN:-}" "${OMDROID_ROOTD_TOKEN_FILE:-}"',
+                    'python3 -c "import os; print((os.environ.get(\'OMDROID_ROOTD_TOKEN\') or \'\') + \'|\' + (os.environ.get(\'OMDROID_ROOTD_TOKEN_FILE\') or \'\'))"',
                     cwd=tmp_root,
                     root=False,
                 )
-                assert res4["status"] == "ok" and res4["output"] == "|", res4
+                assert res4["status"] == "ok" and res4["output"].strip() == "|", res4
             finally:
                 stop_evt.set()
                 server.close()
