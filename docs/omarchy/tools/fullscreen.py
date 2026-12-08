@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-COMPONENT = "com.phoshdroid.app/com.termux.x11.MainActivity"
+COMPONENT = "io.github.adrianburlacusoftware.omnihome/com.termux.x11.MainActivity"
 WM_SHELL = ("dumpsys", "activity", "service",
             "com.android.systemui/.SystemUIService", "WMShell")
 

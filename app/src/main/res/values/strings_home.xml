@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_label">Omnihome</string>
+    <string name="home_desktop_title">Omarchy desktop</string>
+    <string name="home_desktop_running">Running · tap to open</string>
+    <string name="home_desktop_stopped">Tap to start · %1$d Linux apps installed</string>
+    <string name="home_desktop_not_installed">Tap to set up the Linux desktop</string>
+    <string name="home_menu">Home screen options</string>
+    <string name="home_search_hint">Search Android and Linux apps</string>
+    <string name="home_filter_all">All</string>
+    <string name="home_filter_favorites">Favorites</string>
+    <string name="home_filter_android">Android</string>
+    <string name="home_filter_linux">Linux</string>
+    <string name="home_badge_linux">LINUX</string>
+    <string name="home_opening_linux">Opening %1$s in the Omarchy desktop…</string>
+    <string name="home_action_favorite">Add to favorites</string>
+    <string name="home_action_unfavorite">Remove from favorites</string>
+    <string name="home_action_hide">Hide</string>
+    <string name="home_action_unhide">Show again</string>
+    <string name="home_action_app_info">App info</string>
+    <string name="home_action_uninstall">Uninstall</string>
+    <string name="home_action_remove_linux">Remove package…</string>
+    <string name="home_remove_linux_note">A terminal in the desktop will ask you to confirm removing %1$s</string>
+    <string name="home_menu_show_hidden">Show hidden apps</string>
+    <string name="home_menu_hide_hidden">Hide hidden apps</string>
+    <string name="home_menu_settings">Desktop settings</string>
+    <string name="home_menu_default_home">Set as default home app</string>
+    <string name="home_menu_android_settings">Android settings</string>
+    <string name="home_menu_check_updates">Check for app updates</string>
+    <string name="home_launch_failed">Could not open %1$s</string>
+</resources>

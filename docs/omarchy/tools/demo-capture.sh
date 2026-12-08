@@ -78,9 +78,9 @@ EOF
 
 for f in demo-a.sh demo-b.sh demo-c.sh demo-run.sh; do
     adb -s "$T" push "$TMP/$f" "/data/local/tmp/$f" >/dev/null 2>&1
-    adb -s "$T" shell run-as com.phoshdroid.app cp "/data/local/tmp/$f" "files/usr/tmp/$f"
+    adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome cp "/data/local/tmp/$f" "files/usr/tmp/$f"
 done
 "$HERE/sx.sh" 'bash /tmp/demo-run.sh' 60
-adb -s "$T" exec-out run-as com.phoshdroid.app tar -cf - -C files/usr/tmp/demo-frames . > "$TMP/frames.tar"
+adb -s "$T" exec-out run-as io.github.adrianburlacusoftware.omnihome tar -cf - -C files/usr/tmp/demo-frames . > "$TMP/frames.tar"
 tar -xf "$TMP/frames.tar" -C "$OUT"
 echo "saved: $OUT ($(ls "$OUT" | grep -c '^f.*jpg$') frames, full.png $(stat -c %s "$OUT/full.png" 2>/dev/null) bytes)"

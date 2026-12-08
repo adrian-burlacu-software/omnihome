@@ -8,9 +8,9 @@ export PATH="$HOME/Android/Sdk/platform-tools:$PATH"
 D=${TABLET_SERIAL:?set TABLET_SERIAL}
 SRC=${1:?rootd.py}; LABEL=${2:-test}
 O=$(cd "$(dirname "$0")/../../../rootfs/overlay/etc/phoshdroid" && pwd)
-APK=$(adb -s "$D" shell pm path com.phoshdroid.app | head -1 | sed 's/package://; s#/base.apk##' | tr -d '\r')
+APK=$(adb -s "$D" shell pm path io.github.adrianburlacusoftware.omnihome | head -1 | sed 's/package://; s#/base.apk##' | tr -d '\r')
 NL="$APK/lib/arm64"
-P=/data/data/com.phoshdroid.app/files/usr
+P=/data/data/io.github.adrianburlacusoftware.omnihome/files/usr
 R=$P/var/lib/proot-distro/installed-rootfs/omarchy
 for f in "$SRC:omdroid-rootd.py" "$O/sudo:sudo" "$O/omdroid_root.py:omdroid_root.py"; do
   adb -s "$D" push "${f%%:*}" "/data/local/tmp/rt-${f##*:}" >/dev/null
@@ -40,5 +40,5 @@ kill \$B 2>/dev/null; sleep 0.5; kill -9 \$B 2>/dev/null
 rm -rf \$T
 EOF
 adb -s "$D" push /tmp/rt-run.sh /data/local/tmp/rt-run.sh >/dev/null
-adb -s "$D" shell run-as com.phoshdroid.app sh /data/local/tmp/rt-run.sh 2>&1
+adb -s "$D" shell run-as io.github.adrianburlacusoftware.omnihome sh /data/local/tmp/rt-run.sh 2>&1
 adb -s "$D" shell rm -f /data/local/tmp/rt-run.sh /data/local/tmp/rt-omdroid-rootd.py /data/local/tmp/rt-sudo /data/local/tmp/rt-omdroid_root.py

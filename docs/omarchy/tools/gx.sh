@@ -4,9 +4,9 @@
 export PATH="$HOME/Android/Sdk/platform-tools:$PATH"
 D=${ADB_SERIAL:-${TABLET_SERIAL:?set TABLET_SERIAL to the adb serial of the test device}}
 CMD="$1"
-APK=$(adb -s "$D" shell pm path com.phoshdroid.app | head -1 | sed 's/package://; s#/base.apk##' | tr -d '\r')
+APK=$(adb -s "$D" shell pm path io.github.adrianburlacusoftware.omnihome | head -1 | sed 's/package://; s#/base.apk##' | tr -d '\r')
 NL="$APK/lib/arm64"
-P=/data/data/com.phoshdroid.app/files/usr
+P=/data/data/io.github.adrianburlacusoftware.omnihome/files/usr
 R=$P/var/lib/proot-distro/installed-rootfs/omarchy
 F=$R/etc/phoshdroid/fake-proc
 TMPSH=$(mktemp)
@@ -27,5 +27,5 @@ printf '%s' "$CMD" > /tmp/gx-cmd.txt 2>/dev/null || printf '%s' "$CMD" > "$TMPSH
 SRC=/tmp/gx-cmd.txt; [ -f "$TMPSH.cmd" ] && SRC="$TMPSH.cmd"
 adb -s "$D" push "$SRC" /data/local/tmp/gx-cmd.txt >/dev/null
 adb -s "$D" push "$TMPSH" /data/local/tmp/gx-run.sh >/dev/null
-adb -s "$D" shell run-as com.phoshdroid.app sh /data/local/tmp/gx-run.sh 2>&1
+adb -s "$D" shell run-as io.github.adrianburlacusoftware.omnihome sh /data/local/tmp/gx-run.sh 2>&1
 rm -f "$TMPSH" "$TMPSH.cmd"

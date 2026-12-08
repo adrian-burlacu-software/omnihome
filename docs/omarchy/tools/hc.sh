@@ -23,7 +23,7 @@ fi
 chmod 644 "$REQ"
 adb -s "$T" push "$HERE/hyprsock.py" /data/local/tmp/hyprsock.py >/dev/null 2>&1
 adb -s "$T" push "$REQ" /data/local/tmp/hyprsock.req >/dev/null 2>&1
-adb -s "$T" shell run-as com.phoshdroid.app cp /data/local/tmp/hyprsock.py files/usr/tmp/hyprsock.py
-adb -s "$T" shell run-as com.phoshdroid.app cp /data/local/tmp/hyprsock.req files/usr/tmp/hyprsock.req
+adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome cp /data/local/tmp/hyprsock.py files/usr/tmp/hyprsock.py
+adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome cp /data/local/tmp/hyprsock.req files/usr/tmp/hyprsock.req
 "$HERE/gx.sh" "python3 /tmp/hyprsock.py -f /tmp/hyprsock.req" 2>&1 | grep -v ' pushed'
 rm -f "$REQ"

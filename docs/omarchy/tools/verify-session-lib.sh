@@ -38,7 +38,7 @@ for l in lines:
     if "launch: session ended" in l and ts(l): ended = ts(l)
     if "launch: ended-screen" in l and ts(l) and screen is None:
         screen = ts(l)
-    if "ANR in com.phoshdroid.app" in l: anr = l.strip()[:120]
+    if "ANR in io.github.adrianburlacusoftware.omnihome" in l: anr = l.strip()[:120]
 print("exit lines:", "; ".join(exits) or "none")
 if ended and screen:
     d = secs(screen) - secs(ended)

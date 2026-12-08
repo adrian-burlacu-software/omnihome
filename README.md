@@ -6,7 +6,68 @@
   </picture>
 </p>
 
-# Omdroid
+# Omnihome
+
+**One Android home screen for your Android apps *and* a full Omarchy (Arch Linux)
+desktop, with real GPU drivers for Adreno, Mali and Xclipse phones.**
+
+Omnihome is a fork of [Omdroid](https://github.com/zweck/omdroid) by Phil Hauser
+(MIT). Everything Omdroid does, Omnihome does too: Arch Linux ARM in an unrooted
+app, with Hyprland and the Omarchy shell. On top of that it adds:
+
+- **A launcher.** Omnihome registers as an Android home app. One searchable grid
+  holds the phone's Android apps (work profile included) and the Linux apps
+  installed in the Omarchy guest, which are marked `LINUX`. Tapping a Linux app
+  starts the desktop if it isn't running and opens the app in it. Long-press
+  either kind for favorites, hide, app info, or uninstall. Linux uninstall opens
+  a `pacman -Rns` that you confirm in a desktop terminal.
+- **Per-GPU drivers, chosen automatically.** The app reads the phone's GPU
+  (Android's GL renderer string, then the SoC id) and picks an open Mesa
+  driver that talks to the vendor kernel driver directly:
+
+  | GPU | Driver | Status |
+  |---|---|---|
+  | Qualcomm Adreno 6xx–8xx | Turnip + freedreno on KGSL | Upstream Omdroid's validated path |
+  | Arm Mali / Immortalis (Bifrost, Valhall, 5th gen) | PanVK on `mali_kbase` + Zink for GL | Validated upstream on G615; others experimental |
+  | Samsung Xclipse (Exynos 2200/2400/2500/1480/1580) | RADV on `sgpu` + Zink for GL | Validated upstream on Xclipse 920; **530 (Galaxy A55)** and others experimental |
+  | PowerVR, Mali Midgard, unknown | llvmpipe (software) | Fallback only |
+
+  Software rendering is used only when no hardware driver fits. If an automatically
+  chosen driver crashes the compositor at start, that one session falls back to
+  software, so an experimental driver can never leave you without a desktop.
+  Settings → Graphics shows what was detected and lets you force a driver.
+- **One update button.** `omarchy update` in the desktop also updates the
+  Android app from this repository's GitHub releases. The APK is verified by
+  checksum and by signing key before installing. The first update asks Android for
+  confirmation, later ones install silently. Home screen → ⋮ → *Check for app updates*
+  does the same without a desktop.
+
+Package id: `io.github.adrianburlacusoftware.omnihome`. It installs next to
+Omdroid and doesn't replace it.
+
+## Status
+
+Alpha. The launcher, GPU selection and updater are covered by JVM unit tests
+(including the guest scripts, run in a real bash). The Mali and Xclipse
+Vulkan drivers are built in CI on native ARM64 against the guest's exact package
+snapshot ([`gpu-drivers.yml`](.github/workflows/gpu-drivers.yml)). They ship inside
+the APK and install into the guest on start, so no guest image rebuild is needed.
+They haven't been through a device round in this repository yet. The automatic
+software fallback stays in place until they have.
+
+## License
+
+MIT, like upstream. See [LICENSE](LICENSE). Bundled components keep their own
+licenses: Mesa (MIT), proot (GPL-2.0), Termux and Termux:X11 (GPL-3.0),
+Hyprland (BSD-3), and others listed below.
+
+---
+
+*The rest of this README is upstream Omdroid's documentation. It describes the
+shared runtime, the guest and the build. Where it says `com.phoshdroid.app`, read
+Omnihome's package id.*
+
+## Omdroid
 
 **Arch Linux on unrooted Android. Two packages: a full Omarchy desktop, and a
 headless local-AI machine.**

@@ -22,7 +22,7 @@ t=sys.stdin.read(); i=t.find("{")
 try: w=json.loads(t[i:]); print("ws=%s" % w.get("id"))
 except ValueError: print("ws=?")'
 }
-state() { echo "$(ws_line) $(monitor_line | sed 's/monitors: //') top=$(top_activity | sed 's#com.phoshdroid.app/##; s#com.miui.home/.launcher.Launcher#ANDROID-HOME#')"; }
+state() { echo "$(ws_line) $(monitor_line | sed 's/monitors: //') top=$(top_activity | sed 's#io.github.adrianburlacusoftware.omnihome/##; s#com.miui.home/.launcher.Launcher#ANDROID-HOME#')"; }
 swipe() { # $1 name, then verify-mkuinput.py move arguments
     local name=$1; shift
     python3 "$VTOOLS/verify-mkuinput.py" "$PHASE_OUT/$name.json" --steps 30 move "$@" | tail -1

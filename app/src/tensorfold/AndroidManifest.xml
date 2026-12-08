@@ -13,6 +13,11 @@
             android:name=".LauncherActivity"
             tools:node="remove" />
 
+        <!-- The agent has no desktop, so it is not a home screen either. -->
+        <activity
+            android:name=".HomeActivity"
+            tools:node="remove" />
+
         <activity
             android:name="com.termux.x11.MainActivity"
             tools:node="remove" />

@@ -11,5 +11,5 @@ export PATH="$HOME/Android/Sdk/platform-tools:$PATH"
 T=${TABLET_SERIAL:?set TABLET_SERIAL to the adb serial of the test device}
 HERE=$(cd "$(dirname "$0")" && pwd)
 adb -s "$T" push "$HERE/probe_guest.py" /data/local/tmp/probe_guest.py >/dev/null 2>&1
-adb -s "$T" shell run-as com.phoshdroid.app cp /data/local/tmp/probe_guest.py files/usr/tmp/probe_guest.py
+adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome cp /data/local/tmp/probe_guest.py files/usr/tmp/probe_guest.py
 "$HERE/gx.sh" 'DISPLAY=:0 python3 /tmp/probe_guest.py' 2>&1 | python3 "$HERE/probe_report.py" "$@"

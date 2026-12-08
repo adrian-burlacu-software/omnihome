@@ -275,7 +275,8 @@ class OmdroidDocumentsProvider : DocumentsProvider() {
     private fun idOf(relative: String): String = if (relative.isEmpty()) ROOT_ID else PREFIX + relative
 
     companion object {
-        const val AUTHORITY = "com.phoshdroid.app.documents"
+        // Must match android:authorities="${applicationId}.documents" in the manifest.
+        val AUTHORITY: String = com.phoshdroid.app.BuildConfig.APPLICATION_ID + ".documents"
         const val ROOT_ID = "root"
 
         private const val PREFIX = "doc:"
