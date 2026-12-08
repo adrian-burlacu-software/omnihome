@@ -2,6 +2,8 @@ package com.phoshdroid.app.proot
 
 import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
+import com.phoshdroid.app.storage.AgentStorage
+import com.phoshdroid.app.storage.AgentStorageLayout
 import java.io.File
 
 /**
@@ -17,6 +19,7 @@ class ProotCommandBuilder(
     private val nativeLibDir: String,
     private val prefixDir: String,
     private val distroName: String,
+    private val filesDir: String? = null,
 ) {
     private val prootPath = "$nativeLibDir/libproot.so"
     private val rootfsDir get() = "$prefixDir/var/lib/proot-distro/installed-rootfs/$distroName"
@@ -24,6 +27,12 @@ class ProotCommandBuilder(
 
     /** The guest's XDG_RUNTIME_DIR, bound below; the Wayland socket lives here. */
     val runtimeDir: String get() = "$prefixDir/tmp/omarchy-runtime"
+
+    /** App-private agent storage outside the rootfs, bound only into headless agent sessions. */
+    val agentStorage: AgentStorageLayout
+        get() =
+            filesDir?.let { AgentStorageLayout(File(it)) }
+                ?: AgentStorageLayout.fromPrefixDir(File(prefixDir))
 
     fun buildLoginCommand(
         startupScript: String,
@@ -37,14 +46,32 @@ class ProotCommandBuilder(
         )
 
     /**
-     * Headless session command (e.g. TensorFold local inference): reuses the exact
-     * same proot sandbox, uid 1000 identity and binds as [buildLoginCommand], running
-     * [startupScript] without starting cage, Hyprland or Quickshell.
+     * Headless session command (e.g. TensorFold local inference): reuses the same
+     * proot sandbox and uid 1000 identity as [buildLoginCommand], without starting cage,
+     * Hyprland or Quickshell, and binds the app-private agent storage outside the rootfs:
+     * - `filesDir/models/agent` -> `/home/omarchy/models` (locked read-only via POSIX DAC)
+     * - `filesDir/agent-state`  -> `/home/omarchy/.local/share/tensorfold` (chats and UI prefs)
+     *
+     * Desktop sessions ([buildLoginCommand]) and the fake-root broker ([buildRootBrokerCommand])
+     * do not receive these binds.
      */
     fun buildHeadlessCommand(
         startupScript: String = HEADLESS_AI_SCRIPT,
         bindSdcard: Boolean = false,
-    ): List<String> = buildLoginCommand(startupScript = startupScript, bindSdcard = bindSdcard)
+        prepareStorage: Boolean = true,
+    ): List<String> {
+        val storage = agentStorage
+        if (prepareStorage && storage.filesDir.isDirectory) {
+            AgentStorage.prepareForHeadlessSession(storage, File(rootfsDir))
+        }
+        return buildCommand(
+            identityArgs = listOf("-i", "1000:1000"),
+            workDir = "/home/omarchy",
+            program = listOf("/bin/bash", startupScript),
+            bindSdcard = bindSdcard,
+            extraBinds = storage.headlessBindArgs(),
+        )
+    }
 
     /**
      * The fake-root broker, started next to the session by [ProotService].
@@ -69,6 +96,7 @@ class ProotCommandBuilder(
         workDir: String,
         program: List<String>,
         bindSdcard: Boolean,
+        extraBinds: List<String> = emptyList(),
     ): List<String> {
         val cmd =
             mutableListOf(
@@ -124,6 +152,10 @@ class ProotCommandBuilder(
             cmd.add("/sdcard:/home/omarchy/Phone")
             cmd.add("-b")
             cmd.add("/sdcard:/sdcard")
+        }
+
+        if (extraBinds.isNotEmpty()) {
+            cmd.addAll(extraBinds)
         }
 
         cmd.addAll(program)

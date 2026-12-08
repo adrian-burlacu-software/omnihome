@@ -1,5 +1,8 @@
 package com.phoshdroid.app.ai
 
+import com.phoshdroid.app.storage.AgentStorageLayout
+import com.phoshdroid.app.storage.AgentStorageMigration
+import com.phoshdroid.app.storage.LegacyModelsReport
 import java.io.File
 import java.util.Locale
 
@@ -27,18 +30,41 @@ sealed class ModelSelectionResult {
  * installed, Start is disabled with a message naming `~/models` and the expected checkpoint sizes.
  */
 object ModelSelection {
-    /** Relative to the guest rootfs; `/etc/phoshdroid/ai/omdroid-ai.sh` looks here for models. */
-    const val MODELS_RELATIVE_DIR = "home/omarchy/models"
+    /**
+     * Relative to the guest rootfs (and the guest-visible path `/home/omarchy/models`);
+     * `/etc/phoshdroid/ai/omdroid-ai.sh` looks here for models.
+     */
+    const val MODELS_RELATIVE_DIR = AgentStorageLayout.ROOTFS_MODELS_RELATIVE
+
+    /**
+     * Resolves the host models directory for [rootfsDir].
+     *
+     * When [rootfsDir] sits under the standard app prefix
+     * (`<filesDir>/usr/var/lib/proot-distro/installed-rootfs/<distro>`), returns the externalized
+     * app-private `filesDir/models/agent` directory bound read-only at `/home/omarchy/models` in
+     * headless sessions. For synthetic test rootfs directories outside that hierarchy, falls back
+     * to `<rootfsDir>/home/omarchy/models`.
+     */
+    fun resolveModelsDir(rootfsDir: File): File =
+        AgentStorageLayout.fromRootfsDir(rootfsDir)?.modelsDir
+            ?: File(rootfsDir, MODELS_RELATIVE_DIR)
 
     /**
      * Returns the set of catalogue [ModelEntry.path] values whose directory exists under
-     * `<rootfsDir>/home/omarchy/models/`.
+     * [resolveModelsDir]`(rootfsDir)`.
      */
     fun scanInstalledPaths(
         catalogue: ModelCatalogue,
         rootfsDir: File,
+    ): Set<String> = scanModelsDir(catalogue, resolveModelsDir(rootfsDir))
+
+    /**
+     * Returns the set of catalogue [ModelEntry.path] values installed directly under [modelsDir].
+     */
+    fun scanModelsDir(
+        catalogue: ModelCatalogue,
+        modelsDir: File,
     ): Set<String> {
-        val modelsDir = File(rootfsDir, MODELS_RELATIVE_DIR)
         if (!modelsDir.isDirectory) return emptySet()
         return catalogue.models
             .asSequence()
@@ -47,6 +73,19 @@ object ModelSelection {
             .map { it.path }
             .toSet()
     }
+
+    /**
+     * Scans only the legacy in-rootfs `<rootfsDir>/home/omarchy/models` path without migrating
+     * anything, so callers can detect and report models left inside an older rootfs.
+     */
+    fun scanLegacyRootfsPaths(
+        catalogue: ModelCatalogue,
+        rootfsDir: File,
+    ): Set<String> = scanModelsDir(catalogue, File(rootfsDir, MODELS_RELATIVE_DIR))
+
+    /** Reports any legacy model entries still residing inside `<rootfsDir>/home/omarchy/models`. */
+    fun inspectLegacyModels(rootfsDir: File): LegacyModelsReport =
+        AgentStorageMigration.inspectLegacyModels(rootfsDir)
 
     /**
      * TensorFold: the model directory exists (the downloader renames it into place only once complete,
