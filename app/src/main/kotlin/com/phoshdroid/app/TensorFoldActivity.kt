@@ -117,6 +117,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
+import java.time.Instant
 import java.time.LocalTime
 import java.util.Locale
 
@@ -152,6 +157,7 @@ class TensorFoldActivity : AppCompatActivity() {
     private lateinit var errorCard: LinearLayout
     private lateinit var errorText: TextView
     private lateinit var errorCopyHint: TextView
+    private lateinit var errorRecoveryButton: MaterialButton
     private lateinit var noModelsCard: LinearLayout
     private lateinit var noModelsText: TextView
     private lateinit var modelsHeading: TextView
@@ -281,6 +287,28 @@ class TensorFoldActivity : AppCompatActivity() {
         errorCard = findViewById(R.id.errorCard)
         errorText = findViewById(R.id.errorText)
         errorCopyHint = findViewById(R.id.errorCopyHint)
+        errorRecoveryButton =
+            MaterialButton(
+                this,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle,
+            ).apply {
+                text = "Refresh runtime"
+                isAllCaps = true
+                letterSpacing = 0.12f
+                textSize = 11f
+                cornerRadius = 0
+                minHeight = dpToPx(48f)
+                visibility = View.GONE
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        topMargin = dpToPx(10f)
+                    }
+            }
+        errorCard.addView(errorRecoveryButton)
         noModelsCard = findViewById(R.id.noModelsCard)
         noModelsText = findViewById(R.id.noModelsText)
         modelsHeading = findViewById(R.id.modelsHeading)
@@ -299,6 +327,7 @@ class TensorFoldActivity : AppCompatActivity() {
         thermalNotice = findViewById(R.id.thermalNotice)
         chatWebView = findViewById(R.id.chatWebView)
         monoTypeface = ResourcesCompat.getFont(this, R.font.jetbrains_mono) ?: Typeface.MONOSPACE
+        errorRecoveryButton.typeface = monoTypeface
         matrixSplashView.setMonoTypeface(monoTypeface)
 
         palette = TensorFoldPalette.default()
@@ -974,7 +1003,13 @@ class TensorFoldActivity : AppCompatActivity() {
                         if (state.atMs > lastHandledDownloadTerminalAtMs) {
                             lastHandledDownloadTerminalAtMs = state.atMs
                             refreshInstalledModels()
-                            showDownloadError(state.message)
+                            if (AgentRuntimeRecovery.isStandaloneAgentFlavour(BuildConfig.FLAVOR) &&
+                                state.message.contains("runtime needs an update", ignoreCase = true)
+                            ) {
+                                showIncompatibleAgentRecovery(openDialog = false)
+                            } else {
+                                showDownloadError(state.message)
+                            }
                             renderModelRows(forceRebuild = true)
                         } else {
                             renderModelRows()
@@ -1833,16 +1868,19 @@ class TensorFoldActivity : AppCompatActivity() {
             }
         }
 
-        val rootfsDir = guestRootfsDir()
+        var rootfsDir = guestRootfsDir()
+        if (AgentRuntimeRecovery.isStandaloneAgentFlavour(BuildConfig.FLAVOR) &&
+            GuestRuntimeAccess.pending(this)
+        ) {
+            withContext(Dispatchers.IO) { GuestRuntimeAccess.rejectUnconfirmed(applicationContext) }
+            rootfsDir = guestRootfsDir()
+        }
         // Never write a new overlay or model selection into an old/unconfirmed
-        // runtime. Migration remains owned by the explicit desktop update flow.
+        // runtime. On the desktop flavour migration stays owned by LauncherActivity;
+        // on standalone Agent (no LauncherActivity) offer data-preserving recovery.
         if (File(rootfsDir, ".extraction_complete").exists() &&
             (!GuestRuntimeAccess.matchesTarget(this) || GuestRuntimeAccess.pending(this))) {
-            showFailure(
-                detail = getString(R.string.tf_error_runtime_update),
-                starting = false,
-                headlessRunning = false,
-            )
+            handleIncompatibleRuntime()
             return false
         }
         if (!File(rootfsDir, ".extraction_complete").exists()) {
@@ -1885,20 +1923,12 @@ class TensorFoldActivity : AppCompatActivity() {
             withContext(Dispatchers.IO) { GuestRuntimeAccess.prepareImageOverlays(this@TensorFoldActivity, rootfsDir) }
         } catch (error: Exception) {
             if (error is CancellationException) throw error
-            showFailure(
-                detail = getString(R.string.tf_error_runtime_update),
-                starting = false,
-                headlessRunning = false,
-            )
+            handleIncompatibleRuntime()
             return false
         }
 
         if (GuestRuntimeAccess.availableRoot(this) == null) {
-            showFailure(
-                detail = getString(R.string.tf_error_runtime_update),
-                starting = false,
-                headlessRunning = false,
-            )
+            handleIncompatibleRuntime()
             return false
         }
         if (File(rootfsDir, ".extraction_complete").exists()) {
@@ -2019,6 +2049,137 @@ class TensorFoldActivity : AppCompatActivity() {
         progressCard.visibility = View.GONE
     }
 
+    private fun handleIncompatibleRuntime() {
+        if (AgentRuntimeRecovery.isStandaloneAgentFlavour(BuildConfig.FLAVOR)) {
+            showIncompatibleAgentRecovery(openDialog = true)
+        } else {
+            showFailure(
+                detail = getString(R.string.tf_error_runtime_update),
+                starting = false,
+                headlessRunning = false,
+            )
+        }
+    }
+
+    private fun showIncompatibleAgentRecovery(
+        detail: String =
+            "The installed runtime is incompatible with this Omdroid Agent build. " +
+                "Tap Refresh runtime to move the old runtime aside (nothing is deleted), " +
+                "extract this build's runtime fresh, and keep your models, chats, and workspace.",
+        openDialog: Boolean,
+    ) {
+        showFailure(
+            detail = detail,
+            starting = false,
+            headlessRunning = false,
+        )
+        errorRecoveryButton.visibility = View.VISIBLE
+        errorRecoveryButton.setOnClickListener { confirmRecoverIncompatibleAgentRuntime() }
+        if (openDialog) {
+            confirmRecoverIncompatibleAgentRuntime()
+        }
+    }
+
+    private fun confirmRecoverIncompatibleAgentRuntime() {
+        showStyledDialog(
+            title = "Refresh Agent runtime?",
+            message =
+                "The installed runtime is incompatible with this Omdroid Agent build. " +
+                    "Refreshing moves the old runtime aside (nothing is deleted), extracts " +
+                    "this APK's runtime fresh, and keeps your models, chats, and workspace.",
+            positiveLabel = "Refresh runtime",
+            positiveAccent = true,
+            onPositive = { recoverIncompatibleAgentRuntime() },
+        )
+    }
+
+    private fun recoverIncompatibleAgentRuntime() {
+        if (startInProgress) return
+        if (ModelDownloadService.state.value.isActive()) {
+            showIncompatibleAgentRecovery(
+                detail = "Cancel the active model download before refreshing the Agent runtime.",
+                openDialog = false,
+            )
+            return
+        }
+        clearError(refreshBar = false)
+        startInProgress = true
+        engineReady = false
+        webViewLoadedForCurrentSession = false
+        showProgress(detail = getString(R.string.tf_progress_extracting_rootfs))
+        renderModelRows()
+
+        activeJob?.cancel()
+        activeJob =
+            lifecycleScope.launch {
+                try {
+                    if (ProotService.hasLiveProcesses()) {
+                        withContext(Dispatchers.IO) {
+                            ProotService.stopAndAwait(applicationContext, PREVIOUS_SESSION_STOP_TIMEOUT_MS)
+                        }
+                    }
+                    check(!ProotService.hasLiveProcesses()) {
+                        "Stop the running session before refreshing the runtime."
+                    }
+
+                    val outcome =
+                        withContext(Dispatchers.IO) {
+                            if (GuestRuntimeAccess.pending(this@TensorFoldActivity)) {
+                                GuestRuntimeAccess.rejectUnconfirmed(applicationContext)
+                            }
+                            val activeRoot = guestRootfsDir()
+                            if (File(activeRoot, ".extraction_complete").exists() &&
+                                GuestRuntimeAccess.matchesTarget(this@TensorFoldActivity)
+                            ) {
+                                return@withContext null
+                            }
+                            AgentRuntimeRecovery.recover(
+                                activeRoot = activeRoot,
+                                requiredFreeBytes = BuildConfig.GUEST_IMAGE_REQUIRED_BYTES,
+                                availableBytes = {
+                                    StatFs(applicationContext.filesDir.absolutePath).availableBytes
+                                },
+                                stamp = Instant.now().epochSecond.toString(),
+                            ) { root ->
+                                GuestRuntimeAccess.prepareFreshRoot(this@TensorFoldActivity, root)
+                            }
+                        }
+
+                    startInProgress = false
+                    hideSplash()
+                    refreshInstalledModels()
+                    clearError(refreshBar = false)
+                    updateSessionBar(starting = false, headlessRunning = false)
+                    renderModelRows(forceRebuild = true)
+                    val note =
+                        if (outcome == null) {
+                            "Agent runtime restored. Tap Start to launch."
+                        } else {
+                            android.util.Log.i(
+                                TAG,
+                                "tensorfold: recovered runtime backup=${outcome.backupRoot.name} " +
+                                    "preserved=${outcome.preservedPaths.joinToString(",")}",
+                            )
+                            "Agent runtime refreshed (previous runtime kept at ${outcome.backupRoot.name}). Tap Start to launch."
+                        }
+                    Toast.makeText(this@TensorFoldActivity, note, Toast.LENGTH_LONG).show()
+                } catch (c: CancellationException) {
+                    startInProgress = false
+                    throw c
+                } catch (e: Exception) {
+                    android.util.Log.e(TAG, "tensorfold: runtime recovery failed", e)
+                    startInProgress = false
+                    showIncompatibleAgentRecovery(
+                        detail =
+                            "Could not refresh the Agent runtime: ${e.message ?: e.javaClass.simpleName}. " +
+                                "Your existing files were not deleted.",
+                        openDialog = false,
+                    )
+                    renderModelRows()
+                }
+            }
+    }
+
     private fun showFailure(
         detail: String,
         starting: Boolean = startInProgress,
@@ -2029,12 +2190,16 @@ class TensorFoldActivity : AppCompatActivity() {
         pickerContainer.visibility = View.VISIBLE
         errorCard.visibility = View.VISIBLE
         errorText.text = detail
+        errorRecoveryButton.visibility = View.GONE
+        errorRecoveryButton.setOnClickListener(null)
         updateSessionBar(starting = starting, headlessRunning = headlessRunning)
     }
 
     private fun clearError(refreshBar: Boolean = true) {
         errorCard.visibility = View.GONE
         errorText.text = ""
+        errorRecoveryButton.visibility = View.GONE
+        errorRecoveryButton.setOnClickListener(null)
         if (refreshBar) updateSessionBar()
     }
 
@@ -2178,6 +2343,10 @@ class TensorFoldActivity : AppCompatActivity() {
         errorCard.background = flatFill(colors.errorSurface)
         errorText.setTextColor(colors.onErrorSurface)
         errorCopyHint.setTextColor(colors.onSurfaceVariant)
+        errorRecoveryButton.setTextColor(colors.accentText)
+        errorRecoveryButton.strokeColor = ColorStateList.valueOf(colors.outline)
+        errorRecoveryButton.strokeWidth = dpToPx(1f)
+        errorRecoveryButton.backgroundTintList = ColorStateList.valueOf(colors.surface)
 
         noModelsCard.background = flatFill(colors.surface)
         noModelsText.setTextColor(colors.onPrimaryContainer)
@@ -2681,5 +2850,187 @@ class TensorFoldActivity : AppCompatActivity() {
 
         @Volatile
         private var lastHandledDownloadTerminalAtMs = 0L
+    }
+}
+
+/** Outcome of moving an incompatible standalone Agent rootfs aside and extracting a fresh one. */
+internal data class AgentRuntimeRecoveryResult(
+    val activeRoot: File,
+    val backupRoot: File,
+    val preservedPaths: List<String>,
+)
+
+/**
+ * Pure, data-preserving recovery for an incompatible standalone Agent rootfs.
+ *
+ * Uses only the existing root path chosen by `GuestRootUpdate`: renames the incompatible
+ * root directory aside to a sibling `<name>-backup-<stamp>` directory (never deleting it and
+ * never matching `GuestRootUpdate`'s root-name regex), extracts the APK's image fresh at
+ * [activeRoot], and moves `models/`, `.local/share/tensorfold` (`chats/` + `ui-prefs.json`),
+ * and `workspace/` into the refreshed root. If extraction fails, rolls the backup back into
+ * place so no user data is deleted or stranded.
+ */
+internal object AgentRuntimeRecovery {
+    val PRESERVED_RELATIVE_PATHS: List<String> =
+        listOf(
+            "home/omarchy/models",
+            "home/omarchy/.local/share/tensorfold",
+            "home/omarchy/workspace",
+        )
+
+    fun isStandaloneAgentFlavour(flavor: String): Boolean = flavor == "tensorfold"
+
+    fun backupDirectoryFor(
+        activeRoot: File,
+        stamp: String,
+    ): File = uniqueSiblingFor(activeRoot, "backup", stamp)
+
+    fun recover(
+        activeRoot: File,
+        requiredFreeBytes: Long,
+        availableBytes: () -> Long,
+        stamp: String,
+        extractFresh: (File) -> Boolean,
+    ): AgentRuntimeRecoveryResult {
+        val parent = checkNotNull(activeRoot.parentFile) { "Guest root has no parent directory" }
+        check(!Files.isSymbolicLink(parent.toPath())) { "Guest root parent is a symlink" }
+        check(Files.isDirectory(parent.toPath(), LinkOption.NOFOLLOW_LINKS)) { "Guest root parent is missing" }
+        check(!Files.isSymbolicLink(activeRoot.toPath())) { "Guest root is a symlink" }
+        check(Files.isDirectory(activeRoot.toPath(), LinkOption.NOFOLLOW_LINKS)) { "Installed guest root is missing" }
+
+        val free = availableBytes()
+        check(free >= requiredFreeBytes) {
+            "Not enough free storage space to refresh the runtime (need $requiredFreeBytes bytes, have $free bytes)"
+        }
+
+        val backupRoot = backupDirectoryFor(activeRoot, stamp)
+        movePath(activeRoot, backupRoot)
+
+        val extracted =
+            try {
+                extractFresh(activeRoot)
+            } catch (e: Exception) {
+                rollbackAfterFailedExtract(activeRoot, backupRoot, stamp, e)
+                throw e
+            }
+        if (!extracted) {
+            val failure = IllegalStateException("Fresh runtime extraction did not complete")
+            rollbackAfterFailedExtract(activeRoot, backupRoot, stamp, failure)
+            throw failure
+        }
+
+        val preserved = mutableListOf<String>()
+        for (rel in PRESERVED_RELATIVE_PATHS) {
+            if (preserveUserDirectory(File(backupRoot, rel), File(activeRoot, rel))) {
+                preserved.add(rel)
+            }
+        }
+        return AgentRuntimeRecoveryResult(
+            activeRoot = activeRoot,
+            backupRoot = backupRoot,
+            preservedPaths = preserved,
+        )
+    }
+
+    private fun uniqueSiblingFor(
+        activeRoot: File,
+        tag: String,
+        stamp: String,
+    ): File {
+        val parent = checkNotNull(activeRoot.parentFile) { "Guest root has no parent directory" }
+        val cleanStamp = stamp.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.ifEmpty { "0" }
+        var candidate = File(parent, "${activeRoot.name}-$tag-$cleanStamp")
+        var suffix = 1
+        while (Files.exists(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            candidate = File(parent, "${activeRoot.name}-$tag-$cleanStamp-$suffix")
+            suffix++
+        }
+        return candidate
+    }
+
+    private fun movePath(
+        from: File,
+        to: File,
+    ) {
+        try {
+            Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(from.toPath(), to.toPath())
+        }
+    }
+
+    private fun rollbackAfterFailedExtract(
+        activeRoot: File,
+        backupRoot: File,
+        stamp: String,
+        originalError: Exception,
+    ) {
+        try {
+            if (Files.exists(activeRoot.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                val failed = uniqueSiblingFor(activeRoot, "failed", stamp)
+                movePath(activeRoot, failed)
+            }
+            if (Files.exists(backupRoot.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                movePath(backupRoot, activeRoot)
+            }
+        } catch (rollbackError: Exception) {
+            originalError.addSuppressed(rollbackError)
+        }
+    }
+
+    private fun preserveUserDirectory(
+        source: File,
+        destination: File,
+    ): Boolean {
+        val sourcePath = source.toPath()
+        if (!Files.exists(sourcePath, LinkOption.NOFOLLOW_LINKS)) return false
+        if (Files.isSymbolicLink(sourcePath) || !Files.isDirectory(sourcePath, LinkOption.NOFOLLOW_LINKS)) {
+            return false
+        }
+        val destPath = destination.toPath()
+        if (!Files.exists(destPath, LinkOption.NOFOLLOW_LINKS)) {
+            destination.parentFile?.mkdirs()
+            movePath(source, destination)
+            return true
+        }
+        if (Files.isSymbolicLink(destPath) || !Files.isDirectory(destPath, LinkOption.NOFOLLOW_LINKS)) {
+            val displaced = uniqueSiblingFor(destination, "image-default", "0")
+            movePath(destination, displaced)
+            movePath(source, destination)
+            return true
+        }
+        val destChildren = destination.list()
+        if (destChildren != null && destChildren.isEmpty()) {
+            Files.delete(destPath)
+            movePath(source, destination)
+            return true
+        }
+        mergeDirectoryContents(source, destination)
+        return true
+    }
+
+    private fun mergeDirectoryContents(
+        sourceDir: File,
+        destinationDir: File,
+    ) {
+        val children = sourceDir.listFiles() ?: return
+        for (child in children) {
+            val target = File(destinationDir, child.name)
+            val childPath = child.toPath()
+            val targetPath = target.toPath()
+            if (!Files.exists(targetPath, LinkOption.NOFOLLOW_LINKS)) {
+                movePath(child, target)
+            } else if (!Files.isSymbolicLink(childPath) &&
+                Files.isDirectory(childPath, LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(targetPath) &&
+                Files.isDirectory(targetPath, LinkOption.NOFOLLOW_LINKS)
+            ) {
+                mergeDirectoryContents(child, target)
+            } else {
+                val displaced = uniqueSiblingFor(target, "image-default", "0")
+                movePath(target, displaced)
+                movePath(child, target)
+            }
+        }
     }
 }
