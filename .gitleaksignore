@@ -12,3 +12,5 @@ d83ebb7d0e4630b1572fa23d4a30ae52bf62a716:docs/omarchy/tools/test_llamacpp_backen
 # Omnihome: the Arch Linux ARM build key's public GPG fingerprint, as first committed (the line now
 # carries an inline gitleaks:allow).
 b753768ababa77954330a9c99e6649a2a3b41853:.github/workflows/gpu-drivers.yml:generic-api-key:32
+# The same fingerprint line in the release-0.1 branch's copy of that commit (rebased onto v0.0.37-alpha).
+b4a9defb96b0e830231c49895f0f700d8e144a37:.github/workflows/gpu-drivers.yml:generic-api-key:32
