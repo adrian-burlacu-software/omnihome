@@ -124,8 +124,8 @@ jobs:
           vn=$(echo "$badging" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
           tag="${{ github.event.inputs.tag || github.ref_name }}"
           [ "$tag" = "v$vn" ] || { echo "::error::tag $tag does not match versionName $vn"; exit 1; }
-          unzip -l "$apk" | grep -q 'assets/guest-overlay/vulkan/radv-xclipse/libvulkan_radeon.so'
-          unzip -l "$apk" | grep -q 'assets/guest-overlay/vulkan/panvk/libvulkan_panfrost.so'
+          unzip -l "$apk" | grep -qE 'assets/guest-overlay/(etc/phoshdroid/)?vulkan/radv-xclipse/libvulkan_radeon.so'
+          unzip -l "$apk" | grep -qE 'assets/guest-overlay/(etc/phoshdroid/)?vulkan/panvk/libvulkan_panfrost.so'
           name="omnihome-$vn-$vc.apk"
           mkdir dist && mv "$apk" "dist/$name"
           (cd dist && sha256sum "$name" > "$name.sha256")
