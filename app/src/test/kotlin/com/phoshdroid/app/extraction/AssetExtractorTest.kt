@@ -1,5 +1,7 @@
 package com.phoshdroid.app.extraction
 
+import com.github.luben.zstd.ZstdCompressCtx
+import com.github.luben.zstd.ZstdInputStream
 import com.github.luben.zstd.ZstdOutputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
@@ -672,6 +674,64 @@ class AssetExtractorTest {
                         .extract(ByteArrayInputStream(bytes), bytes.size.toLong(), File(tempDir, "cut-$codec-$threads"))
                 }, "$codec with $threads writers")
             }
+            assertNoExtractionThreads()
+        }
+    }
+
+    /** The decompressed stream of [image] again, cut into zstd frames of [frameBytes] that declare their size. */
+    private fun reframe(image: ByteArray, frameBytes: Int): ByteArray {
+        val stream = ZstdInputStream(ByteArrayInputStream(image)).use { it.readBytes() }
+        val out = ByteArrayOutputStream()
+        ZstdCompressCtx().use { context ->
+            context.setLevel(3)
+            context.setChecksum(true)
+            context.setContentSize(true)
+            var at = 0
+            while (at < stream.size) {
+                val end = minOf(stream.size, at + frameBytes)
+                out.write(context.compress(stream.copyOfRange(at, end)))
+                at = end
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `a framed image unpacks to the same tree as its single frame twin`() {
+        val single = createBulkTar(Codec.ZSTD)
+        // Cut wherever the bytes fall: in the middle of members and of their headers.
+        val framed = reframe(single, 48 * 1024 + 7)
+        val expected = File(tempDir, "single")
+        AssetExtractor(RecordingLinkCreator(), 4).extract(ByteArrayInputStream(single), single.size.toLong(), expected)
+        val tree = snapshot(expected)
+
+        val side = AssetExtractor(RecordingLinkCreator(), 4, 3, 1L shl 20)
+        val digest = side.extract(ByteArrayInputStream(framed), framed.size.toLong(), File(tempDir, "framed"))
+        assertEquals(tree, snapshot(File(tempDir, "framed")))
+        assertEquals(sha256(framed), digest, "the digest is the framed asset's")
+        assertTrue(side.parallelFrames > 100, "frames decoded side by side: ${side.parallelFrames}")
+
+        // One decoder, and the serial path: the same frames through the streaming decoder.
+        for ((name, extractor) in listOf(
+            "one-decoder" to AssetExtractor(RecordingLinkCreator(), 4, 1, 1L shl 20),
+            "serial" to AssetExtractor(RecordingLinkCreator(), 0),
+        )) {
+            assertEquals(sha256(framed), extractor.extract(ByteArrayInputStream(framed), framed.size.toLong(), File(tempDir, name)))
+            assertEquals(tree, snapshot(File(tempDir, name)), name)
+            assertEquals(0, extractor.parallelFrames, name)
+        }
+        assertNoExtractionThreads()
+    }
+
+    @Test
+    fun `a framed image cut short fails the extraction and ends its threads`() {
+        val framed = reframe(createBulkTar(Codec.ZSTD), 48 * 1024 + 7)
+        for (keep in listOf(framed.size / 2, framed.size - 9)) {
+            val bytes = framed.copyOf(keep)
+            assertThrows(IOException::class.java, {
+                AssetExtractor(RecordingLinkCreator(), 4, 3, 1L shl 20)
+                    .extract(ByteArrayInputStream(bytes), bytes.size.toLong(), File(tempDir, "cut-$keep"))
+            }, "cut at $keep of ${framed.size}")
             assertNoExtractionThreads()
         }
     }

@@ -88,7 +88,14 @@ class AssetExtractor internal constructor(
     private val linkCreator: LinkCreator,
     /** Threads that write small files beside the reading thread; 0 writes everything on the reader. */
     private val writerThreads: Int,
+    /** Threads that decompress the frames of a framed zstd image side by side; fewer than 2 decode on one thread. */
+    private val frameDecoders: Int,
+    /** What may be held of such frames at one time, compressed and decoded, in bytes. */
+    private val frameBudgetBytes: Long,
 ) {
+
+    internal constructor(linkCreator: LinkCreator, writerThreads: Int) :
+        this(linkCreator, writerThreads, defaultFrameDecoders(), defaultFrameBudgetBytes())
 
     internal constructor(linkCreator: LinkCreator) : this(linkCreator, defaultWriterThreads())
 
@@ -96,6 +103,10 @@ class AssetExtractor internal constructor(
 
     /** Members that could not be materialised: hard links without their target, links the kernel refused. */
     var skippedLinks: Int = 0
+        private set
+
+    /** Frames of the last image that were decompressed side by side; 0 for an image that is one frame. */
+    var parallelFrames: Int = 0
         private set
 
     /**
@@ -114,7 +125,8 @@ class AssetExtractor internal constructor(
      *
      * A full image is unpacked by a pipeline. One thread reads the asset and
      * hashes it, a second decompresses what the first read (two
-     * [ReadAheadInputStream] stages). The calling thread walks the decoded
+     * [ReadAheadInputStream] stages), or several do when the image is written
+     * as zstd frames ([ZstdFrameInputStream]). The calling thread walks the decoded
      * archive in order with [TarReader] and creates every directory, symlink
      * and hard-link copy itself. It writes no file data:
      * small regular files (nearly all of the members, a fifth of the bytes) go
@@ -143,6 +155,7 @@ class AssetExtractor internal constructor(
         hooks: MemberHooks,
     ): String {
         skippedLinks = 0
+        parallelFrames = 0
         targetDir.mkdirs()
         var lastPercent = -1
         val digest = MessageDigest.getInstance("SHA-256")
@@ -167,27 +180,31 @@ class AssetExtractor internal constructor(
         val reader = if (pipelined) ReadAheadInputStream(counting, READER_THREAD) else null
         try {
             val buffered = BufferedInputStream(reader ?: counting)
-            val decoder = decompress(buffered)
-            // On the pipelined path the decoder has a thread of its own as well, so
-            // decompressing and walking the archive overlap instead of taking turns.
-            val decoded = if (pipelined) ReadAheadInputStream(decoder, DECODER_THREAD) else null
-            // Closing ends the decoding thread first, then closes the decoder and with it
-            // the caller's stream underneath, as before.
-            (decoded ?: decoder).use {
-                if (decoded != null) {
+            if (pipelined) {
+                // Decompressing has threads of its own as well, so it overlaps the walk
+                // instead of taking turns with it. A zstd image goes through the frame
+                // reader: frames that can be handed over whole are decompressed side by
+                // side, anything else on one thread, as a gzip image is.
+                val decoded: StagedInputStream =
+                    if (peekMagic(buffered).contentEquals(ZSTD_MAGIC)) {
+                        ZstdFrameInputStream(buffered, frameDecoders, frameBudgetBytes, DECODER_THREAD)
+                    } else {
+                        ReadAheadInputStream(decompress(buffered), DECODER_THREAD)
+                    }
+                // Closing ends the decoding threads first, then closes the decoder and with
+                // it the caller's stream underneath, as before.
+                decoded.use {
                     extractPipelined(decoded, targetDir, keepExisting) { report(counting.count) }
-                    // The decoder may be a little past the end of the archive. Its thread
-                    // has to end before this one reads the compressed side below.
+                    // The decoders may be a little past the end of the archive. Their
+                    // threads have to end before this one reads the compressed side below.
                     decoded.stop()
-                } else {
-                    extractSerial(decoder, targetDir, keepExisting, hooks)
+                    if (decoded is ZstdFrameInputStream) parallelFrames = decoded.parallelFrames
+                    drain(buffered)
                 }
-                // A decompressor stops where its last block ends, not necessarily at
-                // the stream's end; drain the rest so the digest covers every byte of
-                // the asset the caller will compare.
-                val sink = ByteArray(COPY_BUFFER_BYTES)
-                while (buffered.read(sink) >= 0) {
-                    // discard
+            } else {
+                decompress(buffered).use { decoder ->
+                    extractSerial(decoder, targetDir, keepExisting, hooks)
+                    drain(buffered)
                 }
             }
         } finally {
@@ -439,6 +456,23 @@ class AssetExtractor internal constructor(
      * the tar reader report a truncated archive.
      */
     internal fun decompress(input: BufferedInputStream): InputStream {
+        val magic = peekMagic(input)
+        return when {
+            magic.size >= 2 && magic[0] == GZIP_MAGIC_0 && magic[1] == GZIP_MAGIC_1 ->
+                // The default inflater input buffer is 512 bytes: 180k refills for the bootstrap.
+                GZIPInputStream(input, GZIP_BUFFER_BYTES)
+            magic.contentEquals(ZSTD_MAGIC) ->
+                ZstdInputStream(input)
+            else ->
+                throw IOException(
+                    "unknown image compression: " +
+                        magic.joinToString(" ") { "%02x".format(it) }
+                )
+        }
+    }
+
+    /** The first bytes of [input], [MAGIC_BYTES] of them unless it is shorter. It is left where it was. */
+    private fun peekMagic(input: BufferedInputStream): ByteArray {
         input.mark(MAGIC_BYTES)
         val magic = ByteArray(MAGIC_BYTES)
         var read = 0
@@ -448,17 +482,18 @@ class AssetExtractor internal constructor(
             read += n
         }
         input.reset()
-        return when {
-            read >= 2 && magic[0] == GZIP_MAGIC_0 && magic[1] == GZIP_MAGIC_1 ->
-                // The default inflater input buffer is 512 bytes: 180k refills for the bootstrap.
-                GZIPInputStream(input, GZIP_BUFFER_BYTES)
-            read >= 4 && magic.copyOf(4).contentEquals(ZSTD_MAGIC) ->
-                ZstdInputStream(input)
-            else ->
-                throw IOException(
-                    "unknown image compression: " +
-                        magic.take(read).joinToString(" ") { "%02x".format(it) }
-                )
+        return magic.copyOf(read)
+    }
+
+    /**
+     * A decompressor stops where its last block ends, not necessarily at the stream's
+     * end; this reads the rest so the digest covers every byte of the asset the caller
+     * will compare.
+     */
+    private fun drain(compressed: InputStream) {
+        val sink = ByteArray(COPY_BUFFER_BYTES)
+        while (compressed.read(sink) >= 0) {
+            // discard
         }
     }
 
@@ -483,6 +518,20 @@ class AssetExtractor internal constructor(
          * the reader cannot feed them faster.
          */
         fun defaultWriterThreads(): Int = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
+
+        /**
+         * Half the cores less one, three at most: the reader, the walk and the writers run
+         * beside the decoders. With fewer than two the image is decoded on one thread.
+         */
+        fun defaultFrameDecoders(): Int = (Runtime.getRuntime().availableProcessors() / 2 - 1).coerceIn(1, 3)
+
+        /**
+         * A quarter of what this process may allocate, 128 MiB at most. The frames sit in
+         * direct buffers, and Android takes those from the same heap as everything else.
+         */
+        fun defaultFrameBudgetBytes(): Long = minOf(FRAME_BUDGET_MAX_BYTES, Runtime.getRuntime().maxMemory() / 4)
+
+        const val FRAME_BUDGET_MAX_BYTES = 128L * 1024 * 1024
 
         val GZIP_MAGIC_0: Byte = 0x1f
         val GZIP_MAGIC_1: Byte = 0x8b.toByte()
