@@ -176,6 +176,59 @@ tokens. The state file holds 2 x 512 x 2 bytes per token and layer for this mode
 (40 layers, from the tensor sizes in `ai.log`), about 80 MB for the prefix, which is
 arithmetic until the phone writes one.
 
+## What invalidates a state file, and who notices
+
+`docs/omarchy/tools/prefix-state-invalidation.py`, on the committed `llama-server` under
+qemu. A baseline engine prefills the 757-token prefix and saves it (1,733,948 bytes; the
+file starts `71736767 04000000`, magic and format version 4). The file is then offered to
+engines that differ in one thing each. "Reference" is what an engine with the same
+difference answers to a greedy 12-token question after prefilling the prefix itself. One
+run per row.
+
+| difference from the engine that saved the file | what `llama-server` does | answers against the reference |
+|---|---|---|
+| none (control) | loads, reuses 753 of 757 tokens | equal, log-probabilities included |
+| file cut to half its length | refuses, HTTP 400 | |
+| format version field changed | refuses, HTTP 400 | |
+| KV cache type (`-ctk q8_0 -ctv q8_0`) | refuses, HTTP 400 | |
+| context smaller than the state (`-c 512`) | refuses, HTTP 400 | |
+| context smaller but large enough (`-c 1024`) | loads, reuses 753 | equal |
+| thread count (`-t 2`) | loads, reuses 753 | equal |
+| micro-batch (`-ub 32`) | loads, reuses 753 | equal |
+| sampling of the next request (temperature 0.8, seed 7) | loads, reuses 753 | equal |
+| expert bias (`GGML_MOE_BIAS=0.5`) | loads, reuses 753 | equal on this fixture |
+| one bit flipped 10 %, 60 % or 90 % into the file | loads, reuses 753 | equal |
+| one bit flipped 30 % into the file | **loads, reuses 753** | **differ** (4.8e-07) |
+| another model file of the same architecture | **loads, reuses 753** | **differ** (5.7e-06) |
+| a third model file | **loads, reuses 753** | **differ** (3.3e-05) |
+| rope frequency base (`--rope-freq-base 5000`) | **loads, reuses 753** | **differ** (9.1e-06) |
+| expert pager off | **loads, reuses 753** | **differ** (2.6e-05) |
+| a prompt that differs in its first word | loads, then reuses 0 tokens | not applicable |
+
+The differences are tiny because the fixture is a toy: its next-token distribution is
+close to uniform (log-probabilities near -4.75), so it is a weak detector, and the two
+same-architecture fixture files differ in one metadata byte. What the bold rows prove is
+that the engine accepts and reuses the file. How wrong the answers get on a real model
+was not measured.
+
+So the engine checks the container (length, format version, KV type, room in the
+context) and nothing about where the state came from. The rest is the supervisor's:
+
+| what can make a file stale | how the supervisor catches it |
+|---|---|
+| another model, or the same model replaced | the key holds name, size and mtime of every `.gguf` beside the model. Not a content hash: hashing 23.4 GB would cost more than the prefill it replaces. The downloader verifies sha256 before it renames a model into place. |
+| another engine build | the key holds size and mtime of the binary; the engine also refuses another format version |
+| rope, context, pager and every other launch setting | the key holds every launch argument except threads, pinning, host and port, and every `GGML_MOE_*` line |
+| another system prompt | the prompt's sha256 is part of the file name; the warm-up reuse check is the second line (0 tokens reused above) |
+| a chat template that renders differently | same reuse check: the tokens no longer match |
+| a damaged file | sha256 sidecar, checked before the file is offered; the engine does not notice a flipped bit |
+| a half-written file | saved as `.part`, renamed after the digest is written |
+| sampler state | nothing to do: it is not in the file |
+
+Thread count and micro-batch are measured not to matter, which is why threads are left
+out of the key. `-ub` and `-c` are in it although a state survives both: a miss costs one
+prefill, a false hit costs wrong answers.
+
 ## Other findings
 
 | finding | evidence | status |
