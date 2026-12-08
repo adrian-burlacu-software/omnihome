@@ -54,6 +54,12 @@ emit_manifest() {
 }
 
 shopt -s nullglob
+# The mobile UI lays out its own dock and app drawer (omamobile.launcher).
+# Omarchy's floating-workspace dock is a service plugin that draws a second
+# app grid over it, so leave it out of the index in mobile mode.
+ui_mode=$(cat "$guest_home/.config/omdroid/ui" 2>/dev/null || echo mobile)
+mobile_ui=0
+[[ $ui_mode == mobile ]] && mobile_ui=1
 plugin_root="$omarchy_path/shell/plugins"
 manifests=(
   "$plugin_root"/*/manifest.json
@@ -61,6 +67,9 @@ manifests=(
   "$plugin_root"/*/*/*.manifest.json
 )
 for manifest in "${manifests[@]}"; do
+  if [[ $mobile_ui == 1 && $manifest == "$plugin_root/dock/manifest.json" ]]; then
+    continue
+  fi
   # The pinned 4.6 payload carries its Android adapters in the original
   # first-party directories, as the new registry's trust checks require.
   if [[ $framed == 1 ]]; then
