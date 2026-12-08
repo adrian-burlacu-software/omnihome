@@ -83,13 +83,17 @@ import { DEFAULT_CHAT_SETTINGS } from '../src/lib/types.ts';
 import { filterChats } from '../src/lib/search.ts';
 import {
   SpeechChunker,
+  StreamingSpeech,
+  activeStreamingSpeech,
   extractSpeakableText,
+  finalAnswerRawFromParts,
   isVoiceAvailable,
   setVoiceWorking,
   speakFinalAnswer,
   speakText,
   speakableAnswerFromParts,
   startListening,
+  startStreamingSpeech,
   stopListening,
   stopSpeaking,
   subscribeVoice,
@@ -744,19 +748,22 @@ async function main() {
     assert(perFrame < 2, `${perFrame.toFixed(3)} ms per frame is over the 2 ms budget`);
     return `${ink} glyphs, ${changed} changed per 600ms, ${perFrame.toFixed(3)} ms/frame`;
   });
-  await check('F6', 'theme: paper by default, night on request, system only for auto', async () => {
-    assert(DEFAULT_THEME_CHOICE === 'paper', `default choice is ${DEFAULT_THEME_CHOICE}`);
-    assert(resolveTheme(undefined, true) === 'paper', 'a dark system overrode the default');
-    assert(resolveTheme(null, true) === 'paper', 'a dark system overrode the missing value');
-    assert(resolveTheme('', true) === 'paper', 'an empty value is not paper');
-    assert(resolveTheme('paper', true) === 'paper', 'stored paper was lost');
-    assert(resolveTheme('night', false) === 'night', 'stored night was lost');
+  await check('F6', 'theme: auto by default (system), paper/night on explicit request', async () => {
+    // Since the agent panel gained a dark mode the page follows the system unless the user stores
+    // an explicit choice, so the panel chrome and the page it hosts resolve the same appearance.
+    assert(DEFAULT_THEME_CHOICE === 'auto', `default choice is ${DEFAULT_THEME_CHOICE}`);
+    assert(resolveTheme(undefined, true) === 'night', 'an unset choice did not follow a dark system');
+    assert(resolveTheme(undefined, false) === 'paper', 'an unset choice did not follow a light system');
+    assert(resolveTheme(null, true) === 'night', 'a missing value did not follow the dark system');
+    assert(resolveTheme('', false) === 'paper', 'an empty value did not follow the light system');
+    assert(resolveTheme('paper', true) === 'paper', 'stored paper was lost over a dark system');
+    assert(resolveTheme('night', false) === 'night', 'stored night was lost over a light system');
     assert(
       resolveTheme('auto', true) === 'night' && resolveTheme('auto', false) === 'paper',
       'auto does not follow the system',
     );
-    assert(resolveTheme('garbage', true) === 'paper', 'an unknown value is not paper');
-    return 'paper default · night stored · auto follows the system';
+    assert(resolveTheme('garbage', false) === 'paper', 'an unknown value is not paper');
+    return 'auto default follows the system · explicit paper/night win';
   });
   await check('F7', 'embed: the native bridge or ?embed=1 hides the page masthead', async () => {
     assert(isEmbedded('', false) === false, 'a plain tab is treated as embedded');
@@ -1218,6 +1225,145 @@ async function main() {
     assert(/markEmbeddedRoot\(\)/.test(mainTsx), 'main.tsx does not mark the root at boot');
     return 'header reads --inset-top · embedded marker zeroes it · root marked at boot';
   });
+  await check('F21', 'streaming speech: first chunk is 10-16 words and lands before the last token', async () => {
+    const answer =
+      'Checking the disk is the first step and it takes two commands. ' +
+      'Run df -h to see every mount and its free space. ' +
+      'Then du -sh sorts the biggest folders for you, before you delete anything at all.';
+    const speech = new StreamingSpeech();
+    const chunks = [];
+    const deltas = answer.match(/[\s\S]{1,9}/g) ?? [];
+    let firstAt = -1;
+    deltas.forEach((delta, i) => {
+      const got = speech.push(delta);
+      if (got.length > 0 && firstAt < 0) firstAt = i;
+      chunks.push(...got);
+    });
+    chunks.push(...speech.finish());
+    assert(chunks.length >= 3, `chunks: ${JSON.stringify(chunks)}`);
+    const words = chunks[0].split(/\s+/).length;
+    assert(words >= 10 && words <= 16, `first chunk ${words} words: ${chunks[0]}`);
+    assert(chunks[0] === 'Checking the disk is the first step and it takes two commands.', `first chunk: ${chunks[0]}`);
+    assert(firstAt >= 0 && firstAt < deltas.length - 1, `first chunk at delta ${firstAt + 1}/${deltas.length}`);
+    return `first chunk ${words} words at delta ${firstAt + 1}/${deltas.length} · ${chunks.length} chunks`;
+  });
+  await check('F22', 'streaming speech: every word once, none lost - chunks concatenate to the speakable text', async () => {
+    // minChunks reflects the chunk rules: the table answer is nine words, so it is spoken once.
+    const answers = [
+      ['Two commands cover it:\n\n1. `df -h` shows free space per mount\n2. `du -sh ~/*` finds the biggest folders\n\n**Tip:** sort by size before deleting anything.', 2],
+      ['Usage summary:\n\n| Mount | Used |\n| --- | --- |\n| / | 41% |\n\nEverything is within budget, so carry on.', 1],
+      [Array.from({ length: 30 }, (_, i) => `Sentence number ${i + 1} keeps going for a while.`).join(' '), 5],
+    ];
+    for (const [answer, minChunks] of answers) {
+      const speech = new StreamingSpeech();
+      const chunks = [];
+      for (const delta of answer.match(/[\s\S]{1,7}/g) ?? []) chunks.push(...speech.push(delta));
+      chunks.push(...speech.finish());
+      const joined = chunks.join(' ').replace(/\s+/g, ' ').trim();
+      const settled = extractSpeakableText(answer);
+      assert(joined === settled, `concat != settled:\n spoken: ${joined}\n settled: ${settled}`);
+      assert(chunks.length >= minChunks, `chunks: ${chunks.length} < ${minChunks}`);
+    }
+    // The settled helper and the streaming class share the stripper, so a turn spoken at settle is
+    // word-for-word the turn spoken while it streamed.
+    const bridged = [];
+    globalThis.OmdroidVoice = {
+      available: () => '1',
+      start() {},
+      stop() {},
+      speak(text) {
+        bridged.push(text);
+      },
+      stopSpeaking() {},
+    };
+    try {
+      const parts = [{ kind: 'text', id: 'p0', text: answers[0][0] }];
+      const settledChunks = speakFinalAnswer(parts);
+      const raw = finalAnswerRawFromParts(parts);
+      const streamed = new StreamingSpeech();
+      const streamedChunks = [];
+      for (const delta of raw.match(/[\s\S]{1,5}/g) ?? []) streamedChunks.push(...streamed.push(delta));
+      streamedChunks.push(...streamed.finish());
+      // Boundaries may land differently (one push vs a delta stream); the words must not.
+      const words = (chunks) => chunks.join(' ').replace(/\s+/g, ' ').trim();
+      assert(words(settledChunks) === words(streamedChunks), `settled != streamed:\n ${words(settledChunks)}\n ${words(streamedChunks)}`);
+      assert(words(bridged) === words(streamedChunks), 'the bridge did not receive the streamed chunks');
+    } finally {
+      delete globalThis.OmdroidVoice;
+    }
+    return '3 answers: concat == settled · settled == streamed · no dup, no loss';
+  });
+  await check('F23', 'streaming speech: a fenced block and a URL mid-answer are never read out', async () => {
+    const answer = [
+      'The logs live at https://example.com/logs/today and the runbook is [the handbook](https://example.com/handbook).',
+      '',
+      '```sh',
+      'ls -la /var/log',
+      'tail -n 20 /var/log/syslog',
+      '```',
+      '',
+      'Nothing else to see here.',
+    ].join('\n');
+    const speech = new StreamingSpeech();
+    const chunks = [];
+    for (const delta of answer.match(/[\s\S]{1,8}/g) ?? []) chunks.push(...speech.push(delta));
+    chunks.push(...speech.finish());
+    const joined = chunks.join(' ');
+    for (const forbidden of ['https://', 'example.com', 'ls -la', 'tail -n', '```']) {
+      assert(!joined.includes(forbidden), `spoke "${forbidden}": ${joined}`);
+    }
+    assert(joined.includes('The logs live at') && joined.includes('the handbook'), `prose lost: ${joined}`);
+    assert(joined.includes('Nothing else to see here.'), `prose lost: ${joined}`);
+    return `fence + URL silent · "${joined}"`;
+  });
+  await check('F24', 'streaming speech: a mic tap stops the queue; a code-only answer is silent', async () => {
+    const spoken = [];
+    const bridge = {
+      available: () => '1',
+      started: 0,
+      start() {
+        this.started += 1;
+      },
+      stop() {},
+      speak(text) {
+        spoken.push(text);
+      },
+      stopSpeaking() {},
+    };
+    globalThis.OmdroidVoice = bridge;
+    try {
+      const session = startStreamingSpeech();
+      session.feed('Checking the disk is the first step and it takes two commands. Run df -h to see');
+      const beforeTap = spoken.length;
+      assert(beforeTap >= 1, `nothing spoken before the tap: ${JSON.stringify(spoken)}`);
+      // A mic tap is stopSpeaking(): the queued chunks and the pending buffer both die.
+      assert(startListening() === true && bridge.started === 1, 'the mic did not start');
+      session.feed(' every mount and its free space. Then du -sh sorts the biggest folders for you.');
+      session.finish();
+      assert(spoken.length === beforeTap, `spoke after the mic tap: ${JSON.stringify(spoken)}`);
+      assert(activeStreamingSpeech() === null, 'the session outlived the mic tap');
+
+      const codeOnly = [
+        '```sh',
+        'df -h / /sdcard',
+        'du -sh ~/*',
+        '```',
+        '',
+        '| Mount | Used |',
+        '| --- | --- |',
+        '| / | 41% |',
+      ].join('\n');
+      const silence = new StreamingSpeech();
+      const spokenSilence = [];
+      for (const delta of codeOnly.match(/[\s\S]{1,6}/g) ?? []) spokenSilence.push(...silence.push(delta));
+      spokenSilence.push(...silence.finish());
+      assert(spokenSilence.length === 0, `code-only answer spoke: ${JSON.stringify(spokenSilence)}`);
+      return `tap silenced ${beforeTap} chunk(s) and the pending buffer · code-only silent`;
+    } finally {
+      delete globalThis.OmdroidVoice;
+      stopSpeaking();
+    }
+  });
   await check('V1', 'voice: no bridge -> unavailable, start/speak are no-ops, nothing throws', async () => {
     assert(isVoiceAvailable() === false, 'reported available without a bridge');
     assert(startListening() === false, 'startListening() claimed to start');
@@ -1335,7 +1481,13 @@ async function main() {
     const onEventSlice = appTsx.slice(appTsx.indexOf('onEvent: (ev) => {'), appTsx.indexOf('setEngineOnline(true)'));
     assert(!/speakText|chunker|speakFinalAnswer/.test(onEventSlice), 'App.tsx still speaks inside onEvent token loop');
     assert(appTsx.includes('setVoiceWorking(true)') && appTsx.includes('setVoiceWorking(false)'), 'App.tsx missing setVoiceWorking(true/false)');
-    assert(appTsx.includes('speakFinalAnswer('), 'App.tsx does not call speakFinalAnswer on settle');
+    // Speech now streams from the thread: the app marks the turn and never speaks a settled
+    // message itself, and ChatThread starts, feeds and finishes the session.
+    assert(!appTsx.includes('speakFinalAnswer('), 'App.tsx still speaks the settled answer itself');
+    assert(appTsx.includes('setSpeakAnswer(speakTurn)'), 'App.tsx does not mark the turn as spoken');
+    assert(chatThreadTsx.includes('startStreamingSpeech('), 'ChatThread does not start the streaming speech');
+    assert(chatThreadTsx.includes('.feed(answerText)'), 'ChatThread does not feed the streamed answer');
+    assert(chatThreadTsx.includes('.finish()'), 'ChatThread does not finish the streaming speech at settle');
 
     // Absent bridge & older bridge without setWorking must never throw.
     delete globalThis.OmdroidVoice;
@@ -1364,24 +1516,44 @@ async function main() {
       },
     };
     try {
-      streaming = true;
+      streaming = false;
       setVoiceWorking(true);
       const ctx = await turn(
         { prompt: 'voice-final-only', agent: true },
         { onRequest: (ev, c) => decide(c, ev.id, 'approve') },
       );
+      const textParts = (ctx.live.message.parts ?? []).filter((p) => p.kind === 'text');
+      const preAnswer = textParts.length > 1 ? textParts[0].text : '';
+      const fullRaw = textParts.map((p) => p.text).join('\n\n');
+
+      // The reasoning phase speaks nothing, even fed through the streaming path.
+      const session = startStreamingSpeech();
+      if (preAnswer) session.feed(preAnswer);
+      assert(spokenLog.length === 0 && spokenDuringStream === 0, `spoke during reasoning: ${JSON.stringify(spokenLog)}`);
+
+      // The answer phase speaks as it streams: chunks arrive before the answer is complete.
+      streaming = true;
+      let fed = preAnswer;
+      for (const piece of fullRaw.slice(preAnswer.length).match(/[\s\S]{1,9}/g) ?? []) {
+        fed += piece;
+        session.feed(fed);
+      }
+      const tailChunks = session.finish();
       streaming = false;
       setVoiceWorking(false);
-      assert(spokenDuringStream === 0 && spokenLog.length === 0, `spoke mid-stream: ${JSON.stringify(spokenLog)}`);
-      const chunks = speakFinalAnswer(ctx.live.message.parts);
+      assert(spokenDuringStream > 0, 'no chunk spoke while the answer was streaming');
+
       const joined = spokenLog.join(' ');
       assert(workingLog.length === 2 && workingLog[0] === true && workingLog[1] === false, `workingLog=${JSON.stringify(workingLog)}`);
-      assert(chunks.length >= 2 && spokenLog.length === chunks.length, `chunks=${JSON.stringify(chunks)}`);
+      // The live answer is ten words in two sentences: the first sentence ends too early, so the
+      // single chunk goes at the second sentence's end — the chunked case is F21's longer answer.
+      assert(spokenLog.length === session.spoken.length && spokenLog.length >= 1, `chunks=${JSON.stringify(spokenLog)}`);
+      assert(tailChunks.length === 0, `unexpected tail chunks: ${JSON.stringify(tailChunks)}`);
       assert(joined === 'The system is healthy. See status docs or run uptime.', `spoken="${joined}"`);
       for (const bad of ['Internal reasoning', 'summarize cleanly', 'kernel-raw-output-42', 'never-speak-this-code', 'https://']) {
         assert(!joined.includes(bad), `final speech leaked "${bad}": ${joined}`);
       }
-      return `working=[true,false] · mid-stream=0 · final="${joined}"`;
+      return `working=[true,false] · reasoning silent · streamed ${spokenLog.length} chunk(s) · final="${joined}"`;
     } finally {
       delete globalThis.OmdroidVoice;
     }

@@ -46,6 +46,17 @@ SCRIPTS = {
     "markdown": (chunks(MARKDOWN), 0.01),
     "How do I check free disk space?": (chunks(MARKDOWN), 0.01),
     "long-stream": (["part%d " % i for i in range(1, 400)], 0.05),
+    # Four sentences of prose for the streaming-speech probe: the first chunk goes at the first
+    # sentence end (12 words), the rest follow as each sentence completes.
+    "speech-stream": (
+        chunks(
+            "Checking the disk is the first step and it takes two commands. "
+            "Run df -h to see every mount and its free space. "
+            "Then du -sh sorts the biggest folders for you. "
+            "Delete carefully and empty the trash afterwards."
+        ),
+        0.04,
+    ),
     "mixed": (chunks("Sure, this prints the kernel:\n\n" + tool_block("uname -a", "show the kernel")), 0.01),
     "run-ok": ([tool_block("echo verify-ok", "prove the approve path")], 0.0),
     "run-fail": ([tool_block("ls /definitely-missing-dir", "show a failing command")], 0.0),

@@ -8,11 +8,13 @@ export type ThemeChoice = Theme | 'auto';
 export const THEME_KEY = 'omdroid.ui.theme';
 export const DEFAULT_THEME_CHOICE: ThemeChoice = 'auto';
 
-/** A stored choice wins; a missing or unknown value is paper; only `auto` consults the system. */
+/** A stored paper/night choice wins; unset, `auto` or an unknown value follows the phone. */
 export function resolveTheme(stored: string | null | undefined, prefersDark: boolean): Theme {
   if (stored === 'night' || stored === 'paper') return stored;
-  if (stored === 'auto') return prefersDark ? 'night' : 'paper';
-  return 'paper';
+  // 'auto' — and anything unset or unrecognised — follows the phone, matching the boot script in
+  // index.html so the first paint and React agree (a dark system never flashes paper, and never
+  // gets repainted light a moment later).
+  return prefersDark ? 'night' : 'paper';
 }
 
 export function readThemeChoice(): ThemeChoice {

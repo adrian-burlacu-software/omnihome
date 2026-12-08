@@ -118,6 +118,26 @@ export function stripThinkingForDisplay(raw: string): string {
   return out.trimStart();
 }
 
+/**
+ * The visible final-answer text of a turn: the text parts after the last tool card, with
+ * thinking/reasoning removed — the same string the working mask un-masks on. Streaming speech
+ * reads exactly this, so what is spoken and what is shown can never disagree.
+ */
+export function finalAnswerText(msg: UiMessage | undefined): string {
+  if (!msg) return '';
+  const parts = msg.parts ?? [];
+  let lastToolIdx = -1;
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i].kind === 'tool') lastToolIdx = i;
+  }
+  const trailingRaw = parts
+    .slice(lastToolIdx + 1)
+    .filter((p): p is Extract<UiAssistantPart, { kind: 'text' }> => p.kind === 'text')
+    .map((p) => p.text)
+    .join('\n\n');
+  return splitStreamingText(trailingRaw).answer;
+}
+
 export interface WorkMaskAnalysis {
   /** True while streaming and before final answer text exists (shows animated WORKING panel). */
   shouldMask: boolean;
