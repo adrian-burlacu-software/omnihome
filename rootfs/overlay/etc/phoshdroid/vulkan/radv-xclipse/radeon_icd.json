@@ -1,0 +1,7 @@
+{
+  "file_format_version": "1.0.1",
+  "ICD": {
+    "library_path": "/etc/phoshdroid/vulkan/radv-xclipse/libvulkan_radeon.so",
+    "api_version": "1.4.0"
+  }
+}
