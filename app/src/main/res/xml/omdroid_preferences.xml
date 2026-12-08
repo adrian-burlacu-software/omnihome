@@ -40,8 +40,7 @@
             app:title="Graphics"
             app:entries="@array/gpu_mode_entries"
             app:entryValues="@array/gpu_mode_values"
-            app:defaultValue="auto"
-            app:useSimpleSummaryProvider="true" />
+            app:defaultValue="auto" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Storage">

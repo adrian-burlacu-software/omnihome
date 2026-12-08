@@ -1,0 +1,83 @@
+name: GPU drivers
+
+# Builds Omnihome's per-vendor Vulkan ICDs (PanVK kbase for Mali, RADV sgpu for Xclipse) natively on
+# a GitHub ARM64 runner, inside an Arch Linux ARM root that uses the guest's own frozen package
+# snapshot, so the libraries link exactly what the guest has. The artifacts are reviewed and then
+# committed into rootfs/overlay/etc/phoshdroid/vulkan/ (see that directory's README), from where the
+# APK installs them into the guest.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - rootfs/graphics-runtime/sources.json
+      - rootfs/graphics-runtime/build-vulkan-icds.sh
+      - .github/workflows/gpu-drivers.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.component }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [panvk, radv-xclipse]
+    env:
+      ROOT: ${{ github.workspace }}/alarm
+      # Arch Linux ARM Build System <builder@archlinuxarm.org>
+      ALARM_KEY: 68B3537F39A313B3E574D06777193F152BDBE6A6
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bootstrap Arch Linux ARM (signature-checked)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools gnupg
+          curl -fsSL -o alarm.tar.gz http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+          curl -fsSL -o alarm.tar.gz.sig http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz.sig
+          gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$ALARM_KEY"
+          gpg --batch --status-fd 1 --verify alarm.tar.gz.sig alarm.tar.gz | grep -q "VALIDSIG $ALARM_KEY"
+          sudo mkdir -p "$ROOT"
+          sudo bsdtar -xpf alarm.tar.gz -C "$ROOT"
+          rm alarm.tar.gz
+
+      - name: Point it at the guest's package snapshot
+        run: |
+          echo 'Server = https://arm-stable-mirror.omarchy.org/$arch/$repo' | sudo tee "$ROOT/etc/pacman.d/mirrorlist"
+          # A chroot has no mount table for CheckSpace, and pacman's sandbox needs Landlock it may lack.
+          sudo sed -i 's/^CheckSpace/#CheckSpace/' "$ROOT/etc/pacman.conf"
+          grep -q '^DisableSandbox' "$ROOT/etc/pacman.conf" || sudo sed -i '/^\[options\]/a DisableSandbox' "$ROOT/etc/pacman.conf"
+          sudo cp /etc/resolv.conf "$ROOT/etc/resolv.conf"
+          for d in proc sys dev dev/pts; do sudo mount --bind "/$d" "$ROOT/$d"; done
+          sudo mkdir -p "$ROOT/src" && sudo mount --bind "$GITHUB_WORKSPACE" "$ROOT/src"
+
+      - name: Install build dependencies
+        run: |
+          alarm() { sudo chroot "$ROOT" /usr/bin/env -i PATH=/usr/bin HOME=/root LANG=C.UTF-8 "$@"; }
+          alarm pacman-key --init
+          alarm pacman-key --populate archlinuxarm
+          # -uu also moves anything newer than the snapshot back to the guest's versions.
+          alarm pacman -Syuu --noconfirm --needed base-devel git python python-mako python-yaml \
+            python-packaging python-pycparser python-ply meson ninja cmake bison flex glslang \
+            llvm clang libclc spirv-llvm-translator spirv-tools libdrm wayland wayland-protocols \
+            libxcb libx11 libxext libxfixes libxrandr libxshmfence libxxf86vm xcb-util-keysyms \
+            libelf zstd expat lm_sensors vulkan-headers file binutils libarchive
+
+      - name: Build ${{ matrix.component }}
+        run: |
+          sudo chroot "$ROOT" /usr/bin/env -i PATH=/usr/bin HOME=/root LANG=C.UTF-8 \
+            GITHUB_SERVER_URL="$GITHUB_SERVER_URL" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            JOBS="$(nproc)" \
+            bash /src/rootfs/graphics-runtime/build-vulkan-icds.sh "${{ matrix.component }}" /work /out
+          sudo cp -r "$ROOT/out/${{ matrix.component }}" "$GITHUB_WORKSPACE/icd"
+          sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/icd"
+          cat icd/BUILDINFO.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vulkan-icd-${{ matrix.component }}
+          path: icd/
+          if-no-files-found: error

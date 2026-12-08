@@ -9,11 +9,13 @@
 # cage has (never the odd host prediction, which cannot match the even-rounded
 # window) and the refresh hint start.sh exported is kept.
 #
-# GPU fallback (launch-contract section 9): when the host chose the KGSL path
-# itself from the device (OMDROID_GPU_SOURCE=auto) and Hyprland dies with an error
+# GPU fallback (launch-contract section 9): when the host chose a hardware path
+# (kgsl, mali or xclipse) itself from the device (OMDROID_GPU_SOURCE=auto) and
+# Hyprland dies with an error
 # within OMDROID_GPU_FALLBACK_WINDOW seconds (default 15) of starting, the GPU
-# driver is the likely cause (an Adreno chip the patched Mesa does not know, a
-# KGSL node that opens but cannot create a context). Hyprland is then started
+# driver is the likely cause (a GPU the open driver does not know yet, such as
+# an experimental Xclipse or Mali part, or a node that opens but cannot create a
+# context). Hyprland is then started
 # once more in software mode and a marker is left in the runtime dir so that a
 # host retry of the whole session goes straight to software. A user who chose a
 # mode in Settings never gets a fallback, and OMDROID_GPU_FALLBACK=0 turns it
@@ -35,10 +37,10 @@ gpu_software_env() {
     export OMDROID_GPU=software
     export OMARCHY_GPU_MODE=software
     export MESA_LOADER_DRIVER_OVERRIDE=swrast LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
-    unset VK_ICD_FILENAMES FD_KGSL_ENABLE_DMABUF HYPRLAND_ANDROID_DMABUF
+    unset VK_ICD_FILENAMES FD_KGSL_ENABLE_DMABUF HYPRLAND_ANDROID_DMABUF PAN_I_WANT_A_BROKEN_VULKAN_DRIVER
 }
 
-if [ "${OMDROID_GPU:-}" = kgsl ] && [ "${OMDROID_GPU_SOURCE:-}" = auto ] \
+if [ -n "${OMDROID_GPU:-}" ] && [ "$OMDROID_GPU" != software ] && [ "${OMDROID_GPU_SOURCE:-}" = auto ] \
         && [ "${OMDROID_GPU_FALLBACK:-1}" != 0 ]; then
     stopping=0
     started=$SECONDS
@@ -57,7 +59,7 @@ if [ "${OMDROID_GPU:-}" = kgsl ] && [ "${OMDROID_GPU_SOURCE:-}" = auto ] \
     if [ "$rc" -eq 0 ] || [ "$stopping" -eq 1 ] || [ "$ran" -ge "${OMDROID_GPU_FALLBACK_WINDOW:-15}" ]; then
         exit "$rc"
     fi
-    echo "gpu: Hyprland exited $rc after ${ran}s in kgsl mode; starting it once more in software mode"
+    echo "gpu: Hyprland exited $rc after ${ran}s in $OMDROID_GPU mode; starting it once more in software mode"
     : > "$XDG_RUNTIME_DIR/omdroid-gpu-fallback"
     # Whatever the failed start left behind: its instance dir, and a shell that holds
     # the one-shot launch lock the next Hyprland config takes.

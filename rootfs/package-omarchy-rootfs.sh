@@ -281,6 +281,10 @@ else
     # member<TAB>target and must match the image this script builds.
     cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-repair-links.sh" "$WORK/stage/etc/phoshdroid/omdroid-repair-links.sh"
     cp -a "$OVERLAY_DIR/etc/phoshdroid/hardlinks.txt" "$WORK/stage/etc/phoshdroid/hardlinks.txt"
+    # Omnihome per-vendor Vulkan ICDs (vulkan/README.md); GL for those GPUs is Zink.
+    if [ -d "$OVERLAY_DIR/etc/phoshdroid/vulkan" ]; then
+        cp -a "$OVERLAY_DIR/etc/phoshdroid/vulkan" "$WORK/stage/etc/phoshdroid/vulkan"
+    fi
     # aquamarine with wl_touch (lib/README.md). start.sh puts /etc/phoshdroid/lib first
     # in LD_LIBRARY_PATH; the image copy in /opt/omarchy-android/aquamarine stays as is.
     cp -a "$OVERLAY_DIR/etc/phoshdroid/lib" "$WORK/stage/etc/phoshdroid/lib"

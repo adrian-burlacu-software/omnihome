@@ -90,6 +90,7 @@ class GuestGpuScriptsTest {
             "HYPRLAND_ANDROID_DMABUF",
             "LIBGL_ALWAYS_SOFTWARE",
             "GALLIUM_DRIVER",
+            "PAN_I_WANT_A_BROKEN_VULKAN_DRIVER",
             "LIBGL_DRIVERS_PATH",
             "AQ_NO_KMS_REQUIREMENT",
             "AQ_NO_MODIFIERS",
@@ -137,6 +138,33 @@ class GuestGpuScriptsTest {
         assertNull(guest["VK_ICD_FILENAMES"])
         assertNull(guest["FD_KGSL_ENABLE_DMABUF"])
         assertNull(guest["HYPRLAND_ANDROID_DMABUF"])
+    }
+
+    @Test
+    fun `the guest Mali block exports what the host passes`() {
+        val host = hostEnvironment(GpuMode.MALI)
+
+        val (guest, _) = runGpuBlock(mapOf("OMDROID_GPU" to "mali", "OMDROID_GPU_SOURCE" to "auto"))
+
+        for (key in compared) assertEquals(host[key], guest[key], key)
+        assertEquals("zink", guest["GALLIUM_DRIVER"])
+        assertEquals("/etc/phoshdroid/vulkan/panvk/panfrost_icd.json", guest["VK_ICD_FILENAMES"])
+        // GL is the one Mesa root's Zink: no second GL stack.
+        assertEquals("/opt/omarchy-android/mesa/root/usr/lib/dri", guest["LIBGL_DRIVERS_PATH"])
+    }
+
+    @Test
+    fun `the guest Xclipse block exports what the host passes and drops KGSL leftovers`() {
+        val host = hostEnvironment(GpuMode.XCLIPSE)
+        val stale = mapOf("FD_KGSL_ENABLE_DMABUF" to "1", "HYPRLAND_ANDROID_DMABUF" to "1", "LIBGL_ALWAYS_SOFTWARE" to "1")
+
+        val (guest, _) = runGpuBlock(stale + mapOf("OMDROID_GPU" to "xclipse", "OMDROID_GPU_SOURCE" to "setting"))
+
+        for (key in compared) assertEquals(host[key], guest[key], key)
+        assertEquals("/etc/phoshdroid/vulkan/radv-xclipse/radeon_icd.json", guest["VK_ICD_FILENAMES"])
+        assertNull(guest["FD_KGSL_ENABLE_DMABUF"])
+        assertNull(guest["HYPRLAND_ANDROID_DMABUF"])
+        assertNull(guest["LIBGL_ALWAYS_SOFTWARE"])
     }
 
     @Test
@@ -262,6 +290,30 @@ class GuestGpuScriptsTest {
         assertFalse(File(dir, "hypr/stale-instance").exists(), "the failed instance dir is removed")
         assertTrue(pkillLog.readText().contains("quickshell"), "the failed start's shell is stopped")
         assertTrue(out.contains("starting it once more in software mode"), out)
+    }
+
+    @Test
+    fun `an experimental Xclipse start that dies at once falls back to llvmpipe`() {
+        val autoXclipse =
+            mapOf(
+                "OMDROID_GPU" to "xclipse",
+                "OMDROID_GPU_SOURCE" to "auto",
+                "OMARCHY_GPU_MODE" to "xclipse",
+                "MESA_LOADER_DRIVER_OVERRIDE" to "zink",
+                "VK_ICD_FILENAMES" to "/etc/phoshdroid/vulkan/radv-xclipse/radeon_icd.json",
+            )
+
+        val (code, out) = runSessionChild(autoXclipse)
+
+        assertEquals(0, code, out)
+        assertEquals(
+            listOf(
+                "hypr gpu=xclipse mode=xclipse driver=zink vk=/etc/phoshdroid/vulkan/radv-xclipse/radeon_icd.json",
+                "hypr gpu=software mode=software driver=swrast vk=none",
+            ),
+            starts(),
+        )
+        assertTrue(out.contains("in xclipse mode; starting it once more in software mode"), out)
     }
 
     @Test
