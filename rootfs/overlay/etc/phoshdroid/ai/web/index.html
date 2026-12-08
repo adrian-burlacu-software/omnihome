@@ -12,14 +12,14 @@
         try {
           var stored = window.localStorage.getItem('omdroid.ui.theme');
           var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var theme = stored === 'night' ? 'night' : stored === 'auto' && dark ? 'night' : 'paper';
+          var theme = stored === 'paper' ? 'paper' : stored === 'night' || dark ? 'night' : 'paper';
           document.documentElement.setAttribute('data-theme', theme);
         } catch (e) {
           document.documentElement.setAttribute('data-theme', 'paper');
         }
       })();
     </script>
-    <script type="module" crossorigin src="/assets/index-pLBIXTFZ.js"></script>
+    <script type="module" crossorigin src="/assets/index-kAcDecxw.js"></script>
     <link rel="stylesheet" crossorigin href="/assets/index-DaSJiu7C.css">
   </head>
   <body>

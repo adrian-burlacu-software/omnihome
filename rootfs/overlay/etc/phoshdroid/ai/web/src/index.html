@@ -12,7 +12,7 @@
         try {
           var stored = window.localStorage.getItem('omdroid.ui.theme');
           var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var theme = stored === 'night' ? 'night' : stored === 'auto' && dark ? 'night' : 'paper';
+          var theme = stored === 'paper' ? 'paper' : stored === 'night' || dark ? 'night' : 'paper';
           document.documentElement.setAttribute('data-theme', theme);
         } catch (e) {
           document.documentElement.setAttribute('data-theme', 'paper');

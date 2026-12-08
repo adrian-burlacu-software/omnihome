@@ -257,13 +257,28 @@ await viewport(412, 892, 'dark');
 // standalone case; the embedded frame asks for `?embed=1` explicitly.
 await cdp('Page.navigate', { url: `${origin}/?embed=0` });
 await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat');
+// Appearance: with nothing stored the page follows the system, so a phone in dark mode opens
+// night and the app's own night palette is what the user meets.
 const bootTheme = await js(`document.documentElement.getAttribute('data-theme')`);
 const bootBg = await js(`getComputedStyle(document.body).backgroundColor`);
-if (bootTheme !== 'paper') {
-  throw new Error(`theme: no stored preference rendered "${bootTheme}" under a dark system`);
+if (bootTheme !== 'night') {
+  throw new Error(`theme: no stored preference under a dark system rendered "${bootTheme}", not night`);
 }
-if (bootBg !== 'rgb(242, 239, 233)') {
-  throw new Error(`theme: the paper page is ${bootBg}`);
+if (bootBg !== 'rgb(12, 12, 13)') {
+  throw new Error(`theme: the night page is ${bootBg}`);
+}
+await shot('00-chat-night');
+// The rest of this run audits the paper page, which is an explicit stored choice.
+await js(`window.localStorage.setItem('omdroid.ui.theme', 'paper'); true`);
+await cdp('Page.navigate', { url: `${origin}/?embed=0` });
+await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat');
+const paperTheme = await js(`document.documentElement.getAttribute('data-theme')`);
+const paperBg = await js(`getComputedStyle(document.body).backgroundColor`);
+if (paperTheme !== 'paper') {
+  throw new Error(`theme: a stored paper choice rendered "${paperTheme}"`);
+}
+if (paperBg !== 'rgb(242, 239, 233)') {
+  throw new Error(`theme: the paper page is ${paperBg}`);
 }
 await js(`window.__themeSentinel = 'alive'; true`);
 if (await js(`!!document.querySelector('.halftone')`)) {
