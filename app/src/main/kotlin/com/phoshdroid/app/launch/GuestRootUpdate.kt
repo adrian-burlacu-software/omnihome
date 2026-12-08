@@ -1,5 +1,6 @@
 package com.phoshdroid.app.launch
 
+import com.phoshdroid.app.storage.AgentStorageLayout
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -197,7 +198,8 @@ class GuestRootUpdate(
         // Copied backing links need the same canonical host prefix PRoot uses.
         // The destination does not exist yet; canonicalize its existing parent.
         val to = File(destination.parentFile!!.canonicalFile, destination.name).toPath()
-        // Runtime mounts and sockets are recreated by session setup. All home,
+        // Runtime mounts, sockets, and externalized agent storage (models, chats/prefs)
+        // are omitted from clones and recreated/bound by session setup. All other home,
         // config, package metadata, user applications and durable .l2s data copy.
         fun copyDirectoryAttributes(path: Path, out: Path) {
             Files.setLastModifiedTime(out, Files.getLastModifiedTime(path, NOFOLLOW_LINKS))
@@ -212,7 +214,7 @@ class GuestRootUpdate(
                 checkInterrupted()
                 val relative = from.relativize(path)
                 val out = Files.createDirectory(to.resolve(relative))
-                if (isRuntimeDirectory(from, path)) {
+                if (isExcludedDirectory(from, path)) {
                     copyDirectoryAttributes(path, out)
                     return FileVisitResult.SKIP_SUBTREE
                 }
@@ -224,7 +226,7 @@ class GuestRootUpdate(
                 // walkFileTree opens a directory before preVisitDirectory. PRoot
                 // bind placeholders can be mode 000, so handle that refusal here
                 // without changing permissions in the installed source guest.
-                if (error !is AccessDeniedException || !isRuntimeDirectory(from, path)) throw error
+                if (error !is AccessDeniedException || !isExcludedDirectory(from, path)) throw error
                 val out = Files.createDirectory(to.resolve(from.relativize(path)))
                 copyDirectoryAttributes(path, out)
                 return FileVisitResult.CONTINUE
@@ -274,19 +276,19 @@ class GuestRootUpdate(
         return link
     }
 
-    private fun copySize(root: Path): Long {
+    internal fun copySize(root: Path): Long {
         var bytes = 0L
         Files.walkFileTree(root, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(path: Path, attrs: BasicFileAttributes): FileVisitResult {
                 checkInterrupted()
-                return if (isRuntimeDirectory(root, path)) {
+                return if (isExcludedDirectory(root, path)) {
                     FileVisitResult.SKIP_SUBTREE
                 } else FileVisitResult.CONTINUE
             }
 
             override fun visitFileFailed(path: Path, error: IOException): FileVisitResult {
                 checkInterrupted()
-                if (error !is AccessDeniedException || !isRuntimeDirectory(root, path)) throw error
+                if (error !is AccessDeniedException || !isExcludedDirectory(root, path)) throw error
                 return FileVisitResult.CONTINUE
             }
 
@@ -299,18 +301,32 @@ class GuestRootUpdate(
         return bytes
     }
 
-    private fun isRuntimeDirectory(root: Path, path: Path): Boolean {
+    private fun isExcludedDirectory(root: Path, path: Path): Boolean {
         if (!Files.isDirectory(path, NOFOLLOW_LINKS)) return false
         val relative = root.relativize(path).toString()
-        if (relative in setOf("dev", "proc", "sys", "run", "tmp")) return true
+        if (relative in RUNTIME_DIRECTORIES) return true
+        // Externalized agent storage (models weights and chats/UI prefs) lives in
+        // app-private filesDir outside the rootfs. Never clone legacy copies or
+        // mount-point contents into a new rootfs; keep only the empty directory.
+        if (relative in EXTERNALIZED_AGENT_DIRECTORIES) return true
         // PRoot creates mode-000 placeholders for these Android storage binds.
         // A readable directory with either name may contain real guest files;
         // preserve it normally, and never follow a symlink as a mount point.
-        return relative in setOf("sdcard", "home/omarchy/Phone") &&
+        return relative in ANDROID_STORAGE_PLACEHOLDERS &&
             Files.getPosixFilePermissions(path, NOFOLLOW_LINKS).isEmpty()
     }
 
     private fun checkInterrupted() {
         if (Thread.currentThread().isInterrupted) throw InterruptedException("Desktop update cancelled")
+    }
+
+    companion object {
+        private val RUNTIME_DIRECTORIES = setOf("dev", "proc", "sys", "run", "tmp")
+        private val ANDROID_STORAGE_PLACEHOLDERS = setOf("sdcard", "home/omarchy/Phone")
+        val EXTERNALIZED_AGENT_DIRECTORIES =
+            setOf(
+                AgentStorageLayout.ROOTFS_MODELS_RELATIVE,
+                AgentStorageLayout.ROOTFS_AGENT_STATE_RELATIVE,
+            )
     }
 }
