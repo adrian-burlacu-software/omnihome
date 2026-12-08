@@ -39,6 +39,17 @@ data class AgentStorageLayout(
     val stateMigrationStagingDir: File get() = File(filesDir, STATE_MIGRATION_STAGING_RELATIVE)
 
     /**
+     * True when the external models tree is the authoritative one: either the one-time migration
+     * has run (marker present) or weights already sit there. Before that, the guest's in-rootfs
+     * `~/models` still holds the user's weights, so both the read-only bind and the installed-model
+     * listing must resolve there instead — otherwise the app lists nothing and the engine sees an
+     * empty directory.
+     */
+    fun modelsAreExternalized(): Boolean =
+        modelsMigrationMarker.isFile ||
+            (modelsDir.isDirectory && modelsDir.list()?.isNotEmpty() == true)
+
+    /**
      * PRoot `-b` bind arguments added ONLY to headless agent sessions (never desktop or root broker).
      *
      * Note on read-only enforcement: Termux PRoot (`libproot.so` v5.1.107.102) only parses `-b host:guest`
@@ -46,13 +57,14 @@ data class AgentStorageLayout(
      * Read-only enforcement on [modelsDir] is applied via POSIX `0555`/`0444` DAC permissions
      * ([AgentModelsLock.lockReadOnly]), enforced by the Linux kernel for the unprivileged app UID.
      */
-    fun headlessBindArgs(): List<String> =
-        listOf(
-            "-b",
-            "${modelsDir.path}:$GUEST_MODELS_PATH",
-            "-b",
-            "${agentStateDir.path}:$GUEST_AGENT_STATE_PATH",
-        )
+    fun headlessBindArgs(): List<String> {
+        val args = mutableListOf<String>()
+        if (modelsAreExternalized()) {
+            args += listOf("-b", "${modelsDir.path}:$GUEST_MODELS_PATH")
+        }
+        args += listOf("-b", "${agentStateDir.path}:$GUEST_AGENT_STATE_PATH")
+        return args
+    }
 
     companion object {
         const val MODELS_DIR_RELATIVE = "models/agent"

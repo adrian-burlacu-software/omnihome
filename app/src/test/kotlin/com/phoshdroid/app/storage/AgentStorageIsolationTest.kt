@@ -168,7 +168,13 @@ class AgentStorageIsolationTest {
         val expectedModelsBind = "${File(filesDir, "models/agent").path}:/home/omarchy/models"
         val expectedStateBind = "${File(filesDir, "agent-state").path}:/home/omarchy/.local/share/tensorfold"
 
-        assertTrue(headlessCmd.contains(expectedModelsBind), "headless must bind models dir")
+        // The external models tree is empty here (legacy weights still live in the rootfs), so the
+        // models bind must be withheld: an empty bind would shadow the legacy weights the engine
+        // needs to see until the explicit one-time migration moves them.
+        assertFalse(
+            headlessCmd.contains(expectedModelsBind),
+            "empty external models tree must not shadow legacy in-rootfs weights",
+        )
         assertTrue(headlessCmd.contains(expectedStateBind), "headless must bind agent-state dir")
         assertTrue(File(filesDir, "models/agent").isDirectory)
         assertTrue(AgentModelsLock.isReadOnly(File(filesDir, "models/agent")))
@@ -179,6 +185,13 @@ class AgentStorageIsolationTest {
         assertTrue(File(filesDir, AgentStorageLayout.STATE_MIGRATION_MARKER_RELATIVE).isFile)
         assertTrue(legacyWeight.isFile, "legacy in-rootfs models must not be silently moved on launch")
         assertTrue(File(filesDir, "models/agent").list().isNullOrEmpty())
+
+        // Once the explicit migration moves the weights out, the read-only bind applies as designed.
+        AgentStorageMigration.migrateModelsOnce(AgentStorageLayout(filesDir), rootfs)
+        assertTrue(
+            builder.buildHeadlessCommand().contains(expectedModelsBind),
+            "models bind applies after the weights are externalized",
+        )
     }
 
     // ---- Models migration decision & execution -----------------------------------------------
@@ -404,23 +417,47 @@ class AgentStorageIsolationTest {
     // ---- ModelSelection resolution against externalized models dir ---------------------------
 
     @Test
-    fun `ModelSelection scans app-private models dir for production rootfs and reports legacy rootfs models separately`() {
+    fun `ModelSelection follows the rootfs until models are externalized, then the app-private dir`() {
         val (filesDir, _, rootfs) = appFixture()
         val layout = AgentStorageLayout(filesDir)
         val model9b = sampleModel()
         val model2b = sampleModel(id = "qwen35-2b-mlx4", name = "Qwen3.5-2B", path = "Qwen3.5-2B-MLX-4bit")
         val catalogue = ModelCatalogue(version = 1, models = listOf(model2b, model9b))
 
-        // Legacy in-rootfs model exists, externalized models/agent is empty.
+        // Phase 1: the legacy in-rootfs model exists; filesDir/models/agent is empty and unmigrated.
+        // The listing must follow the guest's own ~/models, where the weights actually are, exactly
+        // as the read-only bind is withheld until externalization — listing and engine agree.
         writeFile(rootfs, "home/omarchy/models/${model2b.path}/model.safetensors", "legacy-2b")
-        assertEquals(layout.modelsDir, com.phoshdroid.app.ai.ModelSelection.resolveModelsDir(rootfs))
-        assertEquals(emptySet<String>(), com.phoshdroid.app.ai.ModelSelection.scanInstalledPaths(catalogue, rootfs))
-        assertEquals(setOf(model2b.path), com.phoshdroid.app.ai.ModelSelection.scanLegacyRootfsPaths(catalogue, rootfs))
+        assertEquals(File(rootfs, "home/omarchy/models"), com.phoshdroid.app.ai.ModelSelection.resolveModelsDir(rootfs))
+        assertEquals(
+            setOf(model2b.path),
+            com.phoshdroid.app.ai.ModelSelection.scanInstalledPaths(catalogue, rootfs),
+        )
+        assertEquals(
+            setOf(model2b.path),
+            com.phoshdroid.app.ai.ModelSelection.scanLegacyRootfsPaths(catalogue, rootfs),
+        )
         assertEquals(1, com.phoshdroid.app.ai.ModelSelection.inspectLegacyModels(rootfs).entries.size)
 
-        // Installed model in filesDir/models/agent is detected even when locked read-only (0555/0444).
+        // Phase 2: the explicit one-time migration moves the weights out (atomic rename + marker).
+        AgentStorageMigration.migrateModelsOnce(layout, rootfs)
+        assertEquals(layout.modelsDir, com.phoshdroid.app.ai.ModelSelection.resolveModelsDir(rootfs))
+        assertEquals(
+            setOf(model2b.path),
+            com.phoshdroid.app.ai.ModelSelection.scanInstalledPaths(catalogue, rootfs),
+        )
+        assertEquals(
+            emptySet<String>(),
+            com.phoshdroid.app.ai.ModelSelection.scanLegacyRootfsPaths(catalogue, rootfs),
+        )
+
+        // A model in filesDir/models/agent is detected even when locked read-only (0555/0444).
+        AgentModelsLock.unlockForWrite(layout.modelsDir)
         writeFile(layout.modelsDir, "${model9b.path}/model.safetensors", "ext-9b")
         AgentModelsLock.lockReadOnly(layout.modelsDir)
-        assertEquals(setOf(model9b.path), com.phoshdroid.app.ai.ModelSelection.scanInstalledPaths(catalogue, rootfs))
+        assertEquals(
+            setOf(model2b.path, model9b.path),
+            com.phoshdroid.app.ai.ModelSelection.scanInstalledPaths(catalogue, rootfs),
+        )
     }
 }

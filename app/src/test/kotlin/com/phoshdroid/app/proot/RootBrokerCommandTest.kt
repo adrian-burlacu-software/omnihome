@@ -4,10 +4,18 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
+import java.nio.file.Files
 
 class RootBrokerCommandTest {
 
-    private fun builder() = ProotCommandBuilder(nativeLibDir = "/native", prefixDir = "/prefix", distroName = "omarchy")
+    private fun builder(filesDir: String? = null) =
+        ProotCommandBuilder(
+            nativeLibDir = "/native",
+            prefixDir = "/prefix",
+            distroName = "omarchy",
+            filesDir = filesDir,
+        )
 
     /**
      * The login command with exactly the three documented differences applied:
@@ -41,14 +49,19 @@ class RootBrokerCommandTest {
         // and shared /tmp as that session, so its sudo reaches /tmp/omdroid-root/sock. The
         // headless-only models and agent-state binds stay out of the broker so root commands
         // cannot mutate externalized weights or chats.
+        // The models bind is withheld while the external tree is empty, so give the layout a
+        // populated one: this test is about which binds the broker must NOT inherit.
+        val storage = Files.createTempDirectory("broker-storage").toFile()
+        assertTrue(File(storage, "models/agent/qwen4").mkdirs())
+        assertTrue(File(storage, "agent-state").mkdirs())
         val agentBindSpecs =
             setOf(
-                "/prefix/models/agent:/home/omarchy/models",
-                "/prefix/agent-state:/home/omarchy/.local/share/tensorfold",
+                "${storage.absolutePath}/models/agent:/home/omarchy/models",
+                "${storage.absolutePath}/agent-state:/home/omarchy/.local/share/tensorfold",
             )
         for (share in listOf(false, true)) {
-            val headless = builder().buildHeadlessCommand(bindSdcard = share)
-            val broker = builder().buildRootBrokerCommand(bindSdcard = share)
+            val headless = builder(filesDir = storage.absolutePath).buildHeadlessCommand(bindSdcard = share)
+            val broker = builder(filesDir = storage.absolutePath).buildRootBrokerCommand(bindSdcard = share)
 
             val headlessWithoutAgentBinds = mutableListOf<String>()
             var i = 0

@@ -41,13 +41,17 @@ object ModelSelection {
      *
      * When [rootfsDir] sits under the standard app prefix
      * (`<filesDir>/usr/var/lib/proot-distro/installed-rootfs/<distro>`), returns the externalized
-     * app-private `filesDir/models/agent` directory bound read-only at `/home/omarchy/models` in
-     * headless sessions. For synthetic test rootfs directories outside that hierarchy, falls back
-     * to `<rootfsDir>/home/omarchy/models`.
+     * app-private `filesDir/models/agent` directory only once it is authoritative — the one-time
+     * migration has run or weights already live there ([AgentStorageLayout.modelsAreExternalized]).
+     * Until then the user's weights are still in the guest's own `~/models`, so the listing must
+     * resolve there; the same rule gates the headless read-only bind, so listing and engine can
+     * never disagree about where the models are. Synthetic test rootfs directories outside that
+     * hierarchy fall back to `<rootfsDir>/home/omarchy/models`.
      */
-    fun resolveModelsDir(rootfsDir: File): File =
-        AgentStorageLayout.fromRootfsDir(rootfsDir)?.modelsDir
-            ?: File(rootfsDir, MODELS_RELATIVE_DIR)
+    fun resolveModelsDir(rootfsDir: File): File {
+        val layout = AgentStorageLayout.fromRootfsDir(rootfsDir) ?: return File(rootfsDir, MODELS_RELATIVE_DIR)
+        return if (layout.modelsAreExternalized()) layout.modelsDir else File(rootfsDir, MODELS_RELATIVE_DIR)
+    }
 
     /**
      * Returns the set of catalogue [ModelEntry.path] values whose directory exists under
