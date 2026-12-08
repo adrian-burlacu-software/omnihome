@@ -308,9 +308,16 @@ class OmdroidAiSupervisorTest {
             assertTrue(stderrFile.readText().contains("low-memory killer"), stderrFile.readText())
 
             // The real qwen-demo-server.py is still alive and answering HTTP requests.
+            // Since r20/durability-storage the proxy reports a *recoverable* engine crash as
+            // HTTP 200 carrying the structured lifecycle fields (engine_state cold, state
+            // crashed), so the chat stays usable and the next message relaunches the engine.
+            // Only an unrecoverable crash-limit stop still answers 503.
             val (statusCode, statusBody) = httpGet(sandbox.proxyPort, "/api/status")
-            assertEquals(503, statusCode, statusBody)
-            assertTrue(statusBody.contains("\"error\""), statusBody)
+            assertEquals(200, statusCode, statusBody)
+            assertTrue(statusBody.contains("\"state\": \"crashed\""), statusBody)
+            assertTrue(statusBody.contains("\"recoverable\": true"), statusBody)
+            assertTrue(statusBody.contains("\"exit_code\": 137"), statusBody)
+            assertTrue(statusBody.contains("\"reason\": \"sigkill_lmk\""), statusBody)
             val (modelsCode, modelsBody) = httpGet(sandbox.proxyPort, "/api/models")
             assertEquals(200, modelsCode, modelsBody)
             assertTrue(modelsBody.contains("\"engine_up\": false"), modelsBody)
