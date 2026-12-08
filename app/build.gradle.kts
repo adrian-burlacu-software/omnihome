@@ -346,7 +346,9 @@ val stageGuestPrefixSeed =
             rootProject.file("rootfs/overlay/etc/phoshdroid/ai/qwen-demo-server.py"),
             rootProject.file("rootfs/overlay/etc/phoshdroid/ai/models.json"),
         )
-        inputs.dir(prefixSeedDir).withPropertyName("prefixSeed").optional()
+        // The seed directory is NOT an input: it is a gitignored build output that may be absent
+        // (CI, a fresh checkout), and an input that must exist would fail the build there. The task
+        // always runs (outputs.upToDateWhen) and reports what it found.
         outputs.dir(stagedPrefixSeedRoot)
         // A gate that goes "up to date" is not a gate.
         outputs.upToDateWhen { false }
