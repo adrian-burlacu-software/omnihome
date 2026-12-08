@@ -1,7 +1,8 @@
 # First-load time: where it goes and what was cut
 
-Measured 2026-12-08 on `perf/first-load` (base `43dee9c`). Two cases: the first start
-after an install, which unpacks the images, and every cold start after it.
+Measured 2026-12-08 on `perf/first-load` (base `43dee9c`), in two rounds. Two cases: the
+first start after an install, which unpacks the images, and every cold start after it.
+Round 2 is steps 4 to 6 under "What changed" and the section on a multi-frame image.
 
 No APK can be built from this tree (the signed graphics package is not published,
 issue #129), so nothing here was measured inside the app. The extraction numbers come
@@ -11,6 +12,12 @@ from the app's own extractor classes run on the test phone outside the app (see
 Device: the Fold test phone (Android 17, 8 cores, f2fs). No other device was touched.
 Nothing on it was wiped: the guest was read, never written, and every probe worked in
 its own directory under `/data/local/tmp` and removed only that directory.
+
+One thing is left on it. The phone left the network in the middle of round 2's last
+series, so the bench's directory `/data/local/tmp/omdroid-extract-bench` still holds the
+dex files and the zstd library that were pushed (a few MB; no unpacked tree, the last
+run that started had finished and removed its own). `adb shell rm -r` on that directory
+clears it.
 
 ## Three corrections to the starting assumptions
 
@@ -34,6 +41,10 @@ its own directory under `/data/local/tmp` and removed only that directory.
 | Extractor change: timed on the Fold, old against new | PASS, outside the app |
 | First-start pipeline and host-runtime changes on a device | **PENDING**, need an APK |
 | `:app:test`, `:app:lintDebug` | PASS |
+| Round 2: image read and hashed ahead of the decoder, timed on the Fold | PASS for the bootstrap (−8 %); the guest-image series warmed the phone, see step 4 |
+| Round 2: decoder on its own thread | Same tree: PASS. On the Fold: **PENDING**, the phone left the network before its series |
+| Round 2: multi-frame image | Size cost measured. Image and parallel decode **STOPPED**: the packager refuses without the signed graphics package (issue #129) |
+| Round 2: guest scripts without `cmp` | PASS in the harness with `cmp` and `diff` shadowed. In a guest: **PENDING**, same reason |
 
 ## The images
 
@@ -241,6 +252,89 @@ host runtime are prepared beside it. The free-space check asks for the host side
 space up front in that case. Every later launch takes the same path as before: three
 markers, nothing to unpack.
 
+### 4. The image is read and hashed ahead of the decoder (round 2)
+
+`ReadAheadInputStream`, used by `AssetExtractor.extract` on the full-image path. A thread
+of its own reads the asset and feeds the sha256, at most 4 MiB ahead of the decoder,
+through a fixed set of buffers. The decoder no longer waits for the read or for the
+digest. The digest is taken only after that thread has ended, a read error reaches the
+caller after the bytes that were read before it, and progress is still reported on the
+calling thread. The overlay applier keeps the serial path.
+
+Both real images still unpack to the same tree (`52154ad5e22fa07f` / 68,343 and
+`c7bde8060c19da8c` / 14,657, host JVM).
+
+Timed on the Fold, round 1's build against this one, four alternating pairs (ABBA ABBA):
+
+| Image | Round 1 (ms) | This step (ms) | Median |
+| --- | --- | --- | --- |
+| `bootstrap.bin` | 917, 826, 830, 787 | 766, 797, 753, 752 | 828 → 760 (**−8 %**) |
+| `rootfs.bin` | 4736, 7641, 8017, 6363 | 6952, 5765, 6857, 5989 | 7002 → 6423 (−8 %, weak, see below) |
+
+The bootstrap series is clean: thermal status 0, and only one run of the new build (797)
+is slower than any run of the old (787). The guest-image series is not. It began on a
+cool phone and ended at thermal status 2, and its fastest run is the old build's first
+one, 4.7 s, before the phone had warmed. The new build was the faster one in the three
+pairs after that (5765 against 7641, 6857 against 8017, 5989 against 6363). So the
+medians say −8 %, 0.58 s of the 0.92 s the digest costs alone, and the series is weak
+evidence for it.
+
+**What the phone's temperature does to these numbers.** A series that rests the phone
+before every run (`extract-bench/series.sh`: thermal status 0, then 40 s) got two runs in
+before the phone left the network: 6,630 ms for the extractor at `43dee9c` and 4,734 ms
+for round 1's. The same two builds measured 11,338 and 8,069 ms in round 1's
+back-to-back series. The ratio is the same, 0.71; the absolute numbers are not. Every
+other device number in this report is a warm-phone number.
+
+### 5. The decoder has its own thread (round 2)
+
+`AssetExtractor`, the same read-ahead stage placed behind the decoder as well.
+Decompression and the tar walk took turns on the calling thread. Now a thread decodes,
+at most 4 MiB ahead, while the calling thread walks the members and hands the files to
+the writers. The decoding thread is ended before the compressed side is drained for the
+digest and before the decoder is closed. An image cut short fails on either path with
+every thread ended (new test, both codecs).
+
+Same tree on both real images, host JVM: `52154ad5e22fa07f` / 68,343 and
+`c7bde8060c19da8c` / 14,657.
+
+**Not timed on the Fold: PENDING.** The phone left the network two runs into the series
+that included this build. On the host, one run each under a load of about 40: guest
+image 10,682 ms (round 1), 9,498 ms (step 4), 9,504 ms (this step); bootstrap 1,502,
+1,444 and 1,346 ms. The host cannot settle it: a desktop JVM never paid for the tar walk
+that this step moves off the decoder's thread. On the phone, by subtraction, the walk
+and the hand-off to the writers were about 2.2 s of round 1's 8.07 s (4.91 s of decoding
+and 0.92 s of digest being the rest). That is the most this step can save, and the copy
+between the two threads is what it could cost. It is its own commit (`f53ad82`): if the
+series named in the Unverified table does not show it faster than step 4, revert it.
+
+### 6. Guest scripts compare files without `cmp` (round 2)
+
+`omdroid-ui.sh` and `share/session-start.sh` asked `cmp -s` whether a rebuilt file equals
+the one in place. The image has no diffutils: its member list holds `usr/bin/sha256sum`
+and neither `usr/bin/cmp` nor `usr/bin/diff`. The call failed as "command not found",
+which the scripts read as "different". On every cache miss `shell.json` and
+`looknfeel.lua` were replaced with the same bytes, and the share hook treated its
+bookmarks file the same way. Both scripts now compare with `sha256sum`, as
+`complete/omdroid-bwrap.sh` already does.
+
+| Check | Old script | New script |
+| --- | --- | --- |
+| `test_setup_cache.py`, new case: a forced rerun with `cmp` and `diff` shadowed by failing stubs | FAIL, both files replaced (new inode) | PASS |
+| `ui-miss-probe.sh` on the host, same stubs, three forced reruns | `shell.json` replaced 3/3, `looknfeel.lua` 3/3, six "command not found" | 0/3, 0/3, none |
+| The same probe with `cmp` present | 0/3, 0/3 | 0/3, 0/3 |
+
+The harness suites pass on the new scripts: `test_setup_cache.py` 16 tests,
+`share-hook-test.py` 6, `complete-hook-test.sh` 79 checks, `mobile-ui-test.sh` 12.
+
+This does not make a miss faster. It stops a miss from replacing two files that did not
+change, and it costs six `sha256sum` starts per miss: about 18 ms at the 3 ms a process
+start costs under proot, by arithmetic. **Not run in a guest: PENDING**, for the same
+reason as step 5.
+
+This item was to be done only if both round-2 items landed. The second one stopped at a
+blocker instead (next section), so it was done anyway. It is its own commit (`4c3ff8d`).
+
 ### What a first start should cost now
 
 Arithmetic from the medians above, not a measurement:
@@ -258,6 +352,52 @@ do not slow each other on eight cores. Inside the app the old path took about 21
 for prefix plus image on this phone (history table), so the absolute numbers will be
 larger; the in-app figure is PENDING.
 
+Round 2 leaves this table as it is. Step 4's gain on the guest image is not cleanly
+measured and step 5 has no device number yet. The table is also made of warm-phone
+medians: on a rested phone round 1's build unpacked the guest image in 4.7 s (one run).
+
+## A multi-frame image: size cost measured, the rest stopped
+
+Round 2's second item was to split `rootfs.bin` into independent zstd frames and decode
+them in parallel. That needs a rebuilt image, and the packager refuses to build one here:
+
+```text
+$ ./rootfs/package-omarchy-rootfs.sh
+./rootfs/package-omarchy-rootfs.sh: line 78: OMDROID_GRAPHICS_PACKAGE: Set the signed current graphics package path
+```
+
+That is the signed graphics package of issue #129. The item stopped there, as
+instructed: the packager is untouched, no image was built or re-framed for a device, and
+no parallel decoder was written, because there is nothing real to run it on.
+
+The size cost needs no image, so it was measured (`tools/frame-size-cost.sh`): the
+shipped image's own tar stream, cut every N MiB, each piece compressed on its own with
+the packager's level and window (`-19 --long=26`, zstd 1.5.7). The one-frame control
+reproduces the shipped size to the byte.
+
+| Frame size | Frames | Image size | Against one frame |
+| --- | ---: | ---: | ---: |
+| one frame (shipped) | 1 | 999,547,702 B | |
+| 256 MiB | 14 | 1,008,173,338 B | +0.86 % (8.6 MB) |
+| 128 MiB | 27 | 1,015,577,992 B | +1.60 % (16.0 MB) |
+| 64 MiB | 54 | 1,028,584,769 B | +2.91 % (29.0 MB) |
+| 32 MiB | 107 | 1,050,044,486 B | +5.05 % (50.5 MB) |
+| 16 MiB | 213 | 1,082,206,853 B | +8.27 % (82.7 MB) |
+
+The window is 64 MiB, so a frame of 64 MiB or more still sees a whole window of its own
+data. Below that the cost rises faster.
+
+A framed stream stays readable by the extractor as it is today. Checked on the host JVM
+with the app's own classes: a two-frame archive of a small directory (its tar stream cut
+mid-member, each half a frame of its own) unpacked to the same tree as its one-frame
+twin (`4c07cfbf2bff8f9b`, 165 entries). So an image could ship in frames before the app
+learns to decode them in parallel. That is a toy archive, not an image.
+
+What a parallel decode would save is not known. Decoding is 4.9 s of a warm run on one
+thread, and if step 5 holds it is what remains of the critical path, so it is the next
+thing to cut. How far several decoders run beside the writers on this phone's mixed
+cores has to be measured on a real image.
+
 ## Unverified
 
 | What | Why | How to settle it |
@@ -268,23 +408,27 @@ larger; the in-app figure is PENDING.
 | In-app extraction speed in debuggable mode | The bench is not debuggable | Same build; or run the bench with a debuggable runtime |
 | Two controlled cold starts on the Fold and their spread | The owner was using the phone in every window, and a model server series ran before that | `TABLET_SERIAL=<serial> python3 docs/omarchy/tools/startup-benchmark.py --runs 2` |
 | Host-side cold-start phases (activity creation to the first script line) | logcat had rolled past the last start | The same command |
+| Step 5 on the Fold (decoder on its own thread), and whether it beats step 4 | The phone left the network at 08:46 UTC, two runs into the series | Build each commit's bench with `extract-bench/build.sh`, then `GAP=40 TABLET_SERIAL=<serial> docs/omarchy/tools/extract-bench/series.sh rootfs.bin 4 r1=<dir> step4=<dir> step5=<dir> floor=<dir>:decode`. Revert `f53ad82` if step 5 is not the faster one |
+| Step 4's gain on the guest image | Its series warmed the phone from thermal status 0 to 2 | The same series: it rests the phone before every run |
+| The `cmp` fix inside a guest, and what its `sha256sum` starts cost on a miss | The phone was gone before the probe | Put `ui-miss-probe.sh` and the old and new `omdroid-ui.sh` in the guest's `/tmp`, then `gx.sh 'UI_SCRIPTS="old=/tmp/old.sh new=/tmp/new.sh" RUNS=5 bash /tmp/ui-miss-probe.sh'`. It works on a scratch copy and removes it |
+| What decoding frames in parallel saves | No image can be built (issue #129), so no decoder was written | Once #129 is resolved: have the packager write frames, add the decoder, time it with the same series. The new image must unpack to the tree digest above |
 | Any other device, including the slower tablet where a first start took minutes | Not touched | Run the bench there: it needs no install and no wipe |
 
 ## Left on the table
 
-- **The digest shares the decoder's thread** (0.92 s on the Fold). A reading thread in
-  front of the decoder would take it off the critical path.
-- **Decompression is one frame on one thread** (4.9 s). Splitting the image into
-  independent frames would let it decode in parallel, at a size cost that has to be
-  measured, and it needs an image rebuild.
+- **Decompression is one frame on one thread** (4.9 s warm). The size cost of frames is
+  measured above; the image and the parallel decoder wait for issue #129.
 - **The bootstrap is still unpacked twice**, into the prefix and into the host runtime.
   It is off the critical path now, not gone.
-- **`omdroid-ui.sh` calls `cmp`, and the guest has none** (the session log shows
-  `cmp: command not found` twice per miss). On a cache miss its two `cmp -s` tests fail
-  and `shell.json` and `looknfeel.lua` are rewritten with the same bytes. Not changed
-  here: it only costs on a miss.
+- **A miss of `omdroid-ui.sh` starts a process for most of what it does** (`jq`,
+  `mktemp`, a `basename` and a `sed | head` per launcher entry), at about 3 ms each
+  under proot. Not counted and not changed: a miss is paid on the first start and after
+  an update.
 - **Stale `proot-<pid>-*` sockets** dated over five days sit in `files/usr/tmp` on the
   Fold although `SessionPrep` is meant to clear them at each start. Not investigated.
+
+Done in round 2 and no longer in this list: the digest on the decoder's thread (step 4)
+and the `cmp` calls in the guest scripts (step 6).
 
 ## Instruments
 
@@ -295,23 +439,46 @@ All under `docs/omarchy/tools/`.
   (`digest`, `decode`, `parse`, `extract`), reading the image from the installed APK.
   `OMDROID_BENCH_CLASSES` points it at classes saved from another commit, which is how
   old and new were timed side by side; `OMDROID_BENCH_TREE_DIGEST=1` prints the tree
-  digest. It refuses to start while a model server is running on the phone.
+  digest. It refuses to start while a model server is running on the phone, and says
+  so separately when the phone cannot be reached.
+- `extract-bench/series.sh` — times several builds under the same conditions: each
+  round runs every build once, one position later than the round before, and each run
+  waits for thermal status 0 and then rests the phone. `<dir>:decode` adds the
+  decompression alone as a floor. It ends between two runs, never inside one, when the
+  phone cannot be reached or a time limit has passed.
 - `fsprobe.sh` — small-file create cost with one and four writers, and a bulk write.
 - `tar-members.py`, `extraction-mtime-profile.py` — the member list of an image, and
   the per-second profile of a past extraction from a stat walk.
 - `host-floor.sh` — decompress, hash and `tar -x` timings for both assets.
+- `frame-size-cost.sh` — the size of an image's tar stream cut into independent zstd
+  frames of several sizes. Byte counts only; nothing is kept.
+- `ui-miss-probe.sh` — forced reruns of one or more `omdroid-ui.sh` on a scratch copy of
+  the configuration: time, files replaced, "command not found" lines.
 
 ```sh
 ./gradlew :app:testOmdroidDebugUnitTest
 docs/omarchy/tools/extract-bench/build.sh /tmp/bench
 TABLET_SERIAL=<serial> docs/omarchy/tools/extract-bench/run-device.sh /tmp/bench extract rootfs.bin 3
+GAP=40 TABLET_SERIAL=<serial> docs/omarchy/tools/extract-bench/series.sh rootfs.bin 4 old=/tmp/a new=/tmp/b
 ```
 
 ## Checks
 
-`:app:test` passes (646 tests in each variant, 2 existing skips) and `:app:lintDebug`
-reports 0 errors. New unit tests: the pipelined path against the
+`:app:test` passes at `4c3ff8d` (657 tests in each variant, 2 existing skips) and
+`:app:lintDebug` reports 0 errors. Round 1's unit tests: the pipelined path against the
 serial one on a generated archive (same tree, same digest, both codecs), repeated
 member names, a failed write on either path, `TarReader` against the commons-compress
 reader on GNU long-name and pax archives, a ustar prefix, and corrupt, cut-off and
 sparse input; four more for the host runtime.
+
+Round 2 added eleven: seven for the read-ahead stream (every byte in order across chunk
+boundaries, short reads, a source failure after the bytes read before it, never further
+ahead than its chunks, the thread ended by close, by stop and at the end of the source)
+and four for the extractor (a source that fails part-way, no thread left behind, an
+image cut short on either path, progress on the calling thread while another thread
+reads). The guest-script harnesses pass too, with the new case in `test_setup_cache.py`.
+
+The pull request's `Secret scan` check is red for a reason outside this branch: gitleaks
+scans every commit in the repository and stops at a test fixture in commit `caacc736` on
+the `r20` branches. An earlier version of the pull request text blamed `main`; that was
+wrong. The check was left alone.
