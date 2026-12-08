@@ -78,8 +78,7 @@ class AppUpdater(
     }
 
     private fun fetchReleases(): List<AppRelease> {
-        val connection = open("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases?per_page=10")
-        connection.setRequestProperty("Accept", "application/vnd.github+json")
+        val connection = open("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases?per_page=10", "application/vnd.github+json")
         val body = connection.inputStream.bufferedReader().use { it.readText() }
         val array = JSONArray(body)
         return (0 until array.length()).map { i ->
@@ -211,12 +210,17 @@ class AppUpdater(
         }
     }
 
-    private fun open(url: String): HttpURLConnection =
+    /** Every header is set here, before [HttpURLConnection.getResponseCode] sends the request. */
+    private fun open(
+        url: String,
+        accept: String? = null,
+    ): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 60_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Omnihome-updater")
+            if (accept != null) setRequestProperty("Accept", accept)
             if (responseCode !in 200..299) throw IllegalStateException("HTTP $responseCode for ${URL(url).host}")
         }
 
