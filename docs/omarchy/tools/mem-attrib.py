@@ -63,7 +63,7 @@ for (label, pid), maps in sorted(rows.items()):
     print("|---|---|---|---|---|---|---|")
     for i, r in enumerate(sorted(maps, key=lambda r: -r["pss"])[:25], 1):
         nm = r["name"]
-        nm = nm.replace("/data/data/com.phoshdroid.app/files/usr/var/lib/proot-distro/installed-rootfs/omarchy", "<guest>")
+        nm = nm.replace("/data/data/io.github.adrianburlacusoftware.omnihome/files/usr/var/lib/proot-distro/installed-rootfs/omarchy", "<guest>")
         print(f"| {i} | {r['pss'] / 1024:.1f} | {r['rss'] / 1024:.1f} | {r['size'] / 1024:.1f} | {r['perm']} | "
               f"{klass(r['perm'], r['name'])} | {nm[:90]} |")
 if len(sys.argv) > 2:

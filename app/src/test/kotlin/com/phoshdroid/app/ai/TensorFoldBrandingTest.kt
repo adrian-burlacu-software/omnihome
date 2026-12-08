@@ -155,10 +155,10 @@ class TensorFoldBrandingTest {
         val mainStrings = parseStringsXml("app/src/main/res/values/strings.xml")
         val tfStrings = parseStringsXml("app/src/tensorfold/res/values/strings.xml")
 
-        assertEquals("Omdroid", mainStrings["app_name"])
-        assertEquals("Omdroid Agent", mainStrings["tensorfold_launcher_label"])
-        assertEquals("Omdroid Agent", tfStrings["app_name"])
-        assertEquals("Omdroid Agent", tfStrings["tensorfold_launcher_label"])
+        assertEquals("Omnihome", mainStrings["app_name"])
+        assertEquals("Omnihome Agent", mainStrings["tensorfold_launcher_label"])
+        assertEquals("Omnihome Agent", tfStrings["app_name"])
+        assertEquals("Omnihome Agent", tfStrings["tensorfold_launcher_label"])
 
         val desktopTheme = File(repoRoot, "app/src/main/res/values/themes.xml").readText()
         assertTrue(desktopTheme.contains("""name="Theme.Phoshdroid""""))

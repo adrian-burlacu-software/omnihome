@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import time
 
-PACKAGE = "com.phoshdroid.app"
+PACKAGE = "io.github.adrianburlacusoftware.omnihome"
 PHASE = re.compile(r"launch: (.*?) (\d+)ms")
 
 

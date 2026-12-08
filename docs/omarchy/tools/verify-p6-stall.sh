@@ -35,7 +35,7 @@ gpush_to "$PHASE_OUT/verify-stall.sh" /home/omarchy/.cache/verify-stall.sh
 phase_log "=== V3 part 2: send-trim-memory refusals, process state, natural UI_HIDDEN"
 "$TOOLS/coldstart.sh" 1 --tag v3b-base 2>&1 | grep -E '^(RUN|SUMMARY)'
 APP0=$(app_pid); HYP0=$(hypr_pid)
-proc_state() { adb_ shell 'dumpsys activity processes 2>/dev/null | grep -A40 "ProcessRecord{.*com.phoshdroid.app" | grep -E "trimMemoryLevel|curProcState|mHasForegroundServices" | head -4' | tr -d '\r' | sed 's/^ */    /'; }
+proc_state() { adb_ shell 'dumpsys activity processes 2>/dev/null | grep -A40 "ProcessRecord{.*io.github.adrianburlacusoftware.omnihome" | grep -E "trimMemoryLevel|curProcState|mHasForegroundServices" | head -4' | tr -d '\r' | sed 's/^ */    /'; }
 trim() { # $1 level; prints the FULL am answer and the app log
     adb_ logcat -c
     local out; out=$(adb_ shell am send-trim-memory $PKG $1 2>&1 | tr -d '\r' | grep -vE '^\s+at ' | tr '\n' '|')

@@ -5,7 +5,7 @@ S=/home/phil/.hermes/cache/scratch/omdroid-ime
 cd "$S" || exit 1
 export TABLET_SERIAL=${TABLET_SERIAL:-192.168.0.123:5555}
 ADB=/home/phil/Android/Sdk/platform-tools/adb
-PKG=com.phoshdroid.tensorfold
+PKG=io.github.adrianburlacusoftware.omnihome.agent
 R=files/usr/var/lib/proot-distro/installed-rootfs/omarchy/home/omarchy/bench
 RUNLOG=$S/run.log
 SYSLOG=$S/sys.log

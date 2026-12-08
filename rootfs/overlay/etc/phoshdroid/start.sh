@@ -60,17 +60,31 @@ export LD_LIBRARY_PATH=/etc/phoshdroid/lib:/opt/omarchy-android/mesa/root/usr/li
 # incompatible library changes until a matching graphics rebuild is available.
 
 # GPU path (launch-contract section 9). The host resolves the mode and passes
-# OMDROID_GPU=kgsl|software; a manual launch from a shell has no host, so the
-# same probe runs here: a readable and writable /dev/kgsl-3d0 means KGSL, anything
-# else means software (the patched Mesa llvmpipe, slow but it needs no GPU node).
-# OMDROID_GPU_SOURCE says who chose: auto lets session-child.sh retry once in
-# software mode when Hyprland dies at once; setting never changes the mode.
+# OMDROID_GPU=kgsl|mali|xclipse|software; a manual launch from a shell has no
+# host, so a smaller probe runs here: the first vendor node this user may open
+# whose driver is installed wins (/dev/kgsl-3d0 Adreno, /dev/mali0 Mali,
+# a /dev/dri/renderD* node Xclipse), anything else means software (llvmpipe, slow
+# but it needs no GPU node). OMDROID_GPU_SOURCE says who chose: auto lets
+# session-child.sh retry once in software mode when Hyprland dies at once;
+# setting never changes the mode.
 gpu_from=host
+# Samsung's sgpu render node is not always renderD128: any one this user may open counts.
+gpu_render_node() {
+    local n
+    for n in /dev/dri/renderD*; do
+        [ -r "$n" ] && [ -w "$n" ] && return 0
+    done
+    return 1
+}
 case "${OMDROID_GPU:-}" in
-    kgsl|software) ;;
+    kgsl|mali|xclipse|software) ;;
     *)
         if [ -r /dev/kgsl-3d0 ] && [ -w /dev/kgsl-3d0 ]; then
             OMDROID_GPU=kgsl
+        elif [ -r /dev/mali0 ] && [ -w /dev/mali0 ] && [ -f /etc/phoshdroid/vulkan/panvk/panfrost_icd.json ]; then
+            OMDROID_GPU=mali
+        elif [ -f /etc/phoshdroid/vulkan/radv-xclipse/radeon_icd.json ] && gpu_render_node; then
+            OMDROID_GPU=xclipse
         else
             OMDROID_GPU=software
         fi
@@ -80,16 +94,18 @@ case "${OMDROID_GPU:-}" in
 esac
 : "${OMDROID_GPU_SOURCE:=setting}"
 # An earlier attempt of this same launch already fell back (the host retries a
-# session that dies in its first 30 s): do not pay for the failed KGSL start again.
+# session that dies in its first 30 s): do not pay for the failed GPU start again.
 # The marker lives in the runtime dir, which the host wipes before every launch.
-if [ "$OMDROID_GPU" = kgsl ] && [ "$OMDROID_GPU_SOURCE" = auto ] \
+if [ "$OMDROID_GPU" != software ] && [ "$OMDROID_GPU_SOURCE" = auto ] \
         && [ -e "$XDG_RUNTIME_DIR/omdroid-gpu-fallback" ]; then
     OMDROID_GPU=software
     gpu_from=marker
 fi
 export OMDROID_GPU OMDROID_GPU_SOURCE
-# Every variable below is the same in both modes: the nested Wayland path does not
-# depend on the GPU vendor. The Android patched Mesa wins over the stock one.
+# Every variable below is the same in all modes except the GPU switches at the
+# end: GL always comes from the one Android-patched Mesa root (freedreno on
+# Adreno, Zink on Mali and Xclipse, llvmpipe in software), which wins over the
+# stock one; Mali and Xclipse only add their own Vulkan ICD.
 export LIBGL_DRIVERS_PATH=/opt/omarchy-android/mesa/root/usr/lib/dri
 # GBM loads its backend separately from the ELF and DRI search paths. Without
 # this, the custom loader opens the stock backend and mixes two Mesa builds.
@@ -110,18 +126,29 @@ export XWAYLAND_NO_GLAMOR=1
 export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 ACCESSIBILITY_ENABLED=1
 # The accessibility bus must activate services without a systemd user manager.
 export ATSPI_DBUS_IMPLEMENTATION=dbus-daemon
-if [ "$OMDROID_GPU" = software ]; then
-    export OMARCHY_GPU_MODE=software
-    export MESA_LOADER_DRIVER_OVERRIDE=swrast LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
-    unset VK_ICD_FILENAMES FD_KGSL_ENABLE_DMABUF HYPRLAND_ANDROID_DMABUF
-else
-    export OMARCHY_GPU_MODE=kgsl
-    export MESA_LOADER_DRIVER_OVERRIDE=kgsl
-    export VK_ICD_FILENAMES=/opt/omarchy-android/mesa/freedreno_icd.json
-    export FD_KGSL_ENABLE_DMABUF=1
-    export HYPRLAND_ANDROID_DMABUF=1
-    unset LIBGL_ALWAYS_SOFTWARE GALLIUM_DRIVER
-fi
+unset VK_ICD_FILENAMES FD_KGSL_ENABLE_DMABUF HYPRLAND_ANDROID_DMABUF \
+    LIBGL_ALWAYS_SOFTWARE GALLIUM_DRIVER PAN_I_WANT_A_BROKEN_VULKAN_DRIVER
+export OMARCHY_GPU_MODE=$OMDROID_GPU
+case "$OMDROID_GPU" in
+    kgsl)
+        export MESA_LOADER_DRIVER_OVERRIDE=kgsl
+        export VK_ICD_FILENAMES=/opt/omarchy-android/mesa/freedreno_icd.json
+        export FD_KGSL_ENABLE_DMABUF=1
+        export HYPRLAND_ANDROID_DMABUF=1
+        ;;
+    mali)
+        export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
+        export VK_ICD_FILENAMES=/etc/phoshdroid/vulkan/panvk/panfrost_icd.json
+        export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1
+        ;;
+    xclipse)
+        export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
+        export VK_ICD_FILENAMES=/etc/phoshdroid/vulkan/radv-xclipse/radeon_icd.json
+        ;;
+    *)
+        export MESA_LOADER_DRIVER_OVERRIDE=swrast LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+        ;;
+esac
 echo "gpu: mode=$OMDROID_GPU source=$OMDROID_GPU_SOURCE from=$gpu_from"
 
 # Fake root: the sudo client ships in the overlay and the broker is the second
@@ -225,6 +252,11 @@ bash /etc/phoshdroid/complete/omdroid-uwsm.sh
 # logged and never stops the session.
 # The host owns this session endpoint. Start the IME transport without delaying rendering.
 python3 /etc/phoshdroid/complete/omdroid-ime.py --launch &
+# Omnihome: `omarchy update` also updates the Android app (post-update hook).
+mkdir -p "$HOME/.config/omarchy/hooks/post-update.d"
+ln -sfn /etc/phoshdroid/complete/omnihome-post-update.sh "$HOME/.config/omarchy/hooks/post-update.d/90-omnihome-app"
+# Omnihome: apps tapped on the Android home screen are queued for the guest here.
+python3 /etc/phoshdroid/complete/omdroid-launch-inbox.py >> /tmp/omdroid-launch-inbox.log 2>&1 &
 
 for hook in /etc/phoshdroid/mem/session-start.sh /etc/phoshdroid/share/session-start.sh /etc/phoshdroid/complete/session-start.sh /etc/phoshdroid/audio/session-start.sh; do
     if [ -f "$hook" ]; then

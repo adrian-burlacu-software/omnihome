@@ -26,9 +26,9 @@ EOF
 chmod 644 "$TMP/sx-cmd.sh" "$TMP/sx-run.sh"
 for f in sx-cmd.sh sx-run.sh; do
     adb -s "$T" push "$TMP/$f" "/data/local/tmp/$f" >/dev/null 2>&1
-    adb -s "$T" shell run-as com.phoshdroid.app cp "/data/local/tmp/$f" "files/usr/tmp/$f"
+    adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome cp "/data/local/tmp/$f" "files/usr/tmp/$f"
 done
-adb -s "$T" shell run-as com.phoshdroid.app rm -f files/usr/tmp/sx-done files/usr/tmp/sx-out.txt
+adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome rm -f files/usr/tmp/sx-done files/usr/tmp/sx-out.txt
 REPLY=$("$HERE/hc.sh" '/dispatch hl.dsp.exec_cmd("bash /tmp/sx-run.sh")' | tail -n +3)
 case "$REPLY" in
     ok*) ;;
@@ -36,12 +36,12 @@ case "$REPLY" in
 esac
 DONE=0
 for _ in $(seq 1 "$W"); do
-    if adb -s "$T" shell run-as com.phoshdroid.app ls files/usr/tmp/sx-done >/dev/null 2>&1; then
+    if adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome ls files/usr/tmp/sx-done >/dev/null 2>&1; then
         DONE=1
         break
     fi
     sleep 1
 done
-adb -s "$T" shell run-as com.phoshdroid.app cat files/usr/tmp/sx-out.txt 2>&1
+adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome cat files/usr/tmp/sx-out.txt 2>&1
 [ "$DONE" = 1 ] || echo "sx.sh: TIMEOUT after ${W}s (command still running, output above is partial)"
 rm -rf "$TMP"

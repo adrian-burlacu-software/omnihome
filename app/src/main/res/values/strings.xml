@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="guest_update_notification">Updating desktop packages. Your previous desktop is preserved.</string>
-    <string name="guest_update_restart">Restart Android once, then open Omdroid to update your desktop. This closes files that other apps may still have open.</string>
+    <string name="guest_update_restart">Restart Android once, then open Omnihome to update your desktop. This closes files that other apps may still have open.</string>
     <string name="guest_update_retry">The desktop update did not finish. Your previous desktop is preserved. Tap Start again to retry.</string>
-    <string name="error_guest_runtime_update">This desktop needs a dependency update before this version can start. Your desktop files are preserved. The previous Omdroid APK can still use them.</string>
+    <string name="error_guest_runtime_update">This desktop needs a dependency update before this version can start. Your desktop files are preserved. The previous Omnihome APK can still use them.</string>
     <string name="error_host_runtime_update">Could not update desktop components. Your existing desktop files are preserved.</string>
     <string name="updating_desktop">Updating desktop…</string>
     <string name="guest_update_stage_elapsed">%1$s · %2$s elapsed</string>
@@ -18,7 +18,7 @@
     <string name="guest_update_desktop_files">Installing desktop files</string>
     <string name="guest_update_finishing">Finishing update</string>
     <string name="error_desktop_update">The desktop update could not be installed. Your files are safe. Retry to restore the previous desktop and try again.</string>
-    <string name="app_name">Omdroid</string>
+    <string name="app_name">Omnihome</string>
     <string name="notification_title">Omarchy desktop is running</string>
     <string name="notification_text">Hyprland session active</string>
     <string name="notification_limits_short">Android may stop desktop apps. Expand for the fix.</string>
@@ -36,10 +36,10 @@
     <string name="error_session_stopped_unexpectedly">The desktop session stopped unexpectedly (exit %1$d).</string>
     <string name="error_desktop_not_started">The desktop did not start (%1$s).</string>
     <string name="action_start_again">Start again</string>
-    <string name="welcome_toast">Swipe from the top for Omarchy. Access Omdroid settings from the notification.</string>
+    <string name="welcome_toast">Swipe from the top for Omarchy. Access Omnihome settings from the notification.</string>
     <!-- What Settings → Accessibility calls Termux:X11's KeyInterceptor in this app
          (see the service redeclaration in AndroidManifest.xml). -->
-    <string name="key_capture_label">Omdroid keyboard capture</string>
+    <string name="key_capture_label">Omnihome keyboard capture</string>
 
     <string-array name="ui_scale_entries">
         <item>Auto</item>
@@ -79,13 +79,17 @@
     </string-array>
 
     <string-array name="gpu_mode_entries">
-        <item>Auto</item>
-        <item>Adreno GPU (KGSL)</item>
+        <item>Auto (detect this phone\'s GPU)</item>
+        <item>Adreno (Turnip / freedreno, KGSL)</item>
+        <item>Mali / Immortalis (PanVK kbase + Zink)</item>
+        <item>Samsung Xclipse (RADV sgpu + Zink, experimental)</item>
         <item>Software (slow, any phone)</item>
     </string-array>
     <string-array name="gpu_mode_values">
         <item>auto</item>
         <item>kgsl</item>
+        <item>mali</item>
+        <item>xclipse</item>
         <item>software</item>
     </string-array>
 
@@ -111,24 +115,24 @@
         <item>auto</item>
         <item>off</item>
     </string-array>
-    <string name="share_summary_on_granted">On: ~/Phone is the phone\'s storage, and the Omdroid root is in the Files app</string>
+    <string name="share_summary_on_granted">On: ~/Phone is the phone\'s storage, and the Omnihome root is in the Files app</string>
     <string name="share_summary_on_no_grant">On, without all-files access: ~/Phone only opens the app\'s own dirs (Android/data and obb do not open)</string>
     <string name="share_summary_off">Off: Omarchy and Android do not see each other\'s files</string>
     <string name="share_summary_auto_no_grant">Auto: off until this app is allowed all-files access, which turns it on</string>
-    <string name="share_root_title">Omdroid</string>
-    <string name="share_root_summary">The Omarchy home inside Omdroid</string>
+    <string name="share_root_title">Omnihome</string>
+    <string name="share_root_summary">The Omarchy home inside Omnihome</string>
     <string name="share_new_document">New document</string>
     <string name="android_settings_unavailable">This Android settings page is unavailable</string>
-    <string name="android_rotation_unavailable">Could not change Omdroid rotation</string>
+    <string name="android_rotation_unavailable">Could not change Omnihome rotation</string>
 
-    <string name="notification_channel_name">Omdroid Service</string>
-    <string name="notification_channel_description">Shows when the Omdroid desktop is running</string>
+    <string name="notification_channel_name">Omnihome Service</string>
+    <string name="notification_channel_description">Shows when the Omnihome desktop is running</string>
 
     <!-- Headless agent mode -->
-    <!-- Launcher icon label inside the Omdroid APK (overridden to "Omdroid Agent" in the standalone flavour). -->
-    <string name="tensorfold_launcher_label">Omdroid Agent</string>
-    <string name="tensorfold_label">Omdroid Agent</string>
-    <string name="tf_notification_title">Omdroid Agent is running</string>
+    <!-- Launcher icon label inside the Omnihome APK (overridden to "Omnihome Agent" in the standalone flavour). -->
+    <string name="tensorfold_launcher_label">Omnihome Agent</string>
+    <string name="tensorfold_label">Omnihome Agent</string>
+    <string name="tf_notification_title">Omnihome Agent is running</string>
     <string name="tf_notification_text">Local inference session active</string>
     <string name="tf_notification_text_model">Running %1$s</string>
     <string name="tf_action_start">Start</string>
@@ -156,23 +160,23 @@
     <string name="tf_progress_applying_update">Updating guest image\u2026</string>
     <string name="tf_progress_syncing_overlay">Updating guest scripts\u2026</string>
     <string name="tf_progress_stopping_desktop">Stopping desktop session\u2026</string>
-    <string name="tf_progress_starting_session">Starting Omdroid Agent session\u2026</string>
-    <string name="tf_progress_waiting_engine">Waiting for Omdroid Agent engine to load weights\u2026</string>
+    <string name="tf_progress_starting_session">Starting Omnihome Agent session\u2026</string>
+    <string name="tf_progress_waiting_engine">Waiting for Omnihome Agent engine to load weights\u2026</string>
     <string name="tf_progress_waiting_proxy">Waiting for local chat server on 127.0.0.1:8081\u2026</string>
     <string name="tf_error_catalogue">Could not load model catalogue: %1$s</string>
     <string name="tf_error_no_model">Select a model before starting.</string>
     <string name="tf_error_extract_bootstrap">Failed to extract Termux environment.</string>
     <string name="tf_error_extract_rootfs">Failed to extract guest image.</string>
-    <string name="tf_error_exited">Omdroid Agent exited with code %1$d.</string>
-    <string name="tf_error_timeout">Omdroid Agent did not become ready within 2 minutes. Check that vulkan_tf and the selected model are installed.</string>
+    <string name="tf_error_exited">Omnihome Agent exited with code %1$d.</string>
+    <string name="tf_error_timeout">Omnihome Agent did not become ready within 2 minutes. Check that vulkan_tf and the selected model are installed.</string>
     <string name="tf_error_webview">Could not load local chat page: %1$s</string>
     <string name="tf_copy_hint">Tap error details to copy</string>
     <string name="tf_copied">Copied to clipboard</string>
-    <string name="tf_error_runtime_update">The installed runtime needs an update before Omdroid Agent can start. Existing files have been preserved. Complete the desktop update in Omdroid; standalone Agent upgrades are not supported yet.</string>
+    <string name="tf_error_runtime_update">The installed runtime needs an update before Omnihome Agent can start. Existing files have been preserved. Complete the desktop update in Omnihome; standalone Agent upgrades are not supported yet.</string>
 
     <!-- In-app model downloads -->
-    <string name="tf_download_channel_name">Omdroid Agent Downloads</string>
-    <string name="tf_download_channel_description">Shows progress while downloading Omdroid Agent models</string>
+    <string name="tf_download_channel_name">Omnihome Agent Downloads</string>
+    <string name="tf_download_channel_description">Shows progress while downloading Omnihome Agent models</string>
     <string name="tf_download_notif_title">Downloading %1$s</string>
     <string name="tf_download_notif_verifying">Verifying %1$s</string>
     <string name="tf_download_notif_verifying_file">Checking %1$s\u2026</string>

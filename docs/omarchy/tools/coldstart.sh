@@ -20,7 +20,7 @@
 export PATH="$HOME/Android/Sdk/platform-tools:$PATH"
 T=${TABLET_SERIAL:?set TABLET_SERIAL to the adb serial of the test device}
 HERE=$(cd "$(dirname "$0")" && pwd)
-PKG=com.phoshdroid.app
+PKG=io.github.adrianburlacusoftware.omnihome
 RUNS=1
 NUDGE=0
 TAG=cold

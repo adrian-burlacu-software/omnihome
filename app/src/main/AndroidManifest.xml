@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- The rotation tile's auto-rotate switch. An app-op permission: declaring it puts the app
          on Settings' Special access page ("Modify system settings"), and install.sh grants it
-         over adb (`appops set com.phoshdroid.app WRITE_SETTINGS allow`). Without the grant the
+         over adb (`appops set io.github.adrianburlacusoftware.omnihome WRITE_SETTINGS allow`). Without the grant the
          write throws SecurityException and the tile stays on the confirmed state. -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
@@ -44,6 +44,23 @@
          KeyInterceptor stays in place as the fallback. -->
     <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
 
+    <!-- Omnihome home screen: Uninstall from a long-press opens the system confirmation. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Omnihome self-update from its GitHub releases (update/AppUpdater.kt). Installs need the
+         user's "Install unknown apps" grant once; after the first update this app is the
+         installer of record and later updates need no confirmation. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <uses-permission android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP" />
+    <!-- Omnihome home screen: see every launchable app (package visibility, API 30+). A launcher
+         only needs the MAIN/LAUNCHER intent, not QUERY_ALL_PACKAGES. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".PhoshdroidApp"
         android:requestLegacyExternalStorage="true"
@@ -58,8 +75,43 @@
         <activity android:name=".settings.WifiJoinActivity" android:exported="false"
             android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Omnihome: the Android home screen (launcher) for Android and Linux apps. Its own task,
+             so pressing Home from the Omarchy desktop never ends or reorders the desktop task. -->
+        <activity
+            android:name=".HomeActivity"
+            android:exported="true"
+            android:label="@string/home_label"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.home"
+            android:stateNotNeeded="true"
+            android:clearTaskOnLaunch="true"
+            android:excludeFromRecents="true"
+            android:resumeWhilePausing="true"
+            android:windowSoftInputMode="adjustPan|stateUnchanged"
+            android:screenOrientation="unspecified"
+            android:configChanges="screenSize|screenLayout|smallestScreenSize|orientation|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:theme="@style/Theme.Omnihome.Home">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".update.InstallResultReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".update.UpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <activity
             android:name=".LauncherActivity"
+            android:label="@string/home_desktop_title"
             android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="screenSize|screenLayout|smallestScreenSize|orientation|density|uiMode">

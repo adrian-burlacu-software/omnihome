@@ -12,5 +12,5 @@ export PATH="$HOME/Android/Sdk/platform-tools:$PATH"
 D=${ADB_SERIAL:-${TABLET_SERIAL:?set TABLET_SERIAL to the adb serial of the test device}}
 HERE=$(cd "$(dirname "$0")" && pwd)
 adb -s "$D" push "$HERE/guest_dns_check.py" /data/local/tmp/guest_dns_check.py >/dev/null
-adb -s "$D" shell run-as com.phoshdroid.app cp /data/local/tmp/guest_dns_check.py files/usr/tmp/guest_dns_check.py
+adb -s "$D" shell run-as io.github.adrianburlacusoftware.omnihome cp /data/local/tmp/guest_dns_check.py files/usr/tmp/guest_dns_check.py
 "$HERE/gx.sh" 'python3 /tmp/guest_dns_check.py'

@@ -26,7 +26,7 @@ ws_id() { hcq j/activeworkspace | python3 -c 'import json,sys
 t=sys.stdin.read(); i=t.find("{")
 try: w=json.loads(t[i:]); print(w.get("id","?"))
 except ValueError: print("?")' 2>/dev/null; }
-ws_state() { echo "ws=$(ws_id) $(monitor_line | sed 's/monitors: //') top=$(top_activity | sed 's#com.phoshdroid.app/##; s#com.miui.home/.launcher.Launcher#ANDROID-HOME#')"; }
+ws_state() { echo "ws=$(ws_id) $(monitor_line | sed 's/monitors: //') top=$(top_activity | sed 's#io.github.adrianburlacusoftware.omnihome/##; s#com.miui.home/.launcher.Launcher#ANDROID-HOME#')"; }
 foot_info() { # "ws=<id> activeclass=<class>" from j/clients + j/activewindow
     local c a
     c=$(hcq j/clients | python3 -c 'import json,sys

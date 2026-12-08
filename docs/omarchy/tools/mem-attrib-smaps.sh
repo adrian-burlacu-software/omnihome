@@ -19,7 +19,7 @@ dump() { # $1 pid, $2 label
     END { flush() }
   ' /proc/$1/smaps
 }
-app=$(pidof com.phoshdroid.app)
+app=$(pidof io.github.adrianburlacusoftware.omnihome)
 [ -n "$app" ] && dump "$app" app
 for p in /proc/[0-9]*; do
   c=""; read -r c < "$p/comm" || continue

@@ -29,12 +29,20 @@ android {
     buildFeatures.buildConfig = true
 
     defaultConfig {
-        applicationId = "com.phoshdroid.app"
+        // Omnihome's own identity, so it installs next to upstream Omdroid (com.phoshdroid.app).
+        // The Kotlin namespace stays com.phoshdroid.app to keep upstream merges simple.
+        applicationId = "io.github.adrianburlacusoftware.omnihome"
         minSdk = 31
         targetSdk = 35
         versionCode = 37
         versionName = "0.0.37-alpha"
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
+        // Self-update (update/AppUpdater.kt): releases of this repository, APKs named
+        // <UPDATE_FLAVOR>-<versionName>-<versionCode>.apk with a .sha256 file next to each.
+        buildConfigField("String", "UPDATE_REPO", "\"adrian-burlacu-software/omnihome\"")
+        buildConfigField("String", "UPDATE_FLAVOR", "\"omnihome\"")
+        // Alpha line: pre-releases are the releases.
+        buildConfigField("boolean", "UPDATE_PRERELEASES", "true")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -67,7 +75,8 @@ android {
         // TensorFoldActivity as the sole launcher entry and desktop mode stripped.
         create("tensorfold") {
             dimension = "product"
-            applicationId = "com.phoshdroid.tensorfold"
+            applicationId = "io.github.adrianburlacusoftware.omnihome.agent"
+            buildConfigField("String", "UPDATE_FLAVOR", "\"omnihome-agent\"")
             // The standalone app has its own release line: the APK must report the version
             // of the release it was published under, not Omdroid's. versionCode stays in
             // step so an update still replaces an older install in place.
@@ -171,6 +180,9 @@ val syncGuestOverlay =
             include("backgrounds/**")
             include("fake-proc/**")
             include("lib/**")
+            // Omnihome per-vendor Vulkan ICDs (Mali PanVK kbase, Xclipse RADV sgpu), built by
+            // .github/workflows/gpu-drivers.yml; see vulkan/README.md.
+            include("vulkan/**")
             // The passive text-focus sensor (docs/omarchy/ime-text-focus.md): the
             // aarch64 binary built by rootfs/build-text-focus.sh, installed at
             // /etc/phoshdroid/bin. GuestOverlay only marks .sh and .py files

@@ -68,7 +68,7 @@ class TensorFoldManifestAndOverlayTest {
         assertEquals("@string/tensorfold_launcher_label", tfActivity.getAttributeNS(androidNs, "label"))
 
         when (packageName) {
-            "com.phoshdroid.app" -> {
+            "io.github.adrianburlacusoftware.omnihome" -> {
                 assertEquals("@style/Theme.Phoshdroid", appElement.getAttributeNS(androidNs, "theme"))
                 assertEquals(
                     setOf("com.phoshdroid.app.LauncherActivity", "com.phoshdroid.app.TensorFoldActivity"),
@@ -77,14 +77,15 @@ class TensorFoldManifestAndOverlayTest {
                 val mainLauncher = activities.single { it.getAttributeNS(androidNs, "name") == "com.phoshdroid.app.LauncherActivity" }
                 assertEquals("singleTask", mainLauncher.getAttributeNS(androidNs, "launchMode"))
                 assertEquals("", mainLauncher.getAttributeNS(androidNs, "theme"))
-                assertEquals("com.phoshdroid.app.documents", documentsProvider.getAttributeNS(androidNs, "authorities"))
+                assertEquals("io.github.adrianburlacusoftware.omnihome.documents", documentsProvider.getAttributeNS(androidNs, "authorities"))
             }
-            "com.phoshdroid.tensorfold" -> {
+            "io.github.adrianburlacusoftware.omnihome.agent" -> {
                 assertEquals("@style/Theme.TensorFold", appElement.getAttributeNS(androidNs, "theme"))
                 assertEquals(setOf("com.phoshdroid.app.TensorFoldActivity"), launcherNames)
                 assertFalse("com.phoshdroid.app.LauncherActivity" in allActivityNames)
+                assertFalse("com.phoshdroid.app.HomeActivity" in allActivityNames)
                 assertFalse("com.termux.x11.MainActivity" in allActivityNames)
-                assertEquals("com.phoshdroid.tensorfold.documents", documentsProvider.getAttributeNS(androidNs, "authorities"))
+                assertEquals("io.github.adrianburlacusoftware.omnihome.agent.documents", documentsProvider.getAttributeNS(androidNs, "authorities"))
             }
             else -> error("Unexpected package name in merged manifest: $packageName")
         }
