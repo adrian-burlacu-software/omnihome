@@ -108,6 +108,8 @@ import com.phoshdroid.app.launch.GuestOverlayAssets
 import com.phoshdroid.app.launch.SessionPrep
 import com.phoshdroid.app.proot.HeadlessExitEvent
 import com.phoshdroid.app.proot.ProotService
+import com.phoshdroid.app.storage.AgentStorage
+import com.phoshdroid.app.storage.ModelsMigrationOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -580,9 +582,67 @@ class TensorFoldActivity : AppCompatActivity() {
         }
     }
 
+    private fun ensureAgentModelsMigrated(rootfs: File) {
+        val outcome =
+            try {
+                AgentStorage.ensureModelsMigrated(rootfs) { msg ->
+                    android.util.Log.i(TAG, msg)
+                }
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "agent-storage: models migration failed", e)
+                val detail = "Could not migrate existing models to app storage: ${e.message ?: e.javaClass.simpleName}"
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    if (!isFinishing && !isDestroyed) showDownloadError(detail)
+                } else {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) showDownloadError(detail)
+                    }
+                }
+                return
+            } ?: return
+        when (outcome) {
+            is ModelsMigrationOutcome.Migrated -> {
+                val msg =
+                    getString(
+                        R.string.tf_models_migrated_toast,
+                        outcome.movedEntries.size,
+                        ModelDownloadPlan.formatBytes(outcome.totalBytes),
+                    )
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            is ModelsMigrationOutcome.SkippedTargetNotEmpty -> {
+                android.util.Log.w(
+                    TAG,
+                    "agent-storage: skipped models migration; ${outcome.legacyReport.summary()}; " +
+                        "target already contains ${outcome.existingEntries.joinToString(", ")}",
+                )
+            }
+            is ModelsMigrationOutcome.SkippedAlreadyMigrated -> {
+                if (outcome.legacyReport.hasModels) {
+                    android.util.Log.w(
+                        TAG,
+                        "agent-storage: migration marker present but legacy rootfs still has ${outcome.legacyReport.summary()}",
+                    )
+                }
+            }
+            ModelsMigrationOutcome.SkippedNothingToMigrate -> Unit
+        }
+    }
+
     private fun refreshInstalledModels() {
         val loaded = catalogue ?: return
         val rootfs = guestRootfsDir()
+        ensureAgentModelsMigrated(rootfs)
         installedModelPaths = ModelSelection.scanInstalledPaths(loaded, rootfs)
         stagedBytesByModelId =
             loaded.models.associate { entry ->
@@ -1036,7 +1096,9 @@ class TensorFoldActivity : AppCompatActivity() {
         val spec = entry.download ?: return
         clearError()
 
-        val alreadyStaged = ModelDownloadPlan.scanStagedBytes(entry, guestRootfsDir())
+        val rootfs = guestRootfsDir()
+        ensureAgentModelsMigrated(rootfs)
+        val alreadyStaged = ModelDownloadPlan.scanStagedBytes(entry, rootfs)
         val availableBytes = StatFs(applicationContext.filesDir.absolutePath).availableBytes
         when (val spacePlan = ModelDownloadPlan.planSpace(spec.files, availableBytes, alreadyStaged)) {
             is DownloadSpacePlan.InsufficientSpace -> {
@@ -1193,13 +1255,16 @@ class TensorFoldActivity : AppCompatActivity() {
                     if (ProotService.isHeadlessRunning() && ProotService.currentHeadlessModelPath == entry.path) {
                         return@withContext "session is still serving ${entry.path}"
                     }
+                    if (ModelDownloadService.state.value.activeModelId() == entry.id) {
+                        return@withContext "download is in progress for ${entry.name}"
+                    }
                     try {
-                        GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
-                            val targetDir = ModelDownloadPlan.modelFinalDir(root, entry.path)
-                            if (!targetDir.exists() || targetDir.deleteRecursively()) null else "could not remove ${targetDir.path}"
-                        }
+                        val root = guestRootfsDir()
+                        ensureAgentModelsMigrated(root)
+                        val targetDir = File(ModelSelection.resolveModelsDir(root), entry.path)
+                        if (ModelDownloadPlan.deleteInstalledModel(root, entry.path)) null else "could not remove ${targetDir.path}"
                     } catch (e: Exception) {
-                        e.message ?: "could not access the runtime"
+                        e.message ?: "could not remove model files"
                     }
                 }
             if (error != null) {
@@ -1238,16 +1303,14 @@ class TensorFoldActivity : AppCompatActivity() {
                 lifecycleScope.launch {
                     val error = withContext(Dispatchers.IO) {
                         try {
-                            GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
-                                val stagingDir = ModelDownloadPlan.modelStagingDir(root, entry.path)
-                                check(!stagingDir.exists() || stagingDir.deleteRecursively()) { "Could not discard staged files" }
-                                stagingDir.parentFile?.let { parent ->
-                                    if (parent.isDirectory && parent.list().isNullOrEmpty()) parent.delete()
-                                }
+                            val root = guestRootfsDir()
+                            ensureAgentModelsMigrated(root)
+                            check(ModelDownloadPlan.discardStagedModel(root, entry.path)) {
+                                "Could not discard staged files"
                             }
                             null
                         } catch (e: Exception) {
-                            e.message ?: "could not access the runtime"
+                            e.message ?: "could not discard staged files"
                         }
                     }
                     if (error != null) showDownloadError(error)
@@ -1487,7 +1550,9 @@ class TensorFoldActivity : AppCompatActivity() {
     private fun startSelectedModel(confirmLowRam: Boolean = false) {
         val loaded = catalogue
         if (loaded != null) {
-            installedModelPaths = ModelSelection.scanInstalledPaths(loaded, guestRootfsDir())
+            val rootfs = guestRootfsDir()
+            ensureAgentModelsMigrated(rootfs)
+            installedModelPaths = ModelSelection.scanInstalledPaths(loaded, rootfs)
         }
         val (availBytes, totalBytes) = readMemoryInfo()
         refreshRamReadout()
@@ -1623,6 +1688,7 @@ class TensorFoldActivity : AppCompatActivity() {
                         SessionPrep(tmpDir).prepare(keepXServer = true)
                         RootBrokerToken.writeFresh(File(tmpDir, "omarchy-runtime"))
                         GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
+                            ensureAgentModelsMigrated(root)
                             AiModelFile(root).write(model.path)
                             // The backend travels as ai-engine: written for llama.cpp, deleted for TensorFold,
                             // whose guest path is then exactly the one it had before the file existed.

@@ -8,7 +8,7 @@ import java.util.Locale
 
 /** Result of resolving which catalogue model should be selected given what exists on disk. */
 sealed class ModelSelectionResult {
-    /** At least one catalogue model directory exists under `<rootfs>/home/omarchy/models/`. */
+    /** At least one catalogue model directory exists under [ModelSelection.resolveModelsDir]. */
     data class Selected(
         val model: ModelEntry,
         val installedPaths: Set<String>,
@@ -16,7 +16,7 @@ sealed class ModelSelectionResult {
         val fellBackFromMissing: Boolean,
     ) : ModelSelectionResult()
 
-    /** No catalogue model directory exists under `<rootfs>/home/omarchy/models/`. */
+    /** No catalogue model directory exists under [ModelSelection.resolveModelsDir]. */
     data class NoneInstalled(
         val message: String,
     ) : ModelSelectionResult()
@@ -175,15 +175,15 @@ object ModelSelection {
         )
     }
 
-    /** Clear user-facing explanation shown when `~/models` has none of the catalogue checkpoints. */
+    /** Clear user-facing explanation shown when app model storage has none of the catalogue checkpoints. */
     fun noModelsInstalledMessage(models: List<ModelEntry>): String {
         if (models.isEmpty()) {
-            return "No models installed in ~/models. Place a model directory there before starting."
+            return "No models installed in app model storage (mounted read-only at ~/models). Download a model before starting."
         }
         val expected =
             models.joinToString(" or ") { entry ->
                 String.format(Locale.US, "~%.2f GiB for %s", entry.weightsGib, entry.name)
             }
-        return "No models installed in ~/models. Copy a model directory there before starting (expect $expected)."
+        return "No models installed in app model storage (mounted read-only at ~/models). Download a model before starting (expect $expected)."
     }
 }

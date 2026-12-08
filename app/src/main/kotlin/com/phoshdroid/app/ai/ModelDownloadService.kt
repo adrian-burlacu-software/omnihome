@@ -19,6 +19,9 @@ import com.phoshdroid.app.R
 import com.phoshdroid.app.TensorFoldActivity
 import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.proot.ProotService
+import com.phoshdroid.app.storage.AgentModelsLock
+import com.phoshdroid.app.storage.AgentStorage
+import com.phoshdroid.app.storage.AgentStorageLayout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,7 +83,8 @@ sealed class ModelDownloadState {
 
 /**
  * Foreground `dataSync` service that downloads, verifies and atomically installs one TensorFold
- * model checkpoint into `<rootfs>/home/omarchy/models/<dir>`.
+ * model checkpoint into the externalized app-private models directory (`filesDir/models/agent/<dir>`,
+ * locked read-only after install and bound read-only at `/home/omarchy/models` in headless sessions).
  *
  * Runs independently of [ProotService] (separate notification ID and worker thread) so a large
  * download survives backgrounding and never disturbs an already-running inference session.
@@ -164,6 +168,11 @@ class ModelDownloadService : Service() {
                 }
 
                 val rootfsDir = guestRootfsDir()
+                runCatching {
+                    AgentStorage.ensureModelsMigrated(rootfsDir) { android.util.Log.i(TAG, it) }
+                }.onFailure { e ->
+                    android.util.Log.e(TAG, "tensorfold-download: legacy models migration failed", e)
+                }
                 val alreadyStaged = ModelDownloadPlan.scanStagedBytes(model, rootfsDir)
                 val initialProgress =
                     ModelDownloadPlan.computeProgress(
@@ -275,6 +284,7 @@ class ModelDownloadService : Service() {
                             }
                             GuestRuntimeAccess.withWritableRoot(this@ModelDownloadService) { selectedRoot ->
                                 check(selectedRoot == rootfsDir) { "The selected runtime changed; retry the download" }
+                                AgentStorage.ensureModelsMigrated(rootfsDir) { android.util.Log.i(TAG, it) }
                                 downloader.downloadAndInstall(
                                     model = model,
                                     rootfsDir = rootfsDir,
@@ -319,6 +329,12 @@ class ModelDownloadService : Service() {
                         } catch (e: Exception) {
                             if (cancelled.get()) ModelDownloadResult.Cancelled
                             else ModelDownloadResult.Failed(null, e.message ?: e.javaClass.simpleName)
+                        } finally {
+                            AgentStorageLayout.fromRootfsDir(rootfsDir)?.modelsDir?.let { modelsDir ->
+                                if (modelsDir.isDirectory) {
+                                    runCatching { AgentModelsLock.lockReadOnly(modelsDir) }
+                                }
+                            }
                         }
 
                     val currentWorker = workerThread
