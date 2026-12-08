@@ -47,7 +47,7 @@ clears it.
 | Round 2: a framed image through the packager | **STOPPED**: the packager refuses without the signed graphics package (issue #129). Size cost measured |
 | Round 2: guest scripts without `cmp` | PASS in the harness with `cmp` and `diff` shadowed. In a guest: **PENDING**, not run while the phone was back (it was busy with the series) |
 | Round 3: the current image in frames, without the packager | PASS: same decompressed stream (sha256), same tree (`52154ad5e22fa07f`, 68,343 entries) |
-| Round 3: frames decompressed side by side | PASS on the Fold: decompression 6,828 ms streaming → 1,705 ms with three decoders (2,608 → 1,283 ms at two and six); extraction warm 7,660-11,121 ms → 5,408-5,744 ms. Same tree on the phone |
+| Round 3: frames decompressed side by side | PASS on the Fold: extraction 4,010 → 2,710 ms rested (median of three, same build and source) and 11,684 → 6,861 ms throttled (median of two); decompression 6,828 → 1,705 ms with three decoders. Same tree on the phone |
 | Round 3: the second decoding stage removed again | PASS: same tree on the phone for both real images and the framed image; extraction equal to step 5 rested, within the noise warm |
 
 ## The images
@@ -641,17 +641,18 @@ decoder.
 | Step 5 on the Fold (decoder on its own thread), and whether it beats step 4 | The phone left the network at 08:46 UTC, two runs into the series | Build each commit's bench with `extract-bench/build.sh`, then `GAP=40 TABLET_SERIAL=<serial> docs/omarchy/tools/extract-bench/series.sh rootfs.bin 4 r1=<dir> step4=<dir> step5=<dir> floor=<dir>:decode`. Revert `f53ad82` if step 5 is not the faster one |
 | Step 4's gain on the guest image | Its series warmed the phone from thermal status 0 to 2 | The same series: it rests the phone before every run |
 | The `cmp` fix inside a guest, and what its `sha256sum` starts cost on a miss | The phone was gone before the probe | Put `ui-miss-probe.sh` and the old and new `omdroid-ui.sh` in the guest's `/tmp`, then `gx.sh 'UI_SCRIPTS="old=/tmp/old.sh new=/tmp/new.sh" RUNS=5 bash /tmp/ui-miss-probe.sh'`. It works on a scratch copy and removes it |
-| A first start inside the app with a framed image | No APK (issue #129), and the framed asset is not shipped | Build with the packager writing frames, install on a phone with no guest, read the same markers as above |
+| A first start inside the app with a framed image | No APK (issue #129), and no build carries a framed asset yet | Build with the packager writing frames, install on a phone with no guest, read the same markers as above |
+| Frames on a 256 MiB heap, where the budget is 64 MiB | No such phone was measured; the decode-only run at that budget was no faster than one thread | Run `series.sh` with `:frames:<file>:2:64` on such a phone, or settle the budget rule first: a larger share of the heap, or 8 MiB frames |
 | The frame budget inside the app: 64 MiB of a 256 MiB heap, beside everything else a first start allocates | No APK (issue #129) | A first start of a build that carries a framed image |
 | The packager writing the frames | The packager cannot run here (issue #129) | Have it write frames at build time. The image must give the stream digest and the tree digest above |
 | Any other device, including the slower tablet where a first start took minutes | Not touched | Run the bench there: it needs no install and no wipe |
 
 ## Left on the table
 
-- **The shipped image is still one frame**, decoded on one thread (4.9 s warm). The
-  extractor decodes frames side by side (step 7, 6,828 → 1,705 ms of decompression on
-  the phone) and `reframe-image.py` makes a framed image from a built one, but the
-  packager does not write frames (issue #129) and nothing ships a framed image yet.
+- **The asset is still one frame.** The extractor and the tool are ready (step 7), the
+  call is to write the asset in frames, and the packager cannot yet: issue #129. Until it
+  can, `reframe-image.py` is the documented way to make one from a built image, and the
+  held frame budget is the risk to settle first on a 256 MiB heap.
 - **Frame buffers come out of the Java heap**, which holds a framed image to 16 MiB
   frames (+8.3 % size) on a 256 MiB heap. Buffers outside the heap would allow 64 MiB
   frames (+2.9 %).
@@ -707,7 +708,7 @@ GAP=40 TABLET_SERIAL=<serial> docs/omarchy/tools/extract-bench/series.sh rootfs.
 
 ## Checks
 
-`:app:test` passes at `88d2877` (672 tests in each variant, 2 existing skips) and
+`:app:test` passes at `840483d` (672 tests in each variant, 2 existing skips) and
 `:app:lintDebug` reports 0 errors. Round 1's unit tests: the pipelined path against the
 serial one on a generated archive (same tree, same digest, both codecs), repeated
 member names, a failed write on either path, `TarReader` against the commons-compress
