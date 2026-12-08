@@ -662,6 +662,21 @@ class AssetExtractorTest {
     }
 
     @Test
+    fun `an image cut short fails the extraction on either path and ends its threads`() {
+        for (codec in Codec.values()) {
+            val whole = createBulkTar(codec)
+            val bytes = whole.copyOf(whole.size / 2)
+            for (threads in listOf(0, 4)) {
+                assertThrows(IOException::class.java, {
+                    AssetExtractor(RecordingLinkCreator(), threads)
+                        .extract(ByteArrayInputStream(bytes), bytes.size.toLong(), File(tempDir, "cut-$codec-$threads"))
+                }, "$codec with $threads writers")
+            }
+            assertNoExtractionThreads()
+        }
+    }
+
+    @Test
     fun `progress is reported on the calling thread when another thread reads`() {
         val bytes = createBulkTar(Codec.GZIP)
         val caller = Thread.currentThread()
