@@ -296,6 +296,10 @@ else
     # Current Arch Linux ARM mirror list, installed over the image's stale 2020 copy
     # by bin/omdroid-net-prep.py at session start (docs/omarchy/guest-dns.md).
     cp -a "$OVERLAY_DIR/etc/phoshdroid/pacman-mirrorlist" "$WORK/stage/etc/phoshdroid/pacman-mirrorlist"
+    # Omnihome per-vendor Vulkan ICDs (vulkan/README.md); GL for those GPUs is Zink.
+    if [ -d "$OVERLAY_DIR/etc/phoshdroid/vulkan" ]; then
+        cp -a "$OVERLAY_DIR/etc/phoshdroid/vulkan" "$WORK/stage/etc/phoshdroid/vulkan"
+    fi
     # aquamarine with wl_touch (lib/README.md). start.sh puts /etc/phoshdroid/lib first
     # in LD_LIBRARY_PATH; the image copy in /opt/omarchy-android/aquamarine stays as is.
     # The passive text-focus sensor and its supervisor (docs/omarchy/ime-text-focus.md).

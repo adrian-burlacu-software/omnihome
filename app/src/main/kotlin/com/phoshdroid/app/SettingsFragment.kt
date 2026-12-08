@@ -33,6 +33,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
         }
 
         bindUiModePin()
+        bindGpuSummary()
 
         // Storage sharing is a tri-state (contract section 10): on by default, auto follows the
         // all-files grant, and off disables ~/Phone. MANAGE_EXTERNAL_STORAGE is only needed for
@@ -164,4 +165,37 @@ class SettingsFragment : PreferenceFragmentCompat() {
             .setNegativeButton("Cancel", null)
             .show()
     }
+
+    /**
+     * The Graphics row says what `auto` found on this phone: the GPU, the driver it maps to, and
+     * whether that driver is still experimental there, so a user knows what they would override.
+     */
+    private fun bindGpuSummary() {
+        val pref = findPreference<ListPreference>("gpu_mode") ?: return
+        val context = requireContext().applicationContext
+        val detected =
+            runCatching {
+                com.phoshdroid.app.launch.GpuDetector.lastSelection()
+                    ?: com.phoshdroid.app.launch.GpuProfiles.select(
+                        com.phoshdroid.app.launch.GpuDetector.probe(
+                            context,
+                            com.phoshdroid.app.launch.GuestRuntimeAccess.selectedRoot(context),
+                        ),
+                    )
+            }.getOrNull()
+        fun summary(value: String?): String {
+            val chosen = pref.entries.getOrNull(pref.findIndexOfValue(value))?.toString() ?: "Auto"
+            val found = detected ?: return chosen
+            val tag = if (found.experimental) " (experimental, falls back to software if it fails)" else ""
+            return "$chosen\nDetected: ${found.reason}$tag"
+        }
+        pref.summaryProvider = null
+        pref.summary = summary(pref.value)
+        pref.onPreferenceChangeListener =
+            Preference.OnPreferenceChangeListener { _, newValue ->
+                pref.summary = summary(newValue as String)
+                true
+            }
+    }
+
 }

@@ -730,7 +730,12 @@ class LauncherActivity : AppCompatActivity() {
         // preferences, the predicted X root, OMARCHY_SCALE and the live ui-scale file all read
         // this one answer, so they cannot disagree.
         val sessionPrefs = PhoshdroidPreferences(this)
-        val gpuMode = GpuModeRule.resolve(sessionPrefs.gpuMode, GpuModeRule.isKgslUsable())
+        val gpuMode =
+            com.phoshdroid.app.launch.GpuDetector.forSession(
+                this,
+                sessionPrefs.gpuMode,
+                runCatching { GuestRuntimeAccess.selectedRoot(this) }.getOrNull(),
+            ).first
         val sessionDisplay =
             SoftwareResolution.forSession(
                 gpu = gpuMode,

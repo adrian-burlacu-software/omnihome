@@ -141,7 +141,7 @@ class ProotCommandBuilder(
         gpuSource: String = GpuModeRule.SOURCE_SETTING,
     ): Map<String, String> {
         val hyprlandStage = "/opt/omarchy-android/hyprland"
-        val mesa = "/opt/omarchy-android/mesa"
+        val mesa = GpuModeRule.MESA
         val env =
             mutableMapOf(
                 "HOME" to "/home/omarchy",
@@ -198,7 +198,7 @@ class ProotCommandBuilder(
                 // proot's ELF loader — must be executable (in nativeLibDir)
                 "PROOT_LOADER" to "$nativeLibDir/libproot-loader.so",
             )
-        env.putAll(gpuEnvironment(gpu, mesa))
+        env.putAll(gpuEnvironment(gpu))
         env["OMDROID_GPU"] = gpu.value
         env["OMDROID_GPU_SOURCE"] = gpuSource
         // A hint only means something when both dimensions are known; the guest
@@ -226,7 +226,7 @@ class ProotCommandBuilder(
         gpu: GpuMode = GpuMode.KGSL,
         gpuSource: String = GpuModeRule.SOURCE_SETTING,
     ): Map<String, String> {
-        val mesa = "/opt/omarchy-android/mesa"
+        val mesa = GpuModeRule.MESA
         val env =
             mutableMapOf(
                 "HOME" to "/home/omarchy",
@@ -245,7 +245,7 @@ class ProotCommandBuilder(
                 "TMPDIR" to "/tmp",
                 "PROOT_LOADER" to "$nativeLibDir/libproot-loader.so",
             )
-        env.putAll(gpuEnvironment(gpu, mesa) - "HYPRLAND_ANDROID_DMABUF")
+        env.putAll(gpuEnvironment(gpu) - "HYPRLAND_ANDROID_DMABUF")
         env["OMDROID_GPU"] = gpu.value
         env["OMDROID_GPU_SOURCE"] = gpuSource
         if (bindSdcard) {
@@ -255,28 +255,41 @@ class ProotCommandBuilder(
     }
 
     /**
-     * The variables that differ between the two GPU modes (contract section 9). Everything else in
-     * [buildEnvironment] is the same in both: the nested Wayland path (`AQ_*`, `HYPRLAND_SHM_DAMAGE`,
-     * the surfaceless EGL switches) does not depend on the GPU vendor.
+     * The variables that differ between the GPU modes (contract section 9). Everything else in
+     * [buildEnvironment] is the same in every mode: the one Mesa root, and the nested Wayland path
+     * (`AQ_*`, `HYPRLAND_SHM_DAMAGE`, the surfaceless EGL switches), which does not depend on the vendor.
      *
-     * The KGSL entries are exactly the ones the environment carried before the software mode existed.
-     * The software mode drops the three that only mean something to an Adreno driver
-     * (`VK_ICD_FILENAMES`, `FD_KGSL_ENABLE_DMABUF`, `HYPRLAND_ANDROID_DMABUF`) and adds the three that
-     * select the patched Mesa's llvmpipe. `start.sh` repeats both blocks for a manual launch; a unit
-     * test keeps the two in step.
+     * KGSL is freedreno's native GL plus Turnip. Mali and Xclipse have a Vulkan driver only (PanVK,
+     * RADV), so GL goes through the same root's Zink and the Vulkan loader is pointed at that mode's
+     * ICD alone. `HYPRLAND_ANDROID_DMABUF` stays KGSL-only: the other paths present through shared
+     * memory until a device round proves their DMA-BUF export. `start.sh` repeats every block for a
+     * manual launch; a unit test keeps them in step.
      */
-    private fun gpuEnvironment(
-        gpu: GpuMode,
-        mesa: String,
-    ): Map<String, String> =
+    private fun gpuEnvironment(gpu: GpuMode): Map<String, String> =
         when (gpu) {
             GpuMode.KGSL ->
                 mapOf(
                     "OMARCHY_GPU_MODE" to "kgsl",
                     "MESA_LOADER_DRIVER_OVERRIDE" to "kgsl",
-                    "VK_ICD_FILENAMES" to "$mesa/freedreno_icd.json",
+                    "VK_ICD_FILENAMES" to gpu.icd!!,
                     "FD_KGSL_ENABLE_DMABUF" to "1",
                     "HYPRLAND_ANDROID_DMABUF" to "1",
+                )
+            GpuMode.MALI ->
+                mapOf(
+                    "OMARCHY_GPU_MODE" to "mali",
+                    "MESA_LOADER_DRIVER_OVERRIDE" to "zink",
+                    "GALLIUM_DRIVER" to "zink",
+                    "VK_ICD_FILENAMES" to gpu.icd!!,
+                    // PanVK still gates some generations behind this switch.
+                    "PAN_I_WANT_A_BROKEN_VULKAN_DRIVER" to "1",
+                )
+            GpuMode.XCLIPSE ->
+                mapOf(
+                    "OMARCHY_GPU_MODE" to "xclipse",
+                    "MESA_LOADER_DRIVER_OVERRIDE" to "zink",
+                    "GALLIUM_DRIVER" to "zink",
+                    "VK_ICD_FILENAMES" to gpu.icd!!,
                 )
             GpuMode.SOFTWARE ->
                 mapOf(

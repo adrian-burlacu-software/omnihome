@@ -38,9 +38,9 @@ class PhoshdroidPreferences(context: Context) {
         set(value) = prefs.edit().putString("ui_scale", value).apply()
 
     /**
-     * Which GPU path the guest uses: `auto` (KGSL when the Adreno node is usable, software
-     * otherwise), `kgsl` or `software`. Resolved at session start by
-     * [com.phoshdroid.app.launch.GpuModeRule.resolve].
+     * Which GPU path the guest uses: `auto` (the driver [com.phoshdroid.app.launch.GpuProfiles]
+     * picks for this phone's GPU, software only when none fits), `kgsl`, `mali`, `xclipse` or
+     * `software`. Resolved at session start by [com.phoshdroid.app.launch.GpuDetector.forSession].
      */
     var gpuMode: String
         get() = com.phoshdroid.app.launch.GpuModeRule.normalise(prefs.getString("gpu_mode", null))

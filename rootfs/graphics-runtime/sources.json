@@ -41,6 +41,25 @@
       "version": "27.0.0-devel",
       "sha256": "e1860daf3c9521eafbeedef3c0b3d2737ff32f4693089bc07c0587f883189cfc",
       "url": "https://codeload.github.com/lfdevs/mesa-for-android-container/tar.gz/02f1b6a44612f40ef40329476edf5e35b344e5ee"
+    },
+    "panvk": {
+      "description": "Universal PanVK kbase Vulkan ICD (Mali arch v6..v14) for the glibc guest",
+      "mesa_repo": "https://gitlab.freedesktop.org/mesa/mesa.git",
+      "mesa_sha": "5a07217f034b3e50d8c7c7794f97a2df1742613b",
+      "version": "26.3.0-devel",
+      "layer_url": "https://codeload.github.com/zenithblue-oss/panvk-kbase-android/tar.gz/cf70e02b918e1864cbcd746a7fefa57b96c673ce",
+      "layer_archive": "panvk-kbase-android-cf70e02b918e1864cbcd746a7fefa57b96c673ce.tar.gz",
+      "layer_sha256": "3d80ca424b4e4fba9d5e62fb958cea472b8f3bcd6377741b9fef7294ca9e4143",
+      "csf_max": "233",
+      "wip_max": "0175"
+    },
+    "radv-xclipse": {
+      "description": "RADV for Samsung Xclipse (sgpu kernel driver), ACO, Vulkan ICD only",
+      "sha": "6664c4b7cca5ac1c087371f8d03d07d98c8ed080",
+      "branch": "xclipse",
+      "archive": "mesa-xclipse-6664c4b7cca5ac1c087371f8d03d07d98c8ed080.tar.gz",
+      "archive_sha256": "2c81d77a695dfa655dbb094b4ca1482bccfcb80f7d65b680d1e5b989d98eb736",
+      "source_url": "https://codeload.github.com/Miu-exe/mesa-for-android-container/tar.gz/6664c4b7cca5ac1c087371f8d03d07d98c8ed080"
     }
   }
 }
