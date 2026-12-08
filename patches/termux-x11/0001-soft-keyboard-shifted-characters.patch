@@ -33,7 +33,7 @@ index 3048cff..d53da66 100644
  
              currentComposingText = reuse ? newText : null;
 diff --git i/app/src/main/java/com/termux/x11/input/InputEventSender.java w/app/src/main/java/com/termux/x11/input/InputEventSender.java
-index 3d1eb3a..68695c8 100644
+index 3d1eb3a..f0c76db 100644
 --- i/app/src/main/java/com/termux/x11/input/InputEventSender.java
 +++ w/app/src/main/java/com/termux/x11/input/InputEventSender.java
 @@ -11,6 +11,7 @@ import static com.termux.x11.input.InputStub.*;
@@ -58,18 +58,26 @@ index 3d1eb3a..68695c8 100644
              return true;
          }
  
-@@ -193,13 +195,20 @@ public final class InputEventSender {
+@@ -193,13 +195,28 @@ public final class InputEventSender {
          char unicode = keyCode != KEYCODE_ENTER ? (char) e.getUnicodeChar() : 0;
          int scancode = (preferScancodes || !no_modifiers) ? e.getScanCode(): 0;
  
 -        if (!preferScancodes) {
-+        // Omnihome: an on-screen keyboard (no hardware scancode, a virtual device) sends a shifted
-+        // character as its base key plus a Shift meta state, and the scancode path below forwards
-+        // only the base key. A soft key that carries a printable character is typed as the key
-+        // presses that make it, Shift included (TypeAsKeys). Hardware keyboards keep scancodes.
++        // Omnihome: an on-screen keyboard sends a shifted character as its base key plus a Shift
++        // meta state, and the scancode path below forwards only the base key. Gboard even gives
++        // its keys scancodes (30 for "a") and sends Shift down and up before the letter, so X sees
++        // a plain "a". A soft key is one flagged FLAG_SOFT_KEYBOARD, or one with no scancode from
++        // a virtual device (adb, other IMEs); one that carries a printable character is typed as
++        // the key presses that make it, Shift included (TypeAsKeys). Hardware keyboards keep
++        // scancodes.
 +        InputDevice device = e.getDevice();
-+        boolean softKey = e.getScanCode() == 0 && (device == null || device.isVirtual());
++        boolean softKey = (e.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0
++                || (e.getScanCode() == 0 && (device == null || device.isVirtual()));
 +        boolean printable = unicode >= 0x20 && unicode != 0x7f;
++        // Its Shift is already in the characters it types: a bare Shift tap from it reaches X as a
++        // press and release that does nothing but can race the text.
++        if (softKey && (keyCode == KEYCODE_SHIFT_LEFT || keyCode == KEYCODE_SHIFT_RIGHT))
++            return true;
 +        if (!preferScancodes || (softKey && printable)) {
              if (pressed && unicode != 0 && no_modifiers) {
                  mPressedTextKeys.add(keyCode);
@@ -81,7 +89,7 @@ index 3d1eb3a..68695c8 100644
  
                  if ((e.getMetaState() & META_ALT_RIGHT_ON) != 0)
                      mInjector.sendKeyEvent(0, KEYCODE_ALT_RIGHT, true); // For layouts with AltGr
-@@ -249,6 +258,11 @@ public final class InputEventSender {
+@@ -249,6 +266,11 @@ public final class InputEventSender {
          if (keyCode == KEYCODE_ESCAPE && !pressed && e.hasNoModifiers())
              MainActivity.setCapturingEnabled(false);
  
