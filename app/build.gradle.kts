@@ -323,10 +323,130 @@ val verifyTensorfoldGuestImage =
         outputs.upToDateWhen { false }
     }
 
+// The baked prefix seed (docs/omarchy/tools/bake-prefix-state.py): the agent instructions' prefilled
+// KV state, so the FIRST engine start of an install restores it instead of prefilling 982 tokens
+// (~90 s on the Fold). It is ~290 MB, so only the Agent APK carries it - this asset root is
+// registered for the tensorfold source set alone, and the desktop APK's assets are untouched.
+//
+// An absent seed (CI, a fresh checkout, rootfs/prefix-seed is gitignored) is no seed, not a
+// failure. A present seed is verified here - bytes and sha256 against its manifest, and its prompt
+// digest against this tree's own warmup_system_prompt() - because a stale seed is 290 MB of weight
+// that can never be loaded. Stale: skipped with a loud warning. Corrupt: a build error.
+val prefixSeedDir = rootProject.file("rootfs/prefix-seed")
+val stagedPrefixSeedRoot = layout.buildDirectory.dir("generated/guestPrefixSeed")
+val prefixSeedVerifyReport = stagedPrefixSeedRoot.map { it.file("verify.properties") }
+
+val stageGuestPrefixSeed =
+    tasks.register("stageGuestPrefixSeed") {
+        group = "build"
+        description = "Stages the baked prefix seed as a tensorfold asset, or skips it when it is stale."
+        inputs.files(
+            rootProject.file("docs/omarchy/tools/bake-prefix-state.py"),
+            rootProject.file("rootfs/overlay/etc/phoshdroid/ai/prefix_state_key.py"),
+            rootProject.file("rootfs/overlay/etc/phoshdroid/ai/qwen-demo-server.py"),
+            rootProject.file("rootfs/overlay/etc/phoshdroid/ai/models.json"),
+        )
+        inputs.dir(prefixSeedDir).withPropertyName("prefixSeed").optional()
+        outputs.dir(stagedPrefixSeedRoot)
+        // A gate that goes "up to date" is not a gate.
+        outputs.upToDateWhen { false }
+        doLast {
+            val out = stagedPrefixSeedRoot.get().asFile
+            out.deleteRecursively()
+            val assets = File(out, "assets")
+            assets.mkdirs()
+            val report = prefixSeedVerifyReport.get().asFile
+            val present =
+                prefixSeedDir.isDirectory &&
+                    (prefixSeedDir.listFiles() ?: emptyArray()).any { it.isDirectory && File(it, "seed.properties").isFile }
+            if (!present) {
+                logger.lifecycle(
+                    "stageGuestPrefixSeed: no baked prefix seed in rootfs/prefix-seed (gitignored build " +
+                        "input; docs/omarchy/tools/bake-prefix-state.py) - the Agent APK ships none and a " +
+                        "first engine start prefills the system prompt",
+                )
+                return@doLast
+            }
+            val command =
+                listOf(
+                    "python3",
+                    rootProject.file("docs/omarchy/tools/bake-prefix-state.py").absolutePath,
+                    "--tree",
+                    rootProject.projectDir.absolutePath,
+                    "--seed-dir",
+                    prefixSeedDir.absolutePath,
+                    "--verify-only",
+                    "--report",
+                    report.absolutePath,
+                )
+            val process = ProcessBuilder(command).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            val exit = process.waitFor()
+            output.trim().lines().filter { it.isNotBlank() }.forEach { logger.lifecycle("stageGuestPrefixSeed: $it") }
+            val values = Properties()
+            if (report.isFile) report.inputStream().use { values.load(it) }
+            when (values.getProperty("status", "corrupt")) {
+                "ok" -> Unit
+                "stale" -> {
+                    logger.warn(
+                        "stageGuestPrefixSeed: NOT shipping the baked prefix seed - " +
+                            "${values.getProperty("message")}. Re-bake it with " +
+                            "docs/omarchy/tools/bake-prefix-state.py; until then the first engine start " +
+                            "prefills the system prompt.",
+                    )
+                    return@doLast
+                }
+                else -> throw GradleException(
+                    "the baked prefix seed is unusable (exit $exit): ${values.getProperty("message") ?: output.trim()}",
+                )
+            }
+            for (model in values.getProperty("models", "").split(",").filter { it.isNotBlank() }) {
+                val source = File(prefixSeedDir, model)
+                val target = File(assets, "guest-prefix-seed/home/omarchy/.cache/omdroid/engine-kv-seed/$model")
+                target.mkdirs()
+                for (name in listOf("prefix.bin", "seed.properties")) {
+                    File(source, name).copyTo(File(target, name), overwrite = true)
+                }
+            }
+            // The manifest the app reads (GuestPrefixSeed.MANIFEST_ASSET) and verifies on the phone:
+            // the same format as the guest overlay one, so one reader covers both.
+            val staged = File(assets, "guest-prefix-seed")
+            val entries =
+                staged.walkTopDown().filter { it.isFile }.sortedBy { it.relativeTo(assets).invariantSeparatorsPath }.toList()
+            File(assets, "guest-prefix-seed.manifest").bufferedWriter().use { writer ->
+                writer.appendLine("omdroid-overlay-v1")
+                for (file in entries) {
+                    val path = file.relativeTo(assets).invariantSeparatorsPath
+                    require(path.none { it == '\t' || it == '\n' || it == '\r' })
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    file.inputStream().use { input ->
+                        val buffer = ByteArray(65536)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                        }
+                    }
+                    val sha = digest.digest().joinToString("") { "%02x".format(it) }
+                    writer.appendLine("$sha\t${file.length()}\t$path")
+                }
+            }
+            val bytes = entries.sumOf { it.length() }
+            logger.lifecycle(
+                "stageGuestPrefixSeed: shipping ${entries.size} seed file(s), $bytes bytes, prompt " +
+                    "${values.getProperty("digest")} (${values.getProperty("models")})",
+            )
+        }
+    }
+
+android.sourceSets
+    .getByName("tensorfold")
+    .assets.directories.add(stagedPrefixSeedRoot.get().dir("assets").asFile.absolutePath)
+
 tasks.matching {
     it.name.startsWith("mergeTensorfold") && it.name.endsWith("Assets")
 }.configureEach {
-    dependsOn(verifyTensorfoldGuestImage)
+    dependsOn(verifyTensorfoldGuestImage, stageGuestPrefixSeed)
 }
 
 // 0.0.36 was built and published with only rootfs.bin in the APK: LauncherActivity opened
