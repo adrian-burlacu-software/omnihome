@@ -12,7 +12,7 @@ Zink to run on, and nothing else. No second GL stack is ever loaded:
 | Component | GPUs | Source (pinned in `sources.json`) |
 |---|---|---|
 | `panvk` | Mali / Immortalis arch v6..v14 via `/dev/mali0` | upstream Mesa `5a07217f` + [zenithblue-oss/panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android) `cf70e02b`, universal tree from its own `prepare-rc5-tree.sh` (strict patching) |
-| `radv-xclipse` | Samsung Xclipse via the `sgpu` DRM render node | [Miu-exe/mesa-for-android-container](https://github.com/Miu-exe/mesa-for-android-container/tree/xclipse) `6664c4b7` (ACO, no LLVM) |
+| `radv-xclipse` | Samsung Xclipse via the `sgpu` DRM render node | [JimVulkan/radv-xclipse](https://github.com/JimVulkan/radv-xclipse) v1.9.0, `cc87fdf7` (ACO, no LLVM, static libdrm) |
 
 `build-vulkan-icds.sh` builds them natively on aarch64. CI
 (`.github/workflows/gpu-drivers.yml`) runs it on a GitHub ARM64 runner inside a
@@ -28,9 +28,10 @@ start, so a driver update ships with the APK and needs no new guest image.
 Validation status:
 - PanVK kbase is validated upstream on the Mali-G615 (arch v11). Other arches are
   experimental. Midgard (T-series) is not supported.
-- RADV sgpu is validated upstream on the Xclipse 920 (Exynos 2200). Hardware Vulkan
-  on the Xclipse 530 (Galaxy A55) has been seen working under DroidDeck, but this
-  build hasn't run on one yet. Other parts are experimental.
+- RADV Xclipse (JimVulkan/radv-xclipse) covers the Xclipse 920, 530, 940, 540, 550, 950 and
+  960; its author tests on the 920 and 940. On a Galaxy A55 (Xclipse 530, "TITAN") the
+  v1.9.0 glibc build lists the GPU in `vulkaninfo` and runs Zink's OpenGL 4.6 / ES 3.2 on it
+  (checked 2026-12-08). The previous pin (Miu-exe, 920 only) rejected the 530's family id 147.
 
 In `auto`, any hardware start that dies at once falls back to software
 (`session-child.sh`), so an experimental driver can never leave a phone without a

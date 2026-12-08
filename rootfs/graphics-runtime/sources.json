@@ -12,12 +12,13 @@
       "wip_max": "0175"
     },
     "radv-xclipse": {
-      "description": "RADV for Samsung Xclipse (sgpu kernel driver), ACO, Vulkan ICD only",
-      "sha": "6664c4b7cca5ac1c087371f8d03d07d98c8ed080",
-      "branch": "xclipse",
-      "archive": "mesa-xclipse-6664c4b7cca5ac1c087371f8d03d07d98c8ed080.tar.gz",
-      "archive_sha256": "2c81d77a695dfa655dbb094b4ca1482bccfcb80f7d65b680d1e5b989d98eb736",
-      "source_url": "https://codeload.github.com/Miu-exe/mesa-for-android-container/tar.gz/6664c4b7cca5ac1c087371f8d03d07d98c8ed080"
+      "description": "RADV for Samsung Xclipse 920/530/940/540/550/950/960 (sgpu kernel driver), ACO, Vulkan ICD only",
+      "sha": "cc87fdf71267dd0acc3b470920a6566a1a46f0be",
+      "branch": "main",
+      "release": "v1.9.0",
+      "archive": "mesa-jimvulkan-cc87fdf71267dd0acc3b470920a6566a1a46f0be.tar.gz",
+      "archive_sha256": "a631c755c6d171650c1d12e904600a675af7cff78b8af832e81fa4a35fe76d69",
+      "source_url": "https://codeload.github.com/JimVulkan/radv-xclipse/tar.gz/cc87fdf71267dd0acc3b470920a6566a1a46f0be"
     }
   }
 }
