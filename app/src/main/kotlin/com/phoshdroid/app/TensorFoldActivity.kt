@@ -116,10 +116,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.SecureRandom
 import java.time.Instant
 import java.time.LocalTime
 import java.util.Locale
@@ -1618,6 +1621,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     val tmpDir = File(prefixDir(), "tmp")
                     withContext(Dispatchers.IO) {
                         SessionPrep(tmpDir).prepare(keepXServer = true)
+                        RootBrokerToken.writeFresh(File(tmpDir, "omarchy-runtime"))
                         GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
                             AiModelFile(root).write(model.path)
                             // The backend travels as ai-engine: written for llama.cpp, deleted for TensorFold,
@@ -1808,6 +1812,7 @@ class TensorFoldActivity : AppCompatActivity() {
         engineReady = false
         webViewLoadedForCurrentSession = false
         ProotService.stop(applicationContext)
+        RootBrokerToken.clear(File(prefixDir(), "tmp/omarchy-runtime"))
         chatWebView.stopLoading()
         chatWebView.loadUrl("about:blank")
         chatWebView.visibility = View.GONE
@@ -3026,6 +3031,59 @@ internal object AgentRuntimeRecovery {
                 movePath(target, displaced)
                 movePath(child, target)
             }
+        }
+    }
+}
+
+/**
+ * Generates and stores a fresh 256-bit per-session secret token for `omdroid-rootd.py` inside the
+ * session's 0700 `XDG_RUNTIME_DIR` (`<prefix>/tmp/omarchy-runtime/omdroid-root.token`, mode 0600).
+ *
+ * Desktop launches wipe `omarchy-runtime` in `SessionPrep` without writing this file, so desktop
+ * `sudo`/`fakeroot` keep their existing behaviour while headless Agent sessions require the token.
+ */
+internal object RootBrokerToken {
+    const val FILE_NAME = "omdroid-root.token"
+    private const val TOKEN_BYTES = 32
+    private val secureRandom = SecureRandom()
+
+    fun tokenFile(runtimeDir: File): File = File(runtimeDir, FILE_NAME)
+
+    fun writeFresh(runtimeDir: File): String {
+        val dirPath = runtimeDir.toPath()
+        check(!Files.isSymbolicLink(dirPath)) { "Session runtime directory is a symlink" }
+        check(runtimeDir.isDirectory || runtimeDir.mkdirs()) { "Cannot create session runtime directory" }
+        val bytes = ByteArray(TOKEN_BYTES).also { secureRandom.nextBytes(it) }
+        val token = bytes.joinToString("") { "%02x".format(it) }
+        val target = tokenFile(runtimeDir)
+        val targetPath = target.toPath()
+        check(!Files.isSymbolicLink(targetPath)) { "Session broker token path is a symlink" }
+        val ownerOnly = PosixFilePermissions.fromString("rw-------")
+        val tmp = File(runtimeDir, ".$FILE_NAME.tmp.${System.nanoTime()}")
+        val tmpPath = tmp.toPath()
+        check(!Files.exists(tmpPath, LinkOption.NOFOLLOW_LINKS)) { "Temporary token path already exists" }
+        try {
+            Files.createFile(tmpPath, PosixFilePermissions.asFileAttribute(ownerOnly))
+            FileOutputStream(tmp).use { out ->
+                out.write((token + "\n").toByteArray(Charsets.US_ASCII))
+                out.fd.sync()
+            }
+            try {
+                Files.move(tmpPath, targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmpPath, targetPath, StandardCopyOption.REPLACE_EXISTING)
+            }
+            Files.setPosixFilePermissions(targetPath, ownerOnly)
+        } finally {
+            Files.deleteIfExists(tmpPath)
+        }
+        return token
+    }
+
+    fun clear(runtimeDir: File) {
+        val targetPath = tokenFile(runtimeDir).toPath()
+        if (!Files.isSymbolicLink(targetPath)) {
+            runCatching { Files.deleteIfExists(targetPath) }
         }
     }
 }
