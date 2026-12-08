@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/omdroid-logo-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/brand/omdroid-logo-light.svg">
-    <img src="docs/brand/omdroid-logo-dark.svg" width="440" alt="Omdroid">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/omnihome-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/omnihome-logo-light.svg">
+    <img src="docs/brand/omnihome-logo-dark.svg" width="522" alt="Omnihome">
   </picture>
 </p>
 
