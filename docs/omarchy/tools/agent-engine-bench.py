@@ -343,6 +343,13 @@ def main():
         session_log.close()
     if aborted:
         result["aborted"] = aborted
+    # A phone with its screen off may suspend under a bench that holds no wake lock. The monotonic
+    # clock the marks use stops while it is suspended and the wall clock does not, so a gap between
+    # the two says the marks are short by that much.
+    result["clock_check"] = {
+        "monotonic_s": round(time.monotonic() - started, 3),
+        "wall_s": round(time.time() - result["started_unix"], 3),
+    }
     result["marks"] = {key: round(value, 3) for key, value in marks.items()}
     result["io"] = io
     for name in ("ai.log", "ai-ui.log"):
