@@ -612,6 +612,78 @@ class AssetExtractorTest {
         }
     }
 
+    /** No thread of a finished extraction is still alive. */
+    private fun assertNoExtractionThreads() {
+        var live = emptyList<String>()
+        repeat(400) {
+            live = Thread.getAllStackTraces().keys.filter { it.isAlive && it.name.startsWith("guest-image-") }.map { it.name }
+            if (live.isEmpty()) return
+            Thread.sleep(5)
+        }
+        fail<Unit>("extraction threads still alive: $live")
+    }
+
+    @Test
+    fun `a source that fails part-way fails the extraction and ends its threads`() {
+        val bytes = createBulkTar(Codec.GZIP)
+        val failure = IOException("asset gone")
+        val source =
+            object : java.io.InputStream() {
+                private val wrapped = ByteArrayInputStream(bytes, 0, bytes.size / 2)
+
+                override fun read(): Int = throw UnsupportedOperationException()
+
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    val count = wrapped.read(b, off, len)
+                    if (count < 0) throw failure
+                    return count
+                }
+            }
+
+        val thrown = assertThrows(IOException::class.java) {
+            AssetExtractor(RecordingLinkCreator(), 4).extract(source, bytes.size.toLong(), File(tempDir, "half"))
+        }
+
+        assertSame(failure, thrown)
+        assertNoExtractionThreads()
+    }
+
+    @Test
+    fun `an unknown stream and a finished extraction leave no thread behind`() {
+        assertThrows(IOException::class.java) {
+            AssetExtractor(RecordingLinkCreator(), 4)
+                .extract(ByteArrayInputStream(ByteArray(4096) { 0x42 }), 4096, File(tempDir, "unknown"))
+        }
+        assertNoExtractionThreads()
+
+        val bytes = createBulkTar(Codec.ZSTD)
+        AssetExtractor(RecordingLinkCreator(), 4).extract(ByteArrayInputStream(bytes), bytes.size.toLong(), File(tempDir, "done"))
+        assertNoExtractionThreads()
+    }
+
+    @Test
+    fun `progress is reported on the calling thread when another thread reads`() {
+        val bytes = createBulkTar(Codec.GZIP)
+        val caller = Thread.currentThread()
+        val threads = HashSet<Thread>()
+        val values = mutableListOf<Int>()
+
+        AssetExtractor(RecordingLinkCreator(), 4).extract(
+            input = ByteArrayInputStream(bytes),
+            totalBytes = bytes.size.toLong(),
+            targetDir = File(tempDir, "progress"),
+            onProgress = { percent ->
+                threads += Thread.currentThread()
+                values += percent
+            },
+        )
+
+        assertEquals(setOf(caller), threads)
+        assertEquals(100, values.last())
+        assertEquals(values.sorted(), values)
+        assertTrue(values.size > 2, "progress moved in steps: $values")
+    }
+
     /**
      * Real-image extraction, off by default: set OMDROID_IMAGE to the packed asset
      * (rootfs.bin) and optionally OMDROID_IMAGE_TARGET to a directory with ~4 GB

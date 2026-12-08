@@ -112,8 +112,9 @@ class AssetExtractor internal constructor(
      * the image's copy (the guest launcher keeps the user's home); its bytes are
      * still read, so the digest is unaffected.
      *
-     * A full image is unpacked by a pipeline. One thread reads, hashes,
-     * decompresses and walks the archive in order with [TarReader], and creates
+     * A full image is unpacked by a pipeline. One thread reads the asset and
+     * hashes it ([ReadAheadInputStream]). The calling thread decompresses what
+     * that thread read, walks the archive in order with [TarReader], and creates
      * every directory, symlink and hard-link copy itself. It writes no file data:
      * small regular files (nearly all of the members, a fifth of the bytes) go
      * whole to [writerThreads] writers, and a larger file goes chunk by chunk to
@@ -144,32 +145,46 @@ class AssetExtractor internal constructor(
         targetDir.mkdirs()
         var lastPercent = -1
         val digest = MessageDigest.getInstance("SHA-256")
-
-        val counting =
-            CountingInputStream(DigestInputStream(input, digest)) { count ->
-                val percent = if (totalBytes > 0) ((count * 100) / totalBytes).toInt().coerceAtMost(100) else 0
-                if (percent != lastPercent) {
-                    lastPercent = percent
-                    onProgress(percent)
-                }
+        val report = { count: Long ->
+            val percent = if (totalBytes > 0) ((count * 100) / totalBytes).toInt().coerceAtMost(100) else 0
+            if (percent != lastPercent) {
+                lastPercent = percent
+                onProgress(percent)
             }
-        val buffered = BufferedInputStream(counting)
+        }
         // The overlay applier's hooks read the tree as it is being written and take the
         // reference reader's entries, so an overlay keeps the strictly serial path.
-        // Closing the decoder closes the caller's stream underneath it, as before.
-        decompress(buffered).use { decoded ->
-            if (writerThreads > 0 && hooks === MemberHooks.NONE) {
-                extractPipelined(decoded, targetDir, keepExisting)
-            } else {
-                extractSerial(decoded, targetDir, keepExisting, hooks)
+        val pipelined = writerThreads > 0 && hooks === MemberHooks.NONE
+        val hashed = DigestInputStream(input, digest)
+        // The serial path reports progress as the bytes are read. On the pipelined path
+        // another thread reads them, so the walk asks for the count instead: [onProgress]
+        // is only ever called on the calling thread.
+        val counting = if (pipelined) CountingInputStream(hashed, null) else CountingInputStream(hashed, report)
+        // The asset is read and hashed on a thread of its own, ahead of the decoder. The
+        // digest of the 1 GB desktop image is most of a second (0.9 s on the test phone)
+        // that used to sit between two decoder calls.
+        val reader = if (pipelined) ReadAheadInputStream(counting, READER_THREAD) else null
+        try {
+            val buffered = BufferedInputStream(reader ?: counting)
+            // Closing the decoder closes the caller's stream underneath it, as before.
+            decompress(buffered).use { decoded ->
+                if (pipelined) {
+                    extractPipelined(decoded, targetDir, keepExisting) { report(counting.count) }
+                } else {
+                    extractSerial(decoded, targetDir, keepExisting, hooks)
+                }
+                // A decompressor stops where its last block ends, not necessarily at
+                // the stream's end; drain the rest so the digest covers every byte of
+                // the asset the caller will compare.
+                val sink = ByteArray(COPY_BUFFER_BYTES)
+                while (buffered.read(sink) >= 0) {
+                    // discard
+                }
             }
-            // A decompressor stops where its last block ends, not necessarily at
-            // the stream's end; drain the rest so the digest covers every byte of
-            // the asset the caller will compare.
-            val sink = ByteArray(COPY_BUFFER_BYTES)
-            while (buffered.read(sink) >= 0) {
-                // discard
-            }
+        } finally {
+            // Also when no decoder was opened. Once this has returned the reading thread
+            // has ended, so the digest it fed is complete and safe to read here.
+            reader?.close()
         }
 
         onProgress(100)
@@ -181,13 +196,19 @@ class AssetExtractor internal constructor(
      * [TarReader], and creates every directory, symlink and hard-link copy itself, in
      * archive order. It writes no file data: [FileWriters] does, on its own threads.
      */
-    private fun extractPipelined(decoded: InputStream, targetDir: File, keepExisting: (member: String) -> Boolean) {
+    private fun extractPipelined(
+        decoded: InputStream,
+        targetDir: File,
+        keepExisting: (member: String) -> Boolean,
+        onMember: () -> Unit,
+    ) {
         val createdDirs = HashSet<String>()
         val writers = FileWriters(writerThreads, ::applyMode)
         try {
             val tar = TarReader(BufferedInputStream(decoded, DECODED_BUFFER_BYTES))
             var member = tar.next()
             while (member != null) {
+                onMember()
                 val name = member.name
                 val outFile = File(targetDir, name)
                 when (member.kind) {
@@ -448,6 +469,8 @@ class AssetExtractor internal constructor(
          */
         const val DECODED_BUFFER_BYTES = 256 * 1024
 
+        const val READER_THREAD = "guest-image-reader"
+
         /**
          * One core stays with the reader. More than four writers bought nothing:
          * the reader cannot feed them faster.
@@ -462,16 +485,19 @@ class AssetExtractor internal constructor(
 
 private class CountingInputStream(
     private val wrapped: InputStream,
-    private val onBytesRead: (Long) -> Unit
+    private val onBytesRead: ((Long) -> Unit)?,
 ) : InputStream() {
 
-    private var totalRead = 0L
+    /** Bytes read so far. One thread reads at a time; any thread may ask. */
+    @Volatile
+    var count = 0L
+        private set
 
     override fun read(): Int {
         val b = wrapped.read()
         if (b >= 0) {
-            totalRead++
-            onBytesRead(totalRead)
+            count++
+            onBytesRead?.invoke(count)
         }
         return b
     }
@@ -479,8 +505,8 @@ private class CountingInputStream(
     override fun read(b: ByteArray, off: Int, len: Int): Int {
         val n = wrapped.read(b, off, len)
         if (n > 0) {
-            totalRead += n
-            onBytesRead(totalRead)
+            count += n
+            onBytesRead?.invoke(count)
         }
         return n
     }
