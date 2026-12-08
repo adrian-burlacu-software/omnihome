@@ -252,7 +252,9 @@ bash /etc/phoshdroid/complete/omdroid-uwsm.sh
 # logged and never stops the session.
 # The host owns this session endpoint. Start the IME transport without delaying rendering.
 python3 /etc/phoshdroid/complete/omdroid-ime.py --launch &
-# Omnihome: `omarchy update` also updates the Android app (post-update hook).
+# Omnihome: `omarchy update` updates the app, desktop included (omnihome-update-route.sh), and
+# Omarchy's post-update hook does the same where omarchy-update runs in full.
+bash /etc/phoshdroid/complete/omnihome-update-route.sh || echo "omnihome-update-route rc=$?"
 mkdir -p "$HOME/.config/omarchy/hooks/post-update.d"
 ln -sfn /etc/phoshdroid/complete/omnihome-post-update.sh "$HOME/.config/omarchy/hooks/post-update.d/90-omnihome-app"
 
