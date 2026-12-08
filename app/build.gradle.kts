@@ -30,8 +30,8 @@ android {
         minSdk = 31
         targetSdk = 35
         // Omnihome 0.1.x is built on Omdroid 0.0.37's guest image (release-0.1 branch).
-        versionCode = 41
-        versionName = "0.1.3-alpha"
+        versionCode = 42
+        versionName = "0.1.4-alpha"
         // Self-update (update/AppUpdater.kt): releases of this repository, APKs named
         // <UPDATE_FLAVOR>-<versionName>-<versionCode>.apk with a .sha256 file next to each.
         buildConfigField("String", "UPDATE_REPO", "\"adrian-burlacu-software/omnihome\"")
