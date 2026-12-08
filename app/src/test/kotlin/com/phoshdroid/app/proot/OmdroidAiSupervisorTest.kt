@@ -529,8 +529,12 @@ class OmdroidAiSupervisorTest {
             }
             assertFalse(File(sandbox.control, "engine.restart").exists())
             assertTrue(stderrFile.readText().contains("ignored SIGTERM after 1s; sending SIGKILL"), stderrFile.readText())
-            assertTrue(readStatus(sandbox).contains("\"state\":\"running\""), readStatus(sandbox))
-            assertTrue(readStatus(sandbox).contains("\"crashes\":0"), readStatus(sandbox))
+            // The relaunched PID appears before the supervisor records `running` + a reset crash
+            // count, so await the settled state rather than sampling a transient `restarting`.
+            awaitCondition(10_000L, "engine status did not settle to running with a reset crash cap") {
+                val settled = readStatus(sandbox)
+                settled.contains("\"state\":\"running\"") && settled.contains("\"crashes\":0")
+            }
 
             // Switch shim to crash-mode and hit the crash cap (2 crashes).
             val crashMode = File(sandbox.home, "crash-mode").apply { writeText("1\n") }
