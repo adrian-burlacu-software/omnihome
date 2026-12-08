@@ -230,18 +230,25 @@ def read_pid(state_dir):
         return None
 
 
-def first_reply(proxy_socket, prompt, max_tokens, agent, timeout):
-    """Send one message through the proxy; (seconds to the first token, text, events seen)."""
+def first_reply(proxy_socket, prompt, max_tokens, agent, timeout, chat_id=None, to_the_end=False):
+    """Send one message through the proxy; (seconds to the first token, text, events seen, ...).
+
+    `to_the_end` reads until the proxy says the turn is done, so the turn is a finished one for it.
+    """
     conn = UnixHTTPConnection(proxy_socket, timeout)
-    body = json.dumps({"prompt": prompt, "agent": agent, "max_tokens": max_tokens})
+    message = {"prompt": prompt, "agent": agent, "max_tokens": max_tokens}
+    if chat_id:
+        message["chat_id"] = chat_id
+    body = json.dumps(message)
     asked = time.monotonic()
     first = None
-    pieces, kinds, stats = [], [], None
+    pieces, kinds, stats, chat = [], [], None, chat_id
     try:
         conn.request("POST", "/api/chat/stream", body=body, headers={"content-type": "application/json"})
         resp = conn.getresponse()
         if resp.status != 200:
-            return None, "", ["http %s: %s" % (resp.status, resp.read()[:300])], None, asked
+            return None, "", ["http %s: %s" % (resp.status, resp.read()[:300])], None, asked, chat
+        chat = resp.getheader("x-chat-id") or chat
         buf = b""
         while True:
             chunk = resp.read1(4096)
@@ -274,13 +281,31 @@ def first_reply(proxy_socket, prompt, max_tokens, agent, timeout):
                     if first is None:
                         first = time.monotonic()
                     pieces.append(piece)
-            if "done" in kinds or len(pieces) >= max_tokens:
+            if "done" in kinds or (not to_the_end and len(pieces) >= max_tokens):
                 break
     except (OSError, http.client.HTTPException) as failure:
         kinds.append("error: %s" % failure)
     finally:
         conn.close()
-    return (first - asked if first is not None else None), "".join(pieces), kinds, stats, asked
+    return (first - asked if first is not None else None), "".join(pieces), kinds, stats, asked, chat
+
+
+def saved_conversation(kv_dir, since_unix):
+    """The conversation state written since `since_unix`, digest included, or None."""
+    try:
+        names = os.listdir(kv_dir)
+    except OSError:
+        return None
+    for name in names:
+        path = os.path.join(kv_dir, name)
+        if not (name.startswith("conversation-") and name.endswith(".bin")):
+            continue
+        try:
+            if os.path.getmtime(path) >= since_unix and os.path.getmtime(path + ".sha256") >= since_unix:
+                return name
+        except OSError:
+            continue
+    return None
 
 
 def engine_log_facts(text):
@@ -312,6 +337,11 @@ def main():
     ap.add_argument("--no-agent", action="store_true", help="send the message as a plain chat turn")
     ap.add_argument("--drop-cache", action="store_true")
     ap.add_argument("--no-probe", action="store_true", help="skip the greedy equivalence question after the reply")
+    ap.add_argument(
+        "--conversation", choices=("save", "continue"), default="",
+        help="save: a long first message in a new chat, then wait for the idle slot to be written; "
+             "continue: the next message of that chat, in the session after",
+    )
     ap.add_argument("--timeout", type=float, default=600.0)
     ap.add_argument("--out", default="")
     args = ap.parse_args()
@@ -348,7 +378,13 @@ def main():
     session_log = open(os.path.join(home, "bench-session-%s.log" % args.label), "ab")
     started = time.monotonic()
     result["started_unix"] = time.time()
-    proc = subprocess.Popen(["bash", args.script], stdout=session_log, stderr=subprocess.STDOUT, start_new_session=True)
+    session_env = dict(os.environ)
+    if args.conversation == "save":
+        # The wait before the write is not what is measured; two seconds instead of sixty.
+        session_env["OMDROID_AI_CONVERSATION_IDLE_S"] = "2"
+    chat_file = os.path.join(home, "bench-chat-id")
+    proc = subprocess.Popen(["bash", args.script], env=session_env, stdout=session_log, stderr=subprocess.STDOUT,
+                            start_new_session=True)
     marks, io = {}, {}
     status = None
     aborted = None
@@ -388,20 +424,59 @@ def main():
         if status is not None:
             if engine_pid:
                 io["warm"] = proc_io(engine_pid)
-            ttft, text, kinds, stats, asked = first_reply(
-                proxy_socket, args.prompt, args.max_tokens, not args.no_agent, args.timeout
+            prompt, chat_id = args.prompt, None
+            if args.conversation == "save":
+                # Long enough that a state holding only the prefix could not account for it.
+                # It starts with the run's own number: a conversation restored from an earlier run
+                # must share the prefix with it and nothing after.
+                prompt = "Run %d. List the files in my home directory. " % int(result["started_unix"]) + " ".join(
+                    "Then tell me which of them changed in week %d." % week for week in range(1, 15))
+            elif args.conversation == "continue":
+                prompt = "And the hidden ones?"
+                try:
+                    with open(chat_file) as fh:
+                        chat_id = fh.read().strip() or None
+                except OSError:
+                    chat_id = None
+                if not chat_id:
+                    raise SystemExit("no chat to continue: run --conversation save in this home first")
+            ttft, text, kinds, stats, asked, chat = first_reply(
+                proxy_socket, prompt, args.max_tokens, not args.no_agent, args.timeout,
+                chat_id=chat_id, to_the_end=bool(args.conversation),
             )
             marks["message_sent_s"] = asked - started
             result["first_reply"] = {
-                "ttft_s": ttft, "text": text, "events": kinds[:12], "stats": stats, "prompt": args.prompt,
+                "ttft_s": ttft, "text": text, "events": kinds[:12], "stats": stats, "prompt": prompt,
             }
+            if args.conversation:
+                conversation = {"mode": args.conversation, "chat_id": chat}
+                if chat:
+                    _, stored = get_json(proxy_socket, "/api/chats/" + chat, timeout=5.0)
+                    replies = [m for m in (stored or {}).get("messages") or [] if m.get("role") == "assistant"]
+                    conversation["turn_stats"] = (replies[-1].get("stats") if replies else None) or stats
+                if args.conversation == "save":
+                    waited_from = time.monotonic()
+                    name = None
+                    while name is None and time.monotonic() - waited_from < 120 and proc.poll() is None:
+                        name = saved_conversation(kv_dir, result["started_unix"])
+                        if name is None:
+                            time.sleep(0.25)
+                    conversation["file"] = name
+                    conversation["bytes"] = os.path.getsize(os.path.join(kv_dir, name)) if name else None
+                    conversation["written_after_s"] = round(time.monotonic() - waited_from, 2)
+                    if chat and name:
+                        with open(chat_file, "w") as fh:
+                            fh.write(chat + "\n")
+                result["conversation"] = conversation
             if ttft is not None:
                 marks["first_token_s"] = asked - started + ttft
             if engine_pid:
                 io["after_reply"] = proc_io(engine_pid)
             _, final = get_json(proxy_socket, "/api/status", timeout=5.0)
             result["status"] = final or status
-            if not args.no_probe:
+            # The probe goes straight to the engine and replaces what the slot holds: not in a
+            # run whose slot is the thing being kept.
+            if not args.no_probe and not args.conversation:
                 result["probe"] = equivalence_probe(engine_socket, args.script, args.timeout)
                 if engine_pid:
                     io["after_probe"] = proc_io(engine_pid)

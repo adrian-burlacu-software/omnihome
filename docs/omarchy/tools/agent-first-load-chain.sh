@@ -7,6 +7,8 @@
 #   old   the base's scripts (BASE, default origin/main): every start prefills the prefix
 #   new   this checkout's HEAD: the first start prefills and saves, later starts restore
 #   np    optional (ENGINE_PRELOAD=<aarch64 .so>): new, with that library preloaded into the engine
+# and then, in pairs: a turn after which the idle conversation is written, and the next message of that
+# chat in a new session, which must find the conversation in the engine instead of prefilling it.
 # Starts marked cold drop the page cache of the model and of the state files first.
 #
 # It only starts while the phone is free: screen off, no proot or llama-server of the app, no
@@ -120,6 +122,11 @@ if [ -n "${ENGINE_PRELOAD:-}" ]; then
     one np --drop-cache                 # its engine is another file, so its key and its state are its own
     for _ in $(seq "$RUNS"); do one np --drop-cache; done
 fi
+# Last: a conversation on disk is what every later start of this stage loads instead of the prefix.
+for _ in $(seq "$RUNS"); do
+    one new --conversation save               # a long first message, then the idle slot is written
+    one new --drop-cache --conversation continue   # a new engine, the same chat, its next message
+done
 for label in old new np; do
     bash "$BENCH" pull "$label" > "$O/results-$label.jsonl" 2>/dev/null
     log "pulled $label: $(wc -l < "$O/results-$label.jsonl") lines"
