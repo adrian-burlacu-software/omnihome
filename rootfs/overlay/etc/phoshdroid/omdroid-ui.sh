@@ -56,6 +56,16 @@ log() {
   printf 'omdroid-ui: %s\n' "$*"
 }
 
+# True when two files hold the same bytes. The guest image has no diffutils, so
+# there is no cmp to ask; coreutils answers, as in complete/omdroid-bwrap.sh.
+same_bytes() { # a b
+  [ -f "$1" ] && [ -f "$2" ] || return 1
+  local a b
+  a="$(sha256sum < "$1")" || return 1
+  b="$(sha256sum < "$2")" || return 1
+  [ -n "$a" ] && [ "$a" = "$b" ]
+}
+
 # --------------------------------------------------------------- TOML helpers
 # Line-based, like Omarchy's own omarchy-display-text-size: only the named key
 # is touched, comments and ordering elsewhere survive.
@@ -217,7 +227,7 @@ shell_json_apply() { # mobile|desktop
       | .bar = ((.bar // {}) + {id: $bar, quickSettings: $qs})
       | .plugins = (((.plugins // []) + ($panels | map({id: .}))) | unique_by(.id))
     ' "$shell_json" > "$tmp" || { rm -f "$tmp"; return 1; }
-    if cmp -s "$tmp" "$shell_json"; then
+    if same_bytes "$tmp" "$shell_json"; then
       rm -f "$tmp"
     else
       chmod --reference="$shell_json" "$tmp" 2>/dev/null || true
@@ -246,7 +256,7 @@ shell_json_apply() { # mobile|desktop
       | (if .bar == {} then del(.bar) else . end)
       | .plugins = ((.plugins // []) | map(select((.id as $i | $panels | index($i)) | not)))
     ' "$shell_json" > "$tmp" || { rm -f "$tmp"; return 1; }
-    if cmp -s "$tmp" "$shell_json"; then
+    if same_bytes "$tmp" "$shell_json"; then
       rm -f "$tmp"
     else
       chmod --reference="$shell_json" "$tmp" 2>/dev/null || true
@@ -324,7 +334,7 @@ LUA
       }
     ' "$looknfeel" > "$tmp" || { rm -f "$tmp" "$block"; return 1; }
     rm -f "$block"
-    if cmp -s "$tmp" "$looknfeel"; then
+    if same_bytes "$tmp" "$looknfeel"; then
       rm -f "$tmp"
       [ -f "$state/looknfeel.sha256" ] || sha256sum "$looknfeel" | awk '{print $1}' > "$state/looknfeel.sha256" 2>/dev/null
       return 0
