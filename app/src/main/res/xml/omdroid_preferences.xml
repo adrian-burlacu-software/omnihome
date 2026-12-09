@@ -32,6 +32,11 @@
             app:entries="@array/refresh_entries"
             app:entryValues="@array/refresh_values"
             app:defaultValue="120000" />
+        <SwitchPreferenceCompat
+            app:key="android_system_bars"
+            app:title="Android status and navigation bars"
+            app:summary="Keep the phone's status bar and navigation bar visible around the desktop. Off: the desktop goes edge to edge. Applies at the next desktop start"
+            app:defaultValue="true" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Graphics">
@@ -55,9 +60,14 @@
 
     <PreferenceCategory app:title="Input">
         <SwitchPreferenceCompat
+            app:key="special_keys_bar"
+            app:title="Special keys bar"
+            app:summary="ESC, CTRL, ALT, SUPER and arrows above the keyboard. Off: the keyboard button opens the Android keyboard directly. Applies at the next desktop start"
+            app:defaultValue="false" />
+        <SwitchPreferenceCompat
             app:key="keyboard_follows_focus"
             app:title="Keyboard follows text focus"
-            app:summary="Opens the Android keyboard when a desktop app focuses a text box, and closes it when the box loses focus. Works where the app uses the text-input protocol: the browser (with its Wayland IME flag) and the shell's own search. Terminals do not, so use the keyboard button on the extra-keys bar there. A hardware keyboard that is being typed on wins over this"
+            app:summary="Opens the Android keyboard when a desktop app focuses a text box, and closes it when the box loses focus. Works where the app uses the text-input protocol: the browser (with its Wayland IME flag) and the shell's own search. Terminals do not, so use the keyboard button there. A hardware keyboard that is being typed on wins over this"
             app:defaultValue="true" />
     </PreferenceCategory>
 

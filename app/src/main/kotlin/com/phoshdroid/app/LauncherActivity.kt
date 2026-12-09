@@ -704,9 +704,13 @@ class LauncherActivity : AppCompatActivity() {
             // stock default has no Meta key, and its PREFERENCES button opens a screen this APK
             // disables, so SUPER takes that slot. Keep in step with OMNIHOME_EXTRA_KEYS's test.
             .putString("extra_keys_config", OMNIHOME_EXTRA_KEYS)
-            // Immersive sticky fullscreen — keeps Android nav bar hidden so bottom-edge
-            // swipes go to phosh instead of being consumed by the Android home gesture.
-            .putBoolean("fullscreen", true)
+            // Omnihome Settings > Input: the bar is off by default, and the keyboard button then
+            // opens the Android keyboard itself (patches/termux-x11/0002).
+            .putBoolean("showAdditionalKbd", sessionPrefs.specialKeysBar)
+            // Omnihome Settings > Display: Android's status and navigation bars stay visible by
+            // default, so the clock, notifications and the phone's own gestures are Android's.
+            // Off is immersive sticky fullscreen, the desktop edge to edge.
+            .putBoolean("fullscreen", !sessionPrefs.androidSystemBars)
             // hideCutout=false keeps the window clear of a display cutout in every
             // rotation, so the host needs no top gap. adjustHeightForEK stays
             // false: it changes the layout only after the X client connects,

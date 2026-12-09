@@ -41,7 +41,10 @@ Item {
 
   // Scalar bar state the host mirrors to other plugins (notifications and the
   // OSD place themselves clear of the bar with these).
-  readonly property bool barHidden: false
+  // Omnihome: with Android's own status and navigation bars on screen (Omnihome Settings,
+  // OMNIHOME_ANDROID_BARS=1, the default) this bar stands down: no surface, no reserved space,
+  // and the top edge is left to Android's pull-down. Unset (an older host) means the same.
+  readonly property bool barHidden: Quickshell.env("OMNIHOME_ANDROID_BARS") !== "0"
   readonly property string position: "top"
   readonly property bool vertical: false
   readonly property string fontFamily: Style.font.family
@@ -367,15 +370,15 @@ Item {
         screen: modelData
         // No screen, no strip: a hidden window cannot be mistaken for a
         // working one by the ready-marker check.
-        visible: modelData !== null && modelData !== undefined
+        visible: !root.barHidden && modelData !== null && modelData !== undefined
 
         anchors { top: true; left: true; right: true }
         implicitHeight: root.barSize
         // A normal exclusive zone, of the strip's own thickness: the phone bar
         // takes its 44 px from the top of the desktop exactly as omarchy.bar
         // does, instead of relying on the compositor's auto mode.
-        exclusionMode: ExclusionMode.Normal
-        exclusiveZone: root.barSize
+        exclusionMode: root.barHidden ? ExclusionMode.Ignore : ExclusionMode.Normal
+        exclusiveZone: root.barHidden ? 0 : root.barSize
         color: root.background
         WlrLayershell.namespace: "omarchy-bar"
         // Top, like the bar it replaces: the strip sits above tiled windows,

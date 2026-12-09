@@ -36,6 +36,10 @@ bash /etc/phoshdroid/complete/omdroid-bwrap.sh
 : "${OMARCHY_REFRESH_MHZ:=120000}"
 : "${OMARCHY_SCALE:=2}"
 export OMARCHY_OUTPUT_WIDTH OMARCHY_OUTPUT_HEIGHT OMARCHY_REFRESH_MHZ OMARCHY_SCALE
+# Omnihome: 1 while Android's status and navigation bars are on screen (the host's setting);
+# the mobile top bar (omamobile.bar) then stands down.
+: "${OMNIHOME_ANDROID_BARS:=1}"
+export OMNIHOME_ANDROID_BARS
 
 # The /opt builds are the Android-patched ones (KGSL buffer path); the /usr
 # copies are stock Arch builds and must never come first.
