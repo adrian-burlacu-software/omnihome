@@ -55,6 +55,22 @@ class PhoshdroidPreferences(context: Context) {
         get() = prefs.getBoolean("phantom_limit_fix", true)
         set(value) = prefs.edit().putBoolean("phantom_limit_fix", value).apply()
 
+    /**
+     * Android's status bar and navigation bar stay on screen around the desktop (Termux:X11's
+     * `fullscreen` off). On by default: the phone's clock, notifications and gestures stay Android's.
+     */
+    var androidSystemBars: Boolean
+        get() = prefs.getBoolean(KEY_ANDROID_SYSTEM_BARS, true)
+        set(value) = prefs.edit().putBoolean(KEY_ANDROID_SYSTEM_BARS, value).apply()
+
+    /**
+     * Termux:X11's special-keys bar (ESC, CTRL, ALT, SUPER, arrows). Off by default: the keyboard
+     * button then opens the Android keyboard directly.
+     */
+    var specialKeysBar: Boolean
+        get() = prefs.getBoolean(KEY_SPECIAL_KEYS_BAR, false)
+        set(value) = prefs.edit().putBoolean(KEY_SPECIAL_KEYS_BAR, value).apply()
+
     /** Panel refresh reported to the guest, in millihertz (Hyprland's unit). */
     var refreshMhz: Int
         get() = prefs.getString("refresh_mhz", "120000")?.toIntOrNull() ?: 120_000
@@ -132,5 +148,10 @@ class PhoshdroidPreferences(context: Context) {
             desktopEnvironment = desktopEnvironment,
             customStartupScript = customStartupScript,
         )
+    }
+
+    companion object {
+        const val KEY_ANDROID_SYSTEM_BARS = "android_system_bars"
+        const val KEY_SPECIAL_KEYS_BAR = "special_keys_bar"
     }
 }

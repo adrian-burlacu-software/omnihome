@@ -109,7 +109,10 @@ class ProotCommandBuilderTest {
     fun `the KGSL environment is exactly the one 0_0_17 passed plus the OMDROID_GPU pair`() {
         val env = env(GpuMode.KGSL)
 
-        assertEquals(kgslEnvironment + mapOf("OMDROID_GPU" to "kgsl", "OMDROID_GPU_SOURCE" to "auto"), env)
+        assertEquals(
+            kgslEnvironment + mapOf("OMDROID_GPU" to "kgsl", "OMDROID_GPU_SOURCE" to "auto", "OMNIHOME_ANDROID_BARS" to "1"),
+            env,
+        )
     }
 
     @Test
@@ -184,5 +187,11 @@ class ProotCommandBuilderTest {
         assertFalse(env.containsKey("OMARCHY_SHARE"))
         assertFalse(cmd.contains("/sdcard:/home/omarchy/Phone"))
         assertFalse(cmd.contains("/sdcard:/sdcard"))
+    }
+
+    @Test
+    fun `the desktop learns whether Android's bars are on screen`() {
+        assertEquals("1", builder().buildEnvironment(1080, 2000, 2, 120_000)["OMNIHOME_ANDROID_BARS"])
+        assertEquals("0", builder().buildEnvironment(1080, 2000, 2, 120_000, androidSystemBars = false)["OMNIHOME_ANDROID_BARS"])
     }
 }

@@ -138,6 +138,7 @@ class ProotCommandBuilder(
         bindSdcard: Boolean = false,
         gpu: GpuMode = GpuMode.KGSL,
         gpuSource: String = GpuModeRule.SOURCE_SETTING,
+        androidSystemBars: Boolean = true,
     ): Map<String, String> {
         val hyprlandStage = "/opt/omarchy-android/hyprland"
         val mesa = GpuModeRule.MESA
@@ -196,6 +197,9 @@ class ProotCommandBuilder(
         env.putAll(gpuEnvironment(gpu))
         env["OMDROID_GPU"] = gpu.value
         env["OMDROID_GPU_SOURCE"] = gpuSource
+        // Omnihome: Android's status and navigation bars are on screen, so the desktop's own
+        // top bar stands down and leaves the top edge to Android's pull-down (omamobile.bar).
+        env["OMNIHOME_ANDROID_BARS"] = if (androidSystemBars) "1" else "0"
         // A hint only means something when both dimensions are known; the guest
         // falls back to the X root otherwise (contract section 1). In Lua 0 is
         // truthy, so exporting a zero here would force a 0x0 mode.

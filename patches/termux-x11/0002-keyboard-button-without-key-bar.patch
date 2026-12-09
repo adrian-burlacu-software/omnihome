@@ -1,0 +1,20 @@
+diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/java/com/termux/x11/MainActivity.java
+index 914a899..7e31f97 100644
+--- i/app/src/main/java/com/termux/x11/MainActivity.java
++++ w/app/src/main/java/com/termux/x11/MainActivity.java
+@@ -894,6 +894,15 @@ public class MainActivity extends AppCompatActivity {
+             View decor = getWindow().getDecorView();
+             WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decor);
+             boolean imeVisible = insets != null && insets.isVisible(WindowInsetsCompat.Type.ime());
++            // Omnihome: with the special-keys bar turned off, the button is the Android
++            // keyboard's own toggle: up when it is down, down when it is up.
++            if (!prefs.showAdditionalKbd.get()) {
++                if (imeVisible)
++                    inputMethodManager.hideSoftInputFromWindow(decor.getWindowToken(), 0);
++                else
++                    showKeyboard();
++                return;
++            }
+             boolean dismiss = getTerminalToolbarViewPager().getVisibility() == View.VISIBLE || imeVisible;
+             if (dismiss)
+                 inputMethodManager.hideSoftInputFromWindow(decor.getWindowToken(), 0);

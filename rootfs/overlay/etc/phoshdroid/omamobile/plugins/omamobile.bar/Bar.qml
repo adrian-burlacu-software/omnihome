@@ -41,7 +41,10 @@ Item {
 
   // Scalar bar state the host mirrors to other plugins (notifications and the
   // OSD place themselves clear of the bar with these).
-  readonly property bool barHidden: false
+  // Omnihome: with Android's own status and navigation bars on screen (Omnihome Settings,
+  // OMNIHOME_ANDROID_BARS=1, the default) this bar stands down: no surface, no reserved space,
+  // and the top edge is left to Android's pull-down. Unset (an older host) means the same.
+  readonly property bool barHidden: Quickshell.env("OMNIHOME_ANDROID_BARS") !== "0"
   readonly property string position: "top"
   readonly property bool vertical: false
   readonly property string fontFamily: Style.font.family
@@ -322,9 +325,10 @@ Item {
       required property var modelData
       screen: modelData
 
+      visible: !root.barHidden
       anchors { top: true; left: true; right: true }
       implicitHeight: root.barSize
-      exclusionMode: ExclusionMode.Auto
+      exclusionMode: root.barHidden ? ExclusionMode.Ignore : ExclusionMode.Auto
       color: root.background
       WlrLayershell.namespace: "omarchy-bar"
       // Normal windows respect the exclusive zone. Fullscreen windows must

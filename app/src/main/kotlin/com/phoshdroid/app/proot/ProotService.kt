@@ -571,6 +571,7 @@ class ProotService : Service() {
                         bindSdcard = bindSdcard,
                         gpu = gpu,
                         gpuSource = gpuSource,
+                        androidSystemBars = PhoshdroidPreferences(this@ProotService).androidSystemBars,
                     )
             }
         val process =
@@ -782,6 +783,7 @@ class ProotService : Service() {
                 refreshMhz = refreshMhz,
                 gpu = gpu,
                 gpuSource = gpuSource,
+                androidSystemBars = PhoshdroidPreferences(this@ProotService).androidSystemBars,
             )
         prootProcess = launched
 
@@ -811,6 +813,7 @@ class ProotService : Service() {
                             refreshMhz = refreshMhz,
                             gpu = gpu,
                             gpuSource = gpuSource,
+                            androidSystemBars = PhoshdroidPreferences(this@ProotService).androidSystemBars,
                         )
                     if (stopping || !coordinator.isCurrent(gen)) {
                         if (retried != null) {
