@@ -1,0 +1,18 @@
+diff --git i/app/src/main/java/com/termux/x11/utils/FullscreenWorkaround.java w/app/src/main/java/com/termux/x11/utils/FullscreenWorkaround.java
+index 2f8f420..160a031 100644
+--- i/app/src/main/java/com/termux/x11/utils/FullscreenWorkaround.java
++++ w/app/src/main/java/com/termux/x11/utils/FullscreenWorkaround.java
+@@ -359,6 +359,13 @@ public class FullscreenWorkaround {
+     private int[] resolvePadding(int bottomInset, @Nullable WindowInsetsCompat insets) {
+         Prefs p = MainActivity.getPrefs();
+         boolean fullscreen = p == null || p.fullscreen.get();
++        // Omnihome: with Android's bars on screen, the first layout passes arrive before any
++        // insets were dispatched to the listener; reading none here padded the desktop by
++        // nothing, so its bottom sat under the navigation bar until the first inset change.
++        // The window's own insets are already known then.
++        if (!fullscreen && insets == null && mRootContent != null) {
++            insets = ViewCompat.getRootWindowInsets(mRootContent);
++        }
+         int left = 0;
+         int top = 0;
+         int right = 0;
