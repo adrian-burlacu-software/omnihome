@@ -13,15 +13,22 @@ From `packages/omamobile-shell/`:
 - `plugins/omamobile.launcher/` — dock, home pill and app drawer (panel, keepLoaded)
 - `plugins/omamobile.back/` — edge-swipe back gesture (panel, keepLoaded)
 - `plugins/omamobile.switcher/` — recent apps as cards (panel, keepLoaded)
+- `plugins/omamobile.home/` — home screens: pages of app shortcuts and widgets (panel, keepLoaded). Omnihome added it on 2026-12-09, from the same commit.
 - `bin/omamobile-launch` — launches an app, a command or a URL on a new workspace
 - `bin/omamobile-home` — the back gesture's "go home"
 
-Not copied: `omamobile.home`, `omamobile.keyboard`, `omamobile.fingerprint`,
+Not copied: `omamobile.keyboard`, `omamobile.fingerprint`,
 `omamobile.call`, `omamobile.mobilenetwork`, `omamobile.voice`, `omamobile.access`,
 `omamobile.update`, `omamobile-settings`, `omamobile-owl-widgets`, `omamobile-apps`,
 the squeekboard layouts, the OMARCHY patch series and the systemd units. Each one
 stands on hardware, systemd or a service proot does not have (see the R5 research,
 `docs/omarchy/r5-omamobile-research.md` section 1).
+
+What `omamobile.home` does without under proot: `omamobile-widget` and `inotifywait`
+are not in the image, so user-made widgets (the Create sheet) are unavailable; the
+start of `omamobile-widget init` fails once and nothing retries. The built-in widgets
+work. The media widget needs `playerctl` and the calendar `khal`, both absent, and the
+weather widget cannot locate the phone through GeoClue, so it takes a typed-in place.
 
 ## Local changes
 
