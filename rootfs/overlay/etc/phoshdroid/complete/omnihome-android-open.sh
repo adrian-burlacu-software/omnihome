@@ -12,3 +12,10 @@ box=${OMNIHOME_ANDROID_MAILBOX:-/tmp/omdroid-host/android-open}
 mkdir -p "$box" || exit 1
 name=$(date +%s%N)-$$
 printf 'open %s %s\n' "$id" "$(date +%s)" > "$box/.$name.tmp" && mv "$box/.$name.tmp" "$box/$name.req"
+
+# Recent apps (omamobile.switcher) lists the Android apps opened from the desktop from this log,
+# newest last, when the host has no Usage access to list them all: `<id> <unix-ms>` per line.
+log=${OMNIHOME_ANDROID_LAUNCH_LOG:-$HOME/.local/state/omnihome/android-launched}
+mkdir -p "${log%/*}" 2>/dev/null && {
+  { tail -n 99 "$log" 2>/dev/null; printf '%s %s\n' "$id" "$(date +%s%3N)"; } > "$log.tmp" && mv "$log.tmp" "$log"
+} || true
