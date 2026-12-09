@@ -50,6 +50,17 @@ function fullscreenOn(clients, workspaceId) {
   return out
 }
 
+// Hyprland's activewindowv2 data when no window has the focus ("" or ",").
+function noWindow(data) {
+  var d = String(data === undefined || data === null ? "" : data).trim()
+  return d === "" || d === ","
+}
+
+// Whether a text-focus sensor record ("1 <hint> <purpose>" or "0") holds a field.
+function recordHasField(text) {
+  return /^1(\s|$)/.test(String(text || "").trim())
+}
+
 // Where the work area is: what a window alone on its tiled workspace fills,
 // which already leaves out the dock and the titlebar strip. Without one, the
 // screen minus the strip and the reserved edges.
@@ -120,6 +131,6 @@ function floatRect(area, fingerX, fingerY, stripH) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { WATCH: WATCH, COVERS: COVERS, windowsOn: windowsOn, fullscreenOn: fullscreenOn, workArea: workArea, handleRect: handleRect,
+  module.exports = { WATCH: WATCH, COVERS: COVERS, windowsOn: windowsOn, fullscreenOn: fullscreenOn, noWindow: noWindow, recordHasField: recordHasField, workArea: workArea, handleRect: handleRect,
                      dragPos: dragPos, snapTarget: snapTarget, snapRect: snapRect, floatRect: floatRect }
 }
