@@ -75,12 +75,33 @@ Item {
     onLoaded: { root.androidRecents = SwitcherModel.parseAndroidRecents(text()); root.hiddenAndroid = [] }
     onLoadFailed: root.androidRecents = ({ granted: null, apps: [] })
   }
+  // Fallback while the host does not list Android apps (no Usage access yet,
+  // or an older host): the ones opened from the desktop, from the opener's log.
+  property var launchedAndroid: []
+  FileView {
+    id: launchLog
+    path: root.hosted ? (Quickshell.env("HOME") || "/home/omarchy") + "/.local/state/omnihome/android-launched" : ""
+    watchChanges: root.hosted
+    onFileChanged: reload()
+    onLoaded: root.readLaunchLog()
+    onLoadFailed: root.launchedAndroid = []
+  }
+  function readLaunchLog() {
+    var entries = DesktopEntries.applications.values || []
+    root.launchedAndroid = SwitcherModel.parseLaunchLog(launchLog.text(), function(id) {
+      for (var i = 0; i < entries.length; i++) if (entries[i].id === "omnihome-android-" + id) return entries[i]
+      return null
+    }, "/home/omarchy/.local/share/omnihome/android-icons")
+    root.hiddenAndroid = []
+  }
+  readonly property var androidApps: androidRecents.granted === true ? androidRecents.apps : launchedAndroid
+
   // The host replaces the file by renaming a new one over it, which a watch
   // on the old file can miss: read it again shortly after asking.
   Timer {
     id: recentsReread
     interval: 600
-    onTriggered: recentsFile.reload()
+    onTriggered: { recentsFile.reload(); launchLog.reload() }
   }
 
   function askHost(args) {
@@ -122,7 +143,7 @@ Item {
   Component.onCompleted: noteActive(ToplevelManager.activeToplevel)
 
   // Every card: windows and Android apps, newest first.
-  readonly property var items: SwitcherModel.mergeRecents(windows, activeTime, androidRecents.apps, shellStart, hiddenAndroid)
+  readonly property var items: SwitcherModel.mergeRecents(windows, activeTime, androidApps, shellStart, hiddenAndroid)
   readonly property int androidCount: items.length - windows.length
 
   // Host lifecycle (`shell summon` / `shell hide`).

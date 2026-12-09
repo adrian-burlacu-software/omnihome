@@ -161,6 +161,31 @@ function parseAndroidRecents(text) {
   return { granted: data.granted, apps: apps }
 }
 
+// The desktop's own launch log (omnihome-android-open.sh): `<id> <unix-ms>`
+// per line, newest last. The fallback list while the host cannot list Android
+// apps itself (no Usage access, or an older host). entryOf(id) -> the app's
+// desktop entry, or null for an app that is no longer installed.
+function parseLaunchLog(text, entryOf, iconDir) {
+  var lines = String(text || "").split("\n")
+  var last = {}
+  for (var i = 0; i < lines.length; i++) {
+    var parts = lines[i].trim().split(/\s+/)
+    if (parts.length !== 2 || !ANDROID_ID.test(parts[0])) continue
+    var at = Number(parts[1])
+    if (!isFinite(at) || at <= 0) continue
+    if (!(last[parts[0]] >= at)) last[parts[0]] = at
+  }
+  var apps = []
+  for (var id in last) {
+    var entry = entryOf(id)
+    if (!entry) continue
+    var name = String(entry.name || id).replace(/ \((Android|Android, Work|Work)\)$/, "")
+    apps.push({ android: true, id: id, name: name, icon: "file://" + iconDir + "/" + id + ".png", lastUsed: last[id] })
+  }
+  apps.sort(function(a, b) { return b.lastUsed - a.lastUsed })
+  return apps.slice(0, 12)
+}
+
 // One list, newest first. windows: newest first as the compositor lists
 // them; timeOf(window): when it was last active (ms), or 0 if not seen
 // active since the shell started at shellStart; hidden: ids flicked away
@@ -196,5 +221,5 @@ function indexOfItem(items, item) {
 
 if (typeof module !== "undefined") {
   module.exports = { entryFor: entryFor, appName: appName, webAppKey: webAppKey, webAppUrl: webAppUrl,
-                     parseAndroidRecents: parseAndroidRecents, mergeRecents: mergeRecents, indexOfItem: indexOfItem }
+                     parseAndroidRecents: parseAndroidRecents, parseLaunchLog: parseLaunchLog, mergeRecents: mergeRecents, indexOfItem: indexOfItem }
 }

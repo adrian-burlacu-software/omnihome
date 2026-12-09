@@ -38,3 +38,12 @@ assert.equal(m.indexOfItem([editor, term], term), 1);
 assert.equal(m.indexOfItem([editor], {title: 'term'}), -1);
 assert.equal(m.indexOfItem([editor], null), -1);
 console.log('switcher recents: ok');
+
+// The desktop's launch log, the fallback list.
+const entries = {'org.mozilla.firefox-1': {name: 'Firefox (Android)'}, 'com.work-9': {name: 'Mail (Android, Work)'}};
+const log = 'org.mozilla.firefox-1 1000\ncom.work-9 3000\ngone-app 4000\nbad line\n../x 5000\norg.mozilla.firefox-1 2000\n';
+const launched = m.parseLaunchLog(log, id => entries[id] || null, '/icons');
+assert.deepEqual(launched.map(a => [a.id, a.name, a.lastUsed]), [['com.work-9', 'Mail', 3000], ['org.mozilla.firefox-1', 'Firefox', 2000]]);
+assert.equal(launched[1].icon, 'file:///icons/org.mozilla.firefox-1.png');
+assert.deepEqual(m.parseLaunchLog('', () => null, '/i'), []);
+console.log('switcher launch log: ok');
