@@ -129,7 +129,7 @@ Item {
   //
   // Omnihome: folders in the drawer (FolderModel.js). The grid lists the
   // folders first, then every app in none; a search looks through every
-  // app, folders or not. Hold an app for its menu (home screen, folders);
+  // app, folders or not. Hold an app for its menu (home screen; inside a folder, take it out);
   // tap a folder to open it; "New folder" in the header makes one and
   // opens the app picker on it. Back closes the menu, the picker, then the
   // folder, before the drawer.
@@ -219,11 +219,6 @@ Item {
     var items = [{ icon: "󰋜", label: "Add to home screen", act: "home", folder: "" }]
     if (menuFolder !== "")
       items.push({ icon: "󰉒", label: "Take out of " + folderName(menuFolder), act: "out", folder: menuFolder })
-    for (var i = 0; i < folders.folders.length; i++) {
-      var f = folders.folders[i]
-      if (f.id !== menuFolder) items.push({ icon: "󰉋", label: "Move to " + f.name, act: "move", folder: f.id })
-    }
-    items.push({ icon: "󰉗", label: "New folder with this app", act: "new", folder: "" })
     return items
   }
 
@@ -233,13 +228,6 @@ Item {
     if (!entry || !item) return
     if (item.act === "home") { addToHome(entry); return }
     if (item.act === "out") saveFolders(FolderModel.remove(folders, item.folder, entry.id))
-    else if (item.act === "move") saveFolders(FolderModel.add(folders, item.folder, [entry.id]))
-    else if (item.act === "new") {
-      var made = FolderModel.create(folders, "Folder " + (folders.folders.length + 1), [entry.id])
-      saveFolders(made.state)
-      folderOpen = made.id
-      renaming = true
-    }
   }
 
   // One level of Back inside the drawer; false when nothing was open.
