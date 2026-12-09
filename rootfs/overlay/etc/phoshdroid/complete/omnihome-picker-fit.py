@@ -18,7 +18,10 @@ import os
 import sys
 
 PATH = sys.argv[1] if len(sys.argv) > 1 else "/usr/share/omarchy/shell/plugins/image-picker/ImagePicker.qml"
-MARK = "// Omnihome (omnihome-picker-fit.py)"
+# The edit's version is in its mark: a file with an older edit is redone from the original kept
+# beside it.
+MARK_PREFIX = "// Omnihome (omnihome-picker-fit.py"
+MARK = MARK_PREFIX + " v3)"
 EDITS = [
     (
         """  property int expandedWidth: 768
@@ -48,16 +51,27 @@ EDITS = [
         f"""          {MARK}: a sideways swipe moves through the images, as the
           // arrow keys do (a phone has neither keys nor a wheel): one step per
           // image width swiped, at least one. A tap still picks or applies.
-          DragHandler {{
-            target: null
-            enabled: root.layoutSettled
-            yAxis.enabled: false
-            onActiveChanged: {{
-              if (active) return
-              var dx = carousel.mirrored ? -translation.x : translation.x
-              if (Math.abs(dx) < 24) return
-              var steps = Math.max(1, Math.round(Math.abs(dx) / carousel.itemStep))
-              for (var i = 0; i < steps; i++) root.selectAdjacent(dx < 0 ? 1 : -1)
+          // Above the cards, whose MouseAreas would take the press first; the
+          // handler only watches until the finger moves sideways, so taps still
+          // reach the cards.
+          Item {{
+            anchors.fill: parent
+            z: 100
+            DragHandler {{
+              target: null
+              enabled: root.layoutSettled
+              yAxis.enabled: false
+              // How far the finger has gone: translation is back at 0 by the
+              // time the drag ends, so it is kept while the finger moves.
+              property real swiped: 0
+              onCentroidChanged: if (active) swiped = centroid.position.x - centroid.pressPosition.x
+              onActiveChanged: {{
+                if (active) {{ swiped = 0; return }}
+                var dx = carousel.mirrored ? -swiped : swiped
+                if (Math.abs(dx) < 24) return
+                var steps = Math.max(1, Math.round(Math.abs(dx) / carousel.itemStep))
+                for (var i = 0; i < steps; i++) root.selectAdjacent(dx < 0 ? 1 : -1)
+              }}
             }}
           }}
 
@@ -75,10 +89,16 @@ def main():
         return 0
     if MARK in text:
         return 0
+    backup = PATH + ".omnihome-orig"
+    if MARK_PREFIX in text:
+        try:
+            text = open(backup).read()
+        except OSError:
+            print("picker-fit: an older edit and no original beside it; left as it is")
+            return 0
     if not all(text.count(old) == 1 for old, _ in EDITS):
         print("picker-fit: Omarchy's image picker changed; left as it is")
         return 0
-    backup = PATH + ".omnihome-orig"
     if not os.path.exists(backup):
         with open(backup, "w") as f:
             f.write(text)
