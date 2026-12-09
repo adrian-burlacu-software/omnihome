@@ -100,6 +100,21 @@ jobs:
           mv base/assets/* app/src/main/assets/
           rm -rf base base.apk
 
+      - name: Desktop-image overlays (rootfs/omnihome-image/overlays.lock.json)
+        # Each overlay was built on exactly this base (desktop-image.yml), so the lock must name it.
+        # The app applies them in versionCode order, on new installs and on existing desktops alike.
+        run: |
+          lock=rootfs/omnihome-image/overlays.lock.json
+          [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["base"]["apk_sha256"])' "$lock")" = "$BASE_APK_SHA256" ] \
+            || { echo "$lock was built on another base than BASE_APK_SHA256" >&2; exit 1; }
+          mkdir -p rootfs/overlays
+          python3 -I -c 'import json,sys; [print(o["version_code"], o["url"], o["sha256"]) for o in json.load(open(sys.argv[1]))["overlays"]]' "$lock" |
+          while read -r vc url sha; do
+            curl -fsSL --retry 3 -o "rootfs/overlays/rootfs-$vc.tar.zst" "$url"
+            echo "$sha  rootfs/overlays/rootfs-$vc.tar.zst" | sha256sum -c -
+          done
+          ls -l rootfs/overlays
+
       - name: Signing key
         env:
           KEYSTORE_B64: ${{ secrets.OMNIHOME_KEYSTORE_B64 }}

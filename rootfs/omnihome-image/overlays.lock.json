@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "base": {
+    "description": "Omdroid 0.0.37-alpha's published desktop image: assets/rootfs.bin of this APK",
+    "apk_url": "https://github.com/zweck/omdroid/releases/download/v0.0.37-alpha/omdroid-0.0.37-alpha.apk",
+    "apk_sha256": "61d5f541c884e7579ed8a1c3ecd5a269d20583d76ed0cee48b959976a6983d68"
+  },
+  "overlays": []
+}
