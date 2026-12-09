@@ -350,8 +350,17 @@ class LauncherActivity : AppCompatActivity() {
         var insetRight = 0
         var insetBottom = 0
         if (width > 0 && height > 0) {
-            val cutout =
-                metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout())
+            // Omnihome: with Android's status and navigation bars on screen (the default), the
+            // X view is laid out between them, so they come off the prediction too; a root
+            // predicted for the full window put the desktop's bottom under the navigation bar
+            // and left Hyprland's output pinned to a mode the X root never had.
+            val insetTypes =
+                if (PhoshdroidPreferences(this).androidSystemBars) {
+                    WindowInsets.Type.displayCutout() or WindowInsets.Type.systemBars()
+                } else {
+                    WindowInsets.Type.displayCutout()
+                }
+            val cutout = metrics.windowInsets.getInsetsIgnoringVisibility(insetTypes)
             insetLeft = cutout.left
             insetTop = cutout.top
             insetRight = cutout.right

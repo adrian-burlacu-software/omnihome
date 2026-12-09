@@ -459,10 +459,32 @@ Item {
       // bottom, the drawer's own search row taking the pill's place, and no
       // window changes size when the drawer opens or closes. The on-screen
       // keyboard covers it.
+      id: dockWindow
       visible: root.dockShown
       anchors { bottom: true; left: true; right: true }
       implicitHeight: root.dockHeight
       exclusionMode: ExclusionMode.Ignore
+
+      // Omnihome: this Hyprland re-lays out a monitor's shell surfaces only when one of them
+      // commits a layer-shell change, not when the monitor's size changes (the keyboard
+      // shrinks the X root). Omarchy's top bar used to do that commit; with it off, the drawer
+      // kept its full height and its search field sat behind the keyboard. On every size
+      // change the dock nudges its bottom margin by one pixel and back: two commits, and
+      // every surface on the monitor is laid out for the new size.
+      property int screenHeight: modelData ? modelData.height : 0
+      property int screenWidth: modelData ? modelData.width : 0
+      margins.bottom: relayoutNudge ? 1 : 0
+      property bool relayoutNudge: false
+      onScreenHeightChanged: relayout.restart()
+      onScreenWidthChanged: relayout.restart()
+      Timer {
+        id: relayout
+        interval: 1
+        onTriggered: {
+          dockWindow.relayoutNudge = !dockWindow.relayoutNudge
+          if (dockWindow.relayoutNudge) restart()
+        }
+      }
       color: Commons.Color.bar.background
       WlrLayershell.namespace: "omamobile-dock"
       // Bottom, not Top: fullscreen windows (the screensaver, video) cover
