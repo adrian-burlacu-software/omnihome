@@ -1,0 +1,74 @@
+diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/java/com/termux/x11/MainActivity.java
+index 7e31f97..a790b96 100644
+--- i/app/src/main/java/com/termux/x11/MainActivity.java
++++ w/app/src/main/java/com/termux/x11/MainActivity.java
+@@ -1212,6 +1212,12 @@ public class MainActivity extends AppCompatActivity {
+         return showIMEWhileExternalConnected;
+     }
+ 
++    /** Omnihome: whether the soft keyboard is up now (false with no activity). */
++    public static boolean isKeyboardUp() {
++        MainActivity activity = getInstance();
++        return activity != null && isImeVisible(activity);
++    }
++
+     /** Whether the soft keyboard is up, from the window's IME insets. */
+     private static boolean isImeVisible(MainActivity activity) {
+         View decor = activity.getWindow().getDecorView();
+diff --git i/app/src/main/java/com/termux/x11/input/TouchInputHandler.java w/app/src/main/java/com/termux/x11/input/TouchInputHandler.java
+index 05e056b..c11751a 100644
+--- i/app/src/main/java/com/termux/x11/input/TouchInputHandler.java
++++ w/app/src/main/java/com/termux/x11/input/TouchInputHandler.java
+@@ -546,6 +546,23 @@ public class TouchInputHandler {
+             case "release pointer and keyboard capture": return (key, down) -> { if (down) setCapturingEnabled(false); };
+             case "toggle fullscreen": return (key, down) -> { if (down) MainActivity.prefs.fullscreen.put(!MainActivity.prefs.fullscreen.get()); };
+             case "exit": return (key, down) -> { if (down) mActivity.finish(); };
++            // Omnihome: Back as on an Android phone. The on-screen keyboard goes down first, as
++            // Back does in any Android app; otherwise the desktop takes one step back (its shell
++            // closes a sheet or the drawer, or the focused app gets Escape). Acts on release, so
++            // a held key does one thing.
++            case "desktop back": return (key, down) -> {
++                if (down)
++                    return;
++                if (MainActivity.isKeyboardUp()) {
++                    MainActivity.hideKeyboard();
++                    return;
++                }
++                TypeAsKeys.Sink sink = TypeAsKeys.sink;
++                if (sink != null && sink.back())
++                    return;
++                mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_ESCAPE, true);
++                mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_ESCAPE, false);
++            };
+             case "send volume up": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, KEYCODE_VOLUME_UP, down);
+             case "send volume down": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, KEYCODE_VOLUME_DOWN, down);
+             case "send media action": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, key, down);
+diff --git i/app/src/main/java/com/termux/x11/input/TypeAsKeys.java w/app/src/main/java/com/termux/x11/input/TypeAsKeys.java
+index bcf2075..613e629 100644
+--- i/app/src/main/java/com/termux/x11/input/TypeAsKeys.java
++++ w/app/src/main/java/com/termux/x11/input/TypeAsKeys.java
+@@ -31,6 +31,12 @@ public final class TypeAsKeys {
+ 
+         /** Taps the key named by its xkb keysym name (BackSpace, Return, Left, ...); false if not taken. */
+         boolean key(String keysymName);
++
++        /**
++         * Android's Back, for the desktop: one step back there (a sheet, the drawer, an app's
++         * dialog), as Back does in an Android app. False if it was not taken.
++         */
++        default boolean back() { return false; }
+     }
+ 
+     public static volatile Sink sink;
+diff --git i/app/src/main/res/values/arrays.xml w/app/src/main/res/values/arrays.xml
+index 45973b6..60077f2 100644
+--- i/app/src/main/res/values/arrays.xml
++++ w/app/src/main/res/values/arrays.xml
+@@ -65,6 +65,7 @@
+         <item>toggle fullscreen</item>
+         <item>restart activity</item>
+         <item>exit</item>
++        <item>desktop back</item>
+     </string-array>
+     <string-array name="userActionsVolumeDownValues">
+         <item>@array/userActionsValues</item>
