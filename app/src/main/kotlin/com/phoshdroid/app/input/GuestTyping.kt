@@ -18,7 +18,8 @@ import java.io.FileDescriptor
  * modifier is involved at all: capitals, symbols, accents and emoji all arrive as typed.
  *
  * The channel is a FIFO the helper creates under the shared /tmp: one line per item, in order,
- * `t <base64 utf-8>` for text and `k <keysym name>` for a key (BackSpace, Return, ...). Each line
+ * `t <base64 utf-8>` for text, `k <keysym name>` for a key (BackSpace, Return, ...) and `b` for
+ * Android's Back (the desktop's shell goes one step back). Each line
  * is written with a single write of at most PIPE_BUF bytes, so lines never interleave. When there
  * is no reader (helper not running yet, desktop stopped) or the path is not a FIFO, the sink says
  * so and Termux:X11 falls back to its own path.
@@ -37,6 +38,10 @@ class GuestTyping(
 
     @Synchronized
     override fun key(keysymName: String): Boolean = keysymName.matches(KEY_NAME) && send("k $keysymName\n")
+
+    /** Android's Back: the helper asks the desktop's shell to go one step back (`b`). */
+    @Synchronized
+    override fun back(): Boolean = send("b\n")
 
     @Synchronized
     fun close() {

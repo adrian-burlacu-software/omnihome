@@ -8,6 +8,9 @@ character, so no modifier is involved: capitals, symbols, accents and emoji arri
 The host (app/.../input/GuestTyping.kt) writes one line per item into the FIFO, in order:
   t <base64 utf-8>   text
   k <keysym name>    a key: BackSpace, Return, Left, ...
+  b                  Android's Back: the shell's omamobile.back goes one step back (closes a
+                     sheet or the drawer, else Escape to the focused app); Escape if the shell
+                     does not answer
 Anything else is ignored. The FIFO is opened read-write so the helper never sees end-of-file and
 the host can always open it while the helper runs; when the helper is gone, the host's open fails
 and Termux:X11 falls back to its own path.
@@ -26,6 +29,7 @@ import sys
 FIFO = os.environ.get("OMNIHOME_TYPE_FIFO", "/tmp/omdroid-host/type.fifo")
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")
 WTYPE = os.environ.get("OMNIHOME_WTYPE", "wtype")
+SHELL = os.environ.get("OMNIHOME_SHELL_DIR", "/usr/share/omarchy/shell")
 KEY_NAME = re.compile(r"^[A-Za-z0-9_]{1,32}$")
 CONTROL_KEYS = {"\n": "Return", "\r": "Return", "\t": "Tab", "\b": "BackSpace"}
 
@@ -49,6 +53,8 @@ def ensure_fifo():
 def parse(line):
     """One FIFO line -> ("t", text) or ("k", name) items; nothing for anything malformed."""
     kind, _, value = line.strip().partition(" ")
+    if kind == "b" and not value:
+        return [("b", None)]
     if kind == "k" and KEY_NAME.match(value):
         return [("k", value)]
     if kind != "t":
@@ -75,7 +81,9 @@ def batches(items):
     """Consecutive items of one kind become one wtype run: texts joined, keys in sequence."""
     out = []
     for kind, value in items:
-        if out and out[-1][0] == kind:
+        if kind == "b":
+            out.append(("b", [value]))
+        elif out and out[-1][0] == kind:
             out[-1][1].append(value)
         else:
             out.append((kind, [value]))
@@ -113,7 +121,26 @@ class Display:
             self.name = max(names, key=lambda n: int(n.split("-")[1]))
 
 
+def back():
+    """True when the shell took the Back (omamobile.back's back(), the same as its edge swipe)."""
+    try:
+        done = subprocess.run(
+            ["qs", "ipc", "-p", SHELL, "call", "shell", "call", "omamobile.back", "back", ""],
+            capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as e:
+        log("back: shell unreachable: %s" % e)
+        return False
+    if done.returncode != 0:
+        log("back: shell exit %d: %s" % (done.returncode, done.stderr.strip()[:200]))
+    return done.returncode == 0
+
+
 def run(display, kind, value):
+    if kind == "b":
+        for _ in value:
+            if not back():
+                run(display, "k", ["Escape"])
+        return
     command, stdin = wtype_command(kind, value)
     for attempt in (0, 1):
         if display.name is None or attempt == 1:

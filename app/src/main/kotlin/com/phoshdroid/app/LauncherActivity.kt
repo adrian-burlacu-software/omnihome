@@ -769,6 +769,9 @@ class LauncherActivity : AppCompatActivity() {
             // Omnihome Settings > Input: the bar is off by default, and the keyboard button then
             // opens the Android keyboard itself (patches/termux-x11/0002).
             .putBoolean("showAdditionalKbd", sessionPrefs.specialKeysBar)
+            // Android's Back is the desktop's Back (patches/termux-x11/0004): the keyboard down
+            // if it is up, else one step back in the desktop through its shell (GuestTyping.back).
+            .putString("backButtonAction", "desktop back")
             // Omnihome Settings > Display: Android's status and navigation bars stay visible by
             // default, so the clock, notifications and the phone's own gestures are Android's.
             // Off is immersive sticky fullscreen, the desktop edge to edge.
