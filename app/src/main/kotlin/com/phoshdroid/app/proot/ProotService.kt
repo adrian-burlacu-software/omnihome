@@ -372,7 +372,7 @@ class ProotService : Service() {
         textFocusWatcher =
             TextFocusWatcher(
                 dir,
-                onFocus = { focus -> applyTextFocus(focus) },
+                onFocus = { focus -> settleTextFocus(focus) },
                 onReady = { readyEvents.release() },
             ).also { it.start() }
     }
@@ -380,6 +380,33 @@ class ProotService : Service() {
     private fun stopTextFocusWatcher() {
         textFocusWatcher?.stop()
         textFocusWatcher = null
+        pendingTextFocus?.let { textFocusHandler.removeCallbacks(it) }
+        pendingTextFocus = null
+    }
+
+    private val textFocusHandler = Handler(Looper.getMainLooper())
+    private var pendingTextFocus: Runnable? = null
+
+    /**
+     * Omnihome: every answer cancels a pending one; an answer only the cursor holds acts once it
+     * has held for [com.phoshdroid.app.ime.CursorFocusSettle.CURSOR_ONLY_MS], so an I-beam that
+     * passes under the resting pointer no longer flashes the keyboard. Main thread.
+     */
+    private fun settleTextFocus(state: com.phoshdroid.app.ime.TextFocusState) {
+        pendingTextFocus?.let { textFocusHandler.removeCallbacks(it) }
+        pendingTextFocus = null
+        val delay = com.phoshdroid.app.ime.CursorFocusSettle.delayMs(state)
+        if (delay <= 0L) {
+            applyTextFocus(state)
+            return
+        }
+        val run =
+            Runnable {
+                pendingTextFocus = null
+                applyTextFocus(state)
+            }
+        pendingTextFocus = run
+        textFocusHandler.postDelayed(run, delay)
     }
 
     /**
