@@ -31,6 +31,16 @@ bash "$D/omnihome-agents.sh" >/dev/null
 omarchy-default-agent --select claude || echo "Could not make Claude Code the default agent; pick it in Omarchy's agent settings."
 # --select writes ~/.agents/AGENTS.md: give it the phone's facts now.
 bash "$D/omnihome-agents.sh" >/dev/null
+# GitHub's CLI, so the agent can work with repositories and file issues. Through the
+# guest's pacman guard: it installs only when nothing installed has to move.
+if ! command -v gh >/dev/null 2>&1; then
+  echo
+  read -r -p "Also install GitHub's command-line tool (gh)? [Y/n] " answer
+  case $answer in
+    n*|N*) ;;
+    *) sudo pacman -S --needed --noconfirm github-cli || echo "gh was not installed (see above); Claude Code works without it." ;;
+  esac
+fi
 echo
 echo "Starting Claude Code. Sign in on the page that opens in your Android browser,"
 echo "then come back here."

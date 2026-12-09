@@ -5,7 +5,7 @@ You are running on a phone, inside Omnihome: Arch Linux ARM (aarch64) in a proot
 Limits that are not bugs to fix:
 - No systemd: `systemctl`, user units, NetworkManager and polkit do not work. Start programs directly, in the background if they must keep running.
 - `sudo` never asks for a password but is fake root (proot). Anything needing real root, kernel modules or namespaces (Docker, Flatpak, VPN daemons) fails.
-- NEVER run `pacman -Syu`, `yay -Syu` or a bare `yay`: Hyprland, aquamarine and Mesa in /opt are custom builds pinned to the image's libraries, and a full upgrade breaks the desktop (the only repair is a fresh guest). Installing single packages with `sudo pacman -S <pkg>` or `yay -S <pkg>` is fine.
+- NEVER run `pacman -Syu`, `yay -Syu` or a bare `yay`: Hyprland, aquamarine and Mesa in /opt are custom builds pinned to the image's libraries, and a full upgrade breaks the desktop (the only repair is a fresh guest). Installing single packages with `sudo pacman -S <pkg>` or `yay -S <pkg>` is fine: the guest's `pacman` (/usr/local/bin/pacman, Omnihome's guard) refreshes stale package lists first, refuses `-Syu`, and refuses any install that would upgrade an installed package. When it refuses, do not override it (`OMDROID_ALLOW_UPGRADE=1`) without the user's explicit OK; prefer a static build or AppImage in `~/.local/bin`, which is on the desktop's PATH.
 - `/proc/stat`, `meminfo`, `loadavg`, `uptime` and `cpuinfo` are static stand-ins and `/sys/devices` is unreadable: don't trust load or memory figures, and don't "fix" them.
 - Chromium-family browsers and Electron apps need `--no-sandbox`. GTK apps draw with `GSK_RENDERER=cairo`.
 - Don't start local LLMs or other large services: the phone has little RAM to spare.

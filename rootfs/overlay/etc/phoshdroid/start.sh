@@ -42,7 +42,10 @@ export OMNIHOME_ANDROID_BARS
 
 # The /opt builds are the Android-patched ones (KGSL buffer path); the /usr
 # copies are stock Arch builds and must never come first.
-export PATH=/opt/omarchy-android/hyprland/bin:/usr/local/sbin:/usr/local/bin:$OMARCHY_PATH/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Omnihome: ~/.local/bin (Claude Code, user-installed tools such as gh) for every program
+# the desktop starts, not only interactive shells that read ~/.bashrc. After /usr/local/bin,
+# so the guest's sudo, pacman and yay shims stay the ones found.
+export PATH=/opt/omarchy-android/hyprland/bin:/usr/local/sbin:/usr/local/bin:$HOME/.local/bin:$OMARCHY_PATH/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export XDG_DATA_DIRS=/opt/omarchy-android/hyprland/share:/usr/local/share:/usr/share
 # The newer official package avoids Python imports during login initialization.
 # Apply the bundled upgrade once, before the first session login shell.
@@ -177,6 +180,16 @@ ln -sfn /etc/phoshdroid/sudo /usr/local/bin/sudo
 chmod 755 /etc/phoshdroid/fakeroot /etc/phoshdroid/yay
 ln -sfn /etc/phoshdroid/fakeroot /usr/local/bin/fakeroot
 ln -sfn /etc/phoshdroid/yay /usr/local/bin/yay
+
+# Omnihome: pacman installs new packages but never moves installed ones (the desktop's
+# /opt builds are pinned against the image's libraries; complete/omnihome-pacman.py says
+# how), and uses mirrors that still exist. The image's own mirrorlist is kept once, as
+# mirrorlist.omnihome-orig.
+ln -sfn /etc/phoshdroid/complete/omnihome-pacman.py /usr/local/bin/pacman
+if [ "$(cat /etc/phoshdroid/complete/pacman-mirrorlist 2>/dev/null)" != "$(cat /etc/pacman.d/mirrorlist 2>/dev/null)" ]; then
+  [ -e /etc/pacman.d/mirrorlist.omnihome-orig ] || cp -p /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist.omnihome-orig 2>/dev/null
+  cp /etc/phoshdroid/complete/pacman-mirrorlist /etc/pacman.d/mirrorlist || echo "pacman: mirrorlist not replaced"
+fi
 
 mkdir -p /run/user/1000
 rm -f /run/user/1000/wayland-omarchy /run/user/1000/wayland-omarchy.lock
