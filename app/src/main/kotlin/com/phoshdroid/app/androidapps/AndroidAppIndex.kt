@@ -70,7 +70,8 @@ object AndroidAppIndex {
         hasIcon: Boolean,
     ): String {
         require(isValidId(id)) { "invalid id $id" }
-        val name = text(app.label).ifEmpty { text(app.packageName) } + if (app.mainUser) "" else " (Work)"
+        val label = text(app.label).ifEmpty { text(app.packageName) }
+        val name = label + marker(label, app.mainUser)
         return buildString {
             append("[Desktop Entry]\n")
             append("Type=Application\n")
@@ -83,6 +84,23 @@ object AndroidAppIndex {
             append("Categories=Android;\n")
             append("Keywords=android;").append(text(app.packageName).replace(";", "")).append(";\n")
             append("X-Omnihome-Android=true\n")
+        }
+    }
+
+    /**
+     * What tells an Android app from a Linux one in Omarchy's launcher: " (Android)", or
+     * " (Android, Work)" for a work-profile app. A label that already says Android needs no marker.
+     */
+    fun marker(
+        label: String,
+        mainUser: Boolean,
+    ): String {
+        val saysAndroid = label.contains("Android", ignoreCase = true)
+        return when {
+            mainUser && saysAndroid -> ""
+            mainUser -> " (Android)"
+            saysAndroid -> " (Work)"
+            else -> " (Android, Work)"
         }
     }
 

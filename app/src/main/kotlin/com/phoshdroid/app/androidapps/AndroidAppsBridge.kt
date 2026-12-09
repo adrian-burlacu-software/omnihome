@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.drawable.Drawable
 import android.os.FileObserver
 import android.os.Handler
@@ -170,6 +171,16 @@ class AndroidAppsBridge(
         val canvas = Canvas(bitmap)
         drawable.setBounds(0, 0, size, size)
         drawable.draw(canvas)
+        // The Android badge: a green dot with a dark ring, bottom right, so an Android app is
+        // recognisable at a glance among the Linux icons.
+        val radius = size * 0.16f
+        val cx = size - radius - size * 0.02f
+        val cy = size - radius - size * 0.02f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = BADGE_RING
+        canvas.drawCircle(cx, cy, radius, paint)
+        paint.color = BADGE_GREEN
+        canvas.drawCircle(cx, cy, radius * 0.72f, paint)
         return ByteArrayOutputStream().use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             bitmap.recycle()
@@ -245,5 +256,7 @@ class AndroidAppsBridge(
     private companion object {
         const val TAG = "OmnihomeAndroidApps"
         const val ICON_PX = 192
+        const val BADGE_GREEN = 0xFF3DDC84.toInt() // Android's green
+        const val BADGE_RING = 0xFF1A1B26.toInt()
     }
 }
