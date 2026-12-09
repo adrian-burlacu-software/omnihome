@@ -127,6 +127,74 @@ function appName(appId, title, entries) {
   return c || "App"
 }
 
+// ---- Android apps in recent apps (Omnihome) --------------------------------
+//
+// The host writes ~/.local/share/omnihome/android-recents.json
+// (androidapps/AndroidRecents.kt): {version, updated, granted, apps: [{id,
+// name, icon, lastUsed}]}, newest first. An app becomes a card that is a plain
+// object with android: true, next to the windows (Wayland toplevels).
+
+var ANDROID_ID = /^[a-z0-9][a-z0-9._-]{0,180}$/
+
+// The file's text -> {granted, apps}; granted is null when there is no
+// readable file (an older host, or none written yet).
+function parseAndroidRecents(text) {
+  var data
+  try { data = JSON.parse(text) } catch (e) { return { granted: null, apps: [] } }
+  if (!data || data.version !== 1 || typeof data.granted !== "boolean") return { granted: null, apps: [] }
+  var apps = []
+  var seen = {}
+  var list = Array.isArray(data.apps) ? data.apps : []
+  for (var i = 0; i < list.length && apps.length < 12; i++) {
+    var a = list[i] || {}
+    if (typeof a.id !== "string" || !ANDROID_ID.test(a.id) || seen[a.id]) continue
+    if (typeof a.lastUsed !== "number" || !isFinite(a.lastUsed)) continue
+    seen[a.id] = true
+    apps.push({
+      android: true,
+      id: a.id,
+      name: typeof a.name === "string" && a.name.length > 0 ? a.name : a.id,
+      icon: typeof a.icon === "string" && a.icon.charAt(0) === "/" ? "file://" + a.icon : "",
+      lastUsed: a.lastUsed
+    })
+  }
+  return { granted: data.granted, apps: apps }
+}
+
+// One list, newest first. windows: newest first as the compositor lists
+// them; timeOf(window): when it was last active (ms), or 0 if not seen
+// active since the shell started at shellStart; hidden: ids flicked away
+// that the host has not dropped yet.
+function mergeRecents(windows, timeOf, androidApps, shellStart, hidden) {
+  var items = []
+  for (var i = 0; i < windows.length; i++) {
+    var t = timeOf(windows[i]) || 0
+    // Not seen active: older than anything since the shell started, in list order.
+    items.push({ item: windows[i], at: t > 0 ? t : shellStart - 1 - i, order: i })
+  }
+  var n = windows.length
+  for (var j = 0; j < androidApps.length; j++) {
+    var app = androidApps[j]
+    if (hidden && hidden.indexOf(app.id) >= 0) continue
+    items.push({ item: app, at: app.lastUsed, order: n + j })
+  }
+  items.sort(function(a, b) { return b.at - a.at || a.order - b.order })
+  return items.map(function(x) { return x.item })
+}
+
+// Where an item is in a new list: the same window, or the Android app with
+// the same id.
+function indexOfItem(items, item) {
+  if (!item) return -1
+  for (var i = 0; i < items.length; i++) {
+    var other = items[i]
+    if (other === item) return i
+    if (item.android && other && other.android && other.id === item.id) return i
+  }
+  return -1
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { entryFor: entryFor, appName: appName, webAppKey: webAppKey, webAppUrl: webAppUrl }
+  module.exports = { entryFor: entryFor, appName: appName, webAppKey: webAppKey, webAppUrl: webAppUrl,
+                     parseAndroidRecents: parseAndroidRecents, mergeRecents: mergeRecents, indexOfItem: indexOfItem }
 }
