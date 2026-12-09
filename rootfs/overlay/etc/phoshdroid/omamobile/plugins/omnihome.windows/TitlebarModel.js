@@ -112,6 +112,18 @@ function snapTarget(px, py, screen, edge) {
   return ""
 }
 
+// Layers whose search field must not raise the phone's keyboard as they open:
+// the Omarchy menu and the image picker are made to be tapped on a phone.
+var NO_KEYBOARD_LAYERS = ["omarchy-menu", "omarchy-image-selector"]
+
+// The open keyboardless layers after one opened or closed (a new list each time,
+// so a QML property bound to it updates).
+function withLayer(open, ns, opened) {
+  var next = (open || []).filter(function (n) { return n !== ns })
+  if (opened) next.push(ns)
+  return next
+}
+
 function snapRect(target, area) {
   var half = Math.floor(area.w / 2)
   if (target === "left") return { x: area.x, y: area.y, w: half, h: area.h }
@@ -132,5 +144,6 @@ function floatRect(area, fingerX, fingerY, stripH) {
 
 if (typeof module !== "undefined") {
   module.exports = { WATCH: WATCH, COVERS: COVERS, windowsOn: windowsOn, fullscreenOn: fullscreenOn, noWindow: noWindow, recordHasField: recordHasField, workArea: workArea, handleRect: handleRect,
+                     NO_KEYBOARD_LAYERS: NO_KEYBOARD_LAYERS, withLayer: withLayer,
                      dragPos: dragPos, snapTarget: snapTarget, snapRect: snapRect, floatRect: floatRect }
 }

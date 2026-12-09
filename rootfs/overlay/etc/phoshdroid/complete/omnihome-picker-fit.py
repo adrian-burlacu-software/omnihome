@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Omnihome: fit Omarchy's image picker (Style > Background, Style > Theme) to a phone.
+
+Omarchy's picker (shell plugin image-picker) is laid out for a laptop: the selected
+image is 768 points wide, wider than a phone held upright (about 540), so the card
+ran off both sides. And it cuts each image to a slanted card with a MultiEffect mask,
+which on this phone's GPU draws nothing: the picker opened, but showed only two lines.
+
+This sizes the card to the screen (same proportions, at most Omarchy's own size),
+turns the mask layer off (the images are drawn straight; the slanted frame is still
+drawn on top), and adds a sideways swipe through the images (the picker only moved
+with arrow keys, a wheel or a tap on the next slice). It edits the image's copy of the plugin in place, keeps the original
+once beside it as ImagePicker.qml.omnihome-orig, and changes nothing when the
+expected lines are not there (Omarchy changed the file) or the edit is already in.
+omnihome-agents.sh runs it each session, before the shell starts.
+"""
+import os
+import sys
+
+PATH = sys.argv[1] if len(sys.argv) > 1 else "/usr/share/omarchy/shell/plugins/image-picker/ImagePicker.qml"
+MARK = "// Omnihome (omnihome-picker-fit.py)"
+EDITS = [
+    (
+        """  property int expandedWidth: 768
+  property int expandedHeight: 475
+  property int sliceWidth: 108
+  property int sliceHeight: 432
+""",
+        f"""  {MARK}: sized to the screen, at most Omarchy's 768 x 475.
+  property int expandedWidth: Math.min(768, Math.max(240, panel.width - 60))
+  property int expandedHeight: Math.round(expandedWidth * 475 / 768)
+  property int sliceWidth: Math.round(expandedWidth * 108 / 768)
+  property int sliceHeight: Math.round(expandedHeight * 432 / 475)
+""",
+    ),
+    (
+        """                layer.enabled: true
+                layer.smooth: true
+                layer.effect: MultiEffect {""",
+        f"""                {MARK}: the mask draws nothing on the phone's GPU.
+                layer.enabled: false
+                layer.smooth: true
+                layer.effect: MultiEffect {{""",
+    ),
+    (
+        """          Keys.priority: Keys.BeforeItem
+          Keys.onPressed: function(event) {""",
+        f"""          {MARK}: a sideways swipe moves through the images, as the
+          // arrow keys do (a phone has neither keys nor a wheel): one step per
+          // image width swiped, at least one. A tap still picks or applies.
+          DragHandler {{
+            target: null
+            enabled: root.layoutSettled
+            yAxis.enabled: false
+            onActiveChanged: {{
+              if (active) return
+              var dx = carousel.mirrored ? -translation.x : translation.x
+              if (Math.abs(dx) < 24) return
+              var steps = Math.max(1, Math.round(Math.abs(dx) / carousel.itemStep))
+              for (var i = 0; i < steps; i++) root.selectAdjacent(dx < 0 ? 1 : -1)
+            }}
+          }}
+
+          Keys.priority: Keys.BeforeItem
+          Keys.onPressed: function(event) {{""",
+    ),
+]
+
+
+def main():
+    try:
+        text = open(PATH).read()
+    except OSError as e:
+        print(f"picker-fit: {e}")
+        return 0
+    if MARK in text:
+        return 0
+    if not all(text.count(old) == 1 for old, _ in EDITS):
+        print("picker-fit: Omarchy's image picker changed; left as it is")
+        return 0
+    backup = PATH + ".omnihome-orig"
+    if not os.path.exists(backup):
+        with open(backup, "w") as f:
+            f.write(text)
+    for old, new in EDITS:
+        text = text.replace(old, new)
+    tmp = PATH + ".omnihome-tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.chmod(tmp, os.stat(PATH).st_mode & 0o777)
+    os.replace(tmp, PATH)
+    print("picker-fit: image picker fitted to the screen")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

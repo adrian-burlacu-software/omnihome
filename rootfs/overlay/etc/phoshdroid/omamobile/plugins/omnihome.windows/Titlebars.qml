@@ -76,6 +76,12 @@ Item {
           root.windowFocused(String(event.data).trim())
         }
       }
+      if ((event.name === "openlayer" || event.name === "closelayer")
+          && Model.NO_KEYBOARD_LAYERS.indexOf(String(event.data || "")) >= 0) {
+        root.keyboardlessLayers = Model.withLayer(root.keyboardlessLayers,
+            String(event.data), event.name === "openlayer")
+        if (root.keyboardlessLayers.length > 0) menuFocusRecord.clearField()
+      }
       if (Model.WATCH.indexOf(event.name) < 0) return
       if (event.name === "openlayer" || event.name === "closelayer") {
         var ns = String(event.data || "")
@@ -355,6 +361,27 @@ Item {
     path: Quickshell.env("XDG_RUNTIME_DIR") + "/omdroid-text-focus"
     printErrors: false
   }
+  // Omnihome: the Omarchy menu (and the image picker) focus a search field as they
+  // open, which raised the phone's keyboard over a menu made to be tapped. While one
+  // is open, a text-field record is cleared as soon as it is written; the keyboard
+  // button on the key bar still brings the keyboard up to type a search.
+  property var keyboardlessLayers: []
+  FileView {
+    id: menuFocusRecord
+    path: Quickshell.env("XDG_RUNTIME_DIR") + "/omdroid-text-focus"
+    printErrors: false
+    watchChanges: root.keyboardlessLayers.length > 0
+    onFileChanged: clearField()
+    function clearField() {
+      if (root.keyboardlessLayers.length === 0) return
+      reload()
+      waitForJob()
+      if (!Model.recordHasField(text())) return
+      console.log("omnihome-focus: " + root.keyboardlessLayers.join(",") + " open; its search field keeps the keyboard down")
+      setText("0\n")
+    }
+  }
+
   Timer {
     id: focusGuard
     interval: 150

@@ -648,6 +648,7 @@ Item {
         // with nothing focused, so no keyboard comes up; the drawer's own
         // search field waits for a tap. The swipe up (recent apps) is unchanged.
         AppsButton {
+          id: dockAppsButton
           anchors.centerIn: parent
           height: parent.height - Style.spacing.xxl * 2
           width: height
@@ -657,6 +658,18 @@ Item {
           onTapped: { root.gesturePrepare(); root.expand() }
           // Hold: the voice bar, as a hold on the pill over an app.
           onHeld: root.voiceHold()
+        }
+
+        // Omnihome: the Omarchy menu (Style, Setup, Install, System, ...), left of
+        // the apps button. On a phone there is no SUPER + ALT + SPACE to open it.
+        AppsButton {
+          anchors.verticalCenter: dockAppsButton.verticalCenter
+          anchors.right: dockAppsButton.left
+          anchors.rightMargin: Style.spacing.xxl
+          height: dockAppsButton.height * 0.8
+          width: height
+          icon: "󰍜"
+          onTapped: Quickshell.execDetached(["omarchy-menu"])
         }
       }
     }
@@ -1845,6 +1858,7 @@ Item {
     id: appsButton
     signal tapped()
     signal held()
+    property string icon: "󰀻"
 
     radius: height / 2
     color: appsTouch.pressed ? Style.pressedFillFor(root.foreground, Commons.Color.accent) : Style.normalFill
@@ -1853,7 +1867,7 @@ Item {
     Text {
       anchors.centerIn: parent
       textFormat: Text.PlainText
-      text: "󰀻"
+      text: appsButton.icon
       color: root.foreground
       font.family: Style.font.family
       font.pixelSize: Style.font.iconLarge

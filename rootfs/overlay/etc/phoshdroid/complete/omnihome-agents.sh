@@ -22,6 +22,8 @@
 #      and, through a theme-set hook, for each theme chosen later. Style > Install > Background opens
 #      that folder with `folio`, which is not installed here: link omnihome-folio.sh (Nautilus) as
 #      folio, and bookmark the phone's Camera, Pictures and Download folders in Nautilus's sidebar.
+#   6. Omarchy's image picker (Style > Background and Theme) fitted to the phone's screen
+#      (omnihome-picker-fit.py).
 set -u
 D=${OMNIHOME_COMPLETE_DIR:-/etc/phoshdroid/complete}
 BIN=${OMNIHOME_LOCAL_BIN:-/usr/local/bin}
@@ -157,4 +159,6 @@ if [ -d "$phone" ]; then
     grep -qsF "$uri " "$bookmarks" || grep -qsxF "$uri" "$bookmarks" || printf '%s Phone %s\n' "$uri" "${pair#* }" >> "$bookmarks"
   done
 fi
+# ---- 6. the image picker on a phone screen
+python3 "$D/omnihome-picker-fit.py" "$OMARCHY/shell/plugins/image-picker/ImagePicker.qml"
 exit 0
