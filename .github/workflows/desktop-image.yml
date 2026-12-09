@@ -1,0 +1,163 @@
+name: Desktop image
+
+# Builds the next Omnihome desktop-image overlay: Omdroid's published image (the base the release
+# APK ships) with every overlay in rootfs/omnihome-image/overlays.lock.json applied, then
+# rootfs/omnihome-image/customize.sh run on it in a chroot. What changed becomes
+# rootfs-<versionCode>.tar.zst in the format the app's overlay chain applies
+# (docs/omarchy/image-updates-formats.md), checked by upstream's reconstruction gate.
+#
+# Run it from the Actions tab with the versionCode of the APK that will ship the overlay. With
+# "publish" it becomes the asset of a desktop-image-<versionCode> pre-release, and the job summary
+# gives the entry to add to overlays.lock.json; release.yml packages the locked overlays.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: versionCode of the APK that will first ship this overlay
+        required: true
+      publish:
+        description: Publish it as a desktop-image-<versionCode> pre-release
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - rootfs/omnihome-image/**
+      - .github/workflows/desktop-image.yml
+
+permissions:
+  contents: read
+
+jobs:
+  overlay:
+    name: Overlay
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      LOCK: rootfs/omnihome-image/overlays.lock.json
+      TREE: ${{ github.workspace }}/tree
+      WORK: ${{ github.workspace }}/work
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        env:
+          INPUT: ${{ inputs.version_code }}
+        run: |
+          last=$(python3 -I -c 'import json,sys; print(max([o["version_code"] for o in json.load(open(sys.argv[1]))["overlays"]] or [0]))' "$LOCK")
+          vc=${INPUT:-$((last + 1))}
+          [[ "$vc" =~ ^[0-9]+$ ]] || { echo "version_code must be a number" >&2; exit 1; }
+          [ "$vc" -gt "$last" ] || { echo "version_code $vc must be above the last locked overlay ($last)" >&2; exit 1; }
+          echo "vc=$vc" >> "$GITHUB_OUTPUT"
+          echo "Overlay rootfs-$vc.tar.zst on top of locked overlays up to $last"
+
+      - name: Base image
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd
+          df -h /
+          mkdir -p "$WORK"
+          read -r url sha < <(python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["base"]; print(b["apk_url"], b["apk_sha256"])' "$LOCK")
+          curl -fsSL --retry 3 -o base.apk "$url"
+          echo "$sha  base.apk" | sha256sum -c -
+          unzip -p base.apk assets/rootfs.bin > "$WORK/rootfs.bin" && rm base.apk
+          sudo mkdir "$TREE"
+          zstd -dc --long=31 "$WORK/rootfs.bin" | sudo tar -xpf - -C "$TREE" --numeric-owner
+
+      - name: Apply the locked overlays
+        run: |
+          python3 -I -c 'import json,sys; [print(o["version_code"], o["url"], o["sha256"]) for o in sorted(json.load(open(sys.argv[1]))["overlays"], key=lambda o: o["version_code"])]' "$LOCK" > "$WORK/locked.txt"
+          while read -r vc url sha; do
+            f="$WORK/rootfs-$vc.tar.zst"
+            curl -fsSL --retry 3 -o "$f" "$url"
+            echo "$sha  $f" | sha256sum -c -
+            # As the app's installer does (formats section 4): members, then remove.txt, never /home/omarchy.
+            zstd -dc "$f" | sudo tar -xpf - -C "$TREE" --numeric-owner
+            while IFS= read -r p; do
+              case "$p" in /home/omarchy|/home/omarchy/*|""|*..*) continue ;; esac
+              sudo rm -rf --one-file-system "$TREE$p"
+            done < "$TREE/.omdroid/remove.txt"
+            sudo rm -rf "$TREE/.omdroid"
+            echo "applied rootfs-$vc"
+          done < "$WORK/locked.txt"
+          sudo python3 -I rootfs/image-update.py manifest "$TREE" -o "$WORK/before.txt"
+          wc -l < "$WORK/before.txt"
+
+      - name: Run customize.sh in the image
+        env:
+          VC: ${{ steps.version.outputs.vc }}
+        run: |
+          # Things the chroot needs but the image must not keep: real DNS in place of its
+          # resolv.conf, the host's /proc /sys /dev, the script itself, pacman's sync databases
+          # and downloads. Each is put back or removed below.
+          sudo mv "$TREE/etc/resolv.conf" "$WORK/resolv.conf.image" 2>/dev/null || true
+          sudo cp -L /run/systemd/resolve/resolv.conf "$TREE/etc/resolv.conf" 2>/dev/null \
+            || sudo cp -L /etc/resolv.conf "$TREE/etc/resolv.conf"
+          [ -d "$TREE/var/lib/pacman/sync" ] && sudo cp -a "$TREE/var/lib/pacman/sync" "$WORK/pacman-sync"
+          sudo touch "$WORK/stamp"
+          for d in proc sys dev dev/pts; do sudo mount --bind "/$d" "$TREE/$d"; done
+          sudo mkdir -p "$TREE/tmp/omnihome-image"
+          sudo cp -a rootfs/omnihome-image/. "$TREE/tmp/omnihome-image/"
+          rc=0
+          sudo chroot "$TREE" /usr/bin/env -i PATH=/usr/bin:/usr/sbin HOME=/root LANG=C.UTF-8 \
+            OMNIHOME_IMAGE_VERSION="$VC" OMNIHOME_IMAGE_DIR=/tmp/omnihome-image OMNIHOME_IMAGE_BASE=omdroid-0.0.37-alpha \
+            bash /tmp/omnihome-image/customize.sh || rc=$?
+          for d in dev/pts dev sys proc; do sudo umount -l "$TREE/$d"; done
+          sudo rm -rf "$TREE/tmp/omnihome-image" "$TREE/tmp/omnihome-pacman.conf"
+          sudo rm -f "$TREE/etc/resolv.conf"
+          [ -e "$WORK/resolv.conf.image" ] || [ -L "$WORK/resolv.conf.image" ] && sudo mv "$WORK/resolv.conf.image" "$TREE/etc/resolv.conf"
+          sudo rm -rf "$TREE/var/lib/pacman/sync"
+          [ -d "$WORK/pacman-sync" ] && sudo mv "$WORK/pacman-sync" "$TREE/var/lib/pacman/sync"
+          [ -d "$TREE/var/cache/pacman/pkg" ] && sudo find "$TREE/var/cache/pacman/pkg" -type f -newer "$WORK/stamp" -delete
+          exit $rc
+
+      - name: Build the overlay
+        env:
+          VC: ${{ steps.version.outputs.vc }}
+        run: |
+          sudo python3 -I rootfs/image-update.py manifest "$TREE" -o "$WORK/after.txt"
+          sudo python3 -I rootfs/image-update.py diff "$WORK/before.txt" "$WORK/after.txt" --new-tree "$TREE" --out "rootfs-$VC.tar.zst"
+          sudo chown "$(id -u):$(id -g)" "rootfs-$VC.tar.zst"
+          echo "Manifest changes (< before, > after; type and path):"
+          diff "$WORK/before.txt" "$WORK/after.txt" | grep '^[<>]' | cut -f1,5 | head -300 || true
+          zstd -dc "rootfs-$VC.tar.zst" | tar -xOf - ./.omdroid/remove.txt | sed 's/^/removed: /' | head -100
+          ls -l "rootfs-$VC.tar.zst"
+
+      - name: Reconstruction gate (base + every overlay = the built tree)
+        env:
+          VC: ${{ steps.version.outputs.vc }}
+        run: |
+          sudo rm -rf "$TREE"
+          args=()
+          while read -r vc url sha; do args+=(--overlay "$WORK/rootfs-$vc.tar.zst"); done < "$WORK/locked.txt"
+          sudo python3 -I rootfs/image-update.py verify "$WORK/rootfs.bin" "${args[@]}" \
+            --overlay "rootfs-$VC.tar.zst" --expected "$WORK/after.txt" --scratch "$WORK/scratch"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rootfs-${{ steps.version.outputs.vc }}
+          path: rootfs-${{ steps.version.outputs.vc }}.tar.zst
+          retention-days: 30
+
+      - name: Publish
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VC: ${{ steps.version.outputs.vc }}
+        run: |
+          f="rootfs-$VC.tar.zst"
+          sha=$(sha256sum "$f" | cut -d' ' -f1)
+          bytes=$(stat -c %s "$f")
+          gh release create "desktop-image-$VC" "$f" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Desktop image overlay $VC" \
+            --notes "Omnihome desktop-image overlay for versionCode $VC, built by run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID from $GITHUB_SHA. Not an app release: the APK that lists it in rootfs/omnihome-image/overlays.lock.json ships it."
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/desktop-image-$VC/$f"
+          {
+            echo "### Add to rootfs/omnihome-image/overlays.lock.json \`overlays\`"
+            echo '```json'
+            printf '{"version_code": %s, "url": "%s", "sha256": "%s", "bytes": %s, "source_commit": "%s", "run": "%s"}\n' \
+              "$VC" "$url" "$sha" "$bytes" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
