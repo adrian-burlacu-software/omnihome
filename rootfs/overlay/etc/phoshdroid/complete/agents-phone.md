@@ -11,6 +11,7 @@ Limits that are not bugs to fix:
 - Don't start local LLMs or other large services: the phone has little RAM to spare.
 
 The phone's browser:
+- The phone's storage is `~/Phone` (the same as `/sdcard`). If its photo or download folders list as empty, Omnihome lacks Android's All files access (scoped storage hides other apps' files): run `/etc/phoshdroid/complete/omnihome-android-ask.sh files-access`, which opens the switch on the phone (the drawer's "Allow access to phone files" does the same), and ask the user to turn it on. It works at once, no restart.
 - Links opened from the desktop (`xdg-open`, the default browser) open in Android's browser, where the user can type. The guest shares the phone's network, so a web app served here on `http://localhost:<port>` opens there: prefer a local web UI to a desktop window when the user needs to type a lot. `/etc/phoshdroid/complete/omnihome-open-url.sh <url>` opens one directly.
 
 Where things live:

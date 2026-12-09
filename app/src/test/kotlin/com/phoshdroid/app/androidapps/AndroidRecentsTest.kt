@@ -74,6 +74,8 @@ class AndroidRecentsTest {
         assertEquals(AndroidAppIndex.Request.Forget("com.x-1"), AndroidAppIndex.parseCommand("forget com.x-1 $now\n", now))
         assertEquals(AndroidAppIndex.Request.Recents, AndroidAppIndex.parseCommand("recents $now", now))
         assertEquals(AndroidAppIndex.Request.UsageAccess, AndroidAppIndex.parseCommand("usage-access $now", now))
+        assertEquals(AndroidAppIndex.Request.FilesAccess, AndroidAppIndex.parseCommand("files-access $now", now))
+        assertNull(AndroidAppIndex.parseCommand("files-access extra $now", now))
         assertNull(AndroidAppIndex.parseCommand("recents ${now - 1000}", now))
         assertNull(AndroidAppIndex.parseCommand("forget ../x $now", now))
         assertNull(AndroidAppIndex.parseCommand("recents extra $now", now))

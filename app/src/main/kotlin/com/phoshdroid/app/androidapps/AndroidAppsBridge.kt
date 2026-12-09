@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.Drawable
+import android.os.Environment
 import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +23,8 @@ import android.provider.Settings
 import android.util.Log
 import com.phoshdroid.app.OmnihomeSettingsActivity
 import com.phoshdroid.app.launch.DisplayLaunch
+import com.phoshdroid.app.settings.PhoshdroidPreferences
+import com.phoshdroid.app.storage.ShareRule
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -58,6 +61,9 @@ class AndroidAppsBridge(
     @Volatile private var byPackage: Map<String, Pair<String, String>> = emptyMap()
 
     private val recentsPrefs = context.getSharedPreferences("android_recents", Context.MODE_PRIVATE)
+
+    /** Whether the last export carried the "Allow access to phone files" entry. */
+    @Volatile private var offeringFilesAccess = false
 
     private val callback =
         object : LauncherApps.Callback() {
@@ -157,10 +163,52 @@ class AndroidAppsBridge(
         val settingsIcon = runCatching { pm.getActivityIcon(settings) }.getOrNull()
         val own = Intent(context, OmnihomeSettingsActivity::class.java)
         val ownIcon = runCatching { pm.getApplicationIcon(context.packageName) }.getOrNull()
-        return listOf(
-            Triple(AndroidApp("android.settings", "settings", "Android Settings", 0, true), settings, settingsIcon),
-            Triple(AndroidApp("omnihome.settings", "settings", "Omnihome Settings", 0, true), own, ownIcon),
-        )
+        val fixed =
+            mutableListOf(
+                Triple(AndroidApp("android.settings", "settings", "Android Settings", 0, true), settings, settingsIcon),
+                Triple(AndroidApp("omnihome.settings", "settings", "Omnihome Settings", 0, true), own, ownIcon),
+            )
+        // Until Omnihome holds All files access, ~/Phone shows the photo and download folders
+        // empty, and Android keeps the switch under Special access where nobody looks: offer it
+        // in the drawer. The entry goes away with the next export once it is granted.
+        offeringFilesAccess = offerFilesAccess()
+        if (offeringFilesAccess) fixed += Triple(FILES_ACCESS_APP, filesAccessIntent(), ownIcon)
+        return fixed
+    }
+
+    private fun offerFilesAccess(): Boolean =
+        ShareRule.offerAllFilesAccess(PhoshdroidPreferences(context).bindSdcardMode, Environment.isExternalStorageManager())
+
+    private fun filesAccessIntent(): Intent =
+        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+
+    /** Android's All files access page, on Omnihome's own switch where the phone supports that. */
+    private fun openFilesAccess() {
+        for (intent in listOf(filesAccessIntent(), Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))) {
+            try {
+                DisplayLaunch.start(context, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), displayId)
+                watchFilesAccess()
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "could not open all files access settings with $intent", e)
+            }
+        }
+    }
+
+    /**
+     * After the page is opened: look again every few seconds for a while, so the drawer entry
+     * leaves as soon as the switch is on (granting it fires no event this side can hear).
+     */
+    private fun watchFilesAccess(tries: Int = FILES_ACCESS_CHECKS) {
+        if (!offeringFilesAccess) return
+        main.postDelayed({
+            if (worker.isShutdown) return@postDelayed
+            if (offeringFilesAccess != offerFilesAccess()) {
+                refresh()
+            } else if (tries > 1) {
+                watchFilesAccess(tries - 1)
+            }
+        }, FILES_ACCESS_CHECK_MS)
     }
 
     private fun writeEntry(
@@ -247,6 +295,7 @@ class AndroidAppsBridge(
                 is AndroidAppIndex.Request.Forget -> forget(request.id)
                 AndroidAppIndex.Request.Recents -> writeRecents()
                 AndroidAppIndex.Request.UsageAccess -> main.post { openUsageAccess() }
+                AndroidAppIndex.Request.FilesAccess -> main.post { openFilesAccess() }
                 is AndroidAppIndex.Request.OpenUrl -> main.post { openUrl(request.url) }
                 null -> continue
             }
@@ -334,8 +383,10 @@ class AndroidAppsBridge(
     private fun open(id: String, target: Target) {
         try {
             when (target) {
-                is Target.Fixed ->
+                is Target.Fixed -> {
                     DisplayLaunch.start(context, Intent(target.intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), displayId)
+                    if (id == AndroidAppIndex.id(FILES_ACCESS_APP)) watchFilesAccess()
+                }
                 is Target.App -> {
                     val options = displayId?.let { runCatching { DisplayLaunch.options(it) }.getOrNull() }
                     try {
@@ -357,5 +408,8 @@ class AndroidAppsBridge(
         const val ICON_PX = 192
         const val BADGE_GREEN = 0xFF3DDC84.toInt() // Android's green
         const val BADGE_RING = 0xFF1A1B26.toInt()
+        const val FILES_ACCESS_CHECK_MS = 3_000L
+        const val FILES_ACCESS_CHECKS = 60
+        val FILES_ACCESS_APP = AndroidApp("omnihome.files", "access", "Allow access to phone files", 0, true)
     }
 }

@@ -9,6 +9,16 @@ import org.junit.jupiter.api.Test
 class ShareRuleTest {
 
     @Test
+    fun `the desktop offers all files access only while it is missing and sharing is wanted`() {
+        assertTrue(ShareRule.offerAllFilesAccess(null, allFilesGranted = false))
+        assertTrue(ShareRule.offerAllFilesAccess("on", allFilesGranted = false))
+        assertTrue(ShareRule.offerAllFilesAccess("auto", allFilesGranted = false))
+        assertFalse(ShareRule.offerAllFilesAccess("off", allFilesGranted = false))
+        assertFalse(ShareRule.offerAllFilesAccess("on", allFilesGranted = true))
+        assertFalse(ShareRule.offerAllFilesAccess("auto", allFilesGranted = true))
+    }
+
+    @Test
     fun `auto follows the grant`() {
         assertEquals("auto", ShareRule.normalise("auto"))
         assertTrue(ShareRule.resolve("auto", allFilesGranted = true))

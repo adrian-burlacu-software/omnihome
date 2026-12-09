@@ -17,6 +17,11 @@
 #   4. ~/.agents/AGENTS.md, the instructions every agent reads (Omarchy creates it when an agent
 #      is chosen), gets the phone's facts (agents-phone.md) between two marker lines, kept up to
 #      date with the app; the rest of the file is the user's.
+#   5. Backgrounds of your own: Omarchy's background picker also lists
+#      ~/.config/omarchy/backgrounds/<theme>/, which nothing created; make it for the current theme
+#      and, through a theme-set hook, for each theme chosen later. Style > Install > Background opens
+#      that folder with `folio`, which is not installed here: link omnihome-folio.sh (Nautilus) as
+#      folio, and bookmark the phone's Camera, Pictures and Download folders in Nautilus's sidebar.
 set -u
 D=${OMNIHOME_COMPLETE_DIR:-/etc/phoshdroid/complete}
 BIN=${OMNIHOME_LOCAL_BIN:-/usr/local/bin}
@@ -24,6 +29,8 @@ OMARCHY=${OMARCHY_PATH:-/usr/share/omarchy}
 APPS=$HOME/.local/share/applications
 STATE=$HOME/.local/state/omnihome
 mkdir -p "$APPS" "$STATE" "${XDG_CONFIG_HOME:-$HOME/.config}"
+# The guest has no cmp (diffutils is not in the image).
+same() { [ -f "$2" ] && [ "$(cat "$1")" = "$(cat "$2")" ]; }
 
 # ---- 1. links in Android's browser
 browser=omnihome-android-browser.desktop
@@ -41,7 +48,7 @@ MimeType=x-scheme-handler/http;x-scheme-handler/https;
 NoDisplay=true
 Terminal=false
 ENTRY
-    if cmp -s "$APPS/.$browser.tmp" "$APPS/$browser"; then rm -f "$APPS/.$browser.tmp"; else mv "$APPS/.$browser.tmp" "$APPS/$browser"; fi
+    if same "$APPS/.$browser.tmp" "$APPS/$browser"; then rm -f "$APPS/.$browser.tmp"; else mv "$APPS/.$browser.tmp" "$APPS/$browser"; fi
     if [ "$current" != "$browser" ]; then
       [ -n "$current" ] && printf '%s\n' "$current" > "$STATE/browser-before-android"
       xdg-mime default "$browser" "${schemes[@]}"
@@ -119,5 +126,35 @@ if new != text:
     os.replace(tmp, path)
     print("agents: phone notes in ~/.agents/AGENTS.md updated")
 PY
+fi
+# ---- 5. backgrounds of your own
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+theme=$(cat "$HOME/.local/state/omarchy/current/theme.name" 2>/dev/null)
+[ -n "$theme" ] && [[ $theme != */* ]] && mkdir -p "$config/omarchy/backgrounds/$theme"
+hooks=$config/omarchy/hooks/theme-set.d
+hook=$hooks/omnihome-user-backgrounds
+mkdir -p "$hooks"
+cat > "$hook.tmp" <<'HOOK'
+# Omnihome (omnihome-agents.sh, rewritten each session): the new theme's folder for your own
+# backgrounds, which Omarchy's background picker lists.
+[[ -n ${1:-} && $1 != */* ]] && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/backgrounds/$1"
+HOOK
+if same "$hook.tmp" "$hook"; then rm -f "$hook.tmp"; else mv "$hook.tmp" "$hook"; fi
+if [ -x /usr/bin/folio ] || [ -x /opt/folio/folio ]; then
+  [ "$(readlink "$BIN/folio" 2>/dev/null)" = "$D/omnihome-folio.sh" ] && rm -f "$BIN/folio"
+elif [ "$(readlink "$BIN/folio" 2>/dev/null)" != "$D/omnihome-folio.sh" ] && [ ! -e "$BIN/folio" ]; then
+  chmod 755 "$D/omnihome-folio.sh" 2>/dev/null
+  ln -sfn "$D/omnihome-folio.sh" "$BIN/folio"
+fi
+phone=$HOME/Phone
+bookmarks=$config/gtk-3.0/bookmarks
+if [ -d "$phone" ]; then
+  mkdir -p "${bookmarks%/*}"
+  for pair in "DCIM/Camera Camera" "Pictures Pictures" "Download Download"; do
+    dir=$phone/${pair%% *}
+    [ -d "$dir" ] || continue
+    uri="file://$dir"
+    grep -qsF "$uri " "$bookmarks" || grep -qsxF "$uri" "$bookmarks" || printf '%s Phone %s\n' "$uri" "${pair#* }" >> "$bookmarks"
+  done
 fi
 exit 0

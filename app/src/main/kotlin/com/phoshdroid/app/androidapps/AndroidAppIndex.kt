@@ -130,6 +130,9 @@ object AndroidAppIndex {
         /** Show Android's Usage access page for Omnihome, which recent apps needs. */
         data object UsageAccess : Request
 
+        /** Show Android's All files access page for Omnihome, which ~/Phone's media needs. */
+        data object FilesAccess : Request
+
         /** Open a web link in Android's browser (the desktop's links, and sign-in pages). */
         data class OpenUrl(val url: String) : Request
     }
@@ -145,7 +148,8 @@ object AndroidAppIndex {
 
     /**
      * `open <id> <unix-seconds>`, `forget <id> <unix-seconds>`, `recents <unix-seconds>`,
-     * `usage-access <unix-seconds>` or `url <http(s)-link> <unix-seconds>` -> the request, or null
+     * `usage-access <unix-seconds>`, `files-access <unix-seconds>` or
+     * `url <http(s)-link> <unix-seconds>` -> the request, or null
      * for anything else, stale or malformed.
      */
     fun parseCommand(
@@ -161,6 +165,7 @@ object AndroidAppIndex {
             parts.size == 3 && parts[0] == "forget" && isValidId(parts[1]) -> Request.Forget(parts[1])
             parts.size == 2 && parts[0] == "recents" -> Request.Recents
             parts.size == 2 && parts[0] == "usage-access" -> Request.UsageAccess
+            parts.size == 2 && parts[0] == "files-access" -> Request.FilesAccess
             parts.size == 3 && parts[0] == "url" && isOpenableUrl(parts[1]) -> Request.OpenUrl(parts[1])
             else -> null
         }
