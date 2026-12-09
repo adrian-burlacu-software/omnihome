@@ -225,6 +225,7 @@ Item {
     var unmapped = !drawer.visible
     gesturePrepare()
     opened = true
+    openedAt = Date.now()
     focusInputOnShow = payload.focus === true
     focusDrawer()
     var speed = gesture ? gestureSpeed : 0
@@ -372,6 +373,12 @@ Item {
   // field waits for a tap), or the field for an open that asks for it
   // ('{"focus":true}').
   property bool focusInputOnShow: true
+  // Omnihome: when the drawer was last opened (ms). The search field sits
+  // where the finger that opened it was: that same touch reaching the field
+  // as the drawer maps focused it, raised the keyboard and squeezed the
+  // drawer (the open-and-close flicker). Focus that early is given back.
+  property real openedAt: 0
+  readonly property int fieldFocusGraceMs: 500
   // The sheet's travel: the drawer window's height once it has one, the
   // screen's before the compositor's first configure.
   readonly property real travel: Math.max(1, drawer.height > 0 ? drawer.height
@@ -494,10 +501,14 @@ Item {
           }
         }
 
-        SearchPill {
-          anchors.fill: parent
-          anchors.margins: Style.spacing.xxl
-          placeholder: (root.hasAgent ? "Search apps or ask " + root.agentName + "…" : "Search apps…")
+        // Omnihome: one round apps button in the middle, as on Android's
+        // home screens, in place of the search pill. A tap opens the drawer
+        // with nothing focused, so no keyboard comes up; the drawer's own
+        // search field waits for a tap. The swipe up (recent apps) is unchanged.
+        AppsButton {
+          anchors.centerIn: parent
+          height: parent.height - Style.spacing.xxl * 2
+          width: height
           // Map the drawer window before the summon goes over IPC, so its
           // surface exists while the drawer still has nothing to draw (see
           // `drawer.visible`).
@@ -1176,6 +1187,11 @@ Item {
           foreground: root.foreground
           text: root.query
           onTextEdited: root.query = text
+          onActiveFocusChanged: {
+            if (activeFocus && !root.focusInputOnShow
+                && Date.now() - root.openedAt < root.fieldFocusGraceMs)
+              sheet.forceActiveFocus()
+          }
           Keys.onReturnPressed: root.activate()
           Keys.onEnterPressed: root.activate()
           Keys.onEscapePressed: {
@@ -1246,6 +1262,35 @@ Item {
       longPressThreshold: root.voice ? 0.45 : 3600
       onTapped: pill.tapped()
       onLongPressed: pill.held()
+    }
+  }
+
+  // Omnihome: the dock's round apps button (the SearchPill's look and touch).
+  component AppsButton: BorderSurface {
+    id: appsButton
+    signal tapped()
+    signal held()
+
+    radius: height / 2
+    color: appsTouch.pressed ? Style.pressedFillFor(root.foreground, Commons.Color.accent) : Style.normalFill
+    borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+
+    Text {
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      text: "󰀻"
+      color: root.foreground
+      font.family: Style.font.family
+      font.pixelSize: Style.font.iconLarge
+    }
+
+    // A TapHandler, not a MouseArea: it lets go once the touch turns into a
+    // drag, so the dock's swipe-up (recent apps) still sees it.
+    TapHandler {
+      id: appsTouch
+      longPressThreshold: root.voice ? 0.45 : 3600
+      onTapped: appsButton.tapped()
+      onLongPressed: appsButton.held()
     }
   }
 
