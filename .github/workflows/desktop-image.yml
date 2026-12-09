@@ -129,7 +129,7 @@ jobs:
           sudo chown "$(id -u):$(id -g)" "rootfs-$VC.tar.zst"
           echo "Manifest changes (< before, > after; type and path):"
           diff "$WORK/before.txt" "$WORK/after.txt" | grep '^[<>]' | cut -f1,5 | head -300 || true
-          zstd -dc "rootfs-$VC.tar.zst" | tar -xOf - ./.omdroid/remove.txt | sed 's/^/removed: /' | head -100
+          zstd -dc "rootfs-$VC.tar.zst" | tar -xOf - .omdroid/remove.txt | sed 's/^/removed: /' | head -100
           ls -l "rootfs-$VC.tar.zst"
 
       - name: Reconstruction gate (base + every overlay = the built tree)
@@ -137,6 +137,7 @@ jobs:
           VC: ${{ steps.version.outputs.vc }}
         run: |
           sudo rm -rf "$TREE"
+          mkdir -p "$WORK/scratch"
           args=()
           while read -r vc url sha; do args+=(--overlay "$WORK/rootfs-$vc.tar.zst"); done < "$WORK/locked.txt"
           sudo python3 -I rootfs/image-update.py verify "$WORK/rootfs.bin" "${args[@]}" \
