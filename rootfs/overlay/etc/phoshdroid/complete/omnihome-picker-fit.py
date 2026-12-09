@@ -21,7 +21,7 @@ PATH = sys.argv[1] if len(sys.argv) > 1 else "/usr/share/omarchy/shell/plugins/i
 # The edit's version is in its mark: a file with an older edit is redone from the original kept
 # beside it.
 MARK_PREFIX = "// Omnihome (omnihome-picker-fit.py"
-MARK = MARK_PREFIX + " v3)"
+MARK = MARK_PREFIX + " v4)"
 EDITS = [
     (
         """  property int expandedWidth: 768
@@ -49,8 +49,7 @@ EDITS = [
         """          Keys.priority: Keys.BeforeItem
           Keys.onPressed: function(event) {""",
         f"""          {MARK}: a sideways swipe moves through the images, as the
-          // arrow keys do (a phone has neither keys nor a wheel): one step per
-          // image width swiped, at least one. A tap still picks or applies.
+          // arrow keys do (a phone has neither keys nor a wheel). A tap still picks or applies.
           // Above the cards, whose MouseAreas would take the press first; the
           // handler only watches until the finger moves sideways, so taps still
           // reach the cards.
@@ -61,16 +60,19 @@ EDITS = [
               target: null
               enabled: root.layoutSettled
               yAxis.enabled: false
-              // How far the finger has gone: translation is back at 0 by the
-              // time the drag ends, so it is kept while the finger moves.
-              property real swiped: 0
-              onCentroidChanged: if (active) swiped = centroid.position.x - centroid.pressPosition.x
-              onActiveChanged: {{
-                if (active) {{ swiped = 0; return }}
-                var dx = carousel.mirrored ? -swiped : swiped
-                if (Math.abs(dx) < 24) return
-                var steps = Math.max(1, Math.round(Math.abs(dx) / carousel.itemStep))
-                for (var i = 0; i < steps; i++) root.selectAdjacent(dx < 0 ? 1 : -1)
+              dragThreshold: 6
+              // One image per stepPx the finger travels, as it travels: the picker
+              // follows the finger instead of waiting for it to lift (a lift that
+              // never arrives, or a translation already back at 0, lost the swipe).
+              readonly property real stepPx: 56
+              property real used: 0
+              onActiveChanged: used = 0
+              onCentroidChanged: {{
+                if (!active) return
+                var dx = centroid.position.x - centroid.pressPosition.x
+                if (carousel.mirrored) dx = -dx
+                while (dx - used <= -stepPx) {{ used -= stepPx; root.selectAdjacent(1) }}
+                while (dx - used >= stepPx) {{ used += stepPx; root.selectAdjacent(-1) }}
               }}
             }}
           }}
