@@ -76,7 +76,7 @@ function agentName(id) {
 // Every launch goes through omamobile-launch (bin/), which gives what it
 // starts a new empty workspace of its own, or focuses an app that is already
 // open there: one app per screen, as on Android.
-var LAUNCH = "omamobile-launch"
+var LAUNCH = "/usr/bin/omamobile-launch"
 
 // A desktop entry that runs omarchy-shell opens a shell surface (the
 // Updates entry summons the update sheet), never a window, so Omarchy's

@@ -161,28 +161,52 @@ object GuestOverlay {
         files: Map<String, ByteArray>,
         guestRoot: File,
     ): List<String> = sync(
-        files.filterKeys(::validPath).map { (path, bytes) -> Entry(path, bytes.size.toLong(), digest(bytes.inputStream())) },
-        guestRoot,
-    ) { files.getValue(it).inputStream() }
+        entries = files.filterKeys(::validPath).map { (path, bytes) -> Entry(path, bytes.size.toLong(), digest(bytes.inputStream())) },
+        guestRoot = guestRoot,
+        openAsset = { files.getValue(it).inputStream() },
+    )
 
     /**
      * Verify every installed file, skipping content hashing when size, mtime and
      * manifest digest match the last verified state, and opening APK assets only
      * for repairs or updates.
      */
-    fun sync(entries: List<Entry>, guestRoot: File, openAsset: (String) -> InputStream): List<String> =
-        sync(entries, guestRoot, openAsset, ::digestFile)
+    fun sync(
+        entries: List<Entry>,
+        guestRoot: File,
+        openAsset: (String) -> InputStream,
+    ): List<String> = sync(entries, guestRoot, openAsset, ::digestFile, STATE_FILE)
+
+    /**
+     * The same, into its own recorded state: a caller whose files are not guest scripts (the prefix
+     * seed) keeps a record of its own, so neither sync invalidates the other. The extra parameter is
+     * not last on purpose - a trailing lambda must keep binding to [openAsset].
+     */
+    fun sync(
+        entries: List<Entry>,
+        guestRoot: File,
+        openAsset: (String) -> InputStream,
+        stateFileName: String,
+    ): List<String> = sync(entries, guestRoot, openAsset, ::digestFile, stateFileName)
 
     internal fun sync(
         entries: List<Entry>,
         guestRoot: File,
         openAsset: (String) -> InputStream,
         hashFile: (File, ByteArray) -> String,
+    ): List<String> = sync(entries, guestRoot, openAsset, hashFile, STATE_FILE)
+
+    internal fun sync(
+        entries: List<Entry>,
+        guestRoot: File,
+        openAsset: (String) -> InputStream,
+        hashFile: (File, ByteArray) -> String,
+        stateFileName: String,
     ): List<String> {
         if (entries.isEmpty()) return emptyList()
         val changed = mutableListOf<String>()
         val root = guestRoot.canonicalFile.toPath()
-        val stateFile = File(guestRoot, STATE_FILE)
+        val stateFile = File(guestRoot, stateFileName)
         val previousState = readState(stateFile)
         val nextState = LinkedHashMap<String, RecordedEntry>(entries.size)
         val verifiedParents = HashSet<File>()

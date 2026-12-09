@@ -916,7 +916,8 @@ runtime now requires `ANDROID_NDK_HOME` (or `--ndk` for the native packager).
 The prefix does not claim to be a dpkg-managed Termux installation.
 
 The launcher prepares `files/host-runtime/<archive-sha256>` before starting the
-service. It verifies the compressed payload before extraction, publishes the
+service. It verifies the compressed payload before extraction and again as it is
+unpacked (the payload is read from the APK twice and never copied), publishes the
 completed directory by rename, and reuses it on subsequent launches. Interrupted
 staging is discarded without following symlinks. The audio server uses this
 versioned runtime; its state stays under `files/audio`. Older runtimes are retained
@@ -1126,3 +1127,14 @@ same mutation gate used by model downloads and reset.
   chat is usable then, and the next message relaunches the engine. The proxy on 8081 is probed as before.
 - The format is pinned by `docs/omarchy/tools/fixtures/ai-engine.golden`, rendered by `LlamaServerLaunchTest` and
   consumed by `test_llamacpp_backend.py`.
+- The guest adds one argument the host does not write: `--slot-save-path ~/.cache/omdroid/engine-kv/`, where the
+  proxy keeps the KV state of the agent system prefix and of the idle conversation between starts
+  (`docs/omarchy/llamacpp-backend.md`, "Prefix state on disk" and "Conversation state on disk"). A launch file that
+  names its own `--slot-save-path` is used as written. The directory is guest data the host never reads; removing it
+  costs one prefill on the next start and nothing else. `OMDROID_AI_CONVERSATION_IDLE_S` (whole seconds, `0` for never)
+  overrides how long the engine must be quiet before the conversation is written.
+- The Agent APK carries a baked prefix state (its asset `guest-prefix-seed/`, installed as
+  `~/.cache/omdroid/engine-kv-seed/<catalogue path>/` once per seed version) so the FIRST engine start of an
+  install loads the system prompt instead of prefilling it. The guest links it into the state directory only when
+  the key it computes matches the seed manifest; any mismatch, and every other APK, prefills as before
+  (`docs/omarchy/llamacpp-backend.md`, "The baked prefix seed").

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Check, Copy } from 'lucide-react';
+
 import { copyToClipboard, isSafeHref } from '../lib/export.ts';
 
 interface CodeBlockProps {
@@ -24,14 +24,14 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
     <div className="md-code-block">
       <div className="md-code-head">
         <span className="md-code-lang">{language || 'text'}</span>
+        <span className="md-code-head__spacer" />
         <button
           type="button"
           className="md-code-copy"
           onClick={handleCopy}
           aria-label="Copy code"
         >
-          {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
+          <span>{copied ? 'copied' : 'copy'}</span>
         </button>
       </div>
       <pre className="md-code-pre">
@@ -88,15 +88,28 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ text }) => {
             );
           },
           img({ src, alt }) {
-            // A model-written image would make the page fetch a remote URL; offer a link instead.
-            const label = `[image: ${alt?.trim() || 'untitled'}]`;
+            // The page never fetches a model-written image. A reachable one becomes a figure slot
+            // you can open; an absent or unsafe one is the same slot, noted as not shown.
+            const caption = (alt ?? '').trim() || 'untitled';
             const href = typeof src === 'string' ? src : undefined;
             if (!isSafeHref(href)) {
-              return <span className="md-unsafe-link">{label}</span>;
+              return (
+                <span className="md-figure" role="img" aria-label={`Figure not shown: ${caption}`}>
+                  <span className="md-figure__cap">{caption}</span>
+                  <span className="md-figure__note">not shown</span>
+                </span>
+              );
             }
             return (
-              <a href={href} target="_blank" rel="noopener noreferrer">
-                {label}
+              <a
+                className="md-figure md-figure--link"
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Open figure: ${caption}`}
+              >
+                <span className="md-figure__cap">{caption}</span>
+                <span className="md-figure__note">open</span>
               </a>
             );
           },

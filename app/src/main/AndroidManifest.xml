@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Voice-to-voice in the agent chat: runtime-recognised speech and spoken replies. The
+         recogniser is only started after TensorFoldActivity has the user's grant. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- The rotation tile's auto-rotate switch. An app-op permission: declaring it puts the app
          on Settings' Special access page ("Modify system settings"), and install.sh grants it
@@ -52,12 +56,20 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP" />
-    <!-- Android apps in Omarchy's launcher: see every launchable app (package visibility, API 30+).
-         Listing launcher activities needs only the MAIN/LAUNCHER intent, not QUERY_ALL_PACKAGES. -->
+    <!-- Package visibility (API 30+). Android apps in Omarchy's launcher: every launchable app;
+         listing launcher activities needs only the MAIN/LAUNCHER intent, not QUERY_ALL_PACKAGES.
+         SpeechRecognizer.isRecognitionAvailable() and TextToSpeech can only see the
+         recogniser/engine services named here. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 

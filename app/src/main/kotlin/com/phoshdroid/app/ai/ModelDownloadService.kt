@@ -19,6 +19,9 @@ import com.phoshdroid.app.R
 import com.phoshdroid.app.TensorFoldActivity
 import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.proot.ProotService
+import com.phoshdroid.app.storage.AgentModelsLock
+import com.phoshdroid.app.storage.AgentStorage
+import com.phoshdroid.app.storage.AgentStorageLayout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,15 +83,18 @@ sealed class ModelDownloadState {
 
 /**
  * Foreground `dataSync` service that downloads, verifies and atomically installs one TensorFold
- * model checkpoint into `<rootfs>/home/omarchy/models/<dir>`.
+ * model checkpoint into the externalized app-private models directory (`filesDir/models/agent/<dir>`,
+ * locked read-only after install and bound read-only at `/home/omarchy/models` in headless sessions).
  *
  * Runs independently of [ProotService] (separate notification ID and worker thread) so a large
  * download survives backgrounding and never disturbs an already-running inference session.
  */
 class ModelDownloadService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
     private var workerThread: Thread? = null
     private var cancelledFlag = AtomicBoolean(false)
+    @Volatile
     private var activeModel: ModelEntry? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastNotificationUpdateMs: Long = 0L
@@ -162,6 +168,11 @@ class ModelDownloadService : Service() {
                 }
 
                 val rootfsDir = guestRootfsDir()
+                runCatching {
+                    AgentStorage.ensureModelsMigrated(rootfsDir) { android.util.Log.i(TAG, it) }
+                }.onFailure { e ->
+                    android.util.Log.e(TAG, "tensorfold-download: legacy models migration failed", e)
+                }
                 val alreadyStaged = ModelDownloadPlan.scanStagedBytes(model, rootfsDir)
                 val initialProgress =
                     ModelDownloadPlan.computeProgress(
@@ -200,8 +211,48 @@ class ModelDownloadService : Service() {
         }
     }
 
+    override fun onTimeout(
+        startId: Int,
+        fgsType: Int,
+    ) {
+        val model = activeModel
+        android.util.Log.w(
+            TAG,
+            "tensorfold-download: foreground service timeout startId=$startId fgsType=$fgsType model=${model?.id}",
+        )
+        val stagedBytes =
+            if (model != null) {
+                runCatching { ModelDownloadPlan.scanStagedBytes(model, guestRootfsDir()) }.getOrDefault(0L)
+            } else {
+                0L
+            }
+        val decision =
+            ModelDownloadTimeoutPolicy.decide(
+                currentState = _state.value,
+                activeModel = model,
+                stagedBytes = stagedBytes,
+                nowMs = System.currentTimeMillis(),
+            )
+        if (decision.cancelWorker) {
+            cancelledFlag.set(true)
+            workerThread?.interrupt()
+        }
+        // Leave staged .part files intact so the download resumes cleanly on the next start.
+        decision.nextState?.let { _state.value = it }
+        activeModel = null
+        workerThread = null
+        releaseWakeLock()
+        if (decision.stopForeground) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+        if (decision.stopSelf) {
+            stopSelf()
+        }
+    }
+
     override fun onDestroy() {
         cancelledFlag.set(true)
+        workerThread?.interrupt()
         releaseWakeLock()
         super.onDestroy()
     }
@@ -233,6 +284,7 @@ class ModelDownloadService : Service() {
                             }
                             GuestRuntimeAccess.withWritableRoot(this@ModelDownloadService) { selectedRoot ->
                                 check(selectedRoot == rootfsDir) { "The selected runtime changed; retry the download" }
+                                AgentStorage.ensureModelsMigrated(rootfsDir) { android.util.Log.i(TAG, it) }
                                 downloader.downloadAndInstall(
                                     model = model,
                                     rootfsDir = rootfsDir,
@@ -277,65 +329,75 @@ class ModelDownloadService : Service() {
                         } catch (e: Exception) {
                             if (cancelled.get()) ModelDownloadResult.Cancelled
                             else ModelDownloadResult.Failed(null, e.message ?: e.javaClass.simpleName)
+                        } finally {
+                            AgentStorageLayout.fromRootfsDir(rootfsDir)?.modelsDir?.let { modelsDir ->
+                                if (modelsDir.isDirectory) {
+                                    runCatching { AgentModelsLock.lockReadOnly(modelsDir) }
+                                }
+                            }
                         }
 
-                    val now = System.currentTimeMillis()
-                    when (result) {
-                        is ModelDownloadResult.Installed -> {
-                            val sec = (result.elapsedMs.coerceAtLeast(1L)) / 1000.0
-                            val mibPerSec = (result.transferredBytes.toDouble() / ModelDownloadPlan.BYTES_PER_MIB) / sec
-                            android.util.Log.i(
-                                TAG,
-                                String.format(
-                                    Locale.US,
-                                    "tensorfold-download: installed %s path=%s total=%d transferred=%d elapsed_ms=%d rate=%.2f MiB/s",
-                                    model.id,
-                                    result.finalDir.absolutePath,
-                                    result.totalBytes,
-                                    result.transferredBytes,
-                                    result.elapsedMs,
-                                    mibPerSec,
-                                ),
-                            )
-                            _state.value =
-                                ModelDownloadState.Completed(
-                                    modelId = model.id,
-                                    modelName = model.name,
-                                    totalBytes = result.totalBytes,
-                                    transferredBytes = result.transferredBytes,
-                                    elapsedMs = result.elapsedMs,
-                                    atMs = now,
+                    val currentWorker = workerThread
+                    val replacedByNewerDownload = currentWorker != null && currentWorker !== Thread.currentThread()
+                    if (!replacedByNewerDownload) {
+                        val now = System.currentTimeMillis()
+                        when (result) {
+                            is ModelDownloadResult.Installed -> {
+                                val sec = (result.elapsedMs.coerceAtLeast(1L)) / 1000.0
+                                val mibPerSec = (result.transferredBytes.toDouble() / ModelDownloadPlan.BYTES_PER_MIB) / sec
+                                android.util.Log.i(
+                                    TAG,
+                                    String.format(
+                                        Locale.US,
+                                        "tensorfold-download: installed %s path=%s total=%d transferred=%d elapsed_ms=%d rate=%.2f MiB/s",
+                                        model.id,
+                                        result.finalDir.absolutePath,
+                                        result.totalBytes,
+                                        result.transferredBytes,
+                                        result.elapsedMs,
+                                        mibPerSec,
+                                    ),
                                 )
-                        }
-                        ModelDownloadResult.Cancelled -> {
-                            val staged = ModelDownloadPlan.scanStagedBytes(model, rootfsDir)
-                            val total = model.download?.totalBytes ?: 0L
-                            android.util.Log.i(
-                                TAG,
-                                "tensorfold-download: cancelled ${model.id} staged=$staged/$total",
-                            )
-                            _state.value =
-                                ModelDownloadState.Cancelled(
-                                    modelId = model.id,
-                                    modelName = model.name,
-                                    stagedBytes = staged,
-                                    totalBytes = total,
-                                    atMs = now,
+                                _state.value =
+                                    ModelDownloadState.Completed(
+                                        modelId = model.id,
+                                        modelName = model.name,
+                                        totalBytes = result.totalBytes,
+                                        transferredBytes = result.transferredBytes,
+                                        elapsedMs = result.elapsedMs,
+                                        atMs = now,
+                                    )
+                            }
+                            ModelDownloadResult.Cancelled -> {
+                                val staged = ModelDownloadPlan.scanStagedBytes(model, rootfsDir)
+                                val total = model.download?.totalBytes ?: 0L
+                                android.util.Log.i(
+                                    TAG,
+                                    "tensorfold-download: cancelled ${model.id} staged=$staged/$total",
                                 )
-                        }
-                        is ModelDownloadResult.Failed -> {
-                            android.util.Log.w(
-                                TAG,
-                                "tensorfold-download: failed ${model.id} file=${result.filePath}: ${result.message}",
-                            )
-                            _state.value =
-                                ModelDownloadState.Failed(
-                                    modelId = model.id,
-                                    modelName = model.name,
-                                    filePath = result.filePath,
-                                    message = result.message,
-                                    atMs = now,
+                                _state.value =
+                                    ModelDownloadState.Cancelled(
+                                        modelId = model.id,
+                                        modelName = model.name,
+                                        stagedBytes = staged,
+                                        totalBytes = total,
+                                        atMs = now,
+                                    )
+                            }
+                            is ModelDownloadResult.Failed -> {
+                                android.util.Log.w(
+                                    TAG,
+                                    "tensorfold-download: failed ${model.id} file=${result.filePath}: ${result.message}",
                                 )
+                                _state.value =
+                                    ModelDownloadState.Failed(
+                                        modelId = model.id,
+                                        modelName = model.name,
+                                        filePath = result.filePath,
+                                        message = result.message,
+                                        atMs = now,
+                                    )
+                            }
                         }
                     }
 
@@ -485,5 +547,58 @@ class ModelDownloadService : Service() {
                 _state.value = ModelDownloadState.Idle
             }
         }
+    }
+}
+
+/** Pure outcome for [ModelDownloadService.onTimeout] under targetSdk 35 `dataSync` limits. */
+internal data class ModelDownloadTimeoutDecision(
+    val cancelWorker: Boolean,
+    val stopForeground: Boolean,
+    val stopSelf: Boolean,
+    val nextState: ModelDownloadState?,
+)
+
+/**
+ * Decides how [ModelDownloadService.onTimeout] terminates a timed-out `dataSync` foreground
+ * service without discarding resumable `.part` files.
+ */
+internal object ModelDownloadTimeoutPolicy {
+    fun decide(
+        currentState: ModelDownloadState,
+        activeModel: ModelEntry?,
+        stagedBytes: Long,
+        nowMs: Long,
+    ): ModelDownloadTimeoutDecision {
+        val nextState =
+            if (currentState.isActive()) {
+                val modelId = activeModel?.id ?: currentState.activeModelId().orEmpty()
+                val modelName =
+                    activeModel?.name ?: when (currentState) {
+                        is ModelDownloadState.Downloading -> currentState.modelName
+                        is ModelDownloadState.Verifying -> currentState.modelName
+                        else -> modelId
+                    }
+                val totalBytes =
+                    activeModel?.download?.totalBytes ?: when (currentState) {
+                        is ModelDownloadState.Downloading -> currentState.progress.totalBytes
+                        is ModelDownloadState.Verifying -> currentState.progress.totalBytes
+                        else -> 0L
+                    }
+                ModelDownloadState.Cancelled(
+                    modelId = modelId,
+                    modelName = modelName,
+                    stagedBytes = stagedBytes.coerceAtLeast(0L),
+                    totalBytes = totalBytes.coerceAtLeast(0L),
+                    atMs = nowMs,
+                )
+            } else {
+                null
+            }
+        return ModelDownloadTimeoutDecision(
+            cancelWorker = currentState.isActive() || activeModel != null,
+            stopForeground = true,
+            stopSelf = true,
+            nextState = nextState,
+        )
     }
 }

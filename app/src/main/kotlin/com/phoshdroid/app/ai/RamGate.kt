@@ -58,6 +58,16 @@ object RamGate {
         return weightsGib + HEADROOM_GIB
     }
 
+    /**
+     * RAM the gate requires for [model]: [ModelEntry.ramGib] plus [HEADROOM_GIB].
+     *
+     * Use this, never [requiredGib] with [ModelEntry.weightsGib], for anything shown to the user. A
+     * llama.cpp entry pages its experts from flash, so its footprint is `resident_gib` (4.5 GiB for
+     * Qwen4-35B-A3B), not its 21.79 GiB of files: deriving the requirement from the file size claimed
+     * 23.29 GiB of free RAM for a model that starts in 6.00 GiB, and contradicted the start dialog.
+     */
+    fun requiredGibFor(model: ModelEntry): Double = requiredGib(model.ramGib)
+
     /** Exact byte threshold corresponding to `(weightsGib + HEADROOM_GIB) GiB`, rounded up. */
     fun requiredBytes(weightsGib: Double): Long =
         ceil(requiredGib(weightsGib) * BYTES_PER_GIB).toLong()

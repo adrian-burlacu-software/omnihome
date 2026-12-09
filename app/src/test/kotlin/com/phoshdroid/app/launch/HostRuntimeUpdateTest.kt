@@ -39,6 +39,51 @@ class HostRuntimeUpdateTest {
         assertTrue(parent.listFiles()!!.isEmpty())
     }
 
+    @Test fun `the payload is unpacked straight from the asset with no copy beside the stage`() {
+        val parent = File(directory, "host-runtime")
+        var during = emptyList<String>()
+        HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { input, target ->
+            assertArrayEquals(payload, input.readBytes())
+            during = parent.list()!!.sorted()
+            extracted(target)
+        }
+        assertEquals(listOf(".stage-${manifest().sha256}"), during)
+    }
+
+    @Test fun `a payload that changes between verification and unpacking is not published`() {
+        val parent = File(directory, "host-runtime")
+        var opened = 0
+        assertThrows(IllegalStateException::class.java) {
+            HostRuntimeUpdate(parent).prepare(
+                manifest(),
+                { if (opened++ == 0) payload.inputStream() else ByteArray(payload.size).inputStream() },
+            ) { input, target ->
+                input.readBytes()
+                extracted(target)
+            }
+        }
+        assertEquals(2, opened)
+        assertTrue(parent.listFiles()!!.isEmpty())
+    }
+
+    @Test fun `an extractor that closes the payload unread is not published`() {
+        val parent = File(directory, "host-runtime")
+        assertThrows(IllegalStateException::class.java) {
+            HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { input, target ->
+                input.close()
+                extracted(target)
+            }
+        }
+        assertTrue(parent.listFiles()!!.isEmpty())
+    }
+
+    @Test fun `a payload copy left by an older build is removed`() {
+        val parent = File(directory, "host-runtime").apply { mkdir() }
+        File(parent, ".download-${manifest().sha256}").writeText("stale copy")
+        HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { _, target -> extracted(target) }
+        assertEquals(listOf(manifest().sha256), parent.list()!!.toList())
+    }
+
     @Test fun `interrupted extraction keeps the previous version and retries cleanly`() {
         val parent = File(directory, "host-runtime")
         val update = HostRuntimeUpdate(parent)
@@ -66,19 +111,33 @@ class HostRuntimeUpdateTest {
         assertEquals("keep", File(outside, "user.txt").readText())
     }
 
-    @Test fun `a symlink parent or existing unverified runtime is rejected`() {
+    @Test fun `a symlink parent is rejected while an incomplete live dir or live symlink is cleared and replaced`() {
         val outside = File(directory, "preserved").apply { mkdir() }
+        File(outside, "user.txt").writeText("keep")
         val parent = File(directory, "host-runtime")
         Files.createSymbolicLink(parent.toPath(), outside.toPath())
         assertThrows(IllegalStateException::class.java) {
             HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { _, target -> extracted(target) }
         }
         Files.delete(parent.toPath())
+
+        // An incomplete live directory (even with a read-only subdir) is deleted and replaced cleanly.
         val live = File(parent, manifest().sha256).apply { mkdirs() }
-        File(live, "existing.txt").writeText("keep")
-        assertThrows(IllegalStateException::class.java) {
-            HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { _, target -> extracted(target) }
-        }
-        assertEquals("keep", File(live, "existing.txt").readText())
+        val roDir = File(live, "bin").apply { mkdirs() }
+        File(roDir, "partial.txt").writeText("incomplete")
+        roDir.setWritable(false)
+        val result = HostRuntimeUpdate(parent).prepare(manifest(), { payload.inputStream() }) { _, target -> extracted(target) }
+        assertEquals(live, result)
+        assertEquals(live, HostRuntimeUpdate(parent).installed(manifest()))
+        assertFalse(File(live, "bin/partial.txt").exists())
+
+        // A stale symlink at live is unlinked without touching files in its target.
+        val next = "next archive after symlink".toByteArray()
+        val nextManifest = manifest(next)
+        val liveLink = File(parent, nextManifest.sha256)
+        Files.createSymbolicLink(liveLink.toPath(), outside.toPath())
+        val nextResult = HostRuntimeUpdate(parent).prepare(nextManifest, { next.inputStream() }) { _, target -> extracted(target) }
+        assertEquals(liveLink, nextResult)
+        assertEquals("keep", File(outside, "user.txt").readText())
     }
 }

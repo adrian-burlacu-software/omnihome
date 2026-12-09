@@ -39,6 +39,16 @@ log() {
     printf 'omdroid-share: %s\n' "$*"
 }
 
+# True when two files hold the same bytes. The guest image has no diffutils, so
+# there is no cmp to ask; coreutils answers, as in complete/omdroid-bwrap.sh.
+same_bytes() { # a b
+    [ -f "$1" ] && [ -f "$2" ] || return 1
+    local a b
+    a="$(sha256sum < "$1")" || return 1
+    b="$(sha256sum < "$2")" || return 1
+    [ -n "$a" ] && [ "$a" = "$b" ]
+}
+
 mkdir -p "$state" || exit 0
 
 add_bookmark() {
@@ -70,7 +80,7 @@ remove_bookmark() {
     our=$(cat "$owned")
     tmp=$(mktemp "$state/bookmarks.XXXXXX") || return 1
     awk -v our="$our" '$0 != our { print }' "$bookmarks" > "$tmp"
-    if cmp -s "$tmp" "$bookmarks"; then
+    if same_bytes "$tmp" "$bookmarks"; then
         log "bookmark no longer ours (edited or gone); leaving it"
     else
         cat "$tmp" > "$bookmarks"

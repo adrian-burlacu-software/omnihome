@@ -1,5 +1,7 @@
 package com.phoshdroid.app.ai
 
+import com.phoshdroid.app.storage.AgentModelsLock
+import com.phoshdroid.app.storage.AgentStorageLayout
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -35,17 +37,33 @@ private class VerificationMismatchException(
 /**
  * Pure-JVM resumable downloader, verifier and atomic installer for TensorFold checkpoints.
  *
- * Downloads every file into `<rootfs>/home/omarchy/models/.staging/<dir>/<file>.part`, verifies
- * byte length everywhere and SHA-256 wherever the catalogue pins one, promotes verified files
- * inside `.staging/<dir>/`, and finally performs a single atomic directory rename to
- * `<rootfs>/home/omarchy/models/<dir>`.
+ * Downloads every file into `[ModelDownloadPlan.modelsRootDir]/.staging/<dir>/<file>.part`
+ * (`filesDir/models/agent/.staging/<dir>/` in production), verifies byte length everywhere and
+ * SHA-256 wherever the catalogue pins one, promotes verified files inside `.staging/<dir>/`, and
+ * finally performs a single atomic directory rename to `[ModelDownloadPlan.modelsRootDir]/<dir>`.
+ *
+ * When targeting the externalized app-private models directory, wraps models-root mutations in
+ * [AgentModelsLock.withWritable] and restores the POSIX read-only lock (`0555`/`0444`) immediately
+ * afterwards (leaving `.staging` writable for `.part` resume).
  */
 class ModelDownloader(
     private val baseUrl: String = ModelDownloadSpec.HUGGINGFACE_BASE_URL,
     private val sleepFn: (Long) -> Unit = Thread::sleep,
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val isTargetServed: (String) -> Boolean = { false },
+    private val lockModelsReadOnly: Boolean? = null,
 ) {
+    private fun <T> withModelsRootWritable(
+        modelsRoot: File,
+        manageReadOnlyLock: Boolean,
+        block: () -> T,
+    ): T =
+        if (manageReadOnlyLock) {
+            AgentModelsLock.withWritable(modelsRoot, block)
+        } else {
+            block()
+        }
+
     fun downloadAndInstall(
         model: ModelEntry,
         rootfsDir: File,
@@ -58,8 +76,10 @@ class ModelDownloader(
                 ?: return ModelDownloadResult.Failed(null, "${model.name} has no download metadata in models.json.")
         val totalBytes = spec.totalBytes
         val totalFiles = spec.files.size
+        val modelsRoot = ModelDownloadPlan.modelsRootDir(rootfsDir)
         val stagingDir = ModelDownloadPlan.modelStagingDir(rootfsDir, model.path)
         val finalDir = ModelDownloadPlan.modelFinalDir(rootfsDir, model.path)
+        val manageReadOnlyLock = lockModelsReadOnly ?: (AgentStorageLayout.fromRootfsDir(rootfsDir) != null)
         val startedAtMs = clockMs()
 
         if (isTargetServed(model.path)) {
@@ -68,7 +88,18 @@ class ModelDownloader(
                 "Cannot install ${model.name} while a session is currently running on ${model.path}.",
             )
         }
-        if (!stagingDir.exists() && !stagingDir.mkdirs()) {
+        val stagingReady =
+            try {
+                withModelsRootWritable(modelsRoot, manageReadOnlyLock) {
+                    stagingDir.exists() || stagingDir.mkdirs()
+                }
+            } catch (e: Exception) {
+                return ModelDownloadResult.Failed(
+                    null,
+                    "Could not prepare staging directory ${stagingDir.path}: ${e.message ?: e.javaClass.simpleName}",
+                )
+            }
+        if (!stagingReady) {
             return ModelDownloadResult.Failed(null, "Could not create staging directory ${stagingDir.path}.")
         }
 
@@ -220,27 +251,27 @@ class ModelDownloader(
             }
 
             if (cancelled.get()) throw DownloadCancelledException()
-            if (isTargetServed(model.path)) {
-                return ModelDownloadResult.Failed(
-                    null,
-                    "Cannot install ${model.name} while a session is currently running on ${model.path}.",
-                )
-            }
-
-            if (finalDir.exists() && !finalDir.deleteRecursively()) {
-                return ModelDownloadResult.Failed(null, "Could not replace existing directory ${finalDir.path}.")
-            }
-            if (!stagingDir.renameTo(finalDir)) {
-                return ModelDownloadResult.Failed(
-                    null,
-                    "Could not move staged model into ${finalDir.path}.",
-                )
-            }
-            // Tidy empty .staging parent if no other partial downloads remain.
-            stagingDir.parentFile?.let { stagingRoot ->
-                if (stagingRoot.isDirectory && stagingRoot.list().isNullOrEmpty()) {
-                    stagingRoot.delete()
+            val promoteError =
+                withModelsRootWritable(modelsRoot, manageReadOnlyLock) {
+                    if (isTargetServed(model.path)) {
+                        return@withModelsRootWritable "Cannot install ${model.name} while a session is currently running on ${model.path}."
+                    }
+                    if (finalDir.exists() && !finalDir.deleteRecursively()) {
+                        return@withModelsRootWritable "Could not replace existing directory ${finalDir.path}."
+                    }
+                    if (!stagingDir.renameTo(finalDir)) {
+                        return@withModelsRootWritable "Could not move staged model into ${finalDir.path}."
+                    }
+                    // Tidy empty .staging parent if no other partial downloads remain.
+                    stagingDir.parentFile?.let { stagingRoot ->
+                        if (stagingRoot.isDirectory && stagingRoot.list().isNullOrEmpty()) {
+                            stagingRoot.delete()
+                        }
+                    }
+                    null
                 }
+            if (promoteError != null) {
+                return ModelDownloadResult.Failed(null, promoteError)
             }
 
             val elapsedMs = (clockMs() - startedAtMs).coerceAtLeast(0L)
@@ -256,6 +287,10 @@ class ModelDownloader(
             return ModelDownloadResult.Failed(e.filePath, e.message ?: "Failed downloading ${e.filePath}")
         } catch (e: Exception) {
             return ModelDownloadResult.Failed(null, e.message ?: e.javaClass.simpleName)
+        } finally {
+            if (manageReadOnlyLock && modelsRoot.isDirectory) {
+                runCatching { AgentModelsLock.lockReadOnly(modelsRoot) }
+            }
         }
     }
 

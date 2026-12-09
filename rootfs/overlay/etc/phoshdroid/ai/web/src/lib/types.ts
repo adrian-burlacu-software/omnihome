@@ -135,10 +135,6 @@ export interface StatusResponse {
   idle_timeout_s?: number | null;
 }
 
-export interface UiPrefs {
-  agent_intro_seen: boolean;
-}
-
 export interface ToolCardState {
   id: string;
   command: string;

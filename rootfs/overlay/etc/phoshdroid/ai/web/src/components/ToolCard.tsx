@@ -1,18 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import {
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  Copy,
-  Loader2,
-  ShieldAlert,
-  Square,
-  Terminal,
-  XCircle,
-  Zap,
-} from 'lucide-react';
+import { Zap } from 'lucide-react';
 import type { ToolCardState, ToolDecision } from '../lib/types.ts';
 import {
   formatApprovalLabel,
@@ -24,23 +11,6 @@ import { copyToClipboard } from '../lib/export.ts';
 interface ToolCardProps {
   card: ToolCardState;
   onDecision: (toolId: string, decision: ToolDecision) => void;
-}
-
-function renderStatusIcon(status: ToolCardState['status']) {
-  switch (status) {
-    case 'pending':
-      return <Clock size={12} aria-hidden="true" />;
-    case 'running':
-      return <Loader2 size={12} className="spin" aria-hidden="true" />;
-    case 'ok':
-      return <CheckCircle2 size={12} aria-hidden="true" />;
-    case 'error':
-      return <XCircle size={12} aria-hidden="true" />;
-    case 'denied':
-      return <ShieldAlert size={12} aria-hidden="true" />;
-    case 'stopped':
-      return <Square size={11} aria-hidden="true" />;
-  }
 }
 
 export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
@@ -82,72 +52,46 @@ export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
       data-tool-root={isRoot ? 'true' : undefined}
       aria-label={`Shell tool${isRoot ? ' (root)' : ''}: ${statusLabel}`}
     >
-      <div className="tool-card__head">
-        <div className="tool-card__title">
-          <Terminal size={14} className="tool-card__icon" aria-hidden="true" />
-          <span className="tool-card__name">Shell</span>
-          {isRoot && (
-            <span className="tool-chip tool-chip--root" title="Runs as fake root through the guest sudo helper">
-              <ShieldAlert size={10} aria-hidden="true" />
-              <span>root</span>
-            </span>
-          )}
-          {card.cwd && (
-            <span className="tool-card__cwd" title={card.cwd}>
-              {card.cwd}
-            </span>
-          )}
-        </div>
-        <div className="tool-card__chips">
-          {approvalLabel && card.status !== 'pending' && (
-            <span
-              className={`tool-chip tool-chip--approval${card.approval === 'auto' ? ' tool-chip--auto' : ''}`}
-            >
-              {card.approval === 'auto' && <Zap size={10} aria-hidden="true" />}
-              {approvalLabel}
-            </span>
-          )}
-          <span className={`tool-chip tool-chip--${card.status}`}>
-            {renderStatusIcon(card.status)}
-            <span>{statusLabel}</span>
-          </span>
-        </div>
+      <div className="tool-card__line">
+        <span className="tool-card__cmd">{card.command}</span>
+        <span className="tool-card__meta">
+          {isRoot && <span>root</span>}
+          {approvalLabel && card.status !== 'pending' && <span>{approvalLabel}</span>}
+          <span className="tool-card__meta-status">{statusLabel}</span>
+          <button
+            type="button"
+            className="tool-card__copy"
+            onClick={handleCopyCommand}
+            aria-label="Copy command"
+            title="Copy command"
+          >
+            {copiedCmd ? 'copied' : 'copy'}
+          </button>
+        </span>
       </div>
 
-      {card.why && (
-        <div className="tool-card__why">
-          <span className="tool-card__why-label">Why:</span> {card.why}
+      {card.cwd && (
+        <div className="tool-card__cwd-line" title={card.cwd}>
+          {card.cwd}
         </div>
       )}
 
-      <div className="tool-card__cmd-wrap">
-        <pre className="tool-card__cmd">
-          <code>{card.command}</code>
-        </pre>
-        <button
-          type="button"
-          className="tool-card__copy"
-          onClick={handleCopyCommand}
-          aria-label="Copy command"
-          title="Copy command"
-        >
-          {copiedCmd ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-        </button>
-      </div>
+      {card.why && (
+        <div className="tool-card__why">
+          <span className="tool-card__why-label">why:</span> {card.why}
+        </div>
+      )}
 
       {isRoot && (
         <div className="tool-card__root-banner" role="note">
-          <ShieldAlert size={13} aria-hidden="true" />
-          <span className="tool-card__root-banner-text">
-            {card.status === 'pending' ? 'Wants to run as root' : 'Root command'}
-          </span>
+          <span>{card.status === 'pending' ? 'wants to run as root' : 'root command'}</span>
           <span className="tool-card__root-via">via the guest sudo helper</span>
         </div>
       )}
 
       {card.protocolViolation && (
         <div className="tool-card__note" role="note">
-          Protocol note: {card.protocolViolation.replace(/_/g, ' ')}
+          protocol note: {card.protocolViolation.replace(/_/g, ' ')}
         </div>
       )}
 
@@ -155,7 +99,7 @@ export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
         <div className="tool-card__actions">
           <button
             type="button"
-            className="btn btn--primary"
+            className="btn btn--primary btn--xs"
             disabled={card.deciding || card.decisionExpired}
             onClick={() => onDecision(card.id, 'approve')}
           >
@@ -163,26 +107,28 @@ export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
           </button>
           <button
             type="button"
-            className="btn btn--danger-outline"
+            className="btn btn--danger btn--xs"
             disabled={card.deciding || card.decisionExpired}
             onClick={() => onDecision(card.id, 'deny')}
           >
             Deny
           </button>
           {isRoot ? (
-            <span className="tool-card__root-why">Root commands always ask; auto-run is not available.</span>
+            <span className="tool-card__root-why">
+              root commands always ask; auto-run is not available.
+            </span>
           ) : (
             <button
               type="button"
-              className="btn btn--accent-outline"
+              className="btn btn--ghost btn--xs"
               disabled={card.deciding || card.decisionExpired}
               onClick={() => onDecision(card.id, 'auto')}
             >
-              <Zap size={13} aria-hidden="true" />
-              <span>Auto-run this chat</span>
+              <Zap size={12} aria-hidden="true" />
+              <span>auto-run this chat</span>
             </button>
           )}
-          {card.deciding && <span className="tool-card__deciding">Sending decision…</span>}
+          {card.deciding && <span className="tool-card__deciding">sending decision…</span>}
         </div>
       )}
 
@@ -200,12 +146,10 @@ export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
             aria-expanded={expanded}
             onClick={() => setExpanded((prev) => !prev)}
           >
-            {expanded ? (
-              <ChevronDown size={14} aria-hidden="true" />
-            ) : (
-              <ChevronRight size={14} aria-hidden="true" />
-            )}
-            <span>Output</span>
+            <span className="tool-card__output-glyph" aria-hidden="true">
+              {expanded ? '▾' : '▸'}
+            </span>
+            <span>output</span>
             <span className="tool-card__output-summary">{formatOutputSummary(card.output)}</span>
           </button>
           {expanded && (

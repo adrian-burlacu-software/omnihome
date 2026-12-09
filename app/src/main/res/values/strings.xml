@@ -132,24 +132,32 @@
     <!-- Launcher icon label inside the Omnihome APK (overridden to "Omnihome Agent" in the standalone flavour). -->
     <string name="tensorfold_launcher_label">Omnihome Agent</string>
     <string name="tensorfold_label">Omnihome Agent</string>
+    <!-- Masthead: brand left, mode and live clock right (caps applied in the layout). -->
+    <string name="tf_masthead_brand">Omnihome</string>
+    <string name="tf_masthead_agent">Agent</string>
+    <string name="tf_masthead_clock">%1$s · %2$s</string>
+    <string name="tf_status_dot" translatable="false">●</string>
     <string name="tf_notification_title">Omnihome Agent is running</string>
     <string name="tf_notification_text">Local inference session active</string>
     <string name="tf_notification_text_model">Running %1$s</string>
-    <string name="tf_action_start">Start</string>
-    <string name="tf_action_stop">Stop</string>
-    <string name="tf_status_stopped">Session stopped · Engine offline</string>
-    <string name="tf_status_extracting">Preparing guest environment\u2026</string>
-    <string name="tf_status_starting">Session starting · Starting engine\u2026</string>
-    <string name="tf_status_waiting_engine">Session running · Waiting for engine\u2026</string>
-    <string name="tf_status_waiting_proxy">Session running · Waiting for chat UI\u2026</string>
-    <string name="tf_status_ready">Session running · Engine answering</string>
-    <string name="tf_status_exited">Session stopped (exit %1$d)</string>
-    <string name="tf_status_timeout">Engine did not answer in time</string>
-    <string name="tf_free_ram">Free RAM: %1$.2f GiB / %2$.2f GiB total</string>
+    <string name="tf_glyph_start" translatable="false">▶</string>
+    <string name="tf_glyph_stop" translatable="false">■</string>
+    <string name="tf_cd_start_session">Start session</string>
+    <string name="tf_cd_stop_session">Stop session</string>
+    <string name="tf_state_starting">Starting</string>
+    <string name="tf_status_stopped">Stopped</string>
+    <string name="tf_status_starting">Starting</string>
+    <string name="tf_status_running">Running</string>
+    <string name="tf_status_error">Error</string>
+    <string name="tf_free_ram">%1$.2f GiB free</string>
+    <string name="tf_engine_line_none">No model selected</string>
+    <string name="tf_action_chat">Open chat</string>
+    <string name="tf_status_in_use">In use</string>
     <string name="tf_ram_warn_title">Low free RAM</string>
     <string name="tf_action_start_anyway">Start anyway</string>
     <string name="tf_models_heading">Models</string>
     <string name="tf_model_weights">%1$.2f GiB weights · needs at least %2$.2f GiB free RAM</string>
+    <string name="tf_model_weights_paged">%1$.2f GiB on disk · %2$.2f GiB resident with the expert pager · needs at least %3$.2f GiB free RAM</string>
     <string name="tf_model_details">%1$s · %2$s · %3$s</string>
     <string name="tf_model_details_not_installed">%1$s · %2$s · %3$s · %4$s</string>
     <string name="tf_status_not_installed">Not installed</string>
@@ -163,11 +171,14 @@
     <string name="tf_progress_starting_session">Starting Omnihome Agent session\u2026</string>
     <string name="tf_progress_waiting_engine">Waiting for Omnihome Agent engine to load weights\u2026</string>
     <string name="tf_progress_waiting_proxy">Waiting for local chat server on 127.0.0.1:8081\u2026</string>
+    <string name="tf_progress_opening_chat">Opening chat\u2026</string>
+    <string name="tf_splash_loading_cd">Loading</string>
     <string name="tf_error_catalogue">Could not load model catalogue: %1$s</string>
     <string name="tf_error_no_model">Select a model before starting.</string>
     <string name="tf_error_extract_bootstrap">Failed to extract Termux environment.</string>
     <string name="tf_error_extract_rootfs">Failed to extract guest image.</string>
     <string name="tf_error_exited">Omnihome Agent exited with code %1$d.</string>
+    <string name="tf_error_stopped">Omnihome Agent session stopped unexpectedly.</string>
     <string name="tf_error_timeout">Omnihome Agent did not become ready within 2 minutes. Check that vulkan_tf and the selected model are installed.</string>
     <string name="tf_error_webview">Could not load local chat page: %1$s</string>
     <string name="tf_copy_hint">Tap error details to copy</string>
@@ -195,17 +206,50 @@
     <string name="tf_download_resumable_detail">Resumable · %1$s</string>
     <string name="tf_download_file_detail">%1$s · %2$s (%3$d/%4$d)</string>
     <string name="tf_download_confirm_title">Download %1$s?</string>
-    <string name="tf_download_confirm_body">Repository: %1$s\nRevision: %2$s\nLicence: %3$s\nDownload size: %4$s (%5$d files)\nDestination: ~/models/%6$s</string>
+    <string name="tf_download_confirm_body">Repository: %1$s\nRevision: %2$s\nLicence: %3$s\nDownload size: %4$s (%5$d files)\nDestination: app model storage (models/agent/%6$s, read-only in guest)</string>
     <string name="tf_metered_title">Mobile / metered data</string>
     <string name="tf_delete_confirm_title">Delete %1$s?</string>
-    <string name="tf_delete_confirm_body">Remove ~/models/%1$s (%2$s) from this device? You can download it again later.</string>
+    <string name="tf_delete_confirm_body">Remove %1$s (%2$s) from app model storage on this device? You can download it again later.</string>
     <string name="tf_delete_running_title">Stop session and delete?</string>
-    <string name="tf_delete_running_body">%1$s\n\nStopping the session will unload the engine and remove ~/models/%2$s.</string>
+    <string name="tf_delete_running_body">%1$s\n\nStopping the session will unload the engine and remove %2$s from app model storage.</string>
     <string name="tf_discard_confirm_title">Discard partial download?</string>
     <string name="tf_discard_confirm_body">Remove staged files for %1$s (%2$s)? You will start from 0%% next time.</string>
     <string name="tf_model_installed_toast">%1$s verified and installed</string>
+    <string name="tf_models_migrated_toast">Moved %1$d model(s) (%2$s) to protected app storage</string>
     <string name="tf_model_deleted_toast">Deleted %1$s</string>
     <string name="tf_model_stopped_deleted_toast">Stopped session and deleted %1$s</string>
     <string name="tf_download_delete_failed">Could not delete %1$s: %2$s</string>
     <string name="tf_model_details_downloadable">%1$s · %2$s · %3$s · %4$s download</string>
+
+    <!-- Native voice output controls -->
+    <string name="tf_voice_heading">Voice</string>
+    <string name="tf_voice_status_checking">Checking</string>
+    <string name="tf_voice_status_unavailable">Unavailable</string>
+    <string name="tf_voice_checking">Checking installed speech engines\u2026</string>
+    <string name="tf_voice_change">Choose \u203A</string>
+    <string name="tf_voice_summary_auto">Auto · %1$s · %2$s</string>
+    <string name="tf_voice_summary_auto_engine_only">Auto · %1$s</string>
+    <string name="tf_voice_summary_manual">%1$s · %2$s</string>
+    <string name="tf_voice_summary_unavailable">Speech output unavailable on this device</string>
+    <string name="tf_voice_badge_auto">Auto · %1$s</string>
+    <string name="tf_voice_poor_quality_notice">Best installed voice is %1$s quality — open system TTS settings to install or enable a higher-quality engine.</string>
+    <string name="tf_voice_unavailable_notice">No usable speech engine was found. Open system TTS settings to install one.</string>
+    <string name="tf_voice_open_tts_settings">TTS settings</string>
+    <string name="tf_voice_sheet_title">Voice</string>
+    <string name="tf_voice_allow_network">Allow network voices</string>
+    <string name="tf_voice_allow_network_hint">Prefer cloud voices when online</string>
+    <string name="tf_voice_auto_title">Auto</string>
+    <string name="tf_voice_auto_subtitle">Currently: %1$s · %2$s (%3$s)</string>
+    <string name="tf_voice_auto_subtitle_engine">Currently: %1$s (engine default)</string>
+    <string name="tf_voice_auto_subtitle_pending">Picks the best installed voice automatically</string>
+    <string name="tf_voice_engine_header_default">%1$s · system default</string>
+    <string name="tf_voice_engine_loading">Loading voices\u2026</string>
+    <string name="tf_voice_engine_failed">Could not load voices from this engine</string>
+    <string name="tf_voice_engine_no_voices">No selectable voices reported (uses engine default)</string>
+    <string name="tf_voice_active_meta">Active · %1$s</string>
+    <string name="tf_voice_speak_sample">Speak sample</string>
+    <string name="tf_voice_done">Done</string>
+    <string name="tf_voice_log_heading">Voice log</string>
+    <string name="tf_voice_show_all_languages">Show all languages (%1$d)</string>
+    <string name="tf_voice_show_device_language">Show device language only</string>
 </resources>

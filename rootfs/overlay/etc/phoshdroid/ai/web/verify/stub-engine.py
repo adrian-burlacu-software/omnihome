@@ -46,6 +46,17 @@ SCRIPTS = {
     "markdown": (chunks(MARKDOWN), 0.01),
     "How do I check free disk space?": (chunks(MARKDOWN), 0.01),
     "long-stream": (["part%d " % i for i in range(1, 400)], 0.05),
+    # Four sentences of prose for the streaming-speech probe: the first chunk goes at the first
+    # sentence end (12 words), the rest follow as each sentence completes.
+    "speech-stream": (
+        chunks(
+            "Checking the disk is the first step and it takes two commands. "
+            "Run df -h to see every mount and its free space. "
+            "Then du -sh sorts the biggest folders for you. "
+            "Delete carefully and empty the trash afterwards."
+        ),
+        0.04,
+    ),
     "mixed": (chunks("Sure, this prints the kernel:\n\n" + tool_block("uname -a", "show the kernel")), 0.01),
     "run-ok": ([tool_block("echo verify-ok", "prove the approve path")], 0.0),
     "run-fail": ([tool_block("ls /definitely-missing-dir", "show a failing command")], 0.0),
@@ -53,8 +64,91 @@ SCRIPTS = {
     "run-stop": ([tool_block("echo never-runs", "stopped while pending")], 0.0),
     "Which kernel is this phone running?": (
         [tool_block("uname -srm", "read the kernel release and architecture")], 0.0),
+    "voice-final-only": (
+        chunks(
+            "<think>Internal reasoning about checking the kernel version.</think>\n"
+            + tool_block("echo kernel-raw-output-42", "check kernel for speech test"),
+            15,
+        ),
+        0.01,
+    ),
+    "work-mask-demo": (
+        chunks(
+            "<think>Inspecting system state before running the check.</think>\n"
+            + tool_block("echo mask-step-ok", "verify masked working step"),
+            18,
+        ),
+        0.01,
+    ),
+    "work-mask-hold": (
+        [
+            "<think>",
+            "Holding ",
+            "still ",
+            "under ",
+            "reduced ",
+            "motion ",
+            "for ",
+            "the ",
+            "harness ",
+            "check.",
+            "</think>\n",
+            "Held cleanly under reduced motion.",
+        ],
+        0.15,
+    ),
 }
 FOLLOW_UP = (["The command ", "finished; ", "its output is above."], 0.02)
+FOLLOW_UPS = {
+    "voice-final-only": (
+        chunks(
+            "<think>The command printed kernel-raw-output-42. Now summarize cleanly.</think>\n"
+            "The **system** is healthy.\n\n"
+            "```bash\necho never-speak-this-code\n```\n\n"
+            "See [status docs](https://example.com/status) or run `uptime`.",
+            11,
+        ),
+        0.01,
+    ),
+    "work-mask-demo": (
+        [
+            "<think>",
+            "Reading ",
+            "the ",
+            "command ",
+            "output ",
+            "mask-step-ok ",
+            "carefully ",
+            "and ",
+            "verifying ",
+            "disk ",
+            "headroom ",
+            "and ",
+            "service ",
+            "status ",
+            "before ",
+            "replying ",
+            "to ",
+            "the ",
+            "user.",
+            "</think>\n",
+            "The ",
+            "system ",
+            "check ",
+            "succeeded. ",
+            "All ",
+            "services ",
+            "are ",
+            "nominal ",
+            "and ",
+            "disk ",
+            "headroom ",
+            "is ",
+            "healthy.",
+        ],
+        0.16,
+    ),
+}
 
 # The root flag only exists in the v2 JSON tool schema.
 if TOOL_STYLE == "json":
@@ -72,7 +166,9 @@ def pick_reply(messages):
             continue
         key = str(msg.get("content") or "").strip()
         if key in SCRIPTS:
-            return SCRIPTS[key] if pos == len(messages) - 1 else FOLLOW_UP
+            if pos == len(messages) - 1:
+                return SCRIPTS[key]
+            return FOLLOW_UPS.get(key, FOLLOW_UP)
     last = ""
     for msg in reversed(messages):
         if msg.get("role") == "user":

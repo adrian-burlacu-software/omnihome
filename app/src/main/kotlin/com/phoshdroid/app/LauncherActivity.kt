@@ -65,6 +65,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import java.io.File
 
 class LauncherActivity : AppCompatActivity() {
@@ -525,111 +528,9 @@ class LauncherActivity : AppCompatActivity() {
             logLaunch("stopped previous session")
         }
 
-        // Phase 1: Extract Termux bootstrap
-        val bootstrapDir = File(filesDir, "usr")
-        // The marker is the whole readiness test: the host no longer ships a
-        // compositor, so there is no weston library to check for.
-        val prefixReady = File(bootstrapDir, ".extraction_complete").exists()
-        if (!prefixReady) {
-            showProgress(getString(R.string.extracting_termux))
-            progressBar.isIndeterminate = true
-            val extracted =
-                withContext(Dispatchers.IO) {
-                    GuestImageInstaller.installFresh(
-                        bootstrapDir, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
-                        { assets.open("bootstrap.bin") }, extractor,
-                    )
-                }
-            if (!extracted) {
-                showError("Failed to extract Termux environment.")
-                return false
-            }
-        }
-        logLaunch("prefix-extracted already=$prefixReady")
-        // The prefix contains user guest roots. Update managed host binaries in
-        // a separate versioned directory instead of extracting over that tree.
-        try {
-            withContext(Dispatchers.IO) {
-                val manifest = assets.open(HostRuntimeUpdate.MANIFEST_ASSET).use(HostRuntimeUpdate.Manifest::read)
-                HostRuntimeUpdate(File(filesDir, "host-runtime")).prepare(manifest, { assets.open("bootstrap.bin") }) { input, target ->
-                    GuestImageInstaller.installFresh(
-                            target, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
-                            { input }, extractor,
-                        )
-                }
-                logLaunch("host-runtime-ready ${manifest.sha256.take(12)}")
-            }
-        } catch (error: Exception) {
-            android.util.Log.e("Phoshdroid", "Host runtime update failed", error)
-            showError(getString(R.string.error_host_runtime_update))
-            return false
-        }
-        // Create symlinks from prefix/bin to native lib dir binaries
-        // (native lib dir is the only place Android allows exec)
-        val nativeLibDir = applicationInfo.nativeLibraryDir
-        withContext(Dispatchers.IO) {
-            val binDir = File(bootstrapDir, "bin")
-            binDir.mkdirs()
-            mapOf("bash" to "libbash.so", "proot" to "libproot.so").forEach { (name, soName) ->
-                val link = File(binDir, name)
-                val target = File(nativeLibDir, soName)
-                if (target.exists() && !link.exists()) {
-                    Runtime.getRuntime().exec(arrayOf("ln", "-sf", target.absolutePath, link.absolutePath)).waitFor()
-                }
-            }
-        }
-
-        // Phase 2: Extract pmOS rootfs directly into proot's expected location.
-        // The previous two-phase "extract to files/rootfs/, then rename-move
-        // into files/usr/var/lib/.../postmarketos/" layout was fragile — if
-        // the process was killed between extraction and rename (display-shift
-        // restart, OOM kill, etc.), subsequent launches found rootfsDir
-        // already present, skipped the move, and left a half-populated rootfs
-        // that hung phosh at "Preparing your desktop".
+        // Phases 1 and 2: the Termux prefix with its host runtime, and the guest image.
         val prefixDir = "$filesDir/usr"
-        withContext(Dispatchers.IO) { GuestRuntimeAccess.rejectUnconfirmed(applicationContext) }
-        var rootfsDir = GuestRuntimeAccess.selectedRoot(this)
-        if (!File(rootfsDir, ".extraction_complete").exists()) {
-            showProgress(getString(R.string.extracting_rootfs))
-
-            val availableBytes = StatFs(filesDir.absolutePath).availableBytes
-            // The Omarchy guest is ~900 MB as a zstd asset and ~3.4 GB extracted;
-            // the required free space is a per-flavour BuildConfig value because an
-            // agent APK ships a much smaller guest than the desktop one.
-            val requiredBytes = BuildConfig.GUEST_IMAGE_REQUIRED_BYTES
-            if (availableBytes < requiredBytes) {
-                showError(
-                    getString(
-                        R.string.error_no_space,
-                        formatSize(requiredBytes),
-                        formatSize(availableBytes),
-                    ),
-                )
-                return false
-            }
-
-            progressBar.isIndeterminate = true
-            rootfsDir.mkdirs()
-            // Clean up any leftover staging dir from older APK versions that
-            // used the two-phase layout, plus the pmOS guest from the Phosh
-            // build, so we reclaim that disk space.
-            withContext(Dispatchers.IO) {
-                File(filesDir, "rootfs").deleteRecursively()
-                File(prefixDir, "var/lib/proot-distro/installed-rootfs/postmarketos").deleteRecursively()
-            }
-            val extracted =
-                withContext(Dispatchers.IO) {
-                    // GUEST_IMAGE_ASSET is rootfs.bin in every flavour that has desktop
-                    // mode (the tensorfold APK removes LauncherActivity from its manifest).
-                    GuestRuntimeAccess.prepareFreshRoot(this@LauncherActivity, rootfsDir)
-                }
-            if (!extracted) {
-                showError("Failed to extract the guest image.")
-                return false
-            }
-        }
-
-        logLaunch("rootfs-extracted")
+        var rootfsDir = extractHostAndGuest(filesDir, extractor) ?: return false
         // Never mix a new native overlay with the old guest's libraries. A
         // complete dependency migration must finish before either is updated.
         var desktopUpdate: DesktopUpdate? = null
@@ -981,6 +882,143 @@ class LauncherActivity : AppCompatActivity() {
         }
         forwardToMainActivity()
         return true
+    }
+
+    /**
+     * Phases 1 and 2 of a launch: the Termux prefix with its versioned host runtime, and
+     * the guest image. Each is skipped when its marker is there, which is every launch but
+     * the first.
+     *
+     * On a first start all three are unpacked, and they share no file: the guest root is
+     * its own directory under the prefix, and the host runtime is beside it. So the guest
+     * image, by far the longest of the three, starts first and unpacks while the host side
+     * is prepared, instead of waiting behind it.
+     *
+     * Returns the guest root, or null when an error screen is already showing.
+     */
+    private suspend fun extractHostAndGuest(filesDir: File, extractor: AssetExtractor): File? = coroutineScope {
+        val bootstrapDir = File(filesDir, "usr")
+        // The marker is the whole readiness test: the host no longer ships a
+        // compositor, so there is no weston library to check for.
+        val prefixReady = File(bootstrapDir, ".extraction_complete").exists()
+        val hostManifest =
+            try {
+                withContext(Dispatchers.IO) {
+                    assets.open(HostRuntimeUpdate.MANIFEST_ASSET).use(HostRuntimeUpdate.Manifest::read)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                android.util.Log.e("Phoshdroid", "Host runtime update failed", error)
+                showError(getString(R.string.error_host_runtime_update))
+                return@coroutineScope null
+            }
+
+        // Phase 2 is decided first so that it can run beside phase 1. The guest goes
+        // directly into proot's expected location: the old "extract to files/rootfs/, then
+        // rename-move" layout left a half-populated rootfs when the process was killed
+        // between the two steps.
+        withContext(Dispatchers.IO) { GuestRuntimeAccess.rejectUnconfirmed(applicationContext) }
+        val rootfsDir = GuestRuntimeAccess.selectedRoot(this@LauncherActivity)
+        var guestImage: Deferred<Boolean>? = null
+        if (!File(rootfsDir, ".extraction_complete").exists()) {
+            showProgress(getString(R.string.extracting_rootfs))
+
+            // On a first start the prefix and the host runtime are written while the image
+            // unpacks, so their space is asked for up front too: the bootstrap twice.
+            val hostBytes = if (prefixReady) 0L else 2 * hostManifest.expandedBytes + 64L * 1024 * 1024
+            val availableBytes = StatFs(filesDir.absolutePath).availableBytes
+            // The Omarchy guest is ~900 MB as a zstd asset and ~3.4 GB extracted;
+            // the required free space is a per-flavour BuildConfig value because an
+            // agent APK ships a much smaller guest than the desktop one.
+            val requiredBytes = BuildConfig.GUEST_IMAGE_REQUIRED_BYTES + hostBytes
+            if (availableBytes < requiredBytes) {
+                showError(
+                    getString(
+                        R.string.error_no_space,
+                        formatSize(requiredBytes),
+                        formatSize(availableBytes),
+                    ),
+                )
+                return@coroutineScope null
+            }
+
+            progressBar.isIndeterminate = true
+            rootfsDir.mkdirs()
+            // Clean up any leftover staging dir from older APK versions that
+            // used the two-phase layout, plus the pmOS guest from the Phosh
+            // build, so we reclaim that disk space.
+            withContext(Dispatchers.IO) {
+                File(filesDir, "rootfs").deleteRecursively()
+                File(bootstrapDir, "var/lib/proot-distro/installed-rootfs/postmarketos").deleteRecursively()
+            }
+            // GUEST_IMAGE_ASSET is rootfs.bin in every flavour that has desktop
+            // mode (the tensorfold APK removes LauncherActivity from its manifest).
+            guestImage =
+                async(Dispatchers.IO) {
+                    GuestRuntimeAccess.prepareFreshRoot(this@LauncherActivity, rootfsDir, hostBytes)
+                }
+        }
+
+        // Phase 1: the Termux prefix.
+        if (!prefixReady) {
+            if (guestImage == null) {
+                showProgress(getString(R.string.extracting_termux))
+                progressBar.isIndeterminate = true
+            }
+            val extracted =
+                withContext(Dispatchers.IO) {
+                    GuestImageInstaller.installFresh(
+                        bootstrapDir, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
+                        { assets.open("bootstrap.bin") }, extractor,
+                    )
+                }
+            if (!extracted) {
+                showError("Failed to extract Termux environment.")
+                return@coroutineScope null
+            }
+        }
+        logLaunch("prefix-extracted already=$prefixReady")
+        // The prefix contains user guest roots. Update managed host binaries in
+        // a separate versioned directory instead of extracting over that tree.
+        try {
+            withContext(Dispatchers.IO) {
+                HostRuntimeUpdate(File(filesDir, "host-runtime")).prepare(hostManifest, { assets.open("bootstrap.bin") }) { input, target ->
+                    GuestImageInstaller.installFresh(
+                        target, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
+                        { input }, extractor,
+                    )
+                }
+                logLaunch("host-runtime-ready ${hostManifest.sha256.take(12)}")
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            android.util.Log.e("Phoshdroid", "Host runtime update failed", error)
+            showError(getString(R.string.error_host_runtime_update))
+            return@coroutineScope null
+        }
+        // Create symlinks from prefix/bin to native lib dir binaries
+        // (native lib dir is the only place Android allows exec)
+        val nativeLibDir = applicationInfo.nativeLibraryDir
+        withContext(Dispatchers.IO) {
+            val binDir = File(bootstrapDir, "bin")
+            binDir.mkdirs()
+            mapOf("bash" to "libbash.so", "proot" to "libproot.so").forEach { (name, soName) ->
+                val link = File(binDir, name)
+                val target = File(nativeLibDir, soName)
+                if (target.exists() && !link.exists()) {
+                    Runtime.getRuntime().exec(arrayOf("ln", "-sf", target.absolutePath, link.absolutePath)).waitFor()
+                }
+            }
+        }
+
+        if (guestImage != null && !guestImage.await()) {
+            showError("Failed to extract the guest image.")
+            return@coroutineScope null
+        }
+        logLaunch("rootfs-extracted")
+        rootfsDir
     }
 
     /** A native overlay failure is fatal: running mixed ABI files is not a fallback. */
