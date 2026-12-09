@@ -468,6 +468,20 @@ def bottom_state(st, mode, clients=None):
     return "missing", "no dock and no home strip"
 
 
+def bar_expected(mode=None):
+    """Omnihome: whether a top bar belongs on screen at all.
+
+    In the mobile UI with Android's own status and navigation bars shown
+    (OMNIHOME_ANDROID_BARS, 1 unless the host says 0), omamobile.bar stands
+    down on purpose and leaves no surface. A missing bar is then the design,
+    not a stale shell: treating it as one restarted the shell every few
+    seconds, and again after every keyboard toggle.
+    """
+    if os.environ.get("OMNIHOME_ANDROID_BARS", "1") == "0":
+        return True
+    return (mode or ui_mode()) != "mobile"
+
+
 def layers_exact(bg, bar, surf, lw, lh):
     """True when present shell layers match the monitor's exact logical size.
 
@@ -533,7 +547,7 @@ def evaluate(root=None, hypr_data=None):
     # keyboard could shrink the X root: the background stayed at the session size,
     # the fit test failed, and every keyboard toggle restarted the shell.
     bg_ok = bool(bg) and bg["w"] >= lw - 1 and bg["h"] >= lh - 1
-    bar_ok = bool(bar) and abs(bar["w"] - lw) <= 1
+    bar_ok = (bool(bar) and abs(bar["w"] - lw) <= 1) or (not bar and not bar_expected())
     exact = layers_exact(bg, bar, surf, lw, lh)
     return {
         "missing": None,
