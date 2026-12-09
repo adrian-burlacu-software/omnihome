@@ -2,6 +2,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Commons
@@ -66,6 +67,15 @@ Item {
   Connections {
     target: Hyprland
     function onRawEvent(event) {
+      if (event.name === "activewindowv2") {
+        root.noWindowFocused = Model.noWindow(event.data)
+        if (root.noWindowFocused) {
+          focusGuard.restart()
+        } else {
+          focusGuard.stop()
+          root.windowFocused(String(event.data).trim())
+        }
+      }
       if (Model.WATCH.indexOf(event.name) < 0) return
       if (event.name === "openlayer" || event.name === "closelayer") {
         var ns = String(event.data || "")
@@ -301,6 +311,62 @@ Item {
       onClicked: {
         root.fullscreen(fullscreenHandle.address)
         refresh.restart()
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- focus guard
+  //
+  // Keyboard focus that goes to no window (Home from recent apps or from a
+  // titlebar: an empty workspace) never reaches the text-focus sensor: Hyprland
+  // sends the input method no deactivate then, so the sensor's record keeps
+  // the last app's text field ("1 0 13", a terminal) and Android's keyboard
+  // came up over the home screen at the next re-check. With no window focused
+  // nothing types anywhere, so the record says so: the sensor's own "0" line.
+  // A layer that takes a text field later (the drawer's search) activates the
+  // input method again, and the sensor writes its record anew.
+  // Hyprland sends no activate either when that window gets the focus back
+  // (its text field never went away as far as Hyprland knows), so the record
+  // cleared for it is written back then, and the keyboard follows it as before.
+  // Any other window activates the input method itself if it has a field.
+  //
+  // From Hyprland's latest activewindowv2 (Quickshell's activeToplevel keeps
+  // the last window when focus goes to none).
+  property bool noWindowFocused: false
+  property string focusedAddress: ""
+  property string clearedFor: ""
+  property string clearedRecord: ""
+  function windowFocused(address) {
+    var cleared = root.clearedFor
+    var record = root.clearedRecord
+    root.focusedAddress = address
+    root.clearedFor = ""
+    root.clearedRecord = ""
+    if (cleared === "" || cleared !== address) return
+    textFocusRecord.reload()
+    textFocusRecord.waitForJob()
+    if (Model.recordHasField(textFocusRecord.text())) return
+    if (String(textFocusRecord.text()).trim() !== "0") return
+    console.log("omnihome-focus: window back; its text field record restored")
+    textFocusRecord.setText(record)
+  }
+  FileView {
+    id: textFocusRecord
+    path: Quickshell.env("XDG_RUNTIME_DIR") + "/omdroid-text-focus"
+    printErrors: false
+  }
+  Timer {
+    id: focusGuard
+    interval: 150
+    onTriggered: {
+      textFocusRecord.reload()
+      textFocusRecord.waitForJob()
+      if (!root.noWindowFocused) return
+      if (Model.recordHasField(textFocusRecord.text())) {
+        root.clearedFor = root.focusedAddress
+        root.clearedRecord = textFocusRecord.text()
+        console.log("omnihome-focus: no window has focus; text field record cleared")
+        textFocusRecord.setText("0\n")
       }
     }
   }
