@@ -109,6 +109,54 @@ class AndroidAppIndexTest {
     }
 
     @Test
+    fun `links open only as one fresh http or https line with a host`() {
+        val now = 1_000_000L
+        val login = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A34421%2Fcallback"
+        assertEquals(AndroidAppIndex.Request.OpenUrl(login), AndroidAppIndex.parseCommand("url $login $now\n", now))
+        assertEquals(
+            AndroidAppIndex.Request.OpenUrl("http://localhost:8080/"),
+            AndroidAppIndex.parseCommand("url http://localhost:8080/ $now", now),
+        )
+        assertNull(AndroidAppIndex.parseCommand("url $login ${now - 500}", now))
+        assertNull(AndroidAppIndex.parseCommand("url file:///etc/passwd $now", now))
+        assertNull(AndroidAppIndex.parseCommand("url intent://x#Intent;end $now", now))
+        assertNull(AndroidAppIndex.parseCommand("url javascript:alert(1) $now", now))
+        assertNull(AndroidAppIndex.parseCommand("url https:///nohost $now", now))
+        assertNull(AndroidAppIndex.parseCommand("url https://a b $now", now))
+        assertNull(AndroidAppIndex.parseCommand("url https://x.org/${"a".repeat(3000)} $now", now))
+    }
+
+    @Test
+    fun `the guest link opener writes a request the host accepts`() {
+        val script =
+            generateSequence(File("").absoluteFile) { it.parentFile }
+                .map { File(it, "rootfs/overlay/etc/phoshdroid/complete/omnihome-open-url.sh") }
+                .first { it.isFile }
+        val box = Files.createTempDirectory("android-url").toFile()
+        try {
+            fun run(arg: String): Int {
+                val pb = ProcessBuilder("bash", script.path, arg).redirectErrorStream(true)
+                pb.environment()["OMNIHOME_ANDROID_MAILBOX"] = box.path
+                val p = pb.start()
+                assertTrue(p.waitFor(10, TimeUnit.SECONDS))
+                return p.exitValue()
+            }
+            val url = "https://example.org/a?b=c&d=%20"
+            assertEquals(0, run(url))
+            val req = box.listFiles { f -> f.name.endsWith(".req") }!!.single()
+            assertEquals(
+                AndroidAppIndex.Request.OpenUrl(url),
+                AndroidAppIndex.parseCommand(req.readText(), System.currentTimeMillis() / 1000),
+            )
+            assertEquals(2, run("file:///etc/passwd"))
+            assertEquals(2, run("https://a b"))
+            assertEquals(1, box.listFiles { f -> f.name.endsWith(".req") }!!.size)
+        } finally {
+            box.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `the special-keys bar has SUPER`() {
         assertTrue(LauncherActivity.OMNIHOME_EXTRA_KEYS.contains("{key: 'META', display: 'SUPER'}"))
         assertFalse(LauncherActivity.OMNIHOME_EXTRA_KEYS.contains("PREFERENCES"))

@@ -29,6 +29,12 @@ object AndroidAppIndex {
     const val SUFFIX = ".req"
     const val MAX_AGE_SECONDS = 120L
 
+    /** A request file is read up to this many characters: enough for a sign-in link. */
+    const val MAX_REQUEST_CHARS = 4096
+
+    /** The longest link the guest may ask Android to open. */
+    const val MAX_URL_CHARS = 3000
+
     /** Under the guest root. */
     const val APPLICATIONS = "home/omarchy/.local/share/applications"
     const val ICONS = "home/omarchy/.local/share/omnihome/android-icons"
@@ -123,11 +129,24 @@ object AndroidAppIndex {
 
         /** Show Android's Usage access page for Omnihome, which recent apps needs. */
         data object UsageAccess : Request
+
+        /** Open a web link in Android's browser (the desktop's links, and sign-in pages). */
+        data class OpenUrl(val url: String) : Request
+    }
+
+    private val URL = Regex("^https?://[^\\s\\p{Cntrl}]+$", RegexOption.IGNORE_CASE)
+
+    /** An http or https link with a host, one line, no control characters, not too long. */
+    fun isOpenableUrl(url: String): Boolean {
+        if (url.length > MAX_URL_CHARS || !URL.matches(url)) return false
+        val host = runCatching { java.net.URI(url).host }.getOrNull()
+        return !host.isNullOrEmpty()
     }
 
     /**
-     * `open <id> <unix-seconds>`, `forget <id> <unix-seconds>`, `recents <unix-seconds>` or
-     * `usage-access <unix-seconds>` -> the request, or null for anything else, stale or malformed.
+     * `open <id> <unix-seconds>`, `forget <id> <unix-seconds>`, `recents <unix-seconds>`,
+     * `usage-access <unix-seconds>` or `url <http(s)-link> <unix-seconds>` -> the request, or null
+     * for anything else, stale or malformed.
      */
     fun parseCommand(
         text: String?,
@@ -142,6 +161,7 @@ object AndroidAppIndex {
             parts.size == 3 && parts[0] == "forget" && isValidId(parts[1]) -> Request.Forget(parts[1])
             parts.size == 2 && parts[0] == "recents" -> Request.Recents
             parts.size == 2 && parts[0] == "usage-access" -> Request.UsageAccess
+            parts.size == 3 && parts[0] == "url" && isOpenableUrl(parts[1]) -> Request.OpenUrl(parts[1])
             else -> null
         }
     }
