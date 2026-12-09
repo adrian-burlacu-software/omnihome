@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -31,6 +32,14 @@ import "SwitcherModel.js" as SwitcherModel
 // activate() and close(). Home and the hold actions need Hyprland: the
 // actions find a window's Hyprland address and workspace through
 // Quickshell.Hyprland and run omamobile-launch with them.
+//
+// Omnihome: the phone's Android apps are cards here too, merged with the
+// windows by when each was last used (SwitcherModel.mergeRecents). The host
+// lists them from Android's usage stats into android-recents.json
+// (androidapps/AndroidRecents.kt) whenever recent apps opens. An Android card
+// shows the app's icon; tapping it opens the app, and flicking it away takes
+// it off the list until it is used again (Android lets no other app close
+// it). Until Omnihome has Usage access, a button at the top asks for it.
 Item {
   id: root
 
@@ -49,10 +58,79 @@ Item {
     return list
   }
 
+  // ---------------------------------------------------------------- Android apps
+
+  readonly property string androidAsk: "/etc/phoshdroid/complete/omnihome-android-ask.sh"
+  readonly property string androidOpen: "/etc/phoshdroid/complete/omnihome-android-open.sh"
+  readonly property bool hosted: Quickshell.env("OMARCHY_PROOT") === "1"
+  property var androidRecents: ({ granted: null, apps: [] })
+  // Flicked away, until the host's next file drops them.
+  property var hiddenAndroid: []
+
+  FileView {
+    id: recentsFile
+    path: root.hosted ? (Quickshell.env("HOME") || "/home/omarchy") + "/.local/share/omnihome/android-recents.json" : ""
+    watchChanges: root.hosted
+    onFileChanged: reload()
+    onLoaded: { root.androidRecents = SwitcherModel.parseAndroidRecents(text()); root.hiddenAndroid = [] }
+    onLoadFailed: root.androidRecents = ({ granted: null, apps: [] })
+  }
+  // The host replaces the file by renaming a new one over it, which a watch
+  // on the old file can miss: read it again shortly after asking.
+  Timer {
+    id: recentsReread
+    interval: 600
+    onTriggered: recentsFile.reload()
+  }
+
+  function askHost(args) {
+    if (root.hosted) Quickshell.execDetached([root.androidAsk].concat(args))
+  }
+
+  function forgetAndroid(app) {
+    if (!app || !app.android) return
+    root.hiddenAndroid = root.hiddenAndroid.concat([app.id])
+    askHost(["forget", app.id])
+    recentsReread.restart()
+  }
+
+  readonly property bool needsUsageAccess: root.hosted && root.androidRecents.granted === false
+
+  function grantUsageAccess() {
+    askHost(["usage-access"])
+    dismiss()
+  }
+
+  // When each window was last the active one (ms), for the merge.
+  readonly property real shellStart: Date.now()
+  property var activeTimes: []
+  function noteActive(toplevel) {
+    if (!toplevel) return
+    var now = Date.now()
+    var next = activeTimes.filter(function(e) { return e.toplevel !== toplevel && ToplevelManager.toplevels.values.indexOf(e.toplevel) >= 0 })
+    next.push({ toplevel: toplevel, at: now })
+    activeTimes = next
+  }
+  function activeTime(toplevel) {
+    for (var i = 0; i < activeTimes.length; i++) if (activeTimes[i].toplevel === toplevel) return activeTimes[i].at
+    return 0
+  }
+  Connections {
+    target: ToplevelManager
+    function onActiveToplevelChanged() { root.noteActive(ToplevelManager.activeToplevel) }
+  }
+  Component.onCompleted: noteActive(ToplevelManager.activeToplevel)
+
+  // Every card: windows and Android apps, newest first.
+  readonly property var items: SwitcherModel.mergeRecents(windows, activeTime, androidRecents.apps, shellStart, hiddenAndroid)
+  readonly property int androidCount: items.length - windows.length
+
   // Host lifecycle (`shell summon` / `shell hide`).
   function open(payloadJson) {
     opened = true
     confirmClear = false
+    askHost(["recents"])
+    recentsReread.restart()
   }
   function close() {
     opened = false
@@ -66,7 +144,8 @@ Item {
   }
 
   function switchTo(toplevel) {
-    if (toplevel) toplevel.activate()
+    if (toplevel && toplevel.android) Quickshell.execDetached([root.androidOpen, toplevel.id])
+    else if (toplevel) toplevel.activate()
     dismiss()
   }
 
@@ -88,6 +167,9 @@ Item {
     var pending = []
     for (var i = 0; i < list.length; i++) pending.push({ toplevel: list[i], address: addressOf(list[i]) })
     console.log("omamobile-switcher: clear all, closing " + list.length + (list.length === 1 ? " window" : " windows"))
+    // Android apps leave the list (Android lets no other app close them).
+    var android = items.filter(function(item) { return item.android })
+    for (var j = 0; j < android.length; j++) forgetAndroid(android[j])
     // The cards' live copies stop now; the windows are asked a moment later
     // (see the card's ScreencopyView).
     closingAll = true
@@ -227,6 +309,7 @@ Item {
   // class. Re-evaluated when the desktop entries change.
   function appName(toplevel) {
     if (!toplevel) return ""
+    if (toplevel.android) return toplevel.name
     return SwitcherModel.appName(toplevel.appId, toplevel.title, DesktopEntries.applications.values || [])
   }
 
@@ -285,7 +368,7 @@ Item {
 
     Text {
       anchors.centerIn: parent
-      visible: root.windows.length === 0
+      visible: root.items.length === 0
       textFormat: Text.PlainText
       text: "No recent apps"
       color: Qt.darker(root.foreground, 1.4)
@@ -310,7 +393,7 @@ Item {
       preferredHighlightEnd: (width + cardWidth) / 2
       boundsBehavior: Flickable.StopAtBounds
       highlightMoveDuration: 180
-      model: root.windows
+      model: root.items
 
       // A card is always centred, its neighbours peeking in at the sides: a
       // swipe ends on the nearest card (SnapToItem in the strictly enforced
@@ -336,10 +419,10 @@ Item {
       property int keptIndex: 0
       function keep() {
         keptIndex = currentIndex
-        keptWindow = root.windows[currentIndex] || null
+        keptWindow = root.items[currentIndex] || null
       }
       function restore() {
-        var i = keptWindow ? root.windows.indexOf(keptWindow) : -1
+        var i = SwitcherModel.indexOfItem(root.items, keptWindow)
         centreOn(i >= 0 ? i : keptIndex)
       }
       onMovementEnded: keep()
@@ -358,6 +441,7 @@ Item {
         id: slot
         required property var modelData
         required property int index
+        readonly property bool isAndroid: !!(modelData && modelData.android)
 
         width: cards.cardWidth
         height: cards.height
@@ -404,7 +488,7 @@ Item {
           Loader {
             anchors.fill: parent
             anchors.margins: card.border.width
-            sourceComponent: root.liveCopies ? liveCopy : appFace
+            sourceComponent: slot.isAndroid ? androidFace : root.liveCopies ? liveCopy : appFace
           }
 
           Component {
@@ -416,6 +500,37 @@ Item {
               // shell down (it restarted, home screen and all).
               captureSource: root.opened && !root.closingAll && !card.closing ? slot.modelData : null
               live: true
+            }
+          }
+
+          // An Android app: its icon over "Android".
+          Component {
+            id: androidFace
+            Item {
+              Image {
+                id: androidIcon
+                anchors.centerIn: parent
+                anchors.verticalCenterOffset: -Style.space(18)
+                width: Math.round(Math.min(parent.width, parent.height) * 0.3)
+                height: width
+                sourceSize.width: width
+                sourceSize.height: height
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                source: slot.modelData.icon || Quickshell.iconPath("android", true) || Quickshell.iconPath("application-x-executable", true)
+              }
+              Text {
+                anchors.top: androidIcon.bottom
+                anchors.topMargin: Style.space(16)
+                anchors.left: parent.left
+                anchors.right: parent.right
+                textFormat: Text.PlainText
+                text: "Android"
+                horizontalAlignment: Text.AlignHCenter
+                color: Qt.darker(root.foreground, 1.3)
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+              }
             }
           }
 
@@ -456,7 +571,7 @@ Item {
           // Tap to switch; hold for "Show with…" and "Move to its own screen".
           TapHandler {
             onTapped: root.switchTo(slot.modelData)
-            onLongPressed: root.openActions(slot.modelData)
+            onLongPressed: if (!slot.isAndroid) root.openActions(slot.modelData)
           }
 
           // Flick up to close; anything shorter springs back.
@@ -490,7 +605,18 @@ Item {
             id: closeOut
             ScriptAction { script: card.closing = true }
             NumberAnimation { target: drag; property: "lift"; to: -card.height * 1.2; duration: 160; easing.type: Easing.InCubic }
-            ScriptAction { script: { slot.modelData.close(); drag.lift = 0; stillThere.restart() } }
+            ScriptAction {
+              script: {
+                // Spring and timer first: forgetting an Android app drops
+                // this card (and this script's delegate) at once.
+                var item = slot.modelData
+                var android = slot.isAndroid
+                drag.lift = 0
+                stillThere.restart()
+                if (android) root.forgetAndroid(item)
+                else item.close()
+              }
+            }
           }
           Timer {
             id: stillThere
@@ -498,6 +624,39 @@ Item {
             onTriggered: card.closing = false
           }
         }
+      }
+    }
+
+    // Omnihome: until Omnihome may read which Android apps were used, a
+    // button at the top opens Android's Usage access page for it.
+    BorderSurface {
+      id: usageAccess
+      z: 2
+      visible: root.needsUsageAccess
+      anchors.horizontalCenter: parent.horizontalCenter
+      anchors.top: parent.top
+      anchors.topMargin: Style.space(20)
+      width: Math.min(parent.width - Style.space(32), usageLabel.implicitWidth + Style.space(32))
+      height: root.touch
+      radius: Style.cornerRadius
+      color: usageTap.pressed ? Qt.tint(Commons.Color.background, Style.pressedFillFor(root.foreground, Commons.Color.accent)) : Commons.Color.background
+
+      Text {
+        id: usageLabel
+        anchors.centerIn: parent
+        width: Math.min(implicitWidth, usageAccess.width - Style.space(24))
+        textFormat: Text.PlainText
+        text: "Show Android apps here too"
+        elide: Text.ElideRight
+        color: root.foreground
+        font.family: Style.font.family
+        font.pixelSize: Style.font.body
+      }
+
+      TapHandler {
+        id: usageTap
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+        onTapped: root.grantUsageAccess()
       }
     }
 
@@ -549,7 +708,7 @@ Item {
           readonly property color base: armed ? Commons.Color.urgent
             : danger ? Qt.tint(Commons.Color.background, Util.alpha(Commons.Color.urgent, 0.18))
             : Commons.Color.background
-          visible: !danger || root.windows.length > 0
+          visible: !danger || root.items.length > 0
           width: Math.max(root.touch * 2.6, label.implicitWidth + Style.space(32))
           height: root.touch
           radius: Style.cornerRadius
@@ -560,7 +719,7 @@ Item {
             anchors.centerIn: parent
             textFormat: Text.PlainText
             text: !bottomButton.armed ? bottomButton.modelData.label
-              : root.windows.length === 1 ? "Close 1 app?" : "Close " + root.windows.length + " apps?"
+              : root.items.length === 1 ? "Close 1 app?" : "Close " + root.items.length + " apps?"
             color: bottomButton.armed ? Commons.Color.background
               : bottomButton.danger ? Commons.Color.urgent : root.foreground
             font.family: Style.font.family

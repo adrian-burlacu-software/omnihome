@@ -1,5 +1,8 @@
 package com.phoshdroid.app.androidapps
 
+import android.app.AppOpsManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -14,6 +17,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
+import android.net.Uri
 import android.provider.Settings
 import android.util.Log
 import com.phoshdroid.app.OmnihomeSettingsActivity
@@ -49,6 +53,11 @@ class AndroidAppsBridge(
     private var observer: FileObserver? = null
 
     @Volatile private var targets: Map<String, Target> = emptyMap()
+
+    /** Each package's exported main-profile app (id, name), for recent apps. */
+    @Volatile private var byPackage: Map<String, Pair<String, String>> = emptyMap()
+
+    private val recentsPrefs = context.getSharedPreferences("android_recents", Context.MODE_PRIVATE)
 
     private val callback =
         object : LauncherApps.Callback() {
@@ -100,6 +109,7 @@ class AndroidAppsBridge(
         val appsDir = guestDir(AndroidAppIndex.APPLICATIONS) ?: return
         val iconsDir = guestDir(AndroidAppIndex.ICONS) ?: return
         val next = LinkedHashMap<String, Target>()
+        val packages = HashMap<String, Pair<String, String>>()
         val density = context.resources.displayMetrics.densityDpi
 
         // The fixed entries first: they must exist even if listing apps fails below.
@@ -121,6 +131,7 @@ class AndroidAppsBridge(
                     val id = AndroidAppIndex.id(app)
                     if (id in next) continue
                     next[id] = Target.App(component, user)
+                    if (user == mainUser) packages.putIfAbsent(component.packageName, id to info.label.toString())
                     writeEntry(appsDir, iconsDir, app, id, runCatching { info.getBadgedIcon(density) }.getOrNull())
                 }
             }
@@ -135,7 +146,9 @@ class AndroidAppsBridge(
             if (file.name.removeSuffix(".png") !in next) file.delete()
         }
         targets = next
+        byPackage = packages
         Log.i(TAG, "exported ${next.size} Android apps to Omarchy")
+        writeRecents()
     }
 
     private fun fixedEntries(): List<Triple<AndroidApp, Intent, Drawable?>> {
@@ -222,13 +235,79 @@ class AndroidAppsBridge(
         for (file in files) {
             val text = runCatching { file.readText().take(256) }.getOrNull()
             file.delete()
-            val id = AndroidAppIndex.parseRequest(text, now) ?: continue
-            val target = targets[id]
-            if (target == null) {
-                Log.w(TAG, "open request for unknown app $id")
-                continue
+            when (val request = AndroidAppIndex.parseCommand(text, now)) {
+                is AndroidAppIndex.Request.Open -> {
+                    val target = targets[request.id]
+                    if (target == null) {
+                        Log.w(TAG, "open request for unknown app ${request.id}")
+                        continue
+                    }
+                    main.post { open(request.id, target) }
+                }
+                is AndroidAppIndex.Request.Forget -> forget(request.id)
+                AndroidAppIndex.Request.Recents -> writeRecents()
+                AndroidAppIndex.Request.UsageAccess -> main.post { openUsageAccess() }
+                null -> continue
             }
-            main.post { open(id, target) }
+        }
+    }
+
+    // ---- recent apps (AndroidRecents) -------------------------------------------------------------
+
+    private fun hasUsageAccess(): Boolean {
+        val ops = context.getSystemService(AppOpsManager::class.java) ?: return false
+        return runCatching {
+            ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName) ==
+                AppOpsManager.MODE_ALLOWED
+        }.getOrDefault(false)
+    }
+
+    private fun sightings(nowMillis: Long): List<UsageSighting> {
+        val usage = context.getSystemService(UsageStatsManager::class.java) ?: return emptyList()
+        val events = usage.queryEvents(nowMillis - AndroidRecents.LOOKBACK_MILLIS, nowMillis) ?: return emptyList()
+        val out = ArrayList<UsageSighting>()
+        val event = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) out += UsageSighting(event.packageName, event.timeStamp)
+        }
+        return out
+    }
+
+    private fun forgotten(): Map<String, Long> =
+        recentsPrefs.all.mapNotNull { (id, at) -> (at as? Long)?.let { id to it } }.toMap()
+
+    private fun forget(id: String) {
+        if (!AndroidAppIndex.isValidId(id)) return
+        val now = System.currentTimeMillis()
+        val keep = AndroidRecents.pruneForgotten(forgotten(), now)
+        recentsPrefs.edit().clear().apply { keep.forEach { (k, v) -> putLong(k, v) } }.putLong(id, now).apply()
+        writeRecents()
+    }
+
+    private fun writeRecents() {
+        runCatching {
+            val now = System.currentTimeMillis()
+            val granted = hasUsageAccess()
+            val apps =
+                if (granted) AndroidRecents.pick(sightings(now), byPackage, forgotten(), context.packageName) else emptyList()
+            val file = AndroidRecents.FILE
+            val dir = guestDir(file.substringBeforeLast('/')) ?: return
+            writeIfChanged(File(dir, file.substringAfterLast('/')), AndroidRecents.json(granted, apps, now).toByteArray())
+        }.onFailure { Log.w(TAG, "could not write recent Android apps", it) }
+    }
+
+    /** Android's Usage access page, on Omnihome's own entry where the phone supports that. */
+    private fun openUsageAccess() {
+        val own = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${context.packageName}"))
+        val list = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+        for (intent in listOf(own, list)) {
+            try {
+                DisplayLaunch.start(context, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), displayId)
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "could not open usage access settings with $intent", e)
+            }
         }
     }
 

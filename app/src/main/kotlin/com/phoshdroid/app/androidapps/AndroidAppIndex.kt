@@ -108,13 +108,42 @@ object AndroidAppIndex {
     fun parseRequest(
         text: String?,
         nowSeconds: Long,
-    ): String? {
+    ): String? = (parseCommand(text, nowSeconds) as? Request.Open)?.id
+
+    /** What the guest may ask for. Only ids the host exported ever name an app. */
+    sealed interface Request {
+        /** Open the app (the drawer, or a card in recent apps). */
+        data class Open(val id: String) : Request
+
+        /** Take the app out of recent apps until it is used again (a flicked-away card). */
+        data class Forget(val id: String) : Request
+
+        /** Write the recent Android apps file now (recent apps is opening). */
+        data object Recents : Request
+
+        /** Show Android's Usage access page for Omnihome, which recent apps needs. */
+        data object UsageAccess : Request
+    }
+
+    /**
+     * `open <id> <unix-seconds>`, `forget <id> <unix-seconds>`, `recents <unix-seconds>` or
+     * `usage-access <unix-seconds>` -> the request, or null for anything else, stale or malformed.
+     */
+    fun parseCommand(
+        text: String?,
+        nowSeconds: Long,
+    ): Request? {
         val parts = text?.trim()?.split(Regex("\\s+")) ?: return null
-        if (parts.size != 3 || parts[0] != "open" || !isValidId(parts[1])) return null
-        val stamp = parts[2].toLongOrNull() ?: return null
+        val stamp = parts.lastOrNull()?.toLongOrNull() ?: return null
         val age = nowSeconds - stamp
         if (age > MAX_AGE_SECONDS || age < -MAX_AGE_SECONDS) return null
-        return parts[1]
+        return when {
+            parts.size == 3 && parts[0] == "open" && isValidId(parts[1]) -> Request.Open(parts[1])
+            parts.size == 3 && parts[0] == "forget" && isValidId(parts[1]) -> Request.Forget(parts[1])
+            parts.size == 2 && parts[0] == "recents" -> Request.Recents
+            parts.size == 2 && parts[0] == "usage-access" -> Request.UsageAccess
+            else -> null
+        }
     }
 
     /** A desktop-entry value: one line, no control characters, backslashes escaped. */
