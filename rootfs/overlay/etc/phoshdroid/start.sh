@@ -150,8 +150,10 @@ case "$OMDROID_GPU" in
         export VK_ICD_FILENAMES=/etc/phoshdroid/vulkan/radv-xclipse/radeon_icd.json
         # Omnihome: radv-xclipse's Wayland presentation refuses what GTK4's Vulkan
         # renderer and mpv's Vulkan output ask for (VK_ERROR_FEATURE_NOT_PRESENT:
-        # Files shows no window, mpv hangs). Both draw through GL (Zink) instead.
-        export GSK_RENDERER=gl
+        # Files shows no window, mpv hangs). mpv draws through GL (Zink) instead.
+        # GTK4's GL renderers on Zink map a window but leave it black, so GTK
+        # draws with its CPU renderer, cairo, which is ample for app windows.
+        export GSK_RENDERER=cairo
         omnihome_gpu_api=opengl
         ;;
     *)
