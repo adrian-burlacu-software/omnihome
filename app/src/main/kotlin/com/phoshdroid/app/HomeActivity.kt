@@ -3,6 +3,8 @@ package com.phoshdroid.app
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import com.phoshdroid.app.input.GuestTyping
+import com.termux.x11.input.TypeAsKeys
 
 /**
  * Omnihome as Android's Home app: pressing Home goes straight into the Omarchy desktop. Android
@@ -29,6 +31,10 @@ class HomeActivity : Activity() {
     }
 
     private fun openDesktop() {
+        // Home means the desktop's home too, not the app that was open in it: as on Android,
+        // where Home leaves the app for the home screen. Nothing happens if the desktop is not
+        // running (no typing helper to take it); the start then opens on the home screen anyway.
+        (TypeAsKeys.sink as? GuestTyping)?.home()
         startActivity(
             Intent(this, LauncherActivity::class.java)
                 .setAction(Intent.ACTION_MAIN)

@@ -19,7 +19,8 @@ import java.io.FileDescriptor
  *
  * The channel is a FIFO the helper creates under the shared /tmp: one line per item, in order,
  * `t <base64 utf-8>` for text, `k <keysym name>` for a key (BackSpace, Return, ...) and `b` for
- * Android's Back (the desktop's shell goes one step back). Each line
+ * Android's Back (the desktop's shell goes one step back) and `h` for Android's Home (the desktop
+ * goes home). Each line
  * is written with a single write of at most PIPE_BUF bytes, so lines never interleave. When there
  * is no reader (helper not running yet, desktop stopped) or the path is not a FIFO, the sink says
  * so and Termux:X11 falls back to its own path.
@@ -42,6 +43,10 @@ class GuestTyping(
     /** Android's Back: the helper asks the desktop's shell to go one step back (`b`). */
     @Synchronized
     override fun back(): Boolean = send("b\n")
+
+    /** Android's Home: the helper takes the desktop home (an empty workspace, the home page; `h`). */
+    @Synchronized
+    fun home(): Boolean = send("h\n")
 
     @Synchronized
     fun close() {

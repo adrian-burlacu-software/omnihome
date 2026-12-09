@@ -31,6 +31,12 @@ class GuestTypingTest {
                 )
                 setExecutable(true)
             }
+        // hyprctl and qs, for Home and Back: record the call.
+        for (name in listOf("hyprctl", "qs"))
+            File(dir, name).apply {
+                writeText("#!/bin/bash\nprintf '$name:%s\\n' \"\$*\" >> '${log.path}'\n")
+                setExecutable(true)
+            }
         val fifo = File(dir, "host/type.fifo")
         val process =
             ProcessBuilder("python3", "-I", helper.path)
@@ -40,6 +46,9 @@ class GuestTypingTest {
                     it.environment()["XDG_RUNTIME_DIR"] = dir.path
                     it.environment()["OMNIHOME_WTYPE"] = fake.path
                     it.environment()["OMNIHOME_TYPE_DISPLAY"] = "wayland-1"
+                    it.environment()["HYPRLAND_INSTANCE_SIGNATURE"] = "test"
+                    it.environment()["OMNIHOME_SHELL_DIR"] = "/shell"
+                    it.environment()["PATH"] = dir.path + ":" + System.getenv("PATH")
                 }.start()
         try {
             val deadline = System.currentTimeMillis() + 10_000
@@ -77,6 +86,20 @@ class GuestTypingTest {
             )
         assertEquals(
             listOf("text:wayland-1|ls", "keys:wayland-1|-k Return", "text:wayland-1|cd x", "keys:wayland-1|-k BackSpace", "text:wayland-1|a", "keys:wayland-1|-k Return", "text:wayland-1|b"),
+            out,
+        )
+    }
+
+    @Test
+    fun `Home takes the desktop home, in order with typing`() {
+        val out = typed(GuestTyping.lineForText("a"), "h\n", GuestTyping.lineForText("b"))
+        assertEquals(
+            listOf(
+                "text:wayland-1|a",
+                "hyprctl:dispatch hl.dsp.focus({ workspace = \"empty\" })",
+                "qs:ipc -p /shell call shell call omamobile.home goHome ",
+                "text:wayland-1|b",
+            ),
             out,
         )
     }

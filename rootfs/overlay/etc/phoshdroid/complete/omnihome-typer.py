@@ -11,6 +11,8 @@ The host (app/.../input/GuestTyping.kt) writes one line per item into the FIFO, 
   b                  Android's Back: the shell's omamobile.back goes one step back (closes a
                      sheet or the drawer, else Escape to the focused app); Escape if the shell
                      does not answer
+  h                  Android's Home: the desktop goes home (an empty workspace and the home
+                     page), as the switcher's Home does
 Anything else is ignored. The FIFO is opened read-write so the helper never sees end-of-file and
 the host can always open it while the helper runs; when the helper is gone, the host's open fails
 and Termux:X11 falls back to its own path.
@@ -55,6 +57,8 @@ def parse(line):
     kind, _, value = line.strip().partition(" ")
     if kind == "b" and not value:
         return [("b", None)]
+    if kind == "h" and not value:
+        return [("h", None)]
     if kind == "k" and KEY_NAME.match(value):
         return [("k", value)]
     if kind != "t":
@@ -81,8 +85,8 @@ def batches(items):
     """Consecutive items of one kind become one wtype run: texts joined, keys in sequence."""
     out = []
     for kind, value in items:
-        if kind == "b":
-            out.append(("b", [value]))
+        if kind in ("b", "h"):
+            out.append((kind, [value]))
         elif out and out[-1][0] == kind:
             out[-1][1].append(value)
         else:
@@ -135,7 +139,42 @@ def back():
     return done.returncode == 0
 
 
+def hyprland_instance():
+    """Hyprland's instance signature: the helper may start before the session exports it."""
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if sig:
+        return sig
+    try:
+        out = subprocess.run(["hyprctl", "instances", "-j"], capture_output=True, text=True, timeout=5).stdout
+        for instance in json.loads(out or "[]"):
+            if instance.get("instance"):
+                return instance["instance"]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def home():
+    """Android's Home: an empty workspace, then the home page (Launcher.qml's goHome)."""
+    sig = hyprland_instance()
+    env = dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE=sig) if sig else None
+    for command in (
+        ["hyprctl", "dispatch", 'hl.dsp.focus({ workspace = "empty" })'],
+        ["qs", "ipc", "-p", SHELL, "call", "shell", "call", "omamobile.home", "goHome", ""],
+    ):
+        try:
+            done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as e:
+            log("home: %s: %s" % (command[0], e))
+            continue
+        if done.returncode != 0:
+            log("home: %s exit %d: %s" % (command[0], done.returncode, done.stderr.strip()[:200]))
+
+
 def run(display, kind, value):
+    if kind == "h":
+        home()
+        return
     if kind == "b":
         for _ in value:
             if not back():
