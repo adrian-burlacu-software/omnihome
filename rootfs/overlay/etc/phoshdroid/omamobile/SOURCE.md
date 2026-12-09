@@ -41,6 +41,7 @@ weather widget cannot locate the phone through GeoClue, so it takes a typed-in p
 | `bin/omamobile-cell-watch` | stub; no modem and no ModemManager inside proot. Prints nothing, so the bar shows no carrier icon instead of a restarting process that errors. |
 | `bin/omamobile-call-watch` | stub; no `omatel-agent` and no systemd user units. Same reason. |
 | `SOURCE.md` | this file |
+| `plugins/omnihome.windows/` | Omnihome's own touch titlebars (MIT, not from upstream): a handle per window that opens into a finger-sized bar (Float/Dock, Full screen, Home, Close) and folds back by itself; drag to move, drop at a side to snap to that half or at the top to tile full screen again; a faint pill over a full-screen window leaves full screen. Omarchy's hyprbars plugin is not in this image and is sized for a mouse. |
 | `plugins/omdroid.android/` | Shared Android state reader, Qt-translatable labels, and bounded settings request helper. Android owns the hardware hidden by proot. The desktop network adapter also consumes its Wi-Fi state, distinguishing connected, disconnected, off and unknown observations. The desktop Bluetooth adapter reuses the bundled panel with bounded Android device observations, optional Nearby devices access, timed discovery, system-confirmed pairing, and Android-managed profile controls. |
 ### Changed upstream files
 
