@@ -148,12 +148,29 @@ case "$OMDROID_GPU" in
     xclipse)
         export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
         export VK_ICD_FILENAMES=/etc/phoshdroid/vulkan/radv-xclipse/radeon_icd.json
+        # Omnihome: radv-xclipse's Wayland presentation refuses what GTK4's Vulkan
+        # renderer and mpv's Vulkan output ask for (VK_ERROR_FEATURE_NOT_PRESENT:
+        # Files shows no window, mpv hangs). Both draw through GL (Zink) instead.
+        export GSK_RENDERER=gl
+        omnihome_gpu_api=opengl
         ;;
     *)
         export MESA_LOADER_DRIVER_OVERRIDE=swrast LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
         ;;
 esac
 echo "gpu: mode=$OMDROID_GPU source=$OMDROID_GPU_SOURCE from=$gpu_from"
+# mpv has no environment switch for its GPU API, so the choice above goes in
+# the system config: only a file Omnihome wrote is rewritten or removed.
+omnihome_mpv_conf=/etc/mpv/mpv.conf
+omnihome_mpv_mark="# Omnihome: written by /etc/phoshdroid/start.sh"
+if [ -n "${omnihome_gpu_api:-}" ]; then
+    if [ ! -e "$omnihome_mpv_conf" ] || head -1 "$omnihome_mpv_conf" | grep -qxF "$omnihome_mpv_mark"; then
+        mkdir -p /etc/mpv 2>/dev/null \
+            && printf '%s\ngpu-api=%s\n' "$omnihome_mpv_mark" "$omnihome_gpu_api" > "$omnihome_mpv_conf" 2>/dev/null
+    fi
+elif [ -f "$omnihome_mpv_conf" ] && head -1 "$omnihome_mpv_conf" | grep -qxF "$omnihome_mpv_mark"; then
+    rm -f "$omnihome_mpv_conf"
+fi
 
 # Fake root: the sudo client ships in the overlay and the broker is the second
 # proot the host app starts. chmod because the APK overlay sync only marks .sh
@@ -172,6 +189,15 @@ ln -sfn /etc/phoshdroid/yay /usr/local/bin/yay
 
 mkdir -p /run/user/1000
 rm -f /run/user/1000/wayland-omarchy /run/user/1000/wayland-omarchy.lock
+
+# Omnihome: the base image's extraction keeps only the owner's execute bit on
+# the two Xwayland executables (0700). Hyprland looks for an Xwayland that is
+# executable by everyone, finds none, and never starts its own XWayland; X11
+# apps (Chromium and every web app) then fall through to cage's XWayland on
+# :1, which crashes on the Xclipse GPU. Give them their declared mode back.
+for xw in /usr/bin/Xwayland /usr/local/bin/Xwayland; do
+  [ -f "$xw" ] && chmod go+rx "$xw" 2>/dev/null
+done
 
 # The base image pins DISPLAY=:0 in looknfeel.lua. Remove that stock override
 # before UI setup and Hyprland startup so X11 apps inherit the XWayland display
