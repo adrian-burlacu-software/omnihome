@@ -20,8 +20,11 @@ class GuestTypingTest {
             .map { File(it, "rootfs/overlay/etc/phoshdroid/complete/omnihome-typer.py") }
             .first { it.isFile }
 
-    private fun typed(vararg lines: String): List<String> {
+    private fun typed(vararg lines: String): List<String> = typedWith(null, *lines)
+
+    private fun typedWith(vkbd: String?, vararg lines: String): List<String> {
         val log = File(dir, "wtype.log")
+        val vkbdFile = vkbd?.let { File(dir, "vkbd.py").apply { writeText(it.replace("%r", "'" + log.path + "'")) } }
         val fake =
             File(dir, "wtype").apply {
                 writeText(
@@ -48,6 +51,7 @@ class GuestTypingTest {
                     it.environment()["OMNIHOME_TYPE_DISPLAY"] = "wayland-1"
                     it.environment()["HYPRLAND_INSTANCE_SIGNATURE"] = "test"
                     it.environment()["OMNIHOME_SHELL_DIR"] = "/shell"
+                    vkbdFile?.let { f -> it.environment()["OMNIHOME_VKBD"] = f.path }
                     it.environment()["PATH"] = dir.path + ":" + System.getenv("PATH")
                 }.start()
         try {
@@ -102,6 +106,21 @@ class GuestTypingTest {
             ),
             out,
         )
+    }
+
+    @Test
+    fun `key bar shortcuts reach the virtual keyboard`() {
+        // A fake omnihome-vkbd.py that records each press.
+        val out =
+            typedWith(
+                vkbd = "def press(combo, display=None):\n    open(%r, 'a').write('vkbd:' + combo + '\\n')\n",
+                "s super Return\n",
+                "c ctrl+shift ${java.util.Base64.getEncoder().encodeToString("c".toByteArray())}\n",
+                "c super ${java.util.Base64.getEncoder().encodeToString(" ".toByteArray())}\n",
+                "s hyper x\n",
+                "c super ${java.util.Base64.getEncoder().encodeToString("ab".toByteArray())}\n",
+            )
+        assertEquals(listOf("vkbd:super+Return", "vkbd:ctrl+shift+c", "vkbd:super+ "), out)
     }
 
     @Test

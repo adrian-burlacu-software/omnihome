@@ -13,6 +13,12 @@ The host (app/.../input/GuestTyping.kt) writes one line per item into the FIFO, 
                      does not answer
   h                  Android's Home: the desktop goes home (an empty workspace and the home
                      page), as the switcher's Home does
+  s <mods> <keysym>  a shortcut from the key bar's CTRL, ALT and SUPER (mods: ctrl+alt+super,
+                     shift, joined with +) on a named key: Return, Left, ...
+  c <mods> <base64>  the same on a character: c super <base64 of "w">
+                     Both are pressed by omnihome-vkbd.py, a virtual keyboard with real keycodes,
+                     so Hyprland's bindings match and apps see Ctrl + C (wtype's keycodes are read
+                     through the real layout by Hyprland's bindings; the X path loses modifiers)
 Anything else is ignored. The FIFO is opened read-write so the helper never sees end-of-file and
 the host can always open it while the helper runs; when the helper is gone, the host's open fails
 and Termux:X11 falls back to its own path.
@@ -33,6 +39,7 @@ RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")
 WTYPE = os.environ.get("OMNIHOME_WTYPE", "wtype")
 SHELL = os.environ.get("OMNIHOME_SHELL_DIR", "/usr/share/omarchy/shell")
 KEY_NAME = re.compile(r"^[A-Za-z0-9_]{1,32}$")
+MODS = re.compile(r"^(ctrl|alt|shift|super)(\+(ctrl|alt|shift|super)){0,3}$")
 CONTROL_KEYS = {"\n": "Return", "\r": "Return", "\t": "Tab", "\b": "BackSpace"}
 
 
@@ -59,6 +66,17 @@ def parse(line):
         return [("b", None)]
     if kind == "h" and not value:
         return [("h", None)]
+    if kind in ("s", "c"):
+        mods, _, key = value.partition(" ")
+        if not MODS.match(mods):
+            return []
+        if kind == "s":
+            return [("s", (mods, key))] if KEY_NAME.match(key) else []
+        try:
+            ch = base64.b64decode(key, validate=True).decode("utf-8")
+        except (binascii.Error, ValueError):
+            return []
+        return [("s", (mods, ch))] if len(ch) == 1 and ord(ch) >= 0x20 else []
     if kind == "k" and KEY_NAME.match(value):
         return [("k", value)]
     if kind != "t":
@@ -85,7 +103,7 @@ def batches(items):
     """Consecutive items of one kind become one wtype run: texts joined, keys in sequence."""
     out = []
     for kind, value in items:
-        if kind in ("b", "h"):
+        if kind in ("b", "h", "s"):
             out.append((kind, [value]))
         elif out and out[-1][0] == kind:
             out[-1][1].append(value)
@@ -171,7 +189,52 @@ def home():
             log("home: %s exit %d: %s" % (command[0], done.returncode, done.stderr.strip()[:200]))
 
 
+_vkbd = None
+
+
+def vkbd():
+    """omnihome-vkbd.py beside this helper, loaded once (-I keeps the script's directory off the path)."""
+    global _vkbd
+    if _vkbd is None:
+        import importlib.util
+        path = os.environ.get("OMNIHOME_VKBD", os.path.join(os.path.dirname(os.path.abspath(__file__)), "omnihome-vkbd.py"))
+        spec = importlib.util.spec_from_file_location("omnihome_vkbd", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _vkbd = module
+    return _vkbd
+
+
+def shortcut(display, mods, key):
+    """A key bar shortcut: the virtual keyboard first, wtype with -M if that fails."""
+    combo = mods + "+" + key
+    for attempt in (0, 1):
+        if display.name is None or attempt == 1:
+            display.resolve()
+        try:
+            vkbd().press(combo, display.name)
+            return
+        except ValueError as e:
+            log("shortcut %s: %s; through wtype" % (combo, e))
+            break
+        except Exception as e:  # a protocol or connection failure: once more on a fresh display
+            log("shortcut %s: %s" % (combo, e))
+    command = [WTYPE]
+    for m in mods.split("+"):
+        command += ["-M", {"super": "logo"}.get(m, m)]
+    command += ["-k", key] if len(key) > 1 else ["-"]
+    try:
+        subprocess.run(command, input=key.encode() if len(key) == 1 else None, capture_output=True, timeout=10,
+                       env=dict(os.environ, WAYLAND_DISPLAY=display.name or ""))
+    except (OSError, subprocess.SubprocessError) as e:
+        log("shortcut %s: wtype failed: %s" % (combo, e))
+
+
 def run(display, kind, value):
+    if kind == "s":
+        for mods, key in value:
+            shortcut(display, mods, key)
+        return
     if kind == "h":
         home()
         return

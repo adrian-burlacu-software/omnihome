@@ -44,6 +44,22 @@ class GuestTyping(
     @Synchronized
     override fun back(): Boolean = send("b\n")
 
+    /**
+     * A key bar shortcut (CTRL, ALT, SUPER on the bar): `s <mods> <keysym>` for a named key,
+     * `c <mods> <base64>` for a character. The helper presses it with a virtual keyboard of real
+     * keycodes (omnihome-vkbd.py), so Hyprland's bindings and apps' Ctrl shortcuts see it.
+     */
+    @Synchronized
+    override fun shortcut(mods: String, key: String): Boolean {
+        if (!mods.matches(MODS)) return false
+        return when {
+            key.codePointCount(0, key.length) == 1 ->
+                send("c $mods ${java.util.Base64.getEncoder().encodeToString(key.toByteArray())}\n")
+            key.matches(KEY_NAME) -> send("s $mods $key\n")
+            else -> false
+        }
+    }
+
     /** Android's Home: the helper takes the desktop home (an empty workspace, the home page; `h`). */
     @Synchronized
     fun home(): Boolean = send("h\n")
@@ -91,6 +107,7 @@ class GuestTyping(
     companion object {
         private const val TAG = "OmnihomeTyping"
         private val KEY_NAME = Regex("^[A-Za-z0-9_]{1,32}$")
+        private val MODS = Regex("^(ctrl|alt|shift|super)(\\+(ctrl|alt|shift|super)){0,3}$")
         private const val PIECE_BYTES = 1024
 
         /** Under the Termux prefix; the guest sees it as /tmp/omdroid-host/type.fifo. */
