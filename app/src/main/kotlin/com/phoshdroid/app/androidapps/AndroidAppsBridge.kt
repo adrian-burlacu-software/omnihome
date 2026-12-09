@@ -233,7 +233,7 @@ class AndroidAppsBridge(
         val now = System.currentTimeMillis() / 1000
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(AndroidAppIndex.SUFFIX) }?.sortedBy { it.name } ?: return
         for (file in files) {
-            val text = runCatching { file.readText().take(256) }.getOrNull()
+            val text = runCatching { file.readText().take(AndroidAppIndex.MAX_REQUEST_CHARS) }.getOrNull()
             file.delete()
             when (val request = AndroidAppIndex.parseCommand(text, now)) {
                 is AndroidAppIndex.Request.Open -> {
@@ -247,6 +247,7 @@ class AndroidAppsBridge(
                 is AndroidAppIndex.Request.Forget -> forget(request.id)
                 AndroidAppIndex.Request.Recents -> writeRecents()
                 AndroidAppIndex.Request.UsageAccess -> main.post { openUsageAccess() }
+                is AndroidAppIndex.Request.OpenUrl -> main.post { openUrl(request.url) }
                 null -> continue
             }
         }
@@ -295,6 +296,25 @@ class AndroidAppsBridge(
             val dir = guestDir(file.substringBeforeLast('/')) ?: return
             writeIfChanged(File(dir, file.substringAfterLast('/')), AndroidRecents.json(granted, apps, now).toByteArray())
         }.onFailure { Log.w(TAG, "could not write recent Android apps", it) }
+    }
+
+    /**
+     * A link from the desktop, in Android's browser (or the app that owns the link): the guest's
+     * default browser hands links here (omnihome-open-url.sh), so sign-in pages and localhost web
+     * apps open where the Android keyboard works. The guest shares the phone's network, so a
+     * localhost link reaches the guest's server.
+     */
+    private fun openUrl(url: String) {
+        val intent =
+            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            DisplayLaunch.start(context, intent, displayId)
+            Log.i(TAG, "opened a link from the desktop")
+        } catch (e: Exception) {
+            Log.w(TAG, "could not open a link from the desktop", e)
+        }
     }
 
     /** Android's Usage access page, on Omnihome's own entry where the phone supports that. */

@@ -274,6 +274,10 @@ bash /etc/phoshdroid/complete/omnihome-update-route.sh || echo "omnihome-update-
 mkdir -p "$HOME/.config/omarchy/hooks/post-update.d"
 ln -sfn /etc/phoshdroid/complete/omnihome-post-update.sh "$HOME/.config/omarchy/hooks/post-update.d/90-omnihome-app"
 
+# Omnihome: links open in Android's browser, agent icons, Claude Code's link onto the PATH and the
+# phone's facts for every agent (omnihome-agents.sh says what each part does).
+bash /etc/phoshdroid/complete/omnihome-agents.sh || echo "omnihome-agents rc=$?"
+
 for hook in /etc/phoshdroid/mem/session-start.sh /etc/phoshdroid/share/session-start.sh /etc/phoshdroid/complete/session-start.sh /etc/phoshdroid/audio/session-start.sh; do
     if [ -f "$hook" ]; then
         bash "$hook" || echo "hook $hook rc=$?"
