@@ -1187,11 +1187,26 @@ Item {
           foreground: root.foreground
           text: root.query
           onTextEdited: root.query = text
+          // A press never focuses the field by itself; the TapHandler below
+          // does, once the touch that opened the drawer is over.
+          activeFocusOnPress: false
           onActiveFocusChanged: {
             if (activeFocus && !root.focusInputOnShow
                 && Date.now() - root.openedAt < root.fieldFocusGraceMs)
               sheet.forceActiveFocus()
           }
+          TapHandler {
+            onTapped: {
+              if (Date.now() - root.openedAt >= root.fieldFocusGraceMs)
+                input.forceActiveFocus()
+            }
+          }
+          // Omnihome: an arrow, never the text I-beam. The finger that opened
+          // the drawer leaves the pointer where the field comes to rest, and
+          // the host's cursor-shape text detector read that I-beam as a text
+          // field: the keyboard came up and went again (src=cursor). A tap on
+          // the field still raises it, through the text-input protocol (src=im).
+          HoverHandler { cursorShape: Qt.ArrowCursor }
           Keys.onReturnPressed: root.activate()
           Keys.onEnterPressed: root.activate()
           Keys.onEscapePressed: {
