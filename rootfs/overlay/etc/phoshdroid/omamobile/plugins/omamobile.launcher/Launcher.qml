@@ -11,6 +11,7 @@ import qs.services as OmarchyServices
 import "LauncherModel.js" as LauncherModel
 import "Readable.js" as Readable
 import "DrawerLink.js" as DrawerLink
+import "FolderModel.js" as FolderModel
 
 // The phone's home surface, after Omalauncher: one bar at the bottom of the
 // screen that is app search, app grid and coding-agent prompt at once.
@@ -124,6 +125,148 @@ Item {
     if (!same) apps = entries
   }
 
+  // ---------------------------------------------------------------- folders
+  //
+  // Omnihome: folders in the drawer (FolderModel.js). The grid lists the
+  // folders first, then every app in none; a search looks through every
+  // app, folders or not. Hold an app for its menu (home screen, folders);
+  // tap a folder to open it; "New folder" in the header makes one and
+  // opens the app picker on it. Back closes the menu, the picker, then the
+  // folder, before the drawer.
+  property var folders: FolderModel.empty()
+  property string foldersWritten: ""
+  readonly property var rows: hasQuery
+    ? apps.map(function(e) { return { kind: "app", entry: e } })
+    : FolderModel.arrange(folders, apps, function(e) { return e.id })
+
+  FileView {
+    id: foldersFile
+    path: Quickshell.env("HOME") + "/.config/omamobile/drawer-folders.json"
+    watchChanges: true
+    atomicWrites: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      var t = text()
+      if (t !== root.foldersWritten) root.folders = FolderModel.parse(t)
+    }
+    onLoadFailed: root.folders = FolderModel.empty()
+  }
+
+  function saveFolders(state) {
+    folders = state
+    foldersWritten = FolderModel.serialize(state)
+    foldersFile.setText(foldersWritten)
+  }
+
+  // What is open over the grid: a folder, its app picker, an app's menu.
+  property string folderOpen: ""
+  property string pickerFolder: ""
+  property var pickerChosen: []
+  property var menuEntry: null
+  property string menuFolder: ""
+  property bool renaming: false
+  readonly property bool overlayOpen: folderOpen !== "" || pickerFolder !== "" || menuEntry !== null
+
+  function folderRow(id) {
+    for (var i = 0; i < rows.length; i++) if (rows[i].kind === "folder" && rows[i].id === id) return rows[i]
+    return null
+  }
+  readonly property var openFolderRow: folderOpen !== "" ? folderRow(folderOpen) : null
+  onOpenFolderRowChanged: if (folderOpen !== "" && !openFolderRow && !hasQuery) folderOpen = ""
+
+  function folderName(id) {
+    var f = FolderModel.find(folders, id)
+    return f ? f.name : ""
+  }
+
+  function newFolder() {
+    var made = FolderModel.create(folders, "Folder " + (folders.folders.length + 1), [])
+    saveFolders(made.state)
+    folderOpen = made.id
+    openPicker(made.id)
+  }
+
+  function openPicker(id) {
+    var f = FolderModel.find(folders, id)
+    pickerChosen = f ? f.apps.slice() : []
+    pickerFolder = id
+  }
+
+  function togglePicked(appId) {
+    var list = pickerChosen.slice()
+    var at = list.indexOf(appId)
+    if (at >= 0) list.splice(at, 1)
+    else list.push(appId)
+    pickerChosen = list
+  }
+
+  function finishPicker() {
+    if (pickerFolder !== "") saveFolders(FolderModel.setApps(folders, pickerFolder, pickerChosen))
+    pickerFolder = ""
+  }
+
+  function openMenu(entry, fromFolder) {
+    if (!entry) return
+    menuFolder = fromFolder || FolderModel.folderOf(folders, entry.id)
+    menuEntry = entry
+  }
+
+  // The menu's rows for the app it is open on.
+  readonly property var menuItems: {
+    if (!menuEntry) return []
+    var id = menuEntry.id
+    var items = [{ icon: "󰋜", label: "Add to home screen", act: "home", folder: "" }]
+    if (menuFolder !== "")
+      items.push({ icon: "󰉒", label: "Take out of " + folderName(menuFolder), act: "out", folder: menuFolder })
+    for (var i = 0; i < folders.folders.length; i++) {
+      var f = folders.folders[i]
+      if (f.id !== menuFolder) items.push({ icon: "󰉋", label: "Move to " + f.name, act: "move", folder: f.id })
+    }
+    items.push({ icon: "󰉗", label: "New folder with this app", act: "new", folder: "" })
+    return items
+  }
+
+  function menuAct(item) {
+    var entry = menuEntry
+    menuEntry = null
+    if (!entry || !item) return
+    if (item.act === "home") { addToHome(entry); return }
+    if (item.act === "out") saveFolders(FolderModel.remove(folders, item.folder, entry.id))
+    else if (item.act === "move") saveFolders(FolderModel.add(folders, item.folder, [entry.id]))
+    else if (item.act === "new") {
+      var made = FolderModel.create(folders, "Folder " + (folders.folders.length + 1), [entry.id])
+      saveFolders(made.state)
+      folderOpen = made.id
+      renaming = true
+    }
+  }
+
+  // One level of Back inside the drawer; false when nothing was open.
+  function backInDrawer() {
+    if (menuEntry !== null) { menuEntry = null; return true }
+    if (pickerFolder !== "") { pickerFolder = ""; return true }
+    if (renaming) { renaming = false; return true }
+    if (folderOpen !== "") { folderOpen = ""; return true }
+    return false
+  }
+
+  function closeOverlays() {
+    menuEntry = null
+    pickerFolder = ""
+    renaming = false
+    folderOpen = ""
+  }
+
+  Loader {
+    source: Qt.resolvedUrl("../omamobile.back/BackLinkClient.qml")
+    onLoaded: {
+      item.name = "drawer folder"
+      item.handler = function() { return root.backInDrawer() }
+      item.active = Qt.binding(function() { return root.opened && (root.overlayOpen || root.renaming) })
+    }
+  }
+
   onQueryChanged: refreshApps()
   onAppLibraryChanged: refreshApps()
 
@@ -232,6 +375,7 @@ Item {
   // focus back first, so nothing asks for the keyboard as the drawer goes.
   function close() {
     if (input.activeFocus) sheet.forceActiveFocus()
+    closeOverlays()
     opened = false
     query = ""
     homeSwipe = false
@@ -940,7 +1084,7 @@ Item {
               onGrid = !onHeader && at.y >= grid.y && at.y < grid.y + grid.height
               base = 0
               root.pullMoved = false
-              candidate = root.opened && !root.homeSwipe && at.y < searchTop && (!onGrid || !root.hasQuery)
+              candidate = root.opened && !root.homeSwipe && !root.overlayOpen && at.y < searchTop && (!onGrid || !root.hasQuery)
               return
             }
             candidate = false
@@ -996,6 +1140,43 @@ Item {
           font.pixelSize: Style.font.subtitle
           font.bold: true
         }
+
+        // Omnihome: make a folder (FolderModel.js).
+        Rectangle {
+          objectName: "drawerNewFolder"
+          visible: !root.hasQuery
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          height: root.touch
+          width: newFolderRow.implicitWidth + Style.spacing.xl * 2
+          radius: height / 2
+          color: newFolderTouch.pressed ? Style.pressedFillFor(root.foreground, Commons.Color.accent) : "transparent"
+          Row {
+            id: newFolderRow
+            anchors.centerIn: parent
+            spacing: Style.spacing.md
+            Text {
+              text: "󰉗"
+              color: root.foreground
+              font.family: Style.font.family
+              font.pixelSize: Style.font.iconLarge
+              anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: "New folder"
+              color: root.foreground
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              anchors.verticalCenter: parent.verticalCenter
+            }
+          }
+          MouseArea {
+            id: newFolderTouch
+            anchors.fill: parent
+            onClicked: if (!root.pullMoved) root.newFolder()
+          }
+        }
       }
 
       // ---------- The handle: a pill centred at the top, as the home pill
@@ -1045,18 +1226,32 @@ Item {
         verticalLayoutDirection: root.hasQuery ? GridView.BottomToTop : GridView.TopToBottom
         cellWidth: Math.floor(width / root.drawerColumns(width))
         cellHeight: Math.max(96, Style.space(100))
-        model: root.apps
+        model: root.rows
         opacity: root.promptMode ? 0.5 : 1
 
-        delegate: AppCell {
+        // A row is an app or a folder (FolderModel.arrange).
+        delegate: Item {
+          id: slot
           required property var modelData
           required property int index
+          readonly property bool isFolder: modelData.kind === "folder"
           width: grid.cellWidth
           height: grid.cellHeight
-          entry: modelData
-          highlighted: index === 0 && root.hasQuery && !root.promptMode
-          onTapped: root.launchApp(modelData)
-          onHeld: root.addToHome(modelData)
+          AppCell {
+            anchors.fill: parent
+            visible: !slot.isFolder
+            entry: slot.isFolder ? null : slot.modelData.entry
+            highlighted: slot.index === 0 && root.hasQuery && !root.promptMode
+            onTapped: root.launchApp(slot.modelData.entry)
+            onHeld: root.openMenu(slot.modelData.entry, "")
+          }
+          FolderCell {
+            anchors.fill: parent
+            visible: slot.isFolder
+            folder: slot.isFolder ? slot.modelData : null
+            onTapped: root.folderOpen = slot.modelData.id
+            onHeld: { root.folderOpen = slot.modelData.id; root.renaming = true }
+          }
         }
       }
 
@@ -1226,6 +1421,380 @@ Item {
             color: root.promptMode ? Commons.Color.accent : Qt.darker(root.foreground, 1.3)
             font.family: Style.font.family
             font.pixelSize: Style.font.iconLarge
+          }
+        }
+      }
+
+      // ---------- Omnihome: an open folder, over the grid.
+      Rectangle {
+        id: folderView
+        objectName: "drawerFolder"
+        anchors.fill: parent
+        z: 20
+        visible: root.folderOpen !== ""
+        color: Commons.Color.menu.background
+        // Everything under it stays untouched.
+        MouseArea { anchors.fill: parent }
+
+        Item {
+          id: folderHeader
+          anchors.top: parent.top
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.leftMargin: Style.spacing.md
+          anchors.rightMargin: Style.spacing.md
+          height: root.touch + Style.spacing.md * 2
+
+          IconButton {
+            id: folderBack
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            glyph: "󰁍"
+            onClicked: { root.renaming = false; root.folderOpen = "" }
+          }
+
+          Text {
+            id: folderTitle
+            visible: !root.renaming
+            anchors.left: folderBack.right
+            anchors.right: folderAdd.left
+            anchors.leftMargin: Style.spacing.md
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: root.openFolderRow ? root.openFolderRow.name : ""
+            elide: Text.ElideRight
+            color: root.foreground
+            font.family: Style.font.family
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+            MouseArea {
+              anchors.fill: parent
+              anchors.margins: -Style.spacing.md
+              onClicked: root.renaming = true
+            }
+          }
+
+          TextField {
+            id: renameField
+            visible: root.renaming
+            anchors.left: folderBack.right
+            anchors.right: folderAdd.left
+            anchors.leftMargin: Style.spacing.md
+            anchors.rightMargin: Style.spacing.md
+            anchors.verticalCenter: parent.verticalCenter
+            height: root.touch
+            foreground: root.foreground
+            placeholderText: "Folder name"
+            function commit() {
+              if (!root.renaming) return
+              if (root.folderOpen !== "") root.saveFolders(FolderModel.rename(root.folders, root.folderOpen, text))
+              root.renaming = false
+            }
+            Keys.onReturnPressed: commit()
+            Keys.onEnterPressed: commit()
+            Keys.onEscapePressed: root.renaming = false
+            onVisibleChanged: {
+              if (visible) {
+                text = root.openFolderRow ? root.openFolderRow.name : ""
+                selectAll()
+                forceActiveFocus()
+              } else if (activeFocus) {
+                sheet.forceActiveFocus()
+              }
+            }
+          }
+
+          IconButton {
+            id: folderAdd
+            anchors.right: folderDelete.left
+            anchors.verticalCenter: parent.verticalCenter
+            glyph: root.renaming ? "󰄬" : "󰐕"
+            onClicked: {
+              if (root.renaming) renameField.commit()
+              else root.openPicker(root.folderOpen)
+            }
+          }
+
+          IconButton {
+            id: folderDelete
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            glyph: "󰆴"
+            onClicked: {
+              var id = root.folderOpen
+              root.renaming = false
+              root.folderOpen = ""
+              root.saveFolders(FolderModel.drop(root.folders, id))
+            }
+          }
+        }
+
+        GridView {
+          id: folderGrid
+          anchors.top: folderHeader.bottom
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          anchors.leftMargin: Style.spacing.lg
+          anchors.rightMargin: Style.spacing.lg
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+          cellWidth: Math.floor(width / root.drawerColumns(width))
+          cellHeight: Math.max(96, Style.space(100))
+          model: root.openFolderRow ? root.openFolderRow.apps : []
+          delegate: AppCell {
+            required property var modelData
+            width: folderGrid.cellWidth
+            height: folderGrid.cellHeight
+            entry: modelData
+            onTapped: root.launchApp(modelData)
+            onHeld: root.openMenu(modelData, root.folderOpen)
+          }
+        }
+
+        Text {
+          anchors.centerIn: folderGrid
+          width: folderGrid.width - Style.spacing.xxl * 2
+          visible: folderGrid.count === 0
+          horizontalAlignment: Text.AlignHCenter
+          wrapMode: Text.Wrap
+          textFormat: Text.PlainText
+          text: "No apps here yet. Tap 󰐕 to choose some, or hold an app in the drawer."
+          color: Qt.darker(root.foreground, 1.4)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.body
+        }
+      }
+
+      // ---------- Omnihome: the app picker for a folder.
+      Rectangle {
+        id: picker
+        objectName: "drawerFolderPicker"
+        anchors.fill: parent
+        z: 30
+        visible: root.pickerFolder !== ""
+        color: Commons.Color.menu.background
+        MouseArea { anchors.fill: parent }
+
+        Item {
+          id: pickerHeader
+          anchors.top: parent.top
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.leftMargin: Style.spacing.md
+          anchors.rightMargin: Style.spacing.md
+          height: root.touch + Style.spacing.md * 2
+
+          IconButton {
+            id: pickerBack
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            glyph: "󰅖"
+            onClicked: root.pickerFolder = ""
+          }
+          Text {
+            anchors.left: pickerBack.right
+            anchors.right: pickerDone.left
+            anchors.leftMargin: Style.spacing.md
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: "Apps in " + root.folderName(root.pickerFolder)
+            elide: Text.ElideRight
+            color: root.foreground
+            font.family: Style.font.family
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+          }
+          Rectangle {
+            id: pickerDone
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            height: root.touch
+            width: doneText.implicitWidth + Style.spacing.xxl * 2
+            radius: height / 2
+            color: doneTouch.pressed ? Qt.darker(Commons.Color.accent, 1.2) : Commons.Color.accent
+            Text {
+              id: doneText
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "Done (" + root.pickerChosen.length + ")"
+              color: Commons.Color.menu.background
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
+            MouseArea { id: doneTouch; anchors.fill: parent; onClicked: root.finishPicker() }
+          }
+        }
+
+        ListView {
+          id: pickerList
+          anchors.top: pickerHeader.bottom
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+          model: picker.visible ? root.apps : []
+          delegate: Rectangle {
+            id: pickRow
+            required property var modelData
+            readonly property string appId: modelData.id
+            readonly property bool chosen: root.pickerChosen.indexOf(appId) >= 0
+            readonly property string elsewhere: {
+              var f = FolderModel.folderOf(root.folders, appId)
+              return f !== "" && f !== root.pickerFolder ? root.folderName(f) : ""
+            }
+            width: pickerList.width
+            height: Math.max(root.touch + Style.spacing.md * 2, Style.space(60))
+            color: pickTouch.pressed ? Style.pressedFillFor(root.foreground, Commons.Color.accent) : "transparent"
+            Image {
+              id: pickIcon
+              anchors.left: parent.left
+              anchors.leftMargin: Style.spacing.xl
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.max(32, Style.space(36))
+              height: width
+              fillMode: Image.PreserveAspectFit
+              asynchronous: true
+              sourceSize.width: width * Screen.devicePixelRatio
+              sourceSize.height: height * Screen.devicePixelRatio
+              source: root.appLibrary ? root.appLibrary.iconSource(pickRow.modelData.icon) : ""
+            }
+            Column {
+              anchors.left: pickIcon.right
+              anchors.right: pickMark.left
+              anchors.leftMargin: Style.spacing.xl
+              anchors.rightMargin: Style.spacing.md
+              anchors.verticalCenter: parent.verticalCenter
+              Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                text: root.appLibrary ? root.appLibrary.entryName(pickRow.modelData) : pickRow.appId
+                elide: Text.ElideRight
+                color: root.foreground
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+              }
+              Text {
+                width: parent.width
+                visible: pickRow.elsewhere !== ""
+                textFormat: Text.PlainText
+                text: "In " + pickRow.elsewhere
+                elide: Text.ElideRight
+                color: Qt.darker(root.foreground, 1.5)
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
+            }
+            Text {
+              id: pickMark
+              anchors.right: parent.right
+              anchors.rightMargin: Style.spacing.xl
+              anchors.verticalCenter: parent.verticalCenter
+              text: pickRow.chosen ? "󰄲" : "󰄱"
+              color: pickRow.chosen ? Commons.Color.accent : Qt.darker(root.foreground, 1.4)
+              font.family: Style.font.family
+              font.pixelSize: Style.font.iconLarge
+            }
+            MouseArea { id: pickTouch; anchors.fill: parent; onClicked: root.togglePicked(pickRow.appId) }
+          }
+        }
+      }
+
+      // ---------- Omnihome: an app's menu (hold an app).
+      Item {
+        id: appMenu
+        objectName: "drawerAppMenu"
+        anchors.fill: parent
+        z: 40
+        visible: root.menuEntry !== null
+
+        Rectangle {
+          anchors.fill: parent
+          color: Commons.Color.menu.scrim
+          MouseArea { anchors.fill: parent; onClicked: root.menuEntry = null }
+        }
+
+        Rectangle {
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          height: Math.min(parent.height * 0.8, menuColumn.implicitHeight + Style.spacing.xxl * 2)
+          radius: Style.cornerRadius
+          color: Commons.Color.menu.background
+          MouseArea { anchors.fill: parent }
+
+          Flickable {
+            anchors.fill: parent
+            anchors.margins: Style.spacing.xxl
+            contentHeight: menuColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            Column {
+              id: menuColumn
+              width: parent.width
+              spacing: Style.spacing.xs
+
+              Row {
+                spacing: Style.spacing.xl
+                height: root.touch + Style.spacing.md
+                Image {
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: Math.max(32, Style.space(36))
+                  height: width
+                  fillMode: Image.PreserveAspectFit
+                  sourceSize.width: width * Screen.devicePixelRatio
+                  sourceSize.height: height * Screen.devicePixelRatio
+                  source: root.appLibrary && root.menuEntry ? root.appLibrary.iconSource(root.menuEntry.icon) : ""
+                }
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: root.appLibrary && root.menuEntry ? root.appLibrary.entryName(root.menuEntry) : ""
+                  color: root.foreground
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.subtitle
+                  font.bold: true
+                }
+              }
+
+              Repeater {
+                model: root.menuItems
+                delegate: Rectangle {
+                  id: menuRow
+                  required property var modelData
+                  width: menuColumn.width
+                  height: Math.max(root.touch + Style.spacing.sm, Style.space(52))
+                  radius: Style.cornerRadius
+                  color: menuTouch.pressed ? Style.pressedFillFor(root.foreground, Commons.Color.accent) : "transparent"
+                  Text {
+                    id: menuGlyph
+                    anchors.left: parent.left
+                    anchors.leftMargin: Style.spacing.lg
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: menuRow.modelData.icon
+                    color: root.foreground
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.iconLarge
+                  }
+                  Text {
+                    anchors.left: menuGlyph.right
+                    anchors.right: parent.right
+                    anchors.leftMargin: Style.spacing.xl
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: menuRow.modelData.label
+                    elide: Text.ElideRight
+                    color: root.foreground
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.body
+                  }
+                  MouseArea { id: menuTouch; anchors.fill: parent; onClicked: root.menuAct(menuRow.modelData) }
+                }
+              }
+            }
           }
         }
       }
@@ -1439,6 +2008,108 @@ Item {
   }
 
   // One app in the grid: icon over a two-line name.
+  // Omnihome: a round, finger-sized glyph button (the folder view's header).
+  component IconButton: Rectangle {
+    id: iconButton
+    property string glyph: ""
+    signal clicked()
+    width: root.touch
+    height: root.touch
+    radius: width / 2
+    color: iconTouch.pressed ? Style.pressedFillFor(root.foreground, Commons.Color.accent) : "transparent"
+    Text {
+      anchors.centerIn: parent
+      text: iconButton.glyph
+      color: root.foreground
+      font.family: Style.font.family
+      font.pixelSize: Style.font.iconLarge
+    }
+    MouseArea { id: iconTouch; anchors.fill: parent; onClicked: iconButton.clicked() }
+  }
+
+  // Omnihome: a folder in the grid: its first four apps' icons in a tile the
+  // size of an app icon, and its name.
+  component FolderCell: Item {
+    id: folderCell
+    property var folder: null
+    objectName: "folder-" + (folder ? folder.id : "")
+    signal tapped()
+    signal held()
+
+    BorderSurface {
+      anchors.fill: parent
+      anchors.margins: Style.spacing.xs
+      radius: Style.cornerRadius
+      color: folderTouch.pressed ? Style.pressedFillFor(root.foreground, Commons.Color.accent) : "transparent"
+      borderSpec: Border.none()
+    }
+
+    Rectangle {
+      id: folderTile
+      anchors.horizontalCenter: parent.horizontalCenter
+      anchors.top: parent.top
+      anchors.topMargin: Style.spacing.xl
+      width: Math.max(40, Style.space(44))
+      height: width
+      radius: width * 0.28
+      color: Util.alpha(root.foreground, 0.14)
+      border.width: 1
+      border.color: Util.alpha(root.foreground, 0.22)
+
+      Grid {
+        anchors.centerIn: parent
+        columns: 2
+        spacing: Math.max(2, Math.round(folderTile.width * 0.06))
+        Repeater {
+          model: folderCell.folder ? folderCell.folder.apps.slice(0, 4) : []
+          delegate: Image {
+            required property var modelData
+            width: Math.round(folderTile.width * 0.36)
+            height: width
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+            sourceSize.width: width * Screen.devicePixelRatio
+            sourceSize.height: height * Screen.devicePixelRatio
+            source: root.appLibrary ? root.appLibrary.iconSource(modelData.icon) : ""
+          }
+        }
+      }
+      Text {
+        anchors.centerIn: parent
+        visible: !folderCell.folder || folderCell.folder.apps.length === 0
+        text: "󰉋"
+        color: Util.alpha(root.foreground, 0.6)
+        font.family: Style.font.family
+        font.pixelSize: Style.font.iconLarge
+      }
+    }
+
+    Text {
+      anchors.top: folderTile.bottom
+      anchors.topMargin: Style.spacing.md
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.leftMargin: Style.spacing.sm
+      anchors.rightMargin: Style.spacing.sm
+      horizontalAlignment: Text.AlignHCenter
+      textFormat: Text.PlainText
+      text: folderCell.folder ? folderCell.folder.name : ""
+      color: root.foreground
+      font.family: Style.font.family
+      font.pixelSize: Readable.px(Style.font.caption)
+      wrapMode: Text.Wrap
+      maximumLineCount: 2
+      elide: Text.ElideRight
+    }
+
+    MouseArea {
+      id: folderTouch
+      anchors.fill: parent
+      onClicked: if (!root.pullMoved) folderCell.tapped()
+      onPressAndHold: if (!root.pullMoved) folderCell.held()
+    }
+  }
+
   component AppCell: Item {
     id: cell
 
