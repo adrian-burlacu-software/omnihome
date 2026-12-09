@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omnihome.windows",
+  "name": "Touch titlebars",
+  "version": "0.1.0",
+  "author": "Omnihome",
+  "license": "MIT",
+  "description": "Finger-sized titlebars for the mobile desktop: a small handle over each window that opens into a bar with the app's name and its controls, and closes again by itself. Drag the handle to move the window; let go at a side to snap it to that half, or at the top to make it full screen again.",
+  "kinds": ["panel"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "panel": "Titlebars.qml"
+  }
+}
