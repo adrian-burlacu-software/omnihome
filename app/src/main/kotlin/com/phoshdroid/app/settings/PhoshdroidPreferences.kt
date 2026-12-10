@@ -64,6 +64,15 @@ class PhoshdroidPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_ANDROID_SYSTEM_BARS, value).apply()
 
     /**
+     * The screen stays on while the desktop is in front (Termux:X11's `keepScreenOn`, the window's
+     * FLAG_KEEP_SCREEN_ON). Off by default: the phone follows Android's screen timeout and locks as
+     * usual. Omnihome Settings > Display and the desktop's Stay awake tile both switch it.
+     */
+    var keepScreenOn: Boolean
+        get() = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false)
+        set(value) = prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
+
+    /**
      * Termux:X11's special-keys bar (ESC, CTRL, ALT, SUPER, arrows). Off by default: the keyboard
      * button then opens the Android keyboard directly.
      */
@@ -153,5 +162,6 @@ class PhoshdroidPreferences(context: Context) {
     companion object {
         const val KEY_ANDROID_SYSTEM_BARS = "android_system_bars"
         const val KEY_SPECIAL_KEYS_BAR = "special_keys_bar"
+        const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
     }
 }

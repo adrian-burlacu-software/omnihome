@@ -37,6 +37,11 @@
             app:title="Android status and navigation bars"
             app:summary="Keep the phone's status bar and navigation bar visible around the desktop. Off: the desktop goes edge to edge. Applies at the next desktop start"
             app:defaultValue="true" />
+        <SwitchPreferenceCompat
+            app:key="keep_screen_on"
+            app:title="Keep screen on"
+            app:summary="The screen stays on while the desktop is in front. Off: the phone follows Android's screen timeout and locks as usual. The desktop's Stay awake tile switches it too"
+            app:defaultValue="false" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Graphics">

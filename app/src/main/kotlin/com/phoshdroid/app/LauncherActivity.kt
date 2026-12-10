@@ -776,6 +776,9 @@ class LauncherActivity : AppCompatActivity() {
             // default, so the clock, notifications and the phone's own gestures are Android's.
             // Off is immersive sticky fullscreen, the desktop edge to edge.
             .putBoolean("fullscreen", !sessionPrefs.androidSystemBars)
+            // Omnihome Settings > Display (issue #8): Termux:X11's default kept the screen on, so
+            // the phone never slept. Off by default; the Stay awake tile switches it too.
+            .putBoolean("keepScreenOn", sessionPrefs.keepScreenOn)
             // hideCutout=false keeps the window clear of a display cutout in every
             // rotation, so the host needs no top gap. adjustHeightForEK stays
             // false: it changes the layout only after the X client connects,

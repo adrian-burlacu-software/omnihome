@@ -546,15 +546,35 @@ Item {
     function toggle() { if (available) root.runTileAction("night-light", !enabled) }
   }
 
-  // Stay awake: Omarchy's idle indicator, which keeps the screen on and
-  // the phone out of sleep (omamobile-sleepd refuses while it is on).
+  // Stay awake: in Omnihome, Android's screen (Omnihome Settings > Keep screen on, issue #8): on,
+  // the screen stays on while the desktop is in front; off, the phone sleeps on Android's timeout.
+  // Elsewhere, Omarchy's idle indicator, which keeps the screen on and the phone out of sleep
+  // (omamobile-sleepd refuses while it is on).
   QtObject {
     id: stayAwake
-    readonly property bool available: root.probedHas("stayawake")
-    readonly property bool enabled: available && root.probedOn("stay-awake", "stayawake")
+    readonly property bool available: android.hosted ? android.known("keepScreenOn") : root.probedHas("stayawake")
+    readonly property bool enabled: available && (android.hosted ? android.value("keepScreenOn") === true : root.probedOn("stay-awake", "stayawake"))
+    property var pendingValue: null
+    readonly property bool busy: pendingValue !== null
     readonly property string icon: "󰅶"
-    readonly property string status: enabled ? "Screen stays on" : "Off"
-    function toggle() { if (available) root.runTileAction("stay-awake", !enabled) }
+    readonly property string status: busy ? qsTr("Changing…") : android.hosted && !available ? qsTr("Unavailable") : enabled ? "Screen stays on" : "Off"
+    function toggle() {
+      if (android.hosted) {
+        if (!available || busy) return
+        pendingValue = !enabled
+        android.open(pendingValue ? "screen-on" : "screen-auto")
+        stayAwakePendingTimeout.restart()
+        return
+      }
+      if (available) root.runTileAction("stay-awake", !enabled)
+    }
+  }
+  Timer {
+    id: stayAwakePendingTimeout
+    // As for rotation lock: the host republishes on change, so no answer in two seconds means
+    // the tile falls back to what Android holds.
+    interval: 2000
+    onTriggered: stayAwake.pendingValue = null
   }
 
   // The default microphone's mute, through PipeWire.
@@ -1157,6 +1177,10 @@ Item {
       if (rotationLock.busy && android.value("rotationLocked") === rotationLock.pendingValue) {
         rotationLock.pendingValue = null
         rotationPendingTimeout.stop()
+      }
+      if (stayAwake.busy && android.value("keepScreenOn") === stayAwake.pendingValue) {
+        stayAwake.pendingValue = null
+        stayAwakePendingTimeout.stop()
       }
     }
   }

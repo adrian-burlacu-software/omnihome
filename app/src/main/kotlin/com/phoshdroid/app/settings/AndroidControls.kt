@@ -355,6 +355,7 @@ class AndroidControls(
                 },
             "airplaneMode" to field { Settings.Global.getInt(resolver, Settings.Global.AIRPLANE_MODE_ON) == 1 },
             "rotationLocked" to field { rotationLocked() },
+            "keepScreenOn" to field { PhoshdroidPreferences(context).keepScreenOn },
             "powerSave" to field { power?.isPowerSaveMode },
             "batteryPercent" to
                 field {
@@ -408,6 +409,12 @@ class AndroidControls(
                 // Read back the actual step, including policy clamps and refused writes.
                 schedule()
             }
+            return
+        }
+        if (action == "screen-on" || action == "screen-auto") {
+            // The Stay awake tile: Omnihome's Keep screen on, applied to the window at once.
+            KeepScreenOn.set(context, action == "screen-on")
+            schedule()
             return
         }
         if (action == "rotation-lock" || action == "rotation-auto") {
