@@ -1152,7 +1152,8 @@ the generation the APK carries, so the guest can rely on:
 - a bundle writes **only** under `etc/phoshdroid/` (the APK's overlay may name any path under the guest root);
 - guest scripts can therefore be **newer than the APK that is running them**, never older than its baseline, and
   never older than a generation the device has already had (the host refuses a lower one and remembers the highest
-  across bundle removal, app updates and guest re-extraction). A script that needs a host behaviour introduced after
+  across bundle removal, app updates and guest re-extraction; the memory is kept per signing key and forgets a key
+  the running APK no longer trusts, so rotating a leaked key frees the channel). A script that needs a host behaviour introduced after
   the baseline must have `--min-app` set in its bundle (a floor on the installed app's `versionCode`), and must still
   run when an install has not taken the update (the APK baseline is what a fresh install and every failed update use);
 - nothing is deleted: a file dropped from the overlay stays in the guest, as before;

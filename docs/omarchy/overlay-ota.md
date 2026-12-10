@@ -62,18 +62,36 @@ There is no remote revocation: a leaked private key stays trusted by every insta
 half until that APK is replaced. That is the cost of a trust root with no server of its own. A bad signed bundle is superseded by publishing a good
 one with a **higher generation**, for installs that check again.
 
-**Consequence of the persisted generation (read before relying on rotation to recover from a leak).** The high-water
-mark outlives a key rotation, an app update and a dropped bundle, so a leaked key that signs a very high `generation`
-(up to 2,147,483,647) can push it past anything the legitimate key publishes next, on every device that checked in
-the meantime. Recovery is a legitimate release with a still higher generation; against the maximum there is none
-short of clearing the app's data. The straightforward fix, if this risk matters, is to store the trust ring's
-fingerprint beside the mark and forget the mark when an APK ships a different ring. It is not implemented.
+**Rotation recovers the update channel, because the high-water mark is kept per signing key.** The mark of the
+highest generation a device ever promoted is recorded against the fingerprint of the key that signed it
+(`OverlayTrust.fingerprint`: SHA-256 over the P-256 point) and counts **only while that key is in the running APK's
+ring**:
+
+| situation | result |
+| --- | --- |
+| a leaked key signs generation 900000 while it is still in the ring | accepted and applied (it is trusted: this is the attack), and every legitimate release below 900000 is refused on the devices that took it |
+| the next APK ships a ring without that key | the forged bundle no longer verifies and is dropped; **its mark stops counting and is deleted at the next write**; the new key publishes from where it left off |
+| the surviving key had earned generation 7 and the ring changes | its mark stays: replaying that key's older bundles (generation 5) is still refused. A ring-wide reset would forget it, and would also fire on the first step of a rotation, which only *adds* a key |
+| a mark is lost, garbled, or in the pre-fingerprint format (a bare integer) | it reads as no mark and is restored from the verified bundle at the next cold start |
+
+What rotation does **not** do, so that nobody leans on it for more than it gives:
+
+- It only reaches devices that install the new APK. A device that keeps the old APK keeps trusting the leaked key.
+- During the overlap (both keys in the ring, step 1 below) the leaked key can still poison the mark. Keep the overlap
+  short, and cut the APK that drops the old key as soon as the new key is publishing.
+- It does not undo what a forged bundle already did. Its scripts ran in the guest, and nothing is deleted from the
+  guest: a file the APK carries is restored at the next cold start (the bytes differ), but a file the forged bundle
+  added, and anything its scripts wrote elsewhere in the guest, stays. A leak that was exploited needs a guest reset.
+- A rotation APK is also the floor for everything published before it was cut: its baseline (`rootfs/overlay/GENERATION`,
+  below) refuses older generations whoever signed them. The per-key mark only has to cover what a dropped key earned
+  *after* that APK was cut.
 
 ## Version gate
 
-Let **`baseline`** be `OVERLAY_BASELINE_GENERATION` in `app/build.gradle.kts` (the generation of the overlay the APK
-carries in its assets; 0 until a release raises it), **`applied`** the generation of the verified downloaded bundle on
-disk (0 if none), and **`high-water`** the highest generation this device ever promoted (below).
+Let **`baseline`** be `BuildConfig.OVERLAY_BASELINE_GENERATION` (the generation of the overlay the APK carries in
+its assets, read from `rootfs/overlay/GENERATION` at build time; see below), **`applied`** the generation of the
+verified downloaded bundle on disk (0 if none), and **`high-water`** the highest generation this device ever promoted
+under a key the running APK still trusts (below).
 `have = max(baseline, applied)` is what the device runs; `seen = max(have, high-water)` is the most it ever had.
 
 | a release with generation `g` | result |
@@ -89,24 +107,34 @@ anything.
 
 **`baseline` is an addition to the gate as first specified** ("compare with the applied bundle's generation"): without
 it, an APK update that contains newer scripts than a stored download would be shadowed by that download for as long as
-no newer bundle was published. It ships as `0`, which is exactly the original rule. When cutting an APK, raise it to
-the generation of the newest published bundle whose scripts the tree contains; `pack-overlay.sh` refuses a
-`--generation` that is not above it.
+no newer bundle was published. Nobody types it: it is the one integer in the committed file **`rootfs/overlay/GENERATION`**, and
+both `app/build.gradle.kts` (for `BuildConfig`) and `rootfs/pack-overlay.sh` read it through the same parser,
+`rootfs/overlay-generation.py`. The packer refuses a `--generation` that is not above the file and, once the bundle is
+built and signed, **writes the new generation into the file**, so the next APK built from the tree carries it as its
+baseline and there is no release step that can forget it. The file is strict: exactly one integer from 0 to
+999,999,999 with no sign, padding or leading zeros. A missing, empty or malformed file stops the Gradle build
+("The overlay generation is unusable...") and the packer; it is never read as 0, which would let an older bundle apply
+over this APK's scripts. It sits outside `etc/phoshdroid/`, so it is not shipped into the guest.
+
+One thing is still a person's: **commit the file with the release** (`git status` shows it modified after the pack).
+A pack whose file is not committed leaves the next APK with the old baseline.
 
 ## Where the applied generation lives
 
 Under the app's private `files/overlay-ota/`, **beside the guest, not inside it**:
 
 - `current/overlay.json` + `.sig` (the signed manifest of the bundle in use, re-verified at every cold start), and
-- `high-water-generation`, a one-line file written by `OverlayOtaStore.promote` (before the swap, `fsync` + rename) and
-  never removed by anything that drops a bundle.
+- `high-water-generation`, written by `OverlayOtaStore.promote` (before the swap, `fsync` + rename) and never
+  removed by anything that drops a bundle. A header line (`omdroid-overlay-high-water-v2`) and one
+  `<signer fingerprint>\t<generation>` line per key that has promoted a bundle and is still in the ring.
 
 | event | generation kept? |
 | --- | --- |
 | app update (`pm install -r`) | yes: `filesDir` is preserved, and `allowBackup` is off so nothing is restored over it |
 | guest re-extraction, "Reset to Factory", a guest migration | yes: those replace `installed-rootfs/omarchy*` only. The next cold start writes the stored bundle into the fresh guest |
-| a damaged, stale or rotated-out bundle is dropped | the bundle goes, **the high-water mark stays**, so an older signed release cannot replace it (this was the one way the first design lost it: the generation lived only inside `current/`) |
-| the high-water file is lost or garbled | it reads as 0 and is restored from the verified bundle at the next cold start if one is still there; if both are gone, the device is where a fresh install is |
+| a damaged or stale bundle is dropped | the bundle goes, **the high-water mark stays**, so an older signed release cannot replace it (this was the one way the first design lost it: the generation lived only inside `current/`) |
+| the bundle's key is rotated out of the ring | the bundle goes, and so does the mark that key earned: a leaked key must not be able to hold the channel; the surviving key's mark stays |
+| the high-water file is lost or garbled | it reads as no mark and is restored from the verified bundle at the next cold start if one is still there; if both are gone, the device is where a fresh install is |
 | app data cleared / app uninstalled | no: nothing survives, and the guest is gone too, so it is a fresh install on the APK baseline |
 
 ## Apply path
@@ -145,8 +173,8 @@ rootfs/pack-overlay.sh --generation 7 --version-name 0.1.23 --version-code 123 -
 # prints the sha256s and the gh commands; nothing is uploaded by the script
 ```
 
-`--generation` is required and must be above the tree's `OVERLAY_BASELINE_GENERATION` (and, by your own bookkeeping,
-one above the last bundle you published). `--version-name`/`--version-code` are labels. `--min-app` is the floor on the
+`--generation` is required and must be above the tree's `rootfs/overlay/GENERATION`, which the packer then raises to
+it (`--no-record` packs without touching the file, for a trial). Commit the file with the release. `--version-name`/`--version-code` are labels. `--min-app` is the floor on the
 installed app's `versionCode`: `0` for any app, and a value above 37 locks the omdroid flavour out, above 107 the
 tensorfold one too. The packer runs `:app:syncGuestOverlay`, so the bundle is exactly what an APK
 built from the same tree carries. Rebuilding unchanged inputs gives a byte-identical bundle and `overlay.json`
