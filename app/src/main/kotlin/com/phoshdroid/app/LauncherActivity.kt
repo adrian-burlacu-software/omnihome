@@ -34,8 +34,7 @@ import com.phoshdroid.app.launch.DockStatusReader
 import com.phoshdroid.app.launch.FailedLaunch
 import com.phoshdroid.app.launch.FailedLaunchScreen
 import com.phoshdroid.app.launch.GpuModeRule
-import com.phoshdroid.app.launch.GuestOverlay
-import com.phoshdroid.app.launch.GuestOverlayAssets
+import com.phoshdroid.app.launch.OverlayOta
 import com.phoshdroid.app.launch.DesktopUpdate
 import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.launch.GuestUpdateService
@@ -575,7 +574,7 @@ class LauncherActivity : AppCompatActivity() {
         try {
             if (desktopUpdate == null) desktopUpdate = withContext(Dispatchers.IO) {
                 GuestRuntimeAccess.prepareImageOverlays(applicationContext, rootfsDir)
-                installGuestPayload(rootfsDir)
+                installGuestPayload(rootfsDir).also { OverlayOta.maybeAutoCheck(applicationContext) }
             }
         } catch (error: Exception) {
             android.util.Log.e("Phoshdroid", "Desktop update failed", error)
@@ -1020,10 +1019,13 @@ class LauncherActivity : AppCompatActivity() {
         // A migrated package cohort must boot its matching desktop. A regular
         // desktop-only update retains the established prior-desktop fallback.
         if (requireCurrentDesktop) check(!update.isRejected(manifest)) { "The desktop payload failed its previous boot" }
-        val overlay = GuestOverlayAssets(assets)
-        val files = overlay.manifest()
-        val synced = GuestOverlay.sync(files, root, overlay::open)
-        logLaunch("desktop-update version=${manifest.version} changed=$changed overlay=${synced.size}")
+        // The downloaded overlay (docs/omarchy/overlay-ota.md) when it is verified and newer than this
+        // APK, otherwise the APK's own; either way the same GuestOverlay.sync writes it.
+        val synced = OverlayOta.syncGuest(applicationContext, root)
+        logLaunch(
+            "desktop-update version=${manifest.version} changed=$changed overlay=${synced.changed.size} " +
+                "overlay-source=${synced.origin}",
+        )
         return update
     }
 

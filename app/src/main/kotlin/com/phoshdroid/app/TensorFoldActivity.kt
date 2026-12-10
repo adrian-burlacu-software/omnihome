@@ -104,10 +104,9 @@ import com.phoshdroid.app.extraction.AssetExtractor
 import com.phoshdroid.app.extraction.GuestImage
 import com.phoshdroid.app.extraction.GuestImageInstaller
 import com.phoshdroid.app.extraction.OverlayBackup
-import com.phoshdroid.app.launch.GuestOverlay
 import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.proot.ProotLinkStorage
-import com.phoshdroid.app.launch.GuestOverlayAssets
+import com.phoshdroid.app.launch.OverlayOta
 import com.phoshdroid.app.launch.GuestPrefixSeed
 import com.phoshdroid.app.launch.GuestPrefixSeedAssets
 import com.phoshdroid.app.launch.SessionPrep
@@ -2018,14 +2017,14 @@ class TensorFoldActivity : AppCompatActivity() {
                     // Desktop sessions still prepare files/host-runtime/<sha> in LauncherActivity.
                     ProotLinkStorage.prepare(rootfsDir)
                     val t0 = SystemClock.elapsedRealtime()
-                    val overlay = GuestOverlayAssets(assets)
-                    val files = overlay.manifest()
-                    val changed = GuestOverlay.sync(files, rootfsDir, overlay::open)
+                    // The verified downloaded overlay when it is newer than this APK, else the APK's.
+                    val synced = OverlayOta.syncGuest(applicationContext, rootfsDir)
                     val elapsedMs = SystemClock.elapsedRealtime() - t0
                     android.util.Log.i(
                         TAG,
-                        "tensorfold: guest-overlay files=${files.size} changed=${changed.size} elapsed_ms=$elapsedMs",
+                        "tensorfold: guest-overlay source=${synced.origin} changed=${synced.changed.size} elapsed_ms=$elapsedMs",
                     )
+                    OverlayOta.maybeAutoCheck(applicationContext)
                     // The baked prefix seed, written once per seed version so the first engine start
                     // loads the system prompt instead of prefilling it. An APK without a seed (the
                     // desktop flavour's headless mode, CI) or a guest that cannot take it only costs
