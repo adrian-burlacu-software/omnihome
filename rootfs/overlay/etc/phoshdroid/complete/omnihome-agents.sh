@@ -26,6 +26,8 @@
 #      (omnihome-picker-fit.py).
 #   7. A tap on the search field of Omarchy's menus brings up Android's keyboard
 #      (omnihome-menu-keyboard.py, issue #12).
+#   8. Basecamp, Discord, Docker and HEY taken out of the app list, once each
+#      (omnihome-remove-apps.py).
 set -u
 D=${OMNIHOME_COMPLETE_DIR:-/etc/phoshdroid/complete}
 BIN=${OMNIHOME_LOCAL_BIN:-/usr/local/bin}
@@ -165,4 +167,6 @@ fi
 python3 "$D/omnihome-picker-fit.py" "$OMARCHY/shell/plugins/image-picker/ImagePicker.qml"
 # ---- 7. a tap on a menu's search field brings up Android's keyboard (issue #12)
 python3 "$D/omnihome-menu-keyboard.py" "$OMARCHY/shell/Ui/FilterInput.qml"
+# ---- 8. Omarchy's default apps that have no use on the phone
+python3 "$D/omnihome-remove-apps.py"
 exit 0
