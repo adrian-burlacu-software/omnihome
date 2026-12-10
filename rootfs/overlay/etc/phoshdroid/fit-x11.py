@@ -26,6 +26,9 @@ FIT_OUT = os.environ.get("FIT_X11_OUT", "/tmp/omarchy-fit")
 XEVENTS = os.environ.get("FIT_X11_XEVENTS", "1") != "0"
 
 STRUCTURE_NOTIFY_MASK = 1 << 17       # ConfigureNotify on the root window itself
+SUBSTRUCTURE_NOTIFY_MASK = 1 << 19    # Create/Configure/MapNotify for the root's children
+# Omnihome: the shortest time between two fits while events keep arriving (see main).
+MIN_FIT_GAP = 0.1
 RR_SCREEN_CHANGE_NOTIFY_MASK = 1 << 0  # RandR RRScreenChangeNotify on root
 
 x11 = ctypes.CDLL("libX11.so.6")
@@ -95,11 +98,13 @@ def parse_args(argv):
 
 
 def subscribe_root_events(dpy):
-    """Ask X for root-only resize events so select() wakes at once.
+    """Ask X for resize events so select() wakes at once.
 
     Returns the X11 socket fd on success, or None to stay on plain polling.
-    Never selects SubstructureNotifyMask, so our own XMoveResizeWindow calls
-    on cage's child window cannot self-trigger a wakeup loop.
+    Omnihome: SubstructureNotifyMask too, so a new or resized cage window wakes this as the
+    root does, and the poll is only a safety net (it was a 250 ms poll; issue #10). Our own
+    XMoveResizeWindow on cage's window wakes it once more, to find the window fits and go
+    back to sleep; MIN_FIT_GAP bounds a window that keeps changing.
     """
     if not XEVENTS:
         return None
@@ -108,7 +113,7 @@ def subscribe_root_events(dpy):
         if fd < 0:
             return None
         root = x11.XDefaultRootWindow(dpy)
-        x11.XSelectInput(dpy, root, STRUCTURE_NOTIFY_MASK)
+        x11.XSelectInput(dpy, root, STRUCTURE_NOTIFY_MASK | SUBSTRUCTURE_NOTIFY_MASK)
         if _XRANDR is not None:
             ev_base = ctypes.c_int()
             err_base = ctypes.c_int()
@@ -284,7 +289,11 @@ def main(argv=None):
     fd = subscribe_root_events(dpy)
     while True:
         fit_once(dpy)
-        wait_next(dpy, fd, poll)
+        last_fit = time.monotonic()
+        if wait_next(dpy, fd, poll):
+            gap = MIN_FIT_GAP - (time.monotonic() - last_fit)
+            if gap > 0:
+                time.sleep(gap)
 
 
 if __name__ == "__main__":

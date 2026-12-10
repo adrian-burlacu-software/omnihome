@@ -246,9 +246,10 @@ fi
 # Xlorie has no window manager, so the cage x11 window would stay at the wlroots
 # default of 1024x768 in the corner of the screen. This poller resizes it to
 # the X root (each side rounded down to even) and follows later root size
-# changes; wlroots turns the resize into the new output mode. 0.25 s so a live
-# size change reaches cage quickly.
-python3 /etc/phoshdroid/fit-x11.py "$DISPLAY" 0.25 > /tmp/fit-x11.log 2>&1 &
+# changes; wlroots turns the resize into the new output mode. X events wake it at once on
+# any root or window change, so a live size change reaches cage quickly; the 30 s poll is
+# only a safety net (Omnihome issue #10: the old 0.25 s poll cost CPU all day).
+python3 /etc/phoshdroid/fit-x11.py "$DISPLAY" 30 > /tmp/fit-x11.log 2>&1 &
 
 # A marker left behind by the previous session would hand the host over early.
 rm -f "$XDG_RUNTIME_DIR/omarchy-ready"

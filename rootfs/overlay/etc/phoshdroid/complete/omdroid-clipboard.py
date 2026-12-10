@@ -34,6 +34,16 @@ import subprocess
 import sys
 import time
 
+# Omnihome: the guest-side sink file is watched with inotify instead of polled every 50 ms
+# (issue #10); without inotify the old poll stays.
+try:
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    import omnihome_events
+except ImportError:
+    omnihome_events = None
+# Seconds between wakes when the sink is watched: only for noticing a dead wl-paste.
+IDLE_WAIT = float(os.environ.get("OMDROID_CLIPBOARD_IDLE", "5"))
+
 VERBOSE = "-v" in sys.argv[1:] or bool(os.environ.get("OMDROID_CLIPBOARD_DEBUG"))
 LOG_PATH = os.environ.get("OMDROID_CLIPBOARD_LOG", "/tmp/omdroid-clipboard.log")
 MAX_BYTES = int(os.environ.get("OMDROID_CLIPBOARD_MAX", "1048576"))
@@ -303,11 +313,20 @@ class Bridge:
 
     def run(self):
         fd = x11.XConnectionNumber(self.dpy)
+        # Omnihome: wake when wl-paste renames new text into place, not 20 times a second.
+        ino = omnihome_events.Inotify.create() if (omnihome_events and self.wl) else None
+        if ino is not None and not ino.watch(os.path.dirname(self.wl.path) or "."):
+            ino = None
+        fds = [fd] + ([ino.fileno()] if ino is not None else [])
+        wait = IDLE_WAIT if ino is not None else 0.05
+        say("waiting on %s" % ("X and the clipboard file" if ino is not None else "a 50 ms poll"))
         while True:
             try:
-                r, _, _ = select.select([fd], [], [], 0.05)
+                r, _, _ = select.select(fds, [], [], wait)
             except InterruptedError:
                 continue
+            if ino is not None and ino.fileno() in r:
+                ino.read()
             while x11.XPending(self.dpy):
                 buf = ctypes.create_string_buffer(EVENT_BYTES)
                 x11.XNextEvent(self.dpy, buf)

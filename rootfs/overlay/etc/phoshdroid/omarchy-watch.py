@@ -64,6 +64,7 @@ import select
 import shutil
 import socket
 import subprocess
+import sys
 import time
 
 _REAL_TIME = time
@@ -107,6 +108,8 @@ def _env_positive(name, default):
 
 
 HEARTBEAT = _env_positive("OMDROID_WATCH_HEARTBEAT", 2.0)  # steady-state query interval
+# Omnihome: the wait of a settled desktop whose changes arrive as events (a safety net only).
+IDLE_POLL = _env_positive("OMDROID_WATCH_IDLE", 30.0)
 HOT_S = 10.0         # query every tick this long after a size, mode or shell change
 LEGACY = os.environ.get("OMDROID_WATCH_LEGACY") == "1"  # old hyprctl-every-tick path
 XEVENTS = os.environ.get("OMDROID_WATCH_XEVENTS", "1") != "0"  # wake early on X root events
@@ -192,6 +195,68 @@ _DPY = None
 _XFD = None
 _X_EVENTS = False
 
+# Omnihome: besides X root events, the watcher wakes on Hyprland's event socket (monitors and
+# layers) and on inotify for the files it reads (the UI mode and scale, the monitor config,
+# Android's bar sizes, a new Hyprland instance). With those, a settled desktop waits on events
+# and IDLE_POLL is only a safety net (it was a 250 ms poll: about 7% of a core on the phone,
+# plus what proot and the X server spent answering it, issue #10).
+try:
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import omnihome_events
+except ImportError:
+    omnihome_events = None
+_INOTIFY = []
+_HEV = []
+FORCE_QUERY = [False]
+WATCHED_NAMES = {"ui", "ui-pin", "ui-scale", "monitors.lua", "omnihome-reserved"}
+
+
+def _ensure_events(sig):
+    """Set up (once) and follow the event sources; cheap when already in place."""
+    if omnihome_events is None or not XEVENTS:
+        return
+    if not _INOTIFY:
+        ino = omnihome_events.Inotify.create()
+        _INOTIFY.append(ino)
+        _HEV.append(omnihome_events.HyprEvents(RUNTIME))
+    ino = _INOTIFY[0]
+    if ino is not None:
+        for d in {os.path.dirname(UI_FILE), os.path.dirname(UI_SCALE), os.path.dirname(MONITOR_CONFIG),
+                  RUNTIME, os.path.join(RUNTIME, "hypr")}:
+            ino.watch(d)
+    _HEV[0].connect(sig)
+
+
+def events_live():
+    """True when the watcher hears every change it acts on without polling."""
+    return (bool(_INOTIFY) and _INOTIFY[0] is not None and _HEV[0].sock is not None
+            and _DPY is not None and _XFD is not None and _X_EVENTS)
+
+
+def _extra_fds():
+    fds = []
+    if _INOTIFY and _INOTIFY[0] is not None:
+        fds.append(_INOTIFY[0].fileno())
+    if _HEV and _HEV[0].fileno() is not None:
+        fds.append(_HEV[0].fileno())
+    return fds
+
+
+def _note_extra(ready):
+    """Read the event sources that are ready. True when one reported a relevant change."""
+    woke = False
+    if _INOTIFY and _INOTIFY[0] is not None and _INOTIFY[0].fileno() in ready:
+        hypr_dir = os.path.join(RUNTIME, "hypr")
+        for directory, name in _INOTIFY[0].read():
+            if directory == hypr_dir or name in WATCHED_NAMES:
+                woke = True
+    if _HEV and _HEV[0].fileno() is not None and _HEV[0].fileno() in ready:
+        if _HEV[0].read():
+            woke = True
+    if woke:
+        FORCE_QUERY[0] = True
+    return woke
+
 
 def _subscribe_root_events(dpy, root):
     """Select root-only resize events on the existing X11 connection.
@@ -229,7 +294,7 @@ def _drain_x_events(dpy, limit=256):
     return count
 
 
-def poll_interval(now, fast_until, hot_until=0.0, st=None):
+def poll_interval(now, fast_until, hot_until=0.0, st=None, settled=False):
     """Seconds to wait before the next evaluation.
 
     Steady state uses POLL (250 ms) so an idle session stays cheap. After a
@@ -244,6 +309,9 @@ def poll_interval(now, fast_until, hot_until=0.0, st=None):
     if (now < hot_until and st and not st.get("missing")
             and not st.get("mon_is_root")):
         return HOT_POLL
+    # Omnihome: a settled desktop whose changes all arrive as events waits for them.
+    if settled and now >= hot_until and events_live():
+        return IDLE_POLL
     return POLL
 
 
@@ -258,24 +326,37 @@ def wait_for_tick(delay):
     """
     if delay <= 0:
         return False
-    if (_DPY is None or _XFD is None or not _X_EVENTS
-            or not XEVENTS or time is not _REAL_TIME):
+    x_ok = not (_DPY is None or _XFD is None or not _X_EVENTS or not XEVENTS)
+    if time is not _REAL_TIME or (not x_ok and not _extra_fds()):
         time.sleep(delay)
         return False
-    if _drain_x_events(_DPY) > 0:
+    if x_ok and _drain_x_events(_DPY) > 0:
         return True
-    try:
-        ready_fds, _, _ = select.select([_XFD], [], [], delay)
-    except (OSError, ValueError):
-        time.sleep(delay)
-        return False
-    if not ready_fds:
-        return False
-    if _drain_x_events(_DPY) > 0:
-        return True
-    # Readable fd with no complete X event yet: bound any spurious wakeup.
-    time.sleep(min(delay, HOT_POLL))
-    return False
+    deadline = time.monotonic() + delay
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        fds = ([_XFD] if x_ok else []) + _extra_fds()
+        try:
+            ready_fds, _, _ = select.select(fds, [], [], left)
+        except (OSError, ValueError):
+            time.sleep(left)
+            return False
+        if not ready_fds:
+            return False
+        woke = _note_extra(ready_fds)
+        if x_ok and _XFD in ready_fds:
+            if _drain_x_events(_DPY) > 0:
+                return True
+            if not woke:
+                # Readable fd with no complete X event yet: bound any spurious wakeup.
+                time.sleep(min(left, HOT_POLL))
+                return False
+        if woke:
+            return True
+        # Only events this watcher does not act on (another window focused, another file in
+        # the runtime dir): keep waiting out the rest of the delay.
 
 
 def xroot():
@@ -1100,12 +1181,14 @@ def main():
             if last_sig is not None:
                 hot_until = now + HOT_S
             last_sig = sig
+        _ensure_events(sig)
         # Ask Hyprland while the session is not ready yet, for HOT_S after any
         # change that can move the monitor or the layers, on the steady
         # heartbeat, or until a first answer arrived. Other ticks read only the
         # X root, which forks nothing.
         if (LEGACY or not ready or hypr_data is None or now < hot_until
-                or now - last_query >= HEARTBEAT):
+                or now - last_query >= HEARTBEAT or FORCE_QUERY[0]):
+            FORCE_QUERY[0] = False
             hypr_data = (hypr("monitors", sig) if sig else None,
                          hypr("layers", sig) if sig else None)
             last_query = now
@@ -1307,10 +1390,15 @@ def main():
             log("layers fit %dx%d after relayout (background=%s bar=%s)" %
                 (key[0], key[1], surface(st["bg"]), surface(st["bar"])))
             relayout_pending = False
-        if st.get("mon_is_root") and reserved_needed(st):
+        reserve = st.get("mon_is_root") and reserved_needed(st)
+        if reserve:
             log("reserved for Android's bars %s: %s" % (wanted_reserved(st), relayout_layers(st, sig)))
             hypr_data = None
-        wait_for_tick(poll_interval(time.monotonic(), fast_until, hot_until, st))
+        # Omnihome: nothing left to do or to confirm, so the next tick can wait for an event.
+        settled = (ready and problem is None and not reserve and not attempts and not relayout_pending
+                   and not PENDING_RESTART and st["mon_is_root"] and st["layers_exact"]
+                   and scale_matches(st, want))
+        wait_for_tick(poll_interval(time.monotonic(), fast_until, hot_until, st, settled=settled))
 
 
 if __name__ == "__main__":
