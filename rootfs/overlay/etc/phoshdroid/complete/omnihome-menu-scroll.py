@@ -7,11 +7,17 @@ pointer; on the phone a drag over the list did not scroll it (Omnihome issue #13
 rebuild of the rows (icon refreshes, provider results) also puts the view back on the selected
 row, which undid a scroll that did happen.
 
-Qt's own flicking does scroll that list, by touch and by mouse (measured with a Qt Quick test
-on a copy of its structure): what undid it is the menu putting the selected row back into view.
-So the list keeps its flicking, and the menu leaves the view alone while the list moves and
-for 1.5 s after (revealCursor), and does not move the selection under a finger that is
-scrolling (selectFromPointer), so the highlight no longer chases the drag.
+On the phone a drag over a row still opened that row instead of scrolling (touch arrives as
+real wl_touch, and the list never took it over from the row's MouseArea). So a DragHandler for
+touch screens is laid over the rows, as omnihome-picker-fit.py does for the image picker: it
+only watches until the finger moves past the drag threshold, so a tap still reaches the row,
+then it takes the touch (the row's click is cancelled), scrolls the list with the finger and
+flicks it on release. Mice and touchpads keep the menu's own handling. The menu also leaves
+the view alone while the list moves and for 1.5 s after (revealCursor: every rebuild put the
+selected row back into view, undoing a scroll), and does not move the selection under a
+finger that is scrolling (selectFromPointer). A Qt Quick test on a copy of the list's
+structure covers touch and mouse taps, a touch drag that scrolls without a click, and the
+rebuild after a scroll.
 
 It edits the image's copy in place, keeps the original once beside it as
 Menu.qml.omnihome-orig, and changes nothing when the expected lines are not there (Omarchy
@@ -24,18 +30,52 @@ import sys
 
 PATH = sys.argv[1] if len(sys.argv) > 1 else "/usr/share/omarchy/shell/plugins/menu/Menu.qml"
 MARK_PREFIX = "// Omnihome (omnihome-menu-scroll.py"
-MARK = MARK_PREFIX + " v1)"
+MARK = MARK_PREFIX + " v2)"
 LIST_ID = re.compile(r"^([ \t]*)id: resultList[ \t]*\n", re.M)
 REVEAL = re.compile(r"^([ \t]*)function revealCursor\(\)[ \t]*\{[ \t]*\n", re.M)
 POINTER = re.compile(r"^([ \t]*)function selectFromPointer\(index, item, mouse\)[ \t]*\{[ \t]*\n", re.M)
 
-MOVED = ("{i}{mark}: when the list last moved, for revealCursor (issue #13).\n"
-         "{i}property real omnihomeMovedAt: 0\n"
-         "{i}onMovingChanged: omnihomeMovedAt = Date.now()\n")
+MOVED = """{i}{mark}: when the list last moved, for revealCursor, and a
+{i}// touch drag that scrolls it (issue #13): over the rows, the DragHandler lets a tap through
+{i}// and takes a drag past its threshold, scrolling with the finger and flicking on release.
+{i}property real omnihomeMovedAt: 0
+{i}onMovingChanged: omnihomeMovedAt = Date.now()
+{i}Item {{
+{i}  id: omnihomeScroller
+{i}  parent: resultList
+{i}  anchors.fill: parent
+{i}  z: 100
+{i}  readonly property bool active: omnihomeDrag.active
+{i}  property real startY: 0
+{i}  property real lastVelocity: 0
+{i}  DragHandler {{
+{i}    id: omnihomeDrag
+{i}    target: null
+{i}    xAxis.enabled: false
+{i}    acceptedDevices: PointerDevice.TouchScreen
+{i}    onActiveChanged: {{
+{i}      resultList.omnihomeMovedAt = Date.now()
+{i}      if (active) {{
+{i}        resultList.cancelFlick()
+{i}        omnihomeScroller.startY = resultList.contentY
+{i}        omnihomeScroller.lastVelocity = 0
+{i}      }} else {{
+{i}        resultList.flick(0, omnihomeScroller.lastVelocity)
+{i}      }}
+{i}    }}
+{i}    onCentroidChanged: if (active) omnihomeScroller.lastVelocity = centroid.velocity.y
+{i}    onActiveTranslationChanged: {{
+{i}      if (!active) return
+{i}      var bottom = resultList.originY + Math.max(0, resultList.contentHeight - resultList.height)
+{i}      resultList.contentY = Math.max(resultList.originY, Math.min(bottom, omnihomeScroller.startY - activeTranslation.y))
+{i}    }}
+{i}  }}
+{i}}}
+"""
 HOLD = ("{i}  {mark}: not while the user scrolls, nor just after.\n"
-        "{i}  if (resultList.moving || Date.now() - resultList.omnihomeMovedAt < 1500) return\n")
+        "{i}  if (resultList.moving || omnihomeScroller.active || Date.now() - resultList.omnihomeMovedAt < 1500) return\n")
 STILL = ("{i}  {mark}: a finger that scrolls does not select.\n"
-         "{i}  if (resultList.moving) return\n")
+         "{i}  if (resultList.moving || omnihomeScroller.active) return\n")
 
 
 def edit(text):
