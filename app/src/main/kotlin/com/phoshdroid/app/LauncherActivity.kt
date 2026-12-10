@@ -780,11 +780,14 @@ class LauncherActivity : AppCompatActivity() {
             // the phone never slept. Off by default; the Stay awake tile switches it too.
             .putBoolean("keepScreenOn", sessionPrefs.keepScreenOn)
             // hideCutout=false keeps the window clear of a display cutout in every
-            // rotation, so the host needs no top gap. adjustHeightForEK stays
-            // false: it changes the layout only after the X client connects,
-            // which would resize the root on every launch.
+            // rotation, so the host needs no top gap.
             .putBoolean("hideCutout", false)
-            .putBoolean("adjustHeightForEK", false)
+            // adjustHeightForEK=true: the special-keys bar takes its height from the desktop
+            // instead of covering its bottom edge, where it hid the drawer's search field
+            // (issue #9). It was off because it resized the root once the X client connected
+            // on every launch; the bar now starts hidden in every session (r12), so it resizes
+            // only when the bar is summoned or dismissed.
+            .putBoolean("adjustHeightForEK", true)
             .apply()
 
         // Phase 5: Start X11 server, then proot, then launch display activity

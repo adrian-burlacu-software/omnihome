@@ -8,9 +8,9 @@ class DisplayGeometryTest {
     @Test
     fun `the tablet root fills the window because the key bar no longer reserves space`() {
         // Fact 10 from the r2 brief was 3200x2136 with a 165 px bar gap. Since
-        // r12 the Termux:X11 key bar starts hidden and, with adjustHeightForEK
-        // off, it is drawn over the X view instead of shrinking it, so the root
-        // is the whole window and no gap is reserved.
+        // r12 the Termux:X11 key bar starts hidden (and shrinks the X view only
+        // once summoned, adjustHeightForEK), so the root at launch is the whole
+        // window and no gap is reserved.
         val geometry =
             DisplayGeometry.compute(
                 windowWidth = 3200,

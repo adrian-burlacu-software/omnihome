@@ -2,9 +2,10 @@
 
 Termux:X11's extra-key bar (the "X11 footer") now starts hidden in every session and is summoned by
 a small floating keyboard button in the bottom-right corner of the X view; tapping the same button
-hides it again. The bar is an overlay: with Termux:X11's `adjustHeightForEK` preference off (the
-default, and the only value this app writes), showing it draws the keys over the bottom of the
-desktop instead of shrinking it. The X root is the full window on every display and the host
+hides it again. The bar was an overlay: with Termux:X11's `adjustHeightForEK` preference off, showing it drew the
+keys over the bottom of the desktop instead of shrinking it. Since 0.1.10 (issue #9, the bar hid
+the app drawer's search field) the app writes it on, so a summoned bar shrinks the desktop; the
+root at launch is unchanged, because the bar starts hidden. The X root is the full window on every display and the host
 reserves no bottom gap.
 
 ## What changed
