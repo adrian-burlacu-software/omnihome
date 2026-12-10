@@ -169,6 +169,10 @@ object GuestOverlay {
         openAsset = { files.getValue(it).inputStream() },
     )
 
+    /** Syncs from whichever [GuestOverlaySource] resolved: the APK's assets or a verified downloaded bundle. */
+    fun sync(source: GuestOverlaySource, guestRoot: File): List<String> =
+        sync(source.manifest(), guestRoot, source::open)
+
     /**
      * Verify every installed file, skipping content hashing when size, mtime and
      * manifest digest match the last verified state, and opening APK assets only
@@ -308,8 +312,10 @@ object GuestOverlay {
  */
 class GuestOverlayAssets(
     private val assets: AssetManager,
-) {
-    fun manifest(): List<GuestOverlay.Entry> = assets.open(GuestOverlay.MANIFEST_ASSET).use(GuestOverlay::readManifest)
+) : GuestOverlaySource {
+    override val origin: String get() = "apk"
 
-    fun open(path: String): InputStream = assets.open("${GuestOverlay.ASSET_ROOT}/$path")
+    override fun manifest(): List<GuestOverlay.Entry> = assets.open(GuestOverlay.MANIFEST_ASSET).use(GuestOverlay::readManifest)
+
+    override fun open(path: String): InputStream = assets.open("${GuestOverlay.ASSET_ROOT}/$path")
 }

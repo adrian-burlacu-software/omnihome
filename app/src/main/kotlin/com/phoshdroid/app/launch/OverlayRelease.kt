@@ -44,6 +44,9 @@ class OverlayOtaException(
 
         /** The extracted files do not match the bundle's own manifest. */
         BAD_BUNDLE,
+
+        /** This device could not store the download. */
+        IO,
     }
 }
 
