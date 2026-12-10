@@ -647,9 +647,12 @@ Item {
   // height free here instead: the drawer's dockHeight, nothing while the
   // on-screen keyboard (which covers the dock) is up, and the same formula
   // as the launcher's when the drawer is out of reach.
-  readonly property int dockInset: drawer && drawer.dockHeight !== undefined
-    ? (drawer.oskOpen ? 0 : drawer.dockHeight)
-    : Math.max(48, Style.space(48)) + Style.spacing.xxl * 2
+  // Omnihome: the dock is hidden under the home screen until a swipe up, which slides the whole
+  // home screen up by dockLift (the drawer's dockReveal share of the dock's height, following the
+  // finger) and uncovers the dock: nothing overlaps it, and nothing is kept free for it.
+  readonly property int dockInset: 0
+  readonly property real dockLift: drawer && drawer.dockReveal !== undefined && drawer.dockHeight !== undefined
+    ? Math.round(Number(drawer.dockReveal) * drawer.dockHeight) : 0
 
   // The pages are being swiped, or slide to a page: the neighbours show too.
   readonly property bool pagesMoving: !!pager && pager.swiping
@@ -1189,13 +1192,15 @@ Item {
       id: touchArea
       objectName: "homeTouchArea"
       anchors.fill: parent
-      anchors.bottomMargin: root.dockInset
+      anchors.bottomMargin: root.dockLift
     }
 
     Item {
       id: screenItem
       anchors.fill: parent
       focus: true
+      // Omnihome: slides up to uncover the dock (dockLift).
+      transform: Translate { y: -root.dockLift }
       onWidthChanged: root.owlScreenWidth = width
       onHeightChanged: root.owlScreenHeight = height
       // A keyboard's Escape goes the way Back does (backOneLevel).
