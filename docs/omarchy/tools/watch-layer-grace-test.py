@@ -85,12 +85,34 @@ class BarRecognitionTest(unittest.TestCase):
         def state(t):
             return {'root': (1080, 2520), 'monitors': sim.monitor(1080, 2520),
                     'layers': layer_levels(None), 'clients': []}
-        result = sim.run_sim(sim.DEFAULT_WATCH, 3, state)
+        # Omnihome: with Android's bars on screen (the default) the mobile bar stands down on purpose,
+        # so a missing bar is not a fault there; the upstream rule holds when the host turns them off.
+        saved = os.environ.get('OMNIHOME_ANDROID_BARS')
+        os.environ['OMNIHOME_ANDROID_BARS'] = '0'
+        try:
+            result = sim.run_sim(sim.DEFAULT_WATCH, 3, state)
+        finally:
+            if saved is None:
+                os.environ.pop('OMNIHOME_ANDROID_BARS', None)
+            else:
+                os.environ['OMNIHOME_ANDROID_BARS'] = saved
         self.assertFalse(result['marker'])
         inventory = [line for line in result['logs'] if line.startswith('layers present:')]
         self.assertTrue(inventory, result['logs'][:5])
         self.assertIn('omamobile-dock', inventory[0])
         self.assertNotIn('omarchy-bar', inventory[0])
+
+    def test_missing_bar_is_fine_with_androids_bars_on_screen(self):
+        def state(t):
+            return {'root': (1080, 2520), 'monitors': sim.monitor(1080, 2520),
+                    'layers': layer_levels(None), 'clients': []}
+        saved = os.environ.pop('OMNIHOME_ANDROID_BARS', None)
+        try:
+            result = sim.run_sim(sim.DEFAULT_WATCH, 3, state)
+        finally:
+            if saved is not None:
+                os.environ['OMNIHOME_ANDROID_BARS'] = saved
+        self.assertTrue(result['marker'], result['logs'][:8])
 
     def test_bar_layer_the_mobile_ui_sets_reaches_ready(self):
         ns = bar_layer_namespace()
