@@ -383,6 +383,8 @@ class AndroidControls(
     }
 
     private fun open(action: String) {
+        // One line per request from the guest, so a device pass can see which arrived.
+        android.util.Log.i("Phoshdroid", "control: $action")
         if (action == "wifi-name") {
             requestWifiName()
             return
