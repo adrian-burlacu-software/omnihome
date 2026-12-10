@@ -409,6 +409,9 @@ class ProotService : Service() {
     }
 
     private val textFocusHandler = Handler(Looper.getMainLooper())
+
+    /** True while the keyboard on screen is one the text-focus rule put up (see applyTextFocus). */
+    private var focusRaisedKeyboard = false
     private var pendingTextFocus: Runnable? = null
 
     /**
@@ -462,19 +465,27 @@ class ProotService : Service() {
                 docked = dock.docked,
                 keyboardWithHardwareKeyboard = MainActivity.showImeWhileExternalConnected(),
             )
+        // Omnihome: focus takes down only a keyboard focus put up. One the user raised (the
+        // keyboard button) stays while they type, even when the field under it lets go of focus
+        // on a key, as Omarchy's menu does; they close it themselves.
+        val visibleBefore = MainActivity.keyboardVisible()
+        if (!visibleBefore) focusRaisedKeyboard = false
+        val ownedHide = action == ImeAction.HIDE && !focusRaisedKeyboard && visibleBefore
         // For HIDE this is whether the keyboard ended up down; for SHOW it is whether the show was
         // requested at all (the toggle reports nothing synchronously, see MainActivity).
         val accepted =
-            when (action) {
-                ImeAction.SHOW -> MainActivity.showKeyboard()
-                ImeAction.HIDE -> MainActivity.hideKeyboard()
-                ImeAction.LEAVE -> null
+            when {
+                ownedHide -> null
+                action == ImeAction.SHOW ->
+                    MainActivity.showKeyboard().also { if (it && !visibleBefore) focusRaisedKeyboard = true }
+                action == ImeAction.HIDE -> MainActivity.hideKeyboard().also { focusRaisedKeyboard = false }
+                else -> null
             }
         android.util.Log.i(
             "Phoshdroid",
             "ime: focus=${if (state.field) 1 else 0} src=${state.source.label}" +
                 " hint=${focus.hint} purpose=${focus.purpose}" +
-                " action=$action kbd=${if (hardwareKeyboard) 1 else 0}" +
+                " action=$action${if (ownedHide) "(user's keyboard, left up)" else ""} kbd=${if (hardwareKeyboard) 1 else 0}" +
                 " typed=${if (lastKeyDown > 0) (now - lastKeyDown) / 1000 else -1}s" +
                 " docked=${if (dock.docked) 1 else 0}" +
                 (accepted?.let { " ok=$it" } ?: ""),
