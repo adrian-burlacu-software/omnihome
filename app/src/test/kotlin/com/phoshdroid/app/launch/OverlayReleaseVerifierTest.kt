@@ -21,6 +21,7 @@ class OverlayReleaseVerifierTest {
         val release = verifier.verify(manifest, OverlayOtaFixtures.sign(manifest, signer.private))
         assertEquals("0.1.17", release.versionName)
         assertEquals(108, release.versionCode)
+        assertEquals(5, release.generation)
         assertEquals(100, release.minAppVersionCode)
         assertEquals("overlay-0.1.17-108.tar.zst", release.bundle)
         assertEquals(OverlayOtaFixtures.sha256(bundle), release.sha256)
@@ -39,8 +40,10 @@ class OverlayReleaseVerifierTest {
         val signature = OverlayOtaFixtures.sign(manifest, signer.private)
         val text = manifest.toString(Charsets.UTF_8)
         val edits = listOf(
-            // a newer versionCode, so the app would take it as an update
+            // a newer versionCode label
             text.replace("\"versionCode\":108", "\"versionCode\":999").replace("-108.", "-999."),
+            // a higher generation, the number that actually orders overlays
+            text.replace("\"generation\":5", "\"generation\":500"),
             // a different bundle behind the same name
             text.replace(OverlayOtaFixtures.sha256(bundle), "0".repeat(64)),
             // a lowered floor
@@ -90,7 +93,15 @@ class OverlayReleaseVerifierTest {
         }
         val good = manifest.toString(Charsets.UTF_8)
         val broken = listOf(
-            good.replace("omdroid-overlay-release-v1", "omdroid-overlay-release-v2"),
+            good.replace("omdroid-overlay-release-v2", "omdroid-overlay-release-v3"),
+            // the old schema had no generation: refused, never read as generation 0
+            good.replace("omdroid-overlay-release-v2", "omdroid-overlay-release-v1"),
+            good.replace("\"generation\":5,", ""),
+            good.replace("\"generation\":5", "\"generation\":0"),
+            good.replace("\"generation\":5", "\"generation\":-3"),
+            good.replace("\"generation\":5", "\"generation\":5.5"),
+            good.replace("\"generation\":5", "\"generation\":\"5\""),
+            good.replace("\"generation\":5", "\"generation\":99999999999"),
             good.replace("overlay-0.1.17-108.tar.zst", "../overlay-0.1.17-108.tar.zst"),
             good.replace("overlay-0.1.17-108.tar.zst", "overlay-0.1.17-109.tar.zst"),
             good.replace("\"versionCode\":108", "\"versionCode\":108.5"),

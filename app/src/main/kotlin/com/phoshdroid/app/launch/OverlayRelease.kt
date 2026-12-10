@@ -36,6 +36,9 @@ class OverlayOtaException(
         /** The release needs a newer app than the one installed. */
         APP_TOO_OLD,
 
+        /** The release's generation is lower than what this device already has or has had: a rollback. */
+        OLDER_GENERATION,
+
         /** The bundle's bytes are not the ones the signed manifest names (size, checksum). */
         BAD_DOWNLOAD,
 
@@ -54,17 +57,23 @@ class OverlayOtaException(
  * `overlay.json`, the manifest published beside an overlay bundle in a GitHub Release. Its detached
  * signature (`overlay.json.sig`) is checked over the exact bytes by [OverlayReleaseVerifier] *before*
  * this is parsed, so nothing in here is read from a document nobody vouched for.
+ *
+ * [generation] is the only number that orders overlays. [versionName] and [versionCode] are labels for
+ * people and for the bundle's file name: the two APK flavours have unrelated `versionCode` lines, so no
+ * decision may compare them. [minAppVersionCode] is a floor on the installed app's own `versionCode`.
  */
 data class OverlayRelease(
     val versionName: String,
     val versionCode: Int,
+    val generation: Int,
     val minAppVersionCode: Int,
     val bundle: String,
     val sha256: String,
     val size: Long,
 ) {
     companion object {
-        const val SCHEMA = "omdroid-overlay-release-v1"
+        /** v2 added the required `generation`; a v1 manifest is refused rather than read without one. */
+        const val SCHEMA = "omdroid-overlay-release-v2"
         const val MANIFEST_ASSET = "overlay.json"
         const val SIGNATURE_ASSET = "overlay.json.sig"
 
@@ -93,6 +102,7 @@ data class OverlayRelease(
             val versionName = root["versionName"] as? String
             if (versionName == null || !NAME.matches(versionName)) throw bad("Invalid versionName")
             val versionCode = int(root, "versionCode", minimum = 1)
+            val generation = int(root, "generation", minimum = 1)
             val minApp = int(root, "minAppVersionCode", minimum = 0)
             val bundle = root["bundle"] as? String
             if (bundle != bundleName(versionName, versionCode)) {
@@ -102,7 +112,7 @@ data class OverlayRelease(
             if (sha == null || !HEX.matches(sha)) throw bad("Invalid bundle sha256")
             val size = root["size"] as? Long
             if (size == null || size !in 1..MAX_BUNDLE_BYTES) throw bad("Invalid bundle size")
-            return OverlayRelease(versionName, versionCode, minApp, bundle, sha, size)
+            return OverlayRelease(versionName, versionCode, generation, minApp, bundle, sha, size)
         }
 
         private fun int(root: Map<*, *>, key: String, minimum: Int): Int {
@@ -114,6 +124,16 @@ data class OverlayRelease(
         private fun bad(message: String) = OverlayOtaException(OverlayOtaException.Reason.BAD_RELEASE, message)
     }
 }
+
+/**
+ * What this installed app knows about itself, for every overlay decision.
+ *
+ * @param versionCode the APK's own `versionCode`: only ever compared with a release's `minAppVersionCode`.
+ * @param baselineGeneration the generation of the overlay this APK carries in its assets (0 until a
+ *   release says otherwise: `OVERLAY_BASELINE_GENERATION` in `app/build.gradle.kts`). A downloaded overlay
+ *   is used only while its generation is higher, so an app update that catches up retires it.
+ */
+data class OverlayInstall(val versionCode: Int, val baselineGeneration: Int)
 
 /** The public keys the app trusts to sign overlay releases. The private half is never in the repository. */
 object OverlayTrust {

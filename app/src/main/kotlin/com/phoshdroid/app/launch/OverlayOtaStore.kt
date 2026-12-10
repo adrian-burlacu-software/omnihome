@@ -1,6 +1,7 @@
 package com.phoshdroid.app.launch
 
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.locks.ReentrantLock
@@ -8,7 +9,7 @@ import kotlin.concurrent.withLock
 
 /**
  * Where the guest's `/etc/phoshdroid` files are read from at a cold start: the APK's own assets, or a
- * downloaded bundle that has been verified and is newer than the APK ([OverlayOtaStore.Applied]).
+ * downloaded bundle that has been verified and has a higher generation than the APK ([OverlayOtaStore.Applied]).
  * [GuestOverlay.sync] writes whichever resolves, with the same size/checksum/mode logic either way.
  */
 interface GuestOverlaySource {
@@ -27,7 +28,10 @@ interface GuestOverlaySource {
  *   signed `overlay.json` with its `overlay.json.sig`, which are checked again every time it is resolved;
  * - `stage/`: scratch for a download in progress, wiped at the start of every check;
  * - `retired/`: the previous `current/` for the instant of a swap;
- * - `status`: the last check's one-line outcome.
+ * - `status`: the last check's one-line outcome;
+ * - `high-water-generation`: the highest generation ever promoted. It lives beside `current/`, not in it,
+ *   and nothing but [raiseHighWater] writes it, so dropping a damaged, stale or untrusted bundle does not
+ *   let a check go back to an older validly signed release (see [highWaterGeneration]).
  *
  * A new bundle replaces `current/` by one directory rename, only after it passed every check, so a
  * failure at any point leaves the previous overlay exactly as it was.
@@ -37,7 +41,7 @@ class OverlayOtaStore(private val root: File) {
 
     /** The verified bundle in `current/`, readable as an overlay. */
     class Applied internal constructor(val release: OverlayRelease, private val dir: File) : GuestOverlaySource {
-        override val origin: String get() = "ota ${release.versionName} (${release.versionCode})"
+        override val origin: String get() = "ota ${release.versionName} (generation ${release.generation})"
 
         override fun manifest(): List<GuestOverlay.Entry> =
             File(dir, OverlayBundle.MANIFEST_FILE).inputStream().use(GuestOverlay::readManifest)
@@ -64,8 +68,41 @@ class OverlayOtaStore(private val root: File) {
         File(root, STAGE).deleteRecursively()
     }
 
-    /** Makes the fully verified [tree] the current overlay. */
-    fun promote(tree: File) = exclusive {
+    /**
+     * The highest generation this device has ever promoted, or 0. Kept apart from `current/` so that
+     * [discard] cannot lower it: a check refuses anything older than this, even when the bundle that
+     * earned it is gone (corrupt, retired, signed by a key since rotated out). Only an app data wipe resets
+     * it, and that wipes the guest the overlay was written into as well.
+     */
+    fun highWaterGeneration(): Int = exclusive {
+        try {
+            File(root, HIGH_WATER).takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 0
+        } catch (_: IOException) {
+            0
+        }
+    }
+
+    private fun raiseHighWater(generation: Int) = exclusive {
+        if (generation <= highWaterGeneration()) return@exclusive
+        root.mkdirs()
+        val temp = File(root, "$HIGH_WATER.new")
+        FileOutputStream(temp).use { out ->
+            out.write("$generation\n".toByteArray())
+            out.fd.sync()
+        }
+        if (!temp.renameTo(File(root, HIGH_WATER))) {
+            temp.delete()
+            throw IOException("Cannot record generation $generation")
+        }
+    }
+
+    /**
+     * Makes the fully verified [tree], of overlay [generation], the current overlay. The generation is
+     * recorded first: if the swap then fails, the device has only forgotten to use a bundle, never
+     * forgotten how new its overlay may be.
+     */
+    fun promote(tree: File, generation: Int) = exclusive {
+        raiseHighWater(generation)
         retired.deleteRecursively()
         val hadCurrent = current.exists()
         if (hadCurrent && !current.renameTo(retired)) throw IOException("Cannot retire the current overlay")
@@ -83,12 +120,13 @@ class OverlayOtaStore(private val root: File) {
 
     /**
      * The downloaded overlay to use for this install, or null for the APK's own. It is used only if its
-     * signature still verifies, it is newer than the installed app, the app is new enough for it, and
-     * every file it lists is there at the listed size; anything else removes it, so a stale or damaged
-     * copy costs one re-download rather than a failed start. The file contents are checked again by
+     * signature still verifies, its generation is above the APK's baseline generation, the app is new
+     * enough for it ([OverlayRelease.minAppVersionCode]), and every file it lists is there at the listed
+     * size; anything else removes it, so a stale or damaged copy costs one re-download rather than a
+     * failed start (the [highWaterGeneration] survives the removal). The file contents are checked again by
      * [GuestOverlay.sync] as it copies them.
      */
-    fun resolve(verifier: OverlayReleaseVerifier, installedVersionCode: Int, log: (String) -> Unit = {}): Applied? = exclusive {
+    fun resolve(verifier: OverlayReleaseVerifier, install: OverlayInstall, log: (String) -> Unit = {}): Applied? = exclusive {
         // A crash between the two renames of a promotion leaves only `retired/`; put it back.
         if (!current.exists() && retired.isDirectory) retired.renameTo(current)
         if (!current.isDirectory) return@exclusive null
@@ -98,12 +136,12 @@ class OverlayOtaStore(private val root: File) {
                 readCapped(File(current, SIGNATURE_FILE), OverlayRelease.MAX_SIGNATURE_BYTES),
             )
             when {
-                release.versionCode <= installedVersionCode -> {
-                    log("overlay-ota: stored ${release.versionName} (${release.versionCode}) is not newer than this app ($installedVersionCode); removed")
+                release.generation <= install.baselineGeneration -> {
+                    log("overlay-ota: stored generation ${release.generation} is not above this app's ${install.baselineGeneration}; removed")
                     discard()
                     null
                 }
-                release.minAppVersionCode > installedVersionCode -> {
+                release.minAppVersionCode > install.versionCode -> {
                     log("overlay-ota: stored ${release.versionName} needs app ${release.minAppVersionCode}; removed")
                     discard()
                     null
@@ -114,6 +152,8 @@ class OverlayOtaStore(private val root: File) {
                         val file = File(current, "${OverlayBundle.TREE_DIR}/${entry.path}")
                         require(file.isFile && file.length() == entry.size) { "${entry.path} is missing or the wrong size" }
                     }
+                    // A high-water file that was lost while its bundle survived is put back.
+                    raiseHighWater(release.generation)
                 }
             }
         } catch (e: Exception) {
@@ -150,6 +190,7 @@ class OverlayOtaStore(private val root: File) {
         const val STAGE = "stage"
         const val RETIRED = "retired"
         const val STATUS = "status"
+        const val HIGH_WATER = "high-water-generation"
         const val RELEASE_FILE = OverlayRelease.MANIFEST_ASSET
         const val SIGNATURE_FILE = OverlayRelease.SIGNATURE_ASSET
         private val LOCK = ReentrantLock()
@@ -177,7 +218,7 @@ object GuestOverlaySync {
         apk: GuestOverlaySource,
         ota: OverlayOtaStore?,
         verifier: OverlayReleaseVerifier?,
-        installedVersionCode: Int,
+        install: OverlayInstall,
         log: (String) -> Unit = {},
     ): Result {
         if (ota == null || verifier == null || !verifier.hasTrustRoot) {
@@ -185,7 +226,7 @@ object GuestOverlaySync {
         }
         return ota.exclusive {
             var fellBackBecause: String? = null
-            val remote = ota.resolve(verifier, installedVersionCode, log)
+            val remote = ota.resolve(verifier, install, log)
             if (remote != null) {
                 try {
                     return@exclusive Result(remote.origin, GuestOverlay.sync(remote, guestRoot), null)

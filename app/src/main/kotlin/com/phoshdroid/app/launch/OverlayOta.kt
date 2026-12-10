@@ -30,8 +30,12 @@ object OverlayOta {
 
     @Volatile private var cachedVerifier: OverlayReleaseVerifier? = null
 
-    /** The version the gate compares a release with: this APK's own `versionCode`. */
-    val installedVersionCode: Int get() = BuildConfig.VERSION_CODE
+    /**
+     * What overlay decisions know about this APK: its `versionCode` (only the `minAppVersionCode` floor
+     * reads it) and the generation of the overlay it carries (the only number that orders overlays).
+     */
+    val install: OverlayInstall
+        get() = OverlayInstall(BuildConfig.VERSION_CODE, BuildConfig.OVERLAY_BASELINE_GENERATION)
 
     fun store(context: Context): OverlayOtaStore = OverlayOtaStore(File(context.filesDir, "overlay-ota"))
 
@@ -47,7 +51,7 @@ object OverlayOta {
         ).also { cachedVerifier = it }
     }
 
-    /** The cold-start sync: the verified downloaded overlay when it is newer than this APK, else the APK's. */
+    /** The cold-start sync: the verified downloaded overlay when its generation is above this APK's, else the APK's. */
     fun syncGuest(context: Context, guestRoot: File): GuestOverlaySync.Result {
         val store = store(context)
         val result = GuestOverlaySync.run(
@@ -55,7 +59,7 @@ object OverlayOta {
             apk = GuestOverlayAssets(context.assets),
             ota = store,
             verifier = verifier(context),
-            installedVersionCode = installedVersionCode,
+            install = install,
             log = { android.util.Log.i(TAG, it) },
         )
         result.fellBackBecause?.let { store.recordStatus(System.currentTimeMillis(), "Downloaded guest scripts were dropped: $it. Using the app's own.") }
@@ -70,7 +74,7 @@ object OverlayOta {
                 store = store(context),
                 verifier = verifier(context),
                 fetcher = HttpOverlayFetcher(RELEASE_BASE_URL),
-                installedVersionCode = installedVersionCode,
+                install = install,
                 log = { android.util.Log.i(TAG, it) },
             ).check()
         } finally {
@@ -101,7 +105,7 @@ object OverlayOta {
     /** The settings entry's summary: what is active, and what the last check said. */
     fun summary(context: Context): String {
         val store = store(context)
-        val applied = store.resolve(verifier(context), installedVersionCode)
+        val applied = store.resolve(verifier(context), install)
         return OverlayOtaStatus.summary(applied?.release, BuildConfig.VERSION_NAME, store.lastStatus(), System.currentTimeMillis())
     }
 

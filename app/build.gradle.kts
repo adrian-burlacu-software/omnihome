@@ -43,6 +43,12 @@ android {
         versionCode = 37
         versionName = "0.0.37-alpha"
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
+        // The generation of the guest-script overlay this APK carries in its assets (docs/omarchy/overlay-ota.md).
+        // A downloaded overlay is used only while its generation is higher, so an app update that includes
+        // scripts newer than a stored download retires it. Raise it to the generation of the newest published
+        // bundle whose scripts this tree contains when cutting an APK; rootfs/pack-overlay.sh refuses a
+        // --generation that is not above it. Only the overlay's generation, never versionCode, orders overlays.
+        buildConfigField("int", "OVERLAY_BASELINE_GENERATION", "0")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

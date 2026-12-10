@@ -32,7 +32,7 @@ class OverlayOtaUpdater(
     private val store: OverlayOtaStore,
     private val verifier: OverlayReleaseVerifier,
     private val fetcher: OverlayFetcher,
-    private val installedVersionCode: Int,
+    private val install: OverlayInstall,
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
 ) {
@@ -43,11 +43,11 @@ class OverlayOtaUpdater(
         /** [files] verified files are now the current overlay; the guest gets them at its next start. */
         data class Updated(val release: OverlayRelease, val files: Int) : Outcome {
             override val text: String
-                get() = "Guest scripts ${release.versionName} (${release.versionCode}) downloaded and verified. They apply at the next desktop start."
+                get() = "Guest scripts ${release.versionName} (generation ${release.generation}) downloaded and verified. They apply at the next desktop start."
         }
 
         data class UpToDate(val latest: OverlayRelease) : Outcome {
-            override val text: String get() = "Guest scripts are up to date (latest published: ${latest.versionName})."
+            override val text: String get() = "Guest scripts are up to date (generation ${latest.generation}, ${latest.versionName})."
         }
 
         data class Failed(val reason: Reason, val detail: String) : Outcome {
@@ -58,7 +58,7 @@ class OverlayOtaUpdater(
                     Reason.NO_TRUST_ROOT -> "This build has no update signing key, so guest-script updates are off."
                     Reason.BAD_SIGNATURE -> "Update rejected: its signature does not verify. Nothing changed."
                     Reason.BAD_RELEASE -> "Update rejected: its manifest is not valid. Nothing changed."
-                    Reason.APP_TOO_OLD -> "$detail Nothing changed."
+                    Reason.APP_TOO_OLD, Reason.OLDER_GENERATION -> "$detail Nothing changed."
                     Reason.BAD_DOWNLOAD -> "Update rejected: the download did not match its signed checksum. Nothing changed."
                     Reason.UNSAFE_BUNDLE, Reason.BAD_BUNDLE -> "Update rejected: the bundle failed verification. Nothing changed."
                     Reason.IO -> "Could not store the update ($detail). Nothing changed."
@@ -90,13 +90,23 @@ class OverlayOtaUpdater(
         // Signature first, parse second: nothing below reads a field from an unsigned document.
         val release = verifier.verify(manifest, signature)
 
-        val applied = store.resolve(verifier, installedVersionCode, log)?.release?.versionCode ?: 0
-        if (release.versionCode <= maxOf(installedVersionCode, applied)) return Outcome.UpToDate(release)
-        if (release.minAppVersionCode > installedVersionCode) {
+        // Only the generation orders overlays. `have` is what this device runs now (the APK's baseline or the
+        // verified downloaded bundle); `seen` is the most it has ever had, which outlives a dropped bundle.
+        val have = maxOf(install.baselineGeneration, store.resolve(verifier, install, log)?.release?.generation ?: 0)
+        val seen = maxOf(have, store.highWaterGeneration())
+        if (release.generation < seen) {
+            throw OverlayOtaException(
+                Reason.OLDER_GENERATION,
+                "Update refused: generation ${release.generation} is older than generation $seen, which this device already has had.",
+            )
+        }
+        if (release.generation == have) return Outcome.UpToDate(release)
+        // A pure floor on the installed app, nothing to do with which overlay is newer.
+        if (release.minAppVersionCode > install.versionCode) {
             throw OverlayOtaException(
                 Reason.APP_TOO_OLD,
                 "Guest scripts ${release.versionName} need app version ${release.minAppVersionCode} or newer " +
-                    "(this is $installedVersionCode); update the app.",
+                    "(this is ${install.versionCode}); update the app.",
             )
         }
 
@@ -107,7 +117,7 @@ class OverlayOtaUpdater(
         // The signed manifest and its signature travel with the files, so every cold start can verify again.
         File(tree, OverlayOtaStore.RELEASE_FILE).writeBytes(manifest)
         File(tree, OverlayOtaStore.SIGNATURE_FILE).writeBytes(signature)
-        store.promote(tree)
+        store.promote(tree, release.generation)
         return Outcome.Updated(release, entries.size)
     }
 
@@ -171,7 +181,7 @@ object OverlayOtaStatus {
 
     fun summary(applied: OverlayRelease?, builtIn: String, last: OverlayOtaStore.Status?, nowMillis: Long): String {
         val active = if (applied != null) {
-            "Guest scripts: ${applied.versionName} (${applied.versionCode}), downloaded."
+            "Guest scripts: ${applied.versionName} (generation ${applied.generation}), downloaded."
         } else {
             "Guest scripts: built into this app ($builtIn)."
         }

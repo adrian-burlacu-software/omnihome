@@ -2017,7 +2017,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     // Desktop sessions still prepare files/host-runtime/<sha> in LauncherActivity.
                     ProotLinkStorage.prepare(rootfsDir)
                     val t0 = SystemClock.elapsedRealtime()
-                    // The verified downloaded overlay when it is newer than this APK, else the APK's.
+                    // The verified downloaded overlay when its generation is above this APK's, else the APK's.
                     val synced = OverlayOta.syncGuest(applicationContext, rootfsDir)
                     val elapsedMs = SystemClock.elapsedRealtime() - t0
                     android.util.Log.i(

@@ -14,7 +14,7 @@ import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 
 /** Builds signed releases and bundles the way `rootfs/pack-overlay.sh` does, with throwaway keys. */
-internal object OverlayOtaFixtures {
+object OverlayOtaFixtures {
     sealed interface Member {
         val name: String
     }
@@ -90,8 +90,10 @@ internal object OverlayOtaFixtures {
         versionName: String = "0.1.17",
         versionCode: Int = 108,
         minApp: Int = 100,
+        generation: Int = 5,
     ): ByteArray =
-        ("{\"schema\":\"omdroid-overlay-release-v1\",\"versionName\":\"$versionName\",\"versionCode\":$versionCode," +
-            "\"minAppVersionCode\":$minApp,\"bundle\":\"overlay-$versionName-$versionCode.tar.zst\"," +
+        ("{\"schema\":\"omdroid-overlay-release-v2\",\"versionName\":\"$versionName\",\"versionCode\":$versionCode," +
+            "\"generation\":$generation,\"minAppVersionCode\":$minApp," +
+            "\"bundle\":\"overlay-$versionName-$versionCode.tar.zst\"," +
             "\"sha256\":\"${sha256(bundle)}\",\"size\":${bundle.size}}\n").toByteArray()
 }
