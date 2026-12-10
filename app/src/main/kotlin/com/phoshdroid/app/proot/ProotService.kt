@@ -304,6 +304,7 @@ class ProotService : Service() {
 
         startRequestWatcher()
         startTextFocusWatcher()
+        startReservedPublisher()
         androidControls =
             AndroidControls(applicationContext, File(prefixDir), sessionDisplayId).also { it.start() }
         appUpdates =
@@ -377,7 +378,30 @@ class ProotService : Service() {
             ).also { it.start() }
     }
 
+    /**
+     * Omnihome: with the desktop under Android's bars (FullscreenWorkaround.barsOverDesktop), the
+     * space the bars and a cutout cover goes to the guest as `omnihome-reserved` in its runtime
+     * dir (`top right bottom left surfaceWidth surfaceHeight`, surface pixels), where
+     * omarchy-watch.py reserves it on Hyprland's monitor. Written when it changes (rotation, the
+     * keyboard, the navigation mode), by temp name and rename.
+     */
+    private fun startReservedPublisher() {
+        val builder = commandBuilder ?: return
+        val dir = File(builder.runtimeDir)
+        com.termux.x11.utils.FullscreenWorkaround.reservedListener =
+            com.termux.x11.utils.FullscreenWorkaround.ReservedListener { top, right, bottom, left, w, h ->
+                try {
+                    val tmp = File(dir, ".omnihome-reserved.tmp")
+                    tmp.writeText("$top $right $bottom $left $w $h\n")
+                    if (!tmp.renameTo(File(dir, "omnihome-reserved"))) tmp.delete()
+                } catch (e: Exception) {
+                    android.util.Log.w("Phoshdroid", "reserved: could not publish", e)
+                }
+            }
+    }
+
     private fun stopTextFocusWatcher() {
+        com.termux.x11.utils.FullscreenWorkaround.reservedListener = null
         textFocusWatcher?.stop()
         textFocusWatcher = null
         pendingTextFocus?.let { textFocusHandler.removeCallbacks(it) }

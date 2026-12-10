@@ -38,6 +38,12 @@
             app:summary="Keep the phone's status bar and navigation bar visible around the desktop. Off: the desktop goes edge to edge. Applies at the next desktop start"
             app:defaultValue="true" />
         <SwitchPreferenceCompat
+            app:key="wallpaper_behind_bars"
+            app:title="Wallpaper behind Android's bars"
+            app:summary="The desktop's wallpaper shows through Android's status and navigation bars instead of black bars; windows and panels stay clear of them. Applies at the next desktop start"
+            app:dependency="android_system_bars"
+            app:defaultValue="true" />
+        <SwitchPreferenceCompat
             app:key="keep_screen_on"
             app:title="Keep screen on"
             app:summary="The screen stays on while the desktop is in front. Off: the phone follows Android's screen timeout and locks as usual. The desktop's Stay awake tile switches it too"

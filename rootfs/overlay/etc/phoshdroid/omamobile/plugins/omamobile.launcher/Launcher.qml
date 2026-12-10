@@ -639,7 +639,10 @@ Item {
       visible: root.dockShown
       anchors { bottom: true; left: true; right: true }
       implicitHeight: root.dockHeight
-      exclusionMode: ExclusionMode.Ignore
+      // Normal, not Ignore: still reserves nothing, but sits inside the monitor's reserved area,
+      // so with the desktop under Android's bars (omarchy-watch.py) it stays above the
+      // navigation bar instead of under it.
+      exclusionMode: ExclusionMode.Normal
 
       // Omnihome: this Hyprland re-lays out a monitor's shell surfaces only when one of them
       // commits a layer-shell change, not when the monitor's size changes (the keyboard

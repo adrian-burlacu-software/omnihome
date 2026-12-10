@@ -354,13 +354,18 @@ class LauncherActivity : AppCompatActivity() {
             // X view is laid out between them, so they come off the prediction too; a root
             // predicted for the full window put the desktop's bottom under the navigation bar
             // and left Hyprland's output pinned to a mode the X root never had.
+            // Under the bars (wallpaper behind them), the X view is the whole window, cutout
+            // included: nothing comes off.
+            val barPrefs = PhoshdroidPreferences(this)
             val insetTypes =
-                if (PhoshdroidPreferences(this).androidSystemBars) {
-                    WindowInsets.Type.displayCutout() or WindowInsets.Type.systemBars()
-                } else {
-                    WindowInsets.Type.displayCutout()
+                when {
+                    barPrefs.androidSystemBars && barPrefs.wallpaperBehindBars -> 0
+                    barPrefs.androidSystemBars -> WindowInsets.Type.displayCutout() or WindowInsets.Type.systemBars()
+                    else -> WindowInsets.Type.displayCutout()
                 }
-            val cutout = metrics.windowInsets.getInsetsIgnoringVisibility(insetTypes)
+            val cutout =
+                if (insetTypes == 0) android.graphics.Insets.NONE
+                else metrics.windowInsets.getInsetsIgnoringVisibility(insetTypes)
             insetLeft = cutout.left
             insetTop = cutout.top
             insetRight = cutout.right
@@ -399,6 +404,9 @@ class LauncherActivity : AppCompatActivity() {
         // The desktop activity starts only after this hand-over in this process (issue #11):
         // started any other way it comes back here first.
         com.termux.x11.MainActivity.handedOver = true
+        // Omnihome: the desktop under Android's bars, its wallpaper showing through them.
+        val bars = PhoshdroidPreferences(this)
+        com.termux.x11.utils.FullscreenWorkaround.barsOverDesktop = bars.androidSystemBars && bars.wallpaperBehindBars
         try {
             val waylandIntent =
                 Intent(this, Class.forName("com.termux.x11.MainActivity"))

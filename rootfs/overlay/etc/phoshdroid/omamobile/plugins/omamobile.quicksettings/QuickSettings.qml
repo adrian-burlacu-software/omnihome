@@ -1556,7 +1556,9 @@ Item {
     visible: root.opened || root.reveal > 0
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
-    exclusionMode: ExclusionMode.Ignore
+    // Omnihome: Normal, so the sheet sits inside the monitor's reserved area (below Android's
+    // status bar when the desktop runs under it) instead of under the bar.
+    exclusionMode: ExclusionMode.Normal
     WlrLayershell.namespace: "omamobile-quicksettings"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None

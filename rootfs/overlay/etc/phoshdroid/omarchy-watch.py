@@ -57,6 +57,7 @@ OMDROID_WATCH_XEVENTS=0 disables X11 event wakeup.
 import ctypes
 import glob
 import json
+import math
 import os
 import re
 import select
@@ -69,6 +70,13 @@ _REAL_TIME = time
 
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")
 MARKER = os.path.join(RUNTIME, "omarchy-ready")
+# Omnihome: the space Android's bars and a display cutout cover, written by the host when the
+# desktop runs under the bars (`top right bottom left surfaceWidth surfaceHeight`, Android surface
+# pixels). Reserved on the monitor, so windows and panels stay clear of the bars while the
+# wallpaper (an exclusive-ignoring layer) shows through them.
+RESERVED_FILE = os.path.join(RUNTIME, "omnihome-reserved")
+RESERVED_CACHE = {"mtime": None, "raw": None}
+RESERVED_APPLIED = [None]
 LOG_PATH = os.environ.get("OMARCHY_WATCH_LOG", "/tmp/omarchy-watch.log")
 # A restart that kills the shell instead of bringing it back leaves this behind, so the
 # failure outlives the log and the next session can report it.
@@ -491,6 +499,70 @@ def layers_exact(bg, bar, surf, lw, lh):
     return True
 
 
+def reserved_raw():
+    """The host's last reserved record as six ints, or None (no file, or a bad one)."""
+    try:
+        mtime = os.stat(RESERVED_FILE).st_mtime_ns
+    except OSError:
+        RESERVED_CACHE.update(mtime=None, raw=None)
+        return None
+    if mtime != RESERVED_CACHE["mtime"]:
+        raw = None
+        try:
+            with open(RESERVED_FILE) as fh:
+                vals = [int(v) for v in fh.read().split()]
+            if len(vals) == 6 and min(vals) >= 0 and vals[4] > 0 and vals[5] > 0:
+                raw = tuple(vals)
+        except (OSError, ValueError):
+            raw = None
+        RESERVED_CACHE.update(mtime=mtime, raw=raw)
+    return RESERVED_CACHE["raw"]
+
+
+def wanted_reserved(st):
+    """(top, right, bottom, left) in Hyprland logical pixels, or None when nothing is reserved.
+
+    The host measures in Android surface pixels; the X root may be scaled from the surface, and
+    Hyprland's reserved area is logical, so each side goes through root/surface, then the scale.
+    """
+    raw = reserved_raw()
+    root = st.get("root") if st else None
+    if not raw or not root:
+        return None
+    top, right, bottom, left, sw, sh = raw
+    scale = st.get("scale") or 1
+    fx, fy = root[0] / sw, root[1] / sh
+    side = lambda px, f: int(math.ceil(px * f / scale)) if px > 0 else 0
+    want = (side(top, fy), side(right, fx), side(bottom, fy), side(left, fx))
+    return want if any(want) else None
+
+
+def reserved_lua(st):
+    want = wanted_reserved(st)
+    if not want:
+        return ""
+    return ", reserved = { top = %d, right = %d, bottom = %d, left = %d }" % want
+
+
+def reserved_needed(st):
+    """True when the monitor lacks the bars' space: a new record, or a config reload dropped it.
+
+    Hyprland reports the total reserved area (this rule's plus the panels' exclusive zones), as
+    [left, top, right, bottom]; a side below what the bars need means the rule's part is gone.
+    """
+    want = wanted_reserved(st)
+    if want != RESERVED_APPLIED[0]:
+        return True
+    if not want:
+        return False
+    have = st.get("reserved") or [0, 0, 0, 0]
+    try:
+        left, top, right, bottom = (int(v) for v in have)
+    except (TypeError, ValueError):
+        return True
+    return top < want[0] or right < want[1] or bottom < want[2] or left < want[3]
+
+
 def evaluate(root=None, hypr_data=None):
     """One snapshot. Returns a dict; `missing` names what is not there yet.
 
@@ -543,6 +615,7 @@ def evaluate(root=None, hypr_data=None):
         "scale": scale,
         "hz": m.get("refreshRate"),
         "transform": int(m.get("transform") or 0),
+        "reserved": m.get("reserved"),
         "logical": (lw, lh),
         "workspace": (m.get("activeWorkspace") or {}).get("name"),
         "surf": surf,
@@ -688,7 +761,7 @@ def fit_monitor(st, timeout=10, scale=None):
     hz = st.get("hz") or 120.0
     new_scale = st["scale"] if scale is None else scale
     lua = ('hl.monitor({ output = "", mode = "%dx%d@%.3f", position = "auto", '
-           'scale = %g, transform = 0 })' % (tw, th, hz, new_scale))
+           'scale = %g, transform = 0%s })' % (tw, th, hz, new_scale, reserved_lua(st)))
     env = dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE=sig)
     try:
         r = subprocess.run([exe, "eval", lua], capture_output=True, text=True,
@@ -697,6 +770,7 @@ def fit_monitor(st, timeout=10, scale=None):
         return f"monitor fit failed: {e}"
     if r.returncode == 0:
         LAST_POS[0] = "auto"
+        RESERVED_APPLIED[0] = wanted_reserved(st)
     line = f"monitor fit {tw}x{th} scale {new_scale:g} rc={r.returncode}"
     if scale is not None and abs(scale - st["scale"]) >= 0.01 and configured_scale() is None:
         try:
@@ -730,7 +804,8 @@ def relayout_layers(st, sig=None):
     pos = "0x0" if LAST_POS[0] == "auto" else "auto"
     LAST_POS[0] = pos
     lua = ('hl.monitor({ output = "", mode = "%dx%d@%.3f", position = "%s", '
-           'scale = %g, transform = %d })' % (mw, mh, hz, pos, scale, transform))
+           'scale = %g, transform = %d%s })' % (mw, mh, hz, pos, scale, transform, reserved_lua(st)))
+    RESERVED_APPLIED[0] = wanted_reserved(st)
     reply = socket_eval(lua, sig)
     if reply is None:
         return f"relayout {mw}x{mh} pos={pos} skipped: no socket"
@@ -1232,6 +1307,9 @@ def main():
             log("layers fit %dx%d after relayout (background=%s bar=%s)" %
                 (key[0], key[1], surface(st["bg"]), surface(st["bar"])))
             relayout_pending = False
+        if st.get("mon_is_root") and reserved_needed(st):
+            log("reserved for Android's bars %s: %s" % (wanted_reserved(st), relayout_layers(st, sig)))
+            hypr_data = None
         wait_for_tick(poll_interval(time.monotonic(), fast_until, hot_until, st))
 
 

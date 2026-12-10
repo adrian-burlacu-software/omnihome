@@ -73,6 +73,15 @@ class PhoshdroidPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
 
     /**
+     * With Android's bars on screen, the desktop runs under them and its wallpaper shows through,
+     * instead of black bars above and below it (FullscreenWorkaround.barsOverDesktop); the guest
+     * keeps windows and panels clear of them. On by default.
+     */
+    var wallpaperBehindBars: Boolean
+        get() = prefs.getBoolean(KEY_WALLPAPER_BEHIND_BARS, true)
+        set(value) = prefs.edit().putBoolean(KEY_WALLPAPER_BEHIND_BARS, value).apply()
+
+    /**
      * Termux:X11's special-keys bar (ESC, CTRL, ALT, SUPER, arrows). Off by default: the keyboard
      * button then opens the Android keyboard directly.
      */
@@ -163,5 +172,6 @@ class PhoshdroidPreferences(context: Context) {
         const val KEY_ANDROID_SYSTEM_BARS = "android_system_bars"
         const val KEY_SPECIAL_KEYS_BAR = "special_keys_bar"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        const val KEY_WALLPAPER_BEHIND_BARS = "wallpaper_behind_bars"
     }
 }
