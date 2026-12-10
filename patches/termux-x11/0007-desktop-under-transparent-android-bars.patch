@@ -28,7 +28,7 @@ diff --git i/app/src/main/java/com/termux/x11/utils/FullscreenWorkaround.java w/
      public static FullscreenWorkaround assistActivity(Activity activity) {
          return new FullscreenWorkaround(activity);
      }
-@@ -370,6 +390,13 @@
+@@ -370,6 +390,16 @@
          int top = 0;
          int right = 0;
          int bottom = Math.max(0, bottomInset);
@@ -37,12 +37,15 @@ diff --git i/app/src/main/java/com/termux/x11/utils/FullscreenWorkaround.java w/
 +            if (insets == null && mRootContent != null)
 +                insets = ViewCompat.getRootWindowInsets(mRootContent);
 +            reportReserved(insets, bottom);
++            // The key bar and its button follow the navigation bar (MainActivity.applyNavLift).
++            if (mActivity instanceof MainActivity)
++                mHandler.post(((MainActivity) mActivity)::applyNavLift);
 +            return new int[] { 0, 0, 0, bottom };
 +        }
          if (!fullscreen && insets != null) {
              Insets sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
              left = sysBars.left;
-@@ -380,6 +407,29 @@
+@@ -380,6 +410,40 @@
          return new int[] { left, top, right, bottom };
      }
  
@@ -51,14 +54,25 @@ diff --git i/app/src/main/java/com/termux/x11/utils/FullscreenWorkaround.java w/
 +     * only by {@code bottomPadding} (the keyboard): the bottom bar is under the keyboard while it
 +     * is up, so then nothing is reserved at the bottom. Reported only when it changes.
 +     */
++    /** Reports again with the current padding, after the key bar's frame padding changed. */
++    public void reportReservedNow() {
++        if (mRootContent == null || !barsOverDesktop)
++            return;
++        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(mRootContent);
++        reportReserved(insets, mRootContent.getPaddingBottom());
++    }
++
 +    private void reportReserved(@Nullable WindowInsetsCompat insets, int bottomPadding) {
 +        ReservedListener listener = reservedListener;
 +        if (listener == null || insets == null || mRootContent == null)
 +            return;
 +        Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
++        // The key bar's frame padding (with its lift over the navigation bar) also comes off the
++        // desktop's bottom, and with it the part of the bar it covers.
++        int below = bottomPadding + extraKeysBottomPadding();
 +        int w = containerWidth();
-+        int h = Math.max(0, containerHeight() - bottomPadding);
-+        int[] reserved = { bars.top, bars.right, Math.max(0, bars.bottom - bottomPadding), bars.left, w, h };
++        int h = Math.max(0, containerHeight() - below);
++        int[] reserved = { bars.top, bars.right, Math.max(0, bars.bottom - below), bars.left, w, h };
 +        if (w <= 0 || h <= 0 || java.util.Arrays.equals(reserved, mLastReserved))
 +            return;
 +        mLastReserved = reserved;
@@ -75,7 +89,66 @@ diff --git i/app/src/main/java/com/termux/x11/utils/FullscreenWorkaround.java w/
 diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/java/com/termux/x11/MainActivity.java
 --- i/app/src/main/java/com/termux/x11/MainActivity.java
 +++ w/app/src/main/java/com/termux/x11/MainActivity.java
-@@ -1136,8 +1136,24 @@
+@@ -884,9 +884,48 @@
+                 (TermuxX11ExtraKeys.getExtraKeysInfo() == null ? 0 : TermuxX11ExtraKeys.getExtraKeysInfo().getMatrix().length));
+         pager.setLayoutParams(layoutParams);
+ 
+-        frm.setPadding(0, 0, 0, prefs.adjustHeightForEK.get() && showNow ? layoutParams.height : 0);
+         getLorieView().requestFocus();
++        applyNavLift();
++    }
++
++    /**
++     * Omnihome: pixels the key bar and its button go up so they sit above Android's navigation
++     * bar, which the desktop runs under (FullscreenWorkaround.barsOverDesktop) and which takes
++     * every tap in its strip. Zero while the keyboard is up (the root already ends above it) and
++     * whenever the desktop runs between the bars.
++     */
++    private int navLift() {
++        if (prefs.fullscreen.get() || !com.termux.x11.utils.FullscreenWorkaround.barsOverDesktop)
++            return 0;
++        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(getWindow().getDecorView());
++        if (insets == null)
++            return 0;
++        int nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
++        ViewGroup content = findViewById(android.R.id.content);
++        View root = content != null ? content.getChildAt(0) : null;
++        return Math.max(0, nav - (root != null ? root.getPaddingBottom() : 0));
++    }
++
++    /**
++     * Places the key bar and its button above the navigation bar (see {@link #navLift()}) and
++     * pads the desktop's frame by the key bar plus that lift, so the desktop ends above both.
++     * Idempotent; also run when the insets change.
++     */
++    public void applyNavLift() {
++        ViewPager pager = getTerminalToolbarViewPager();
++        View frm = findViewById(R.id.frame);
++        if (pager == null || frm == null)
++            return;
++        int lift = navLift();
++        pager.setTranslationY(-lift);
++        ViewGroup.LayoutParams lp = pager.getLayoutParams();
++        boolean shown = pager.getVisibility() == View.VISIBLE && lp != null;
++        int pad = prefs.adjustHeightForEK.get() && shown ? lp.height + lift : 0;
++        if (frm.getPaddingBottom() != pad)
++            frm.setPadding(0, 0, 0, pad);
+         layoutExtraKeysButton();
++        if (mFullscreenWorkaround != null)
++            mFullscreenWorkaround.reportReservedNow();
+     }
+ 
+     public void toggleExtraKeys(boolean visible, boolean saveState) {
+@@ -959,7 +998,7 @@
+         ViewPager pager = getTerminalToolbarViewPager();
+         ViewGroup.LayoutParams lp = pager.getLayoutParams();
+         int lift = (pager.getVisibility() == View.VISIBLE && lp != null) ? lp.height : 0;
+-        button.setTranslationY(-lift);
++        button.setTranslationY(-lift - navLift());
+     }
+ 
+     public boolean handleKey(KeyEvent e) {
+@@ -1136,8 +1175,24 @@
                      getWindow().getAttributes().layoutInDisplayCutoutMode = LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
              }
  
@@ -102,7 +175,7 @@ diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/j
          }
  
          window.setFlags(FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS | FLAG_KEEP_SCREEN_ON | FLAG_TRANSLUCENT_STATUS, 0);
-@@ -1153,7 +1169,11 @@
+@@ -1153,7 +1208,11 @@
                                  | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
              } else {
                  window.clearFlags(FLAG_FULLSCREEN);
