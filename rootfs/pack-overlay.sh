@@ -4,10 +4,10 @@
 # prints the upload command.
 #
 #   OMDROID_OVERLAY_SIGNING_KEY=/path/to/key.pem \
-#   rootfs/pack-overlay.sh --version-name 0.1.17 --version-code 108 --min-app 107 [--out DIR]
+#   rootfs/pack-overlay.sh --generation 6 --version-name 0.1.17 --version-code 108 --min-app 0 [--out DIR]
 #
 #   overlay-<versionName>-<versionCode>.tar.zst   guest-overlay.manifest + guest-overlay/etc/phoshdroid/...
-#   overlay.json                                  the signed release manifest (omdroid-overlay-release-v1)
+#   overlay.json                                  the signed release manifest (omdroid-overlay-release-v2)
 #   overlay.json.sig                              detached ECDSA P-256 / SHA-256 signature (DER)
 #
 # The file selection is not repeated here: it is what `:app:syncGuestOverlay` copies into the APK
@@ -15,11 +15,13 @@
 # Rebuilding unchanged inputs gives byte-identical bundle and overlay.json (sorted names, fixed mtime,
 # owner and mode, one zstd thread); only the signature differs, because ECDSA is randomised.
 #
-# --version-code must be higher than the versionCode of every APK that should take the update:
-# an app applies a bundle only when its versionCode is greater than its own. --min-app is the lowest
-# installed versionCode that may apply it (0 = any). The two APK flavours have separate versionCode lines
-# (omdroid and tensorfold), so one number cannot express "needs host feature X" for both: say so in the
-# release notes when it matters.
+# --generation is the only number that orders overlays: an app takes a bundle only when its generation is
+# above the overlay it has (the APK's OVERLAY_BASELINE_GENERATION in app/build.gradle.kts, or the bundle
+# already applied), and it refuses any lower one. Give it explicitly, once per published bundle, one higher
+# than the last (it is deliberately not derived from git or a clock). --version-name and --version-code are
+# labels for people and for the file name; nothing compares them. --min-app is a floor on the installed
+# app's own versionCode (0 = any). The two APK flavours keep separate versionCode lines (omdroid and
+# tensorfold), so a floor above the lower line locks that flavour out of the bundle.
 #
 # The private key is read from OMDROID_OVERLAY_SIGNING_KEY and nowhere else. It is never copied, and the
 # script refuses a key that lives inside this repository or that the committed public key does not match.
@@ -31,6 +33,7 @@ PUBKEY="$PROJECT_DIR/app/src/main/assets/overlay-pubkey.pem"
 
 VERSION_NAME=""
 VERSION_CODE=""
+GENERATION=""
 MIN_APP=""
 OUT="$PROJECT_DIR/build/overlay-ota"
 TREE="$PROJECT_DIR/app/build/generated/guestOverlay"
@@ -42,6 +45,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --version-name) VERSION_NAME="${2:?--version-name needs a value}"; shift 2 ;;
         --version-code) VERSION_CODE="${2:?--version-code needs a value}"; shift 2 ;;
+        --generation) GENERATION="${2:?--generation needs a value}"; shift 2 ;;
         --min-app) MIN_APP="${2:?--min-app needs a value}"; shift 2 ;;
         --out) OUT="${2:?--out needs a directory}"; shift 2 ;;
         --tree) TREE="${2:?--tree needs a directory}"; RUN_GRADLE=0; shift 2 ;;
@@ -53,7 +57,14 @@ done
 
 [[ "$VERSION_NAME" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$ ]] || die "--version-name is required (letters, digits, . _ + -)"
 [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,8}$ ]] || die "--version-code is required (a positive integer)"
+[[ "$GENERATION" =~ ^[1-9][0-9]{0,8}$ ]] || die "--generation is required (a positive integer, one above the last published bundle)"
 [[ "$MIN_APP" =~ ^[0-9]{1,9}$ ]] || die "--min-app is required (an integer; 0 = any installed app)"
+
+# An APK built from this tree already carries OVERLAY_BASELINE_GENERATION; a bundle that is not above it is
+# one that APK (and every newer one) would call up to date or refuse.
+BASELINE="$(grep -oE 'OVERLAY_BASELINE_GENERATION", "[0-9]+"' "$PROJECT_DIR/app/build.gradle.kts" | grep -oE '[0-9]+' | head -1 || true)"
+[ -n "$BASELINE" ] || die "cannot read OVERLAY_BASELINE_GENERATION from app/build.gradle.kts"
+[ "$GENERATION" -gt "$BASELINE" ] || die "--generation $GENERATION is not above this tree's OVERLAY_BASELINE_GENERATION ($BASELINE)"
 
 # --- the signing key: from the environment, outside the repository, matching the committed public key ---
 KEY="${OMDROID_OVERLAY_SIGNING_KEY:-}"
@@ -136,14 +147,15 @@ PY
 zstd -19 -T1 -q -f -o "$OUT/$BUNDLE_NAME" "$WORK/overlay.tar"
 
 # --- the signed release manifest ---
-python3 - "$OUT/$BUNDLE_NAME" "$OUT/overlay.json" "$VERSION_NAME" "$VERSION_CODE" "$MIN_APP" <<'PY'
+python3 - "$OUT/$BUNDLE_NAME" "$OUT/overlay.json" "$VERSION_NAME" "$VERSION_CODE" "$MIN_APP" "$GENERATION" <<'PY'
 import hashlib, json, os, sys
-bundle, out, name, code, min_app = sys.argv[1:6]
+bundle, out, name, code, min_app, generation = sys.argv[1:7]
 data = open(bundle, "rb").read()
 doc = {
-    "schema": "omdroid-overlay-release-v1",
+    "schema": "omdroid-overlay-release-v2",
     "versionName": name,
     "versionCode": int(code),
+    "generation": int(generation),
     "minAppVersionCode": int(min_app),
     "bundle": os.path.basename(bundle),
     "sha256": hashlib.sha256(data).hexdigest(),
@@ -156,12 +168,7 @@ openssl dgst -sha256 -sign "$KEY" -out "$OUT/overlay.json.sig" "$OUT/overlay.jso
 openssl dgst -sha256 -verify "$WORK/derived.pem" -signature "$OUT/overlay.json.sig" "$OUT/overlay.json" >&2 \
     || die "the signature just made does not verify"
 
-# --- a bundle no app would take is a mistake worth a warning ---
-NEWEST="$(grep -oE 'versionCode = [0-9]+' "$PROJECT_DIR/app/build.gradle.kts" | grep -oE '[0-9]+' | sort -n | tail -1 || true)"
-if [ -n "$NEWEST" ] && [ "$VERSION_CODE" -le "$NEWEST" ]; then
-    echo "pack-overlay: WARNING: --version-code $VERSION_CODE is not above the newest versionCode in app/build.gradle.kts ($NEWEST); an app at that version ignores it" >&2
-fi
-
+echo "generation  $GENERATION"
 echo "bundle      $OUT/$BUNDLE_NAME"
 echo "bundle_sha256  $(sha256sum "$OUT/$BUNDLE_NAME" | cut -d' ' -f1)"
 echo "manifest    $OUT/overlay.json"
