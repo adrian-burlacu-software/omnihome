@@ -8,6 +8,7 @@ Hyprland event socket, no X display.
   3. omarchy-watch.wait_for_tick wakes at once on a relevant Hyprland event and on a watched
      file, sets FORCE_QUERY, and sleeps through irrelevant events and unwatched files.
   4. poll_interval waits IDLE_POLL only when settled and every source is live; otherwise POLL.
+  5. layers_exact accepts the mobile bottom layers inside the space kept for Android's bars.
 """
 import importlib.util
 import os
@@ -135,6 +136,17 @@ def main():
     check(w.poll_interval(100.0, 0.0, 105.0, st, settled=True) == w.POLL, "4d. inside the hot window: POLL")
     check(w.poll_interval(100.0, 101.0, 0.0, st, settled=True) == w.HOT_POLL, "4e. inside the fast window: HOT_POLL")
     w.events_live = live
+
+    # 5. layers_exact with Android's bars reserved (top 45, bottom 68 logical)
+    bg = {"w": 540, "h": 1170}
+    res = (45, 0, 68, 0)
+    dock = lambda y, h, wd=540: {"omamobile-dock": {"w": wd, "h": h, "x": 0, "y": y}}
+    check(w.layers_exact(bg, None, dock(1170 - 68 - 80, 80), 540, 1170, res), "5a. a dock ending at the reserved edge fits")
+    check(w.layers_exact(bg, None, dock(1170 - 80, 80), 540, 1170, res), "5b. a dock at the screen's bottom still fits")
+    check(not w.layers_exact(bg, None, dock(1170 - 68 - 80, 80), 540, 1170, None),
+          "5c. without a reservation, a dock above the bottom is stale")
+    check(not w.layers_exact(bg, None, dock(1170 - 30 - 80, 80), 540, 1170, res), "5d. a dock at another edge is stale")
+    check(not w.layers_exact(bg, None, dock(1170 - 68 - 80, 80, 500), 540, 1170, res), "5e. a narrower dock is stale")
     conn.close()
     server.close()
 

@@ -557,7 +557,7 @@ def bar_expected(mode=None):
     return (mode or ui_mode()) != "mobile"
 
 
-def layers_exact(bg, bar, surf, lw, lh):
+def layers_exact(bg, bar, surf, lw, lh, reserved=None):
     """True when present shell layers match the monitor's exact logical size.
 
     Unlike `layers_ok` (which allows an oversized wallpaper so the destructive
@@ -566,6 +566,11 @@ def layers_exact(bg, bar, surf, lw, lh):
     the old monitor height — so the non-destructive soft relayout can update
     them without restarting Quickshell. Returns True when neither background
     nor bar exists (a missing shell belongs to the restart path, not relayout).
+
+    Omnihome: `reserved` is the space kept for Android's bars, (top, right, bottom, left) in
+    logical pixels (wanted_reserved). The bottom layers sit inside it (ExclusionMode.Normal),
+    so one that ends at the reserved edge, as wide as the space between the side reservations,
+    fits too; without this every session saw them as stale for good (issue #10).
     """
     if not bg and not bar:
         return True
@@ -573,9 +578,14 @@ def layers_exact(bg, bar, surf, lw, lh):
         return False
     if bar and abs(bar["w"] - lw) > 1:
         return False
+    fits = [(lw, lh)]
+    if reserved:
+        top, right, bottom, left = reserved
+        fits.append((lw - left - right, lh - bottom))
     for name in BOTTOM_NAMES:
         it = (surf or {}).get(name)
-        if it and "y" in it and (abs(it["w"] - lw) > 1 or abs((it["y"] + it["h"]) - lh) > 1):
+        if it and "y" in it and not any(abs(it["w"] - w) <= 1 and abs((it["y"] + it["h"]) - h) <= 1
+                                        for w, h in fits):
             return False
     return True
 
@@ -687,7 +697,7 @@ def evaluate(root=None, hypr_data=None):
     # the fit test failed, and every keyboard toggle restarted the shell.
     bg_ok = bool(bg) and bg["w"] >= lw - 1 and bg["h"] >= lh - 1
     bar_ok = (bool(bar) and abs(bar["w"] - lw) <= 1) or (not bar and not bar_expected())
-    exact = layers_exact(bg, bar, surf, lw, lh)
+    exact = layers_exact(bg, bar, surf, lw, lh, wanted_reserved({"root": (rw, rh), "scale": scale}))
     return {
         "missing": None,
         "root": (rw, rh),
