@@ -39,7 +39,7 @@ class AndroidAppIndexTest {
         val id = AndroidAppIndex.id(firefox)
         val entry = AndroidAppIndex.desktopEntry(firefox, id, hasIcon = true)
         assertTrue(entry.startsWith("[Desktop Entry]\nType=Application\n"))
-        assertTrue(entry.contains("\nName=Firefox (Android)\n"))
+        assertTrue(entry.contains("\nName=Firefox\n"))
         assertTrue(entry.contains("\nExec=${AndroidAppIndex.OPENER} $id\n"))
         assertTrue(entry.contains("\nIcon=${AndroidAppIndex.GUEST_ICONS}/$id.png\n"))
         assertFalse(AndroidAppIndex.desktopEntry(firefox, id, hasIcon = false).contains("Icon="))
@@ -50,15 +50,15 @@ class AndroidAppIndexTest {
         val evil = firefox.copy(label = "Evil\nExec=rm -rf /", mainUser = false, userSerial = 10)
         val entry = AndroidAppIndex.desktopEntry(evil, AndroidAppIndex.id(evil), hasIcon = false)
         assertEquals(1, entry.lines().count { it.startsWith("Exec=") })
-        assertTrue(entry.contains("\nName=Evil Exec=rm -rf / (Android, Work)\n"))
+        assertTrue(entry.contains("\nName=Evil Exec=rm -rf / (Work)\n"))
     }
 
     @Test
-    fun `android apps are marked unless the name already says so`() {
-        assertEquals(" (Android)", AndroidAppIndex.marker("Firefox", mainUser = true))
+    fun `android apps keep their names, work-profile apps say so`() {
+        assertEquals("", AndroidAppIndex.marker("Firefox", mainUser = true))
         assertEquals("", AndroidAppIndex.marker("Android Settings", mainUser = true))
-        assertEquals(" (Android, Work)", AndroidAppIndex.marker("Gmail", mainUser = false))
-        assertEquals(" (Work)", AndroidAppIndex.marker("Android Auto", mainUser = false))
+        assertEquals(" (Work)", AndroidAppIndex.marker("Gmail", mainUser = false))
+        assertEquals("", AndroidAppIndex.marker("Gmail (Work)", mainUser = false))
     }
 
     @Test

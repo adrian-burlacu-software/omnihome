@@ -2234,6 +2234,20 @@ Item {
       source: root.appLibrary && cell.entry ? root.appLibrary.iconSource(cell.entry.icon) : ""
     }
 
+    // Omnihome: a Linux (Omarchy) app carries a dot in the theme's accent colour, bottom right;
+    // Android apps have none.
+    Rectangle {
+      visible: !!cell.entry && !FolderModel.isAndroid(cell.entry.id)
+      width: Math.round(icon.width * 0.3)
+      height: width
+      radius: width / 2
+      x: icon.x + icon.width - width * 0.85
+      y: icon.y + icon.height - height * 0.85
+      color: Commons.Color.accent
+      border.width: Math.max(1, Math.round(width * 0.14))
+      border.color: Commons.Color.menu.background
+    }
+
     Text {
       anchors.top: icon.bottom
       anchors.topMargin: Style.spacing.md

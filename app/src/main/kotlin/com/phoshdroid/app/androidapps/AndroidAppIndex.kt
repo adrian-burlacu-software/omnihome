@@ -94,21 +94,14 @@ object AndroidAppIndex {
     }
 
     /**
-     * What tells an Android app from a Linux one in Omarchy's launcher: " (Android)", or
-     * " (Android, Work)" for a work-profile app. A label that already says Android needs no marker.
+     * Android apps keep their own names: the launcher marks the Linux apps instead (a dot in the
+     * theme's accent colour). Only a work-profile app gets " (Work)", so it does not read as a
+     * second copy of the personal one.
      */
     fun marker(
         label: String,
         mainUser: Boolean,
-    ): String {
-        val saysAndroid = label.contains("Android", ignoreCase = true)
-        return when {
-            mainUser && saysAndroid -> ""
-            mainUser -> " (Android)"
-            saysAndroid -> " (Work)"
-            else -> " (Android, Work)"
-        }
-    }
+    ): String = if (mainUser || label.contains("(Work)")) "" else " (Work)"
 
     /** `open <id> <unix-seconds>` -> the id, or null for anything else, stale or malformed. */
     fun parseRequest(

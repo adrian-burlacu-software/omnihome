@@ -1,0 +1,16 @@
+diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/java/com/termux/x11/MainActivity.java
+--- i/app/src/main/java/com/termux/x11/MainActivity.java
++++ w/app/src/main/java/com/termux/x11/MainActivity.java
+@@ -974,8 +974,10 @@
+                     showKeyboard();
+                 return;
+             }
+-            boolean dismiss = getTerminalToolbarViewPager().getVisibility() == View.VISIBLE || imeVisible;
+-            if (dismiss)
++            // Omnihome: with the Android keyboard up but no special keys, the button adds the keys
++            // and leaves the keyboard alone. With the keys up it dismisses both.
++            boolean dismiss = getTerminalToolbarViewPager().getVisibility() == View.VISIBLE;
++            if (dismiss && imeVisible)
+                 inputMethodManager.hideSoftInputFromWindow(decor.getWindowToken(), 0);
+             toggleExtraKeys(!dismiss, true);
+         });
