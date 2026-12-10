@@ -396,6 +396,9 @@ class LauncherActivity : AppCompatActivity() {
         // so the margins match the running X root.
         if (geometry.width <= 0) geometry = computeGeometry()
         val dock = dockStatus()
+        // The desktop activity starts only after this hand-over in this process (issue #11):
+        // started any other way it comes back here first.
+        com.termux.x11.MainActivity.handedOver = true
         try {
             val waylandIntent =
                 Intent(this, Class.forName("com.termux.x11.MainActivity"))

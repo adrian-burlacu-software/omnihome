@@ -1,0 +1,56 @@
+diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/java/com/termux/x11/MainActivity.java
+--- i/app/src/main/java/com/termux/x11/MainActivity.java
++++ w/app/src/main/java/com/termux/x11/MainActivity.java
+@@ -154,6 +154,18 @@
+     @SuppressLint("StaticFieldLeak")
+     private static MainActivity instance;
+ 
++    /**
++     * Omnihome (issue #11): set by the app's launcher just before it hands over to this activity,
++     * once the session is starting in this process. Android can start this activity directly in
++     * a fresh process (Samsung's "app updated, Open", a restored task, recents after the process
++     * died), and then no session runs behind it: the view stayed black until the task closed and
++     * showed whatever app was under it. Without a hand-over, onCreate sends the start through the
++     * app's launcher instead (which starts the session and hands over) and finishes.
++     */
++    public static volatile boolean handedOver = false;
++    /** This instance finished in onCreate without a hand-over (nothing was set up). */
++    private boolean redirected = false;
++
+     public MainActivity() {
+         instance = this;
+     }
+@@ -171,6 +183,22 @@
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+ 
++        if (!handedOver) {
++            redirected = true;
++            Intent launcher = getPackageManager().getLaunchIntentForPackage(getPackageName());
++            android.util.Log.i("MainActivity", "started without the launcher's hand-over; going through the launcher");
++            if (launcher != null) {
++                try {
++                    startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
++                } catch (Exception e) {
++                    android.util.Log.w("MainActivity", "could not start the launcher", e);
++                }
++            }
++            finish();
++            overridePendingTransition(0, 0);
++            return;
++        }
++
+         prefs = new Prefs(this);
+         int modeValue = Integer.parseInt(prefs.touchMode.get()) - 1;
+         if (modeValue > 2)
+@@ -304,6 +332,10 @@
+ 
+     @Override
+     protected void onDestroy() {
++        if (redirected) {
++            super.onDestroy();
++            return;
++        }
+         startedForInput = false;
+         resumedForInput = false;
+         windowFocusedForInput = false;
