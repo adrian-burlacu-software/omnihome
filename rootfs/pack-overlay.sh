@@ -16,9 +16,13 @@
 # owner and mode, one zstd thread); only the signature differs, because ECDSA is randomised.
 #
 # --generation is the only number that orders overlays: an app takes a bundle only when its generation is
-# above the overlay it has (the APK's OVERLAY_BASELINE_GENERATION in app/build.gradle.kts, or the bundle
-# already applied), and it refuses any lower one. Give it explicitly, once per published bundle, one higher
-# than the last (it is deliberately not derived from git or a clock). --version-name and --version-code are
+# above the overlay it has (the APK's baseline, or the bundle already applied), and it refuses any lower
+# one. Give it explicitly, once per published bundle (it is deliberately not derived from git or a clock).
+# The baseline is rootfs/overlay/GENERATION, the one file that app/build.gradle.kts also reads (through
+# rootfs/overlay-generation.py, the same parser), so the packer cannot disagree with the APK: it refuses a
+# --generation that is not above the file, and after a successful pack it WRITES the new generation into the
+# file (so the next APK built from this tree carries it as its baseline; commit it with the release).
+# --no-record packs without touching the file, for a trial run. --version-name and --version-code are
 # labels for people and for the file name; nothing compares them. --min-app is a floor on the installed
 # app's own versionCode (0 = any). The two APK flavours keep separate versionCode lines (omdroid and
 # tensorfold), so a floor above the lower line locks that flavour out of the bundle.
@@ -35,6 +39,7 @@ VERSION_NAME=""
 VERSION_CODE=""
 GENERATION=""
 MIN_APP=""
+RECORD=1
 OUT="$PROJECT_DIR/build/overlay-ota"
 TREE="$PROJECT_DIR/app/build/generated/guestOverlay"
 RUN_GRADLE=1
@@ -50,6 +55,7 @@ while [ $# -gt 0 ]; do
         --out) OUT="${2:?--out needs a directory}"; shift 2 ;;
         --tree) TREE="${2:?--tree needs a directory}"; RUN_GRADLE=0; shift 2 ;;
         --no-gradle) RUN_GRADLE=0; shift ;;
+        --no-record) RECORD=0; shift ;;
         -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
@@ -60,11 +66,12 @@ done
 [[ "$GENERATION" =~ ^[1-9][0-9]{0,8}$ ]] || die "--generation is required (a positive integer, one above the last published bundle)"
 [[ "$MIN_APP" =~ ^[0-9]{1,9}$ ]] || die "--min-app is required (an integer; 0 = any installed app)"
 
-# An APK built from this tree already carries OVERLAY_BASELINE_GENERATION; a bundle that is not above it is
-# one that APK (and every newer one) would call up to date or refuse.
-BASELINE="$(grep -oE 'OVERLAY_BASELINE_GENERATION", "[0-9]+"' "$PROJECT_DIR/app/build.gradle.kts" | grep -oE '[0-9]+' | head -1 || true)"
-[ -n "$BASELINE" ] || die "cannot read OVERLAY_BASELINE_GENERATION from app/build.gradle.kts"
-[ "$GENERATION" -gt "$BASELINE" ] || die "--generation $GENERATION is not above this tree's OVERLAY_BASELINE_GENERATION ($BASELINE)"
+# An APK built from this tree carries rootfs/overlay/GENERATION as its baseline; a bundle that is not above it
+# is one that APK (and every newer one) would call up to date or refuse. The file is parsed by the script the
+# Gradle build uses, and a missing or malformed one stops here rather than reading as 0.
+GENERATION_FILE="$PROJECT_DIR/rootfs/overlay/GENERATION"
+BASELINE="$(python3 "$SCRIPT_DIR/overlay-generation.py" read "$GENERATION_FILE")" || die "the tree's overlay generation is unusable (above)"
+[ "$GENERATION" -gt "$BASELINE" ] || die "--generation $GENERATION is not above this tree's rootfs/overlay/GENERATION ($BASELINE)"
 
 # --- the signing key: from the environment, outside the repository, matching the committed public key ---
 KEY="${OMDROID_OVERLAY_SIGNING_KEY:-}"
@@ -168,6 +175,13 @@ openssl dgst -sha256 -sign "$KEY" -out "$OUT/overlay.json.sig" "$OUT/overlay.jso
 openssl dgst -sha256 -verify "$WORK/derived.pem" -signature "$OUT/overlay.json.sig" "$OUT/overlay.json" >&2 \
     || die "the signature just made does not verify"
 
+if [ "$RECORD" = 1 ]; then
+    python3 "$SCRIPT_DIR/overlay-generation.py" record "$GENERATION_FILE" "$GENERATION" >/dev/null \
+        || die "the bundle is built but rootfs/overlay/GENERATION could not be raised to $GENERATION"
+    echo "recorded    rootfs/overlay/GENERATION $BASELINE -> $GENERATION (commit it with the release: it is the next APK's baseline)"
+else
+    echo "recorded    no (--no-record): rootfs/overlay/GENERATION stays $BASELINE"
+fi
 echo "generation  $GENERATION"
 echo "bundle      $OUT/$BUNDLE_NAME"
 echo "bundle_sha256  $(sha256sum "$OUT/$BUNDLE_NAME" | cut -d' ' -f1)"
