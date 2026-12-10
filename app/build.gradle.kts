@@ -13,6 +13,29 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+// The generation of the guest-script overlay in this tree (docs/omarchy/overlay-ota.md): one integer in
+// rootfs/overlay/GENERATION, parsed by rootfs/overlay-generation.py, the same script rootfs/pack-overlay.sh
+// uses, so the APK's baseline and the packer's idea of "above it" cannot drift apart. A missing or malformed
+// file stops the build; there is no default, because 0 would let an older bundle apply over these scripts.
+val overlayGeneration: Int = run {
+    val read = providers.exec {
+        commandLine(
+            "python3",
+            rootProject.file("rootfs/overlay-generation.py"),
+            "read",
+            rootProject.file("rootfs/overlay/GENERATION"),
+        )
+        isIgnoreExitValue = true
+    }
+    if (read.result.get().exitValue != 0) {
+        throw GradleException(
+            "The overlay generation is unusable, so there is no baseline to build against: " +
+                read.standardError.asText.get().trim(),
+        )
+    }
+    read.standardOutput.asText.get().trim().toInt()
+}
+
 // Delta overlays on the desktop guest image (docs/omarchy/image-updates-formats.md,
 // section 2): rootfs/overlays/rootfs-<versionCode>.tar.zst, written by the packager.
 // Each one is built against rootfs.bin, so only the omdroid flavour carries them (the
@@ -51,6 +74,11 @@ android {
         buildConfigField("String", "UPDATE_FLAVOR", "\"omnihome\"")
         // Alpha line: pre-releases are the releases.
         buildConfigField("boolean", "UPDATE_PRERELEASES", "true")
+        // The generation of the guest-script overlay this APK carries in its assets, read from
+        // rootfs/overlay/GENERATION above. A downloaded overlay is used only while its generation is higher,
+        // so an app update that includes scripts newer than a stored download retires it. Only the overlay's
+        // generation, never versionCode, orders overlays.
+        buildConfigField("int", "OVERLAY_BASELINE_GENERATION", overlayGeneration.toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

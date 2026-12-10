@@ -12,6 +12,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.lifecycle.lifecycleScope
 import com.phoshdroid.app.launch.GuestRuntimeAccess
+import com.phoshdroid.app.launch.OverlayOta
 import com.phoshdroid.app.launch.UiMode
 import com.phoshdroid.app.launch.UiModeFile
 import com.phoshdroid.app.storage.ShareRule
@@ -19,6 +20,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 
 class SettingsFragment : PreferenceFragmentCompat() {
@@ -34,6 +36,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
 
         bindUiModePin()
         bindGpuSummary()
+        bindOverlayUpdate()
 
         // Storage sharing is a tri-state (contract section 10): on by default, auto follows the
         // all-files grant, and off disables ~/Phone. MANAGE_EXTERNAL_STORAGE is only needed for
@@ -93,6 +96,38 @@ class SettingsFragment : PreferenceFragmentCompat() {
             }
     }
 
+    /**
+     * "Check for guest-script update": one explicit check on a worker thread (docs/omarchy/overlay-ota.md).
+     * The summary is the status line: which scripts are active and what the last check said. A verified
+     * update is applied by the next cold start, so nothing here touches a running guest.
+     */
+    private fun bindOverlayUpdate() {
+        // Omnihome: with no trusted key (app/src/main/assets/overlay-pubkey.pem) there is nothing an
+        // update could be verified against, so the section is not offered at all.
+        if (!OverlayOta.verifier(requireContext().applicationContext).hasTrustRoot) {
+            findPreference<Preference>("overlay_ota")?.isVisible = false
+            return
+        }
+        val pref = findPreference<Preference>(OverlayOta.PREF_CHECK) ?: return
+        pref.setOnPreferenceClickListener {
+            val app = requireContext().applicationContext
+            pref.isEnabled = false
+            pref.summary = "Checking\u2026"
+            lifecycleScope.launch {
+                val outcome = withContext(Dispatchers.IO) { OverlayOta.checkNow(app) }
+                pref.isEnabled = true
+                if (outcome == null) pref.summary = "A check is already running" else refreshOverlayStatus()
+            }
+            true
+        }
+    }
+
+    private fun refreshOverlayStatus() {
+        val pref = findPreference<Preference>(OverlayOta.PREF_CHECK) ?: return
+        val app = requireContext().applicationContext
+        lifecycleScope.launch { pref.summary = withContext(Dispatchers.IO) { OverlayOta.summary(app) } }
+    }
+
     /** The pin the guest will read, or `auto` when the file is missing. */
     private fun refreshUiModePin() {
         val pref = findPreference<ListPreference>("ui_pin") ?: return
@@ -113,6 +148,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
             pref.summary = storageSummary(pref.value)
         }
         refreshUiModePin()
+        refreshOverlayStatus()
     }
 
     /** What the mode means right now, including the grant that decides `auto`. */

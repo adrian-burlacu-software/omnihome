@@ -61,8 +61,11 @@ object GuestOverlay {
         }.toList()
     }
 
-    private fun validPath(path: String): Boolean =
+    /** The one path rule for every overlay source, the APK's manifest and a downloaded bundle alike. */
+    internal fun validPath(path: String): Boolean =
         path.isNotEmpty() && !path.startsWith('/') && path.split('/').none { it == ".." || it == "." || it.isEmpty() }
+
+    internal fun sha256Of(file: File): String = digestFile(file, ByteArray(65536))
 
     private fun digest(input: InputStream, buffer: ByteArray = ByteArray(65536)): String {
         val sha = MessageDigest.getInstance("SHA-256")
@@ -165,6 +168,10 @@ object GuestOverlay {
         guestRoot = guestRoot,
         openAsset = { files.getValue(it).inputStream() },
     )
+
+    /** Syncs from whichever [GuestOverlaySource] resolved: the APK's assets or a verified downloaded bundle. */
+    fun sync(source: GuestOverlaySource, guestRoot: File): List<String> =
+        sync(source.manifest(), guestRoot, source::open)
 
     /**
      * Verify every installed file, skipping content hashing when size, mtime and
@@ -305,8 +312,10 @@ object GuestOverlay {
  */
 class GuestOverlayAssets(
     private val assets: AssetManager,
-) {
-    fun manifest(): List<GuestOverlay.Entry> = assets.open(GuestOverlay.MANIFEST_ASSET).use(GuestOverlay::readManifest)
+) : GuestOverlaySource {
+    override val origin: String get() = "apk"
 
-    fun open(path: String): InputStream = assets.open("${GuestOverlay.ASSET_ROOT}/$path")
+    override fun manifest(): List<GuestOverlay.Entry> = assets.open(GuestOverlay.MANIFEST_ASSET).use(GuestOverlay::readManifest)
+
+    override fun open(path: String): InputStream = assets.open("${GuestOverlay.ASSET_ROOT}/$path")
 }

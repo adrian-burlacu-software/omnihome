@@ -71,6 +71,21 @@
             app:defaultValue="true" />
     </PreferenceCategory>
 
+    <PreferenceCategory
+        app:key="overlay_ota"
+        app:title="Guest scripts">
+        <Preference
+            app:key="overlay_ota_check"
+            app:title="Check for guest-script update"
+            app:summary="Looks for signed fixes to the desktop's startup scripts on GitHub. A verified update applies at the next desktop start; a failed one changes nothing" />
+
+        <SwitchPreferenceCompat
+            app:key="overlay_ota_auto"
+            app:title="Check at start"
+            app:summary="Looks for a guest-script update when the desktop starts, on an unmetered network, at most every six hours. Off by default"
+            app:defaultValue="false" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="Advanced">
         <SwitchPreferenceCompat
             app:key="phantom_limit_fix"
