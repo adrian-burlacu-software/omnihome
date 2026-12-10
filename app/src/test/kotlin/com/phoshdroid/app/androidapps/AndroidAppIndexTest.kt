@@ -160,5 +160,6 @@ class AndroidAppIndexTest {
     fun `the special-keys bar has SUPER`() {
         assertTrue(LauncherActivity.OMNIHOME_EXTRA_KEYS.contains("{key: 'META', display: 'SUPER'}"))
         assertFalse(LauncherActivity.OMNIHOME_EXTRA_KEYS.contains("PREFERENCES"))
+        assertFalse(LauncherActivity.OMNIHOME_EXTRA_KEYS.contains("KEYBOARD"))
     }
 }

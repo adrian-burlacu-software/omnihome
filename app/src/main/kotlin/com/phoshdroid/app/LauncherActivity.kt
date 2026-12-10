@@ -1186,10 +1186,13 @@ class LauncherActivity : AppCompatActivity() {
     companion object {
         const val ACTION_SETTINGS = "com.phoshdroid.app.SETTINGS"
 
-        /** The special-keys bar (Termux extra-keys JSON): two rows, SUPER beside ALT. */
+        /**
+         * The special-keys bar (Termux extra-keys JSON): two rows, SUPER beside ALT. No KEYBOARD
+         * key: the keyboard button brings up the Android keyboard with the bar.
+         */
         const val OMNIHOME_EXTRA_KEYS =
             "[['ESC','/',{key: '-', popup: '|'},'HOME','UP','END','PGUP','PGDN']," +
-                " ['TAB','CTRL','ALT',{key: 'META', display: 'SUPER'},'LEFT','DOWN','RIGHT','KEYBOARD']]"
+                " ['TAB','CTRL','ALT',{key: 'META', display: 'SUPER'},'LEFT','DOWN','RIGHT']]"
 
         // One switch shared by LauncherActivity and DisplayShiftMonitor: by
         // default a display size change is only recorded, because the guest
