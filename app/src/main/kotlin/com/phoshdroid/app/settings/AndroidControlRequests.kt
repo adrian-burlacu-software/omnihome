@@ -79,7 +79,7 @@ class AndroidControlRequests(private val directory: File) {
     }
 
     companion object {
-        val actions = setOf("wifi", "wifi-name", "bluetooth", "display", "rotation", "rotation-lock", "rotation-auto", "screen-on", "screen-auto", "volume", "airplane", "battery", "settings")
+        val actions = setOf("wifi", "wifi-name", "bluetooth", "display", "rotation", "rotation-lock", "rotation-auto", "screen-on", "screen-auto", "keyboard-show", "keyboard-hide", "volume", "airplane", "battery", "settings")
 
         const val SUFFIX = ".request"
 

@@ -417,6 +417,16 @@ class AndroidControls(
             schedule()
             return
         }
+        if (action == "keyboard-show" || action == "keyboard-hide") {
+            // A tap on a shell search field (omnihome-menu-keyboard.py), which tells the host
+            // nothing through text input. Raised this way, the keyboard is the user's: the
+            // text-focus rule does not take it down while they type.
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (action == "keyboard-show") com.termux.x11.MainActivity.showKeyboard()
+                else com.termux.x11.MainActivity.hideKeyboard()
+            }
+            return
+        }
         if (action == "rotation-lock" || action == "rotation-auto") {
             setRotationLock(action == "rotation-lock")
             return

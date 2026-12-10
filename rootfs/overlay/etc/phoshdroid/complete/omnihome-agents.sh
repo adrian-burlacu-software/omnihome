@@ -24,6 +24,8 @@
 #      folio, and bookmark the phone's Camera, Pictures and Download folders in Nautilus's sidebar.
 #   6. Omarchy's image picker (Style > Background and Theme) fitted to the phone's screen
 #      (omnihome-picker-fit.py).
+#   7. A tap on the search field of Omarchy's menus brings up Android's keyboard
+#      (omnihome-menu-keyboard.py, issue #12).
 set -u
 D=${OMNIHOME_COMPLETE_DIR:-/etc/phoshdroid/complete}
 BIN=${OMNIHOME_LOCAL_BIN:-/usr/local/bin}
@@ -161,4 +163,6 @@ if [ -d "$phone" ]; then
 fi
 # ---- 6. the image picker on a phone screen
 python3 "$D/omnihome-picker-fit.py" "$OMARCHY/shell/plugins/image-picker/ImagePicker.qml"
+# ---- 7. a tap on a menu's search field brings up Android's keyboard (issue #12)
+python3 "$D/omnihome-menu-keyboard.py" "$OMARCHY/shell/Ui/FilterInput.qml"
 exit 0
