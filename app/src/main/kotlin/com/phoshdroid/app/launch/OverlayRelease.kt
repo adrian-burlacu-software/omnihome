@@ -1,0 +1,183 @@
+package com.phoshdroid.app.launch
+
+import com.phoshdroid.app.ai.MiniJson
+import java.io.InputStream
+import java.math.BigInteger
+import java.security.GeneralSecurityException
+import java.security.KeyFactory
+import java.security.PublicKey
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+
+/** Why an overlay update did not happen. Every one of these leaves the previous overlay in place. */
+class OverlayOtaException(
+    val reason: Reason,
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause) {
+    enum class Reason {
+        /** No release asset (a 404): nothing has been published, or the repository is not reachable. */
+        NOT_PUBLISHED,
+
+        /** The network failed before the asset was complete. */
+        NETWORK,
+
+        /** No key is compiled in, so no signature can be trusted. */
+        NO_TRUST_ROOT,
+
+        /** The signature does not verify under any trusted key. */
+        BAD_SIGNATURE,
+
+        /** A correctly signed manifest this app cannot use (schema, field or name). */
+        BAD_RELEASE,
+
+        /** The release needs a newer app than the one installed. */
+        APP_TOO_OLD,
+
+        /** The bundle's bytes are not the ones the signed manifest names (size, checksum). */
+        BAD_DOWNLOAD,
+
+        /** A tar member that is not a plain file at a valid overlay path. */
+        UNSAFE_BUNDLE,
+
+        /** The extracted files do not match the bundle's own manifest. */
+        BAD_BUNDLE,
+    }
+}
+
+/**
+ * `overlay.json`, the manifest published beside an overlay bundle in a GitHub Release. Its detached
+ * signature (`overlay.json.sig`) is checked over the exact bytes by [OverlayReleaseVerifier] *before*
+ * this is parsed, so nothing in here is read from a document nobody vouched for.
+ */
+data class OverlayRelease(
+    val versionName: String,
+    val versionCode: Int,
+    val minAppVersionCode: Int,
+    val bundle: String,
+    val sha256: String,
+    val size: Long,
+) {
+    companion object {
+        const val SCHEMA = "omdroid-overlay-release-v1"
+        const val MANIFEST_ASSET = "overlay.json"
+        const val SIGNATURE_ASSET = "overlay.json.sig"
+
+        /** A manifest is a few hundred bytes; the cap only stops a hostile server filling memory. */
+        const val MAX_MANIFEST_BYTES = 16 * 1024
+
+        /** A DER ECDSA P-256 signature is 70-72 bytes. */
+        const val MAX_SIGNATURE_BYTES = 128
+
+        /** The current bundle is ~22 MB compressed; this is the most the app will ever download. */
+        const val MAX_BUNDLE_BYTES = 256L * 1024 * 1024
+
+        private val NAME = Regex("[0-9A-Za-z][0-9A-Za-z._+-]{0,63}")
+        private val HEX = Regex("[0-9a-f]{64}")
+
+        fun bundleName(versionName: String, versionCode: Int): String = "overlay-$versionName-$versionCode.tar.zst"
+
+        /** Parses a manifest whose signature has already been verified. Strict: a wrong field is an error. */
+        fun parse(bytes: ByteArray): OverlayRelease {
+            val root = try {
+                MiniJson.parse(String(bytes, Charsets.UTF_8)) as? Map<*, *>
+            } catch (e: IllegalArgumentException) {
+                throw bad("Overlay manifest is not JSON: ${e.message}")
+            } ?: throw bad("Overlay manifest is not an object")
+            if (root["schema"] != SCHEMA) throw bad("Unsupported overlay manifest schema")
+            val versionName = root["versionName"] as? String
+            if (versionName == null || !NAME.matches(versionName)) throw bad("Invalid versionName")
+            val versionCode = int(root, "versionCode", minimum = 1)
+            val minApp = int(root, "minAppVersionCode", minimum = 0)
+            val bundle = root["bundle"] as? String
+            if (bundle != bundleName(versionName, versionCode)) {
+                throw bad("Bundle must be named ${bundleName(versionName, versionCode)}")
+            }
+            val sha = root["sha256"] as? String
+            if (sha == null || !HEX.matches(sha)) throw bad("Invalid bundle sha256")
+            val size = root["size"] as? Long
+            if (size == null || size !in 1..MAX_BUNDLE_BYTES) throw bad("Invalid bundle size")
+            return OverlayRelease(versionName, versionCode, minApp, bundle, sha, size)
+        }
+
+        private fun int(root: Map<*, *>, key: String, minimum: Int): Int {
+            val value = root[key] as? Long
+            if (value == null || value < minimum || value > Int.MAX_VALUE) throw bad("Invalid $key")
+            return value.toInt()
+        }
+
+        private fun bad(message: String) = OverlayOtaException(OverlayOtaException.Reason.BAD_RELEASE, message)
+    }
+}
+
+/** The public keys the app trusts to sign overlay releases. The private half is never in the repository. */
+object OverlayTrust {
+    const val PUBLIC_KEY_ASSET = "overlay-pubkey.pem"
+
+    // secp256r1 group order; with a 256-bit field it pins the curve without a named-curve lookup,
+    // which Android and the JVM spell differently.
+    private val P256_ORDER = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+    private val BLOCK = Regex("-----BEGIN PUBLIC KEY-----([^-]*)-----END PUBLIC KEY-----")
+
+    /**
+     * Every `PUBLIC KEY` block in [pem], each of which must be an ECDSA P-256 key. A file with more than
+     * one block is a key ring: that is how a rotation overlaps (see docs/omarchy/overlay-ota.md).
+     * Anything else (RSA, another curve, a block that does not decode) throws, so a mistaken key file
+     * disables the feature loudly instead of trusting something unintended.
+     */
+    fun parseKeys(pem: String): List<PublicKey> = BLOCK.findAll(pem).map { match ->
+        val der = try {
+            Base64.getMimeDecoder().decode(match.groupValues[1])
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException("Overlay public key is not base64", e)
+        }
+        val key = try {
+            KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(der))
+        } catch (e: GeneralSecurityException) {
+            throw IllegalArgumentException("Overlay public key is not an EC key", e)
+        }
+        val params = (key as? ECPublicKey)?.params
+        require(params != null && params.curve.field.fieldSize == 256 && params.order == P256_ORDER) {
+            "Overlay public key is not ECDSA P-256"
+        }
+        key
+    }.toList()
+
+    fun parseKeys(input: InputStream): List<PublicKey> = parseKeys(input.readBytes().toString(Charsets.US_ASCII))
+}
+
+/**
+ * Checks `overlay.json.sig` over `overlay.json` with ECDSA P-256 / SHA-256 (`SHA256withECDSA`, a DER
+ * signature, which is what `openssl dgst -sha256 -sign` writes), and only then parses the manifest.
+ */
+class OverlayReleaseVerifier(private val trustedKeys: List<PublicKey>) {
+    val hasTrustRoot: Boolean get() = trustedKeys.isNotEmpty()
+
+    fun verify(manifest: ByteArray, signature: ByteArray): OverlayRelease {
+        if (trustedKeys.isEmpty()) {
+            throw OverlayOtaException(OverlayOtaException.Reason.NO_TRUST_ROOT, "This build carries no overlay signing key")
+        }
+        if (manifest.isEmpty() || manifest.size > OverlayRelease.MAX_MANIFEST_BYTES ||
+            signature.isEmpty() || signature.size > OverlayRelease.MAX_SIGNATURE_BYTES
+        ) {
+            throw OverlayOtaException(OverlayOtaException.Reason.BAD_SIGNATURE, "Overlay manifest or signature has an impossible size")
+        }
+        if (trustedKeys.none { verifies(it, manifest, signature) }) {
+            throw OverlayOtaException(OverlayOtaException.Reason.BAD_SIGNATURE, "Overlay manifest signature does not verify")
+        }
+        return OverlayRelease.parse(manifest)
+    }
+
+    private fun verifies(key: PublicKey, manifest: ByteArray, signature: ByteArray): Boolean = try {
+        Signature.getInstance("SHA256withECDSA").run {
+            initVerify(key)
+            update(manifest)
+            verify(signature)
+        }
+    } catch (_: GeneralSecurityException) {
+        // A malformed DER signature surfaces as SignatureException; it is just "not verified".
+        false
+    }
+}
