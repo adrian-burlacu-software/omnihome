@@ -68,7 +68,8 @@ when you run `omarchy update`, and accept only APKs signed with the same key.
   `F3:16:E2:B2:DB:ED:F4:DF:92:12:38:EC:2D:66:DF:01:F5:3A:CE:D8:20:6F:80:B7:B3:1E:0B:73:B1:9A:BB:6D`.
   Check a download with `apksigner verify --print-certs omnihome-*.apk`.
 - To publish, bump `versionName` and `versionCode` in `app/build.gradle.kts` on
-  `release-0.1`, then push the tag `v<versionName>`.
+  `release-0.1`, then push the tag `omnihome-v<versionName>` (Omnihome's own prefix: upstream
+  Omdroid's `v<version>` tags came with the fork and used the same numbers).
 - The signing key lives only in the repository secrets `OMNIHOME_KEYSTORE_B64`
   (the base64 of the PKCS12 keystore, alias `omnihome`) and
   `OMNIHOME_KEYSTORE_PASSWORD`. Without it, `assembleRelease` falls back to the

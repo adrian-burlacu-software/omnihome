@@ -8,15 +8,17 @@ name: Release
 # Omnihome adds -- the launcher, the updater, the per-vendor Vulkan drivers -- is app code or
 # guest overlay that this build packages around them.
 #
-# Publish: push a tag v<versionName> (e.g. v0.1.0-alpha) on the release-0.1 branch.
+# Publish: push a tag omnihome-v<versionName> (e.g. omnihome-v0.2.0-alpha) on the release-0.1
+# branch. Omnihome's own prefix: the fork carries upstream Omdroid's v<version> tags, which used
+# the same numbers (v0.1.12 to v0.1.16 collided), so a plain v tag no longer starts a release.
 
 on:
   push:
-    tags: ['v*']
+    tags: ['omnihome-v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag to publish, v<versionName> (it must match app/build.gradle.kts)
+        description: Tag to publish, omnihome-v<versionName> (it must match app/build.gradle.kts)
         required: true
 
 permissions:
@@ -147,7 +149,7 @@ jobs:
           vc=$(echo "$badging" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
           vn=$(echo "$badging" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
           tag="${{ github.event.inputs.tag || github.ref_name }}"
-          [ "$tag" = "v$vn" ] || { echo "::error::tag $tag does not match versionName $vn"; exit 1; }
+          [ "$tag" = "omnihome-v$vn" ] || { echo "::error::tag $tag does not match versionName $vn (omnihome-v$vn)"; exit 1; }
           unzip -l "$apk" | grep -qE 'assets/guest-overlay/(etc/phoshdroid/)?vulkan/radv-xclipse/libvulkan_radeon.so'
           unzip -l "$apk" | grep -qE 'assets/guest-overlay/(etc/phoshdroid/)?vulkan/panvk/libvulkan_panfrost.so'
           name="omnihome-$vn-$vc.apk"
