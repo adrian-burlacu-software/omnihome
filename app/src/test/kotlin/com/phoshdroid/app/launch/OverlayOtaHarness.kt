@@ -17,8 +17,14 @@ abstract class OverlayOtaHarness {
     @TempDir
     lateinit var work: File
 
+    /** The key the first ring trusts ("A"); [signerB] is the one a rotation moves to. */
     protected val signer = OverlayOtaFixtures.keyPair()
+    protected val signerB = OverlayOtaFixtures.keyPair()
     protected val verifier = OverlayReleaseVerifier(listOf(signer.public))
+    protected val ringB = OverlayReleaseVerifier(listOf(signerB.public))
+    protected val ringAB = OverlayReleaseVerifier(listOf(signer.public, signerB.public))
+
+    protected fun fingerprint(pair: java.security.KeyPair) = OverlayTrust.fingerprint(pair.public)
 
     protected val apkFiles = mapOf(
         "etc/phoshdroid/start.sh" to "#!/bin/sh\necho apk start\n",
@@ -99,7 +105,11 @@ abstract class OverlayOtaHarness {
 
         fun guestText(path: String) = File(guest, path).readText()
 
-        fun appliedGeneration(): Int? = store.resolve(verifier, install)?.release?.generation
+        fun appliedGeneration(trust: OverlayReleaseVerifier = verifier): Int? = store.resolve(trust, install)?.release?.generation
+
+        fun highWater(trust: OverlayReleaseVerifier = verifier): Int = store.highWaterGeneration(trust)
+
+        val highWaterFile get() = File(otaDir, OverlayOtaStore.HIGH_WATER)
     }
 
     protected val main by lazy { Device("main", OverlayInstall(versionCode = 107, baselineGeneration = 0)) }

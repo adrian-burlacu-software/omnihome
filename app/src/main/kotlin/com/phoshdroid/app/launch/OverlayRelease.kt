@@ -5,6 +5,7 @@ import java.io.InputStream
 import java.math.BigInteger
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
@@ -70,6 +71,12 @@ data class OverlayRelease(
     val bundle: String,
     val sha256: String,
     val size: Long,
+    /**
+     * Fingerprint ([OverlayTrust.fingerprint]) of the trusted key whose signature verified this manifest.
+     * Not part of the JSON: [OverlayReleaseVerifier] sets it, [parse] leaves it empty. The generation
+     * high-water mark is kept per signer (see [OverlayOtaStore.highWaterGeneration]).
+     */
+    val signer: String = "",
 ) {
     companion object {
         /** v2 added the required `generation`; a v1 manifest is refused rather than read without one. */
@@ -169,6 +176,16 @@ object OverlayTrust {
     }.toList()
 
     fun parseKeys(input: InputStream): List<PublicKey> = parseKeys(input.readBytes().toString(Charsets.US_ASCII))
+
+    /**
+     * A name for a trusted key that does not depend on how a provider serialises it: SHA-256 over the curve
+     * and the public point. Two spellings of one key agree; two keys never do.
+     */
+    fun fingerprint(key: PublicKey): String {
+        val point = (key as ECPublicKey).w
+        val text = "p256:${point.affineX.toString(16)}:${point.affineY.toString(16)}"
+        return MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
 }
 
 /**
@@ -177,6 +194,9 @@ object OverlayTrust {
  */
 class OverlayReleaseVerifier(private val trustedKeys: List<PublicKey>) {
     val hasTrustRoot: Boolean get() = trustedKeys.isNotEmpty()
+
+    /** [OverlayTrust.fingerprint] of every key in the ring: who may sign, and whose generation marks still count. */
+    val signerFingerprints: Set<String> = trustedKeys.map(OverlayTrust::fingerprint).toSet()
 
     fun verify(manifest: ByteArray, signature: ByteArray): OverlayRelease {
         if (trustedKeys.isEmpty()) {
@@ -187,10 +207,9 @@ class OverlayReleaseVerifier(private val trustedKeys: List<PublicKey>) {
         ) {
             throw OverlayOtaException(OverlayOtaException.Reason.BAD_SIGNATURE, "Overlay manifest or signature has an impossible size")
         }
-        if (trustedKeys.none { verifies(it, manifest, signature) }) {
-            throw OverlayOtaException(OverlayOtaException.Reason.BAD_SIGNATURE, "Overlay manifest signature does not verify")
-        }
-        return OverlayRelease.parse(manifest)
+        val signer = trustedKeys.firstOrNull { verifies(it, manifest, signature) }
+            ?: throw OverlayOtaException(OverlayOtaException.Reason.BAD_SIGNATURE, "Overlay manifest signature does not verify")
+        return OverlayRelease.parse(manifest).copy(signer = OverlayTrust.fingerprint(signer))
     }
 
     private fun verifies(key: PublicKey, manifest: ByteArray, signature: ByteArray): Boolean = try {

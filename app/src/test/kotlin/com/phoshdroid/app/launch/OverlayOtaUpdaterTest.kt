@@ -93,7 +93,7 @@ class OverlayOtaUpdaterTest : OverlayOtaHarness() {
         assertEquals(origin(8), main.coldStart().origin)
         assertEquals("#!/bin/sh\necho ota start\n", main.guestText("etc/phoshdroid/start.sh"))
         assertFalse(File(main.otaDir, "stage").exists(), "the failed download is cleaned up")
-        assertEquals(8, main.store.highWaterGeneration(), "a rejected download never raises the high-water mark")
+        assertEquals(8, main.highWater(), "a rejected download never raises the high-water mark")
     }
 
     @Test
@@ -121,7 +121,7 @@ class OverlayOtaUpdaterTest : OverlayOtaHarness() {
         }
         assertEquals("apk", main.coldStart().origin)
         assertFalse(File(work, "escape").exists())
-        assertEquals(0, main.store.highWaterGeneration(), "an unsafe bundle never raises the high-water mark")
+        assertEquals(0, main.highWater(), "an unsafe bundle never raises the high-water mark")
     }
 
     @Test

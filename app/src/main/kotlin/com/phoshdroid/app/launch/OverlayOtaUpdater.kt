@@ -93,7 +93,7 @@ class OverlayOtaUpdater(
         // Only the generation orders overlays. `have` is what this device runs now (the APK's baseline or the
         // verified downloaded bundle); `seen` is the most it has ever had, which outlives a dropped bundle.
         val have = maxOf(install.baselineGeneration, store.resolve(verifier, install, log)?.release?.generation ?: 0)
-        val seen = maxOf(have, store.highWaterGeneration())
+        val seen = maxOf(have, store.highWaterGeneration(verifier))
         if (release.generation < seen) {
             throw OverlayOtaException(
                 Reason.OLDER_GENERATION,
@@ -117,7 +117,7 @@ class OverlayOtaUpdater(
         // The signed manifest and its signature travel with the files, so every cold start can verify again.
         File(tree, OverlayOtaStore.RELEASE_FILE).writeBytes(manifest)
         File(tree, OverlayOtaStore.SIGNATURE_FILE).writeBytes(signature)
-        store.promote(tree, release.generation)
+        store.promote(tree, release, verifier)
         return Outcome.Updated(release, entries.size)
     }
 

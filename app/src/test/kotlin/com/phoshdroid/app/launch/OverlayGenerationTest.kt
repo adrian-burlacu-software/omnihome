@@ -101,11 +101,11 @@ class OverlayGenerationTest : OverlayOtaHarness() {
         main.publish(release(generation = 5))
         main.updater().check()
         main.coldStart()
-        assertEquals("5\n", File(main.otaDir, OverlayOtaStore.HIGH_WATER).readText())
+        assertEquals(listOf(OverlayOtaStore.HIGH_WATER_HEADER, "${fingerprint(signer)}\t5"), main.highWaterFile.readLines())
 
         // "Restart": every object is new, only the directory remains.
         val restarted = OverlayOtaStore(main.otaDir)
-        assertEquals(5, restarted.highWaterGeneration())
+        assertEquals(5, restarted.highWaterGeneration(verifier))
         assertEquals(5, restarted.resolve(verifier, main.install)?.release?.generation)
         assertEquals(origin(5), main.coldStart().origin)
 
@@ -115,7 +115,7 @@ class OverlayGenerationTest : OverlayOtaHarness() {
         assertTrue(main.updater().check() is OverlayOtaUpdater.Outcome.UpToDate)
         main.publish(release(generation = 6))
         assertTrue(main.updater().check() is OverlayOtaUpdater.Outcome.Updated)
-        assertEquals(6, OverlayOtaStore(main.otaDir).highWaterGeneration())
+        assertEquals(6, OverlayOtaStore(main.otaDir).highWaterGeneration(verifier))
     }
 
     @Test
@@ -125,7 +125,7 @@ class OverlayGenerationTest : OverlayOtaHarness() {
         File(main.otaDir, "current/guest-overlay/etc/phoshdroid/new.sh").delete()
         assertEquals("apk", main.coldStart().origin)
         assertFalse(File(main.otaDir, "current").exists())
-        assertEquals(7, main.store.highWaterGeneration(), "discarding the bundle keeps what it earned")
+        assertEquals(7, main.highWater(), "discarding the bundle keeps what it earned")
 
         main.publish(release(generation = 6))
         assertEquals(Reason.OLDER_GENERATION, failed(main.updater().check()).reason)
@@ -138,16 +138,6 @@ class OverlayGenerationTest : OverlayOtaHarness() {
     }
 
     @Test
-    fun `a signing key rotated out drops the bundle but not the generation`() {
-        main.publish(release(generation = 7))
-        main.updater().check()
-        val rotated = OverlayReleaseVerifier(listOf(OverlayOtaFixtures.keyPair().public))
-        assertEquals("apk", main.coldStart(rotated).origin)
-        assertFalse(File(main.otaDir, "current").exists())
-        assertEquals(7, main.store.highWaterGeneration())
-    }
-
-    @Test
     fun `an app update neither loses the generation nor lets a higher versionCode retire the bundle`() {
         main.publish(release(generation = 5))
         main.updater().check()
@@ -156,13 +146,13 @@ class OverlayGenerationTest : OverlayOtaHarness() {
         // Same data directory, a much higher versionCode and a baseline below the bundle: the bundle is still the source.
         main.install = OverlayInstall(versionCode = 5_000, baselineGeneration = 3)
         assertEquals(origin(5), main.coldStart().origin)
-        assertEquals(5, main.store.highWaterGeneration())
+        assertEquals(5, main.highWater())
 
         // An APK that carries generation 5 itself has caught up: the bundle is retired, the high-water mark is not.
         main.install = OverlayInstall(versionCode = 5_001, baselineGeneration = 5)
         assertEquals("apk", main.coldStart().origin)
         assertFalse(File(main.otaDir, "current").exists())
-        assertEquals(5, main.store.highWaterGeneration())
+        assertEquals(5, main.highWater())
         main.publish(release(generation = 4))
         assertEquals(Reason.OLDER_GENERATION, failed(main.updater().check()).reason)
         main.publish(release(generation = 5))
@@ -178,7 +168,7 @@ class OverlayGenerationTest : OverlayOtaHarness() {
         // Reset to factory / re-extraction replaces the guest root; the overlay store is not inside it.
         main.guest.deleteRecursively()
         main.guest.mkdirs()
-        assertEquals(5, OverlayOtaStore(main.otaDir).highWaterGeneration())
+        assertEquals(5, OverlayOtaStore(main.otaDir).highWaterGeneration(verifier))
         val result = main.coldStart()
         assertEquals(origin(5), result.origin)
         assertEquals("#!/bin/sh\necho ota start\n", main.guestText("etc/phoshdroid/start.sh"))
@@ -186,36 +176,48 @@ class OverlayGenerationTest : OverlayOtaHarness() {
     }
 
     @Test
-    fun `a high-water file that was lost is restored from the verified bundle, and a garbage one reads as unknown`() {
+    fun `a high-water file that was lost or garbled reads as unknown and is restored from the verified bundle`() {
         main.publish(release(generation = 5))
         main.updater().check()
-        val file = File(main.otaDir, OverlayOtaStore.HIGH_WATER)
+        val file = main.highWaterFile
+        val expected = listOf(OverlayOtaStore.HIGH_WATER_HEADER, "${fingerprint(signer)}\t5")
 
         assertTrue(file.delete())
-        assertEquals(0, main.store.highWaterGeneration())
+        assertEquals(0, main.highWater())
         main.coldStart()
-        assertEquals(5, main.store.highWaterGeneration(), "the next cold start puts it back from the signed bundle")
+        assertEquals(expected, file.readLines(), "the next cold start puts it back from the signed bundle")
 
-        for (junk in listOf("banana\n", "", "-4\n", "0\n", "99999999999999\n")) {
-            file.writeText(junk)
-            assertEquals(0, main.store.highWaterGeneration(), "'$junk' must not read as a generation")
+        val fp = fingerprint(signer)
+        val junk = listOf(
+            "banana\n", "", "5\n", // a bare integer is the pre-signer format: unknown, never a generation
+            "${OverlayOtaStore.HIGH_WATER_HEADER}\n$fp\t-4\n", "${OverlayOtaStore.HIGH_WATER_HEADER}\n$fp\t0\n",
+            "${OverlayOtaStore.HIGH_WATER_HEADER}\n$fp\t99999999999999\n", "${OverlayOtaStore.HIGH_WATER_HEADER}\n$fp 5\n",
+            "${OverlayOtaStore.HIGH_WATER_HEADER}\nnot-a-fingerprint\t5\n", "wrong-header\n$fp\t5\n",
+            "${OverlayOtaStore.HIGH_WATER_HEADER}\n${fingerprint(signerB)}\t5\n", // another key's mark does not count for this ring
+        )
+        for (text in junk) {
+            file.writeText(text)
+            assertEquals(0, main.highWater(), "'${text.replace("\n", "|")}' must not read as a generation")
+            // ...and the verified bundle still decides, and puts the mark back at the next cold start.
+            main.publish(release(generation = 4))
+            assertEquals(Reason.OLDER_GENERATION, failed(main.updater().check()).reason)
+            main.coldStart()
+            assertEquals(5, main.highWater(), "restored after '${text.replace("\n", "|")}'")
         }
-        // With the file unreadable the bundle itself still decides: an older release is not newer than what is applied.
-        main.publish(release(generation = 4))
-        assertEquals(Reason.OLDER_GENERATION, failed(main.updater().check()).reason)
-        assertNotNull(main.appliedGeneration())
     }
 
     @Test
     fun `a failed promotion records the generation first, so a half finished update cannot be undone by an older release`() {
         // The swap needs the new tree to exist; hand promote a tree that does not, as a failed rename would.
+        val nine = release(generation = 9)
+        val verified = verifier.verify(nine.manifest, nine.signature)
         val ghost = File(work, "no-such-tree")
-        val failure = runCatching { main.store.promote(ghost, 9) }
+        val failure = runCatching { main.store.promote(ghost, verified, verifier) }
         assertTrue(failure.isFailure)
-        assertEquals(9, main.store.highWaterGeneration())
+        assertEquals(9, main.highWater())
         main.publish(release(generation = 8))
         assertEquals(Reason.OLDER_GENERATION, failed(main.updater().check()).reason)
-        main.publish(release(generation = 9))
+        main.publish(nine)
         assertTrue(main.updater().check() is OverlayOtaUpdater.Outcome.Updated)
     }
 }

@@ -29,9 +29,10 @@ interface GuestOverlaySource {
  * - `stage/`: scratch for a download in progress, wiped at the start of every check;
  * - `retired/`: the previous `current/` for the instant of a swap;
  * - `status`: the last check's one-line outcome;
- * - `high-water-generation`: the highest generation ever promoted. It lives beside `current/`, not in it,
- *   and nothing but [raiseHighWater] writes it, so dropping a damaged, stale or untrusted bundle does not
- *   let a check go back to an older validly signed release (see [highWaterGeneration]).
+ * - `high-water-generation`: the highest generation ever promoted, per signing key. It lives beside
+ *   `current/`, not in it, and nothing but [raiseHighWater] writes it, so dropping a damaged, stale or
+ *   untrusted bundle does not let a check go back to an older validly signed release (see
+ *   [highWaterGeneration]).
  *
  * A new bundle replaces `current/` by one directory rename, only after it passed every check, so a
  * failure at any point leaves the previous overlay exactly as it was.
@@ -69,40 +70,69 @@ class OverlayOtaStore(private val root: File) {
     }
 
     /**
-     * The highest generation this device has ever promoted, or 0. Kept apart from `current/` so that
-     * [discard] cannot lower it: a check refuses anything older than this, even when the bundle that
-     * earned it is gone (corrupt, retired, signed by a key since rotated out). Only an app data wipe resets
-     * it, and that wipes the guest the overlay was written into as well.
+     * The highest generation this device has ever promoted **under a key the running app still trusts**,
+     * or 0. Kept apart from `current/` so that [discard] cannot lower it: a check refuses anything older
+     * than this, even when the bundle that earned it is gone (corrupt, retired, or its key rotated out).
+     *
+     * The mark is recorded per signing key and counts only while that key is in [verifier]'s ring. That is
+     * what makes a key rotation a recovery: a generation forged with a leaked key stops counting the moment
+     * an APK ships a ring without that key, while a mark the surviving key earned is not forgotten (a
+     * ring-wide reset would also forget it, and re-open replay of anything older that key had signed). Only
+     * an app data wipe resets the rest, and that wipes the guest the overlay was written into as well.
      */
-    fun highWaterGeneration(): Int = exclusive {
-        try {
-            File(root, HIGH_WATER).takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 0
-        } catch (_: IOException) {
-            0
-        }
+    fun highWaterGeneration(verifier: OverlayReleaseVerifier): Int = exclusive {
+        readMarks().filterKeys { it in verifier.signerFingerprints }.values.maxOrNull() ?: 0
     }
 
-    private fun raiseHighWater(generation: Int) = exclusive {
-        if (generation <= highWaterGeneration()) return@exclusive
+    /** signer fingerprint -> generation. A missing, unreadable, legacy or garbled file reads as no marks. */
+    private fun readMarks(): Map<String, Int> {
+        val lines = try {
+            File(root, HIGH_WATER).takeIf { it.isFile }?.readLines() ?: return emptyMap()
+        } catch (_: IOException) {
+            return emptyMap()
+        }
+        if (lines.firstOrNull() != HIGH_WATER_HEADER) return emptyMap()
+        val marks = LinkedHashMap<String, Int>()
+        for (line in lines.drop(1)) {
+            val fields = line.split('\t')
+            val generation = fields.getOrNull(1)?.toIntOrNull()
+            if (fields.size == 2 && FINGERPRINT.matches(fields[0]) && generation != null && generation > 0) {
+                marks[fields[0]] = maxOf(marks[fields[0]] ?: 0, generation)
+            }
+        }
+        return marks
+    }
+
+    /**
+     * Raises the mark of [release]'s signer to its generation (never lowers it) and forgets the marks of
+     * keys that are no longer in [verifier]'s ring. Written aside, flushed, then renamed over the old file.
+     */
+    private fun raiseHighWater(release: OverlayRelease, verifier: OverlayReleaseVerifier) = exclusive {
+        require(release.signer in verifier.signerFingerprints) { "A release must be verified by a key in the ring before it is recorded" }
+        val all = readMarks()
+        val marks = all.filterKeys { it in verifier.signerFingerprints }.toMutableMap()
+        // Nothing to raise and nothing to forget: leave the file alone.
+        if ((marks[release.signer] ?: 0) >= release.generation && marks.size == all.size) return@exclusive
+        marks[release.signer] = maxOf(marks[release.signer] ?: 0, release.generation)
         root.mkdirs()
         val temp = File(root, "$HIGH_WATER.new")
         FileOutputStream(temp).use { out ->
-            out.write("$generation\n".toByteArray())
+            out.write((HIGH_WATER_HEADER + "\n" + marks.entries.sortedBy { it.key }.joinToString("") { "${it.key}\t${it.value}\n" }).toByteArray())
             out.fd.sync()
         }
         if (!temp.renameTo(File(root, HIGH_WATER))) {
             temp.delete()
-            throw IOException("Cannot record generation $generation")
+            throw IOException("Cannot record generation ${release.generation}")
         }
     }
 
     /**
-     * Makes the fully verified [tree], of overlay [generation], the current overlay. The generation is
+     * Makes the fully verified [tree], the overlay of [release], the current overlay. The generation is
      * recorded first: if the swap then fails, the device has only forgotten to use a bundle, never
      * forgotten how new its overlay may be.
      */
-    fun promote(tree: File, generation: Int) = exclusive {
-        raiseHighWater(generation)
+    fun promote(tree: File, release: OverlayRelease, verifier: OverlayReleaseVerifier) = exclusive {
+        raiseHighWater(release, verifier)
         retired.deleteRecursively()
         val hadCurrent = current.exists()
         if (hadCurrent && !current.renameTo(retired)) throw IOException("Cannot retire the current overlay")
@@ -123,7 +153,7 @@ class OverlayOtaStore(private val root: File) {
      * signature still verifies, its generation is above the APK's baseline generation, the app is new
      * enough for it ([OverlayRelease.minAppVersionCode]), and every file it lists is there at the listed
      * size; anything else removes it, so a stale or damaged copy costs one re-download rather than a
-     * failed start (the [highWaterGeneration] survives the removal). The file contents are checked again by
+     * failed start (the [highWaterGeneration] survives the removal, per signing key). The file contents are checked again by
      * [GuestOverlay.sync] as it copies them.
      */
     fun resolve(verifier: OverlayReleaseVerifier, install: OverlayInstall, log: (String) -> Unit = {}): Applied? = exclusive {
@@ -153,7 +183,7 @@ class OverlayOtaStore(private val root: File) {
                         require(file.isFile && file.length() == entry.size) { "${entry.path} is missing or the wrong size" }
                     }
                     // A high-water file that was lost while its bundle survived is put back.
-                    raiseHighWater(release.generation)
+                    raiseHighWater(release, verifier)
                 }
             }
         } catch (e: Exception) {
@@ -191,6 +221,8 @@ class OverlayOtaStore(private val root: File) {
         const val RETIRED = "retired"
         const val STATUS = "status"
         const val HIGH_WATER = "high-water-generation"
+        const val HIGH_WATER_HEADER = "omdroid-overlay-high-water-v2"
+        private val FINGERPRINT = Regex("[0-9a-f]{64}")
         const val RELEASE_FILE = OverlayRelease.MANIFEST_ASSET
         const val SIGNATURE_FILE = OverlayRelease.SIGNATURE_ASSET
         private val LOCK = ReentrantLock()
