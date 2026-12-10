@@ -6,15 +6,23 @@ Basecamp, Discord, Docker and HEY come with Omarchy's install. An entry the inst
 its icon; an entry elsewhere on XDG_DATA_DIRS is hidden by a copy of the same name in
 ~/.local/share/applications with NoDisplay=true, which the user's directory takes precedence for.
 
+Docker cannot run in the guest (no kernel namespaces under proot), so its packages are
+uninstalled too: docker, docker-buildx, docker-compose and lazydocker, with the dependencies
+nothing else needs (sudo pacman -Rns, through Omnihome's guard, which passes removals on).
+
 Each app is handled once: its name goes into ~/.local/state/omnihome/removed-apps, and an app
-the user installs again afterwards is left alone. omnihome-agents.sh runs it each session.
+the user installs again afterwards is left alone. A package removal that fails (the root broker
+not up yet) is tried again next session. omnihome-agents.sh runs it each session.
 OMNIHOME_KEEP_APPS=1 in ~/.config/omdroid/session.env turns it off.
 """
 import configparser
 import os
+import subprocess
 import sys
 
 NAMES = ("Basecamp", "Discord", "Docker", "HEY")
+PACKAGES = ("lazydocker", "docker-compose", "docker-buildx", "docker")
+PACKAGES_DONE = "packages:docker"
 HOME = os.path.expanduser("~")
 USER_APPS = os.path.join(HOME, ".local/share/applications")
 STATE = os.path.join(HOME, ".local/state/omnihome/removed-apps")
@@ -78,6 +86,31 @@ def hide_system_entry(path):
     os.replace(tmp, target)
 
 
+def remove_packages():
+    """Uninstalls Docker's packages. True when done (or nothing to do), False to retry."""
+    installed = []
+    for package in PACKAGES:
+        try:
+            if subprocess.run(["/usr/bin/pacman", "-Q", package], capture_output=True, timeout=30).returncode == 0:
+                installed.append(package)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    if not installed:
+        return True
+    try:
+        r = subprocess.run(["sudo", "-n", "pacman", "-Rns", "--noconfirm", *installed],
+                           capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"remove-apps: Docker packages not removed ({e}); next session")
+        return False
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout).strip().splitlines()[-1:] or [""]
+        print(f"remove-apps: Docker packages not removed (rc={r.returncode}: {tail[0]}); next session")
+        return False
+    print("remove-apps: uninstalled " + " ".join(installed))
+    return True
+
+
 def main():
     if os.environ.get("OMNIHOME_KEEP_APPS") == "1":
         return 0
@@ -86,6 +119,10 @@ def main():
             done = {line.strip() for line in f if line.strip()}
     except OSError:
         done = set()
+    if PACKAGES_DONE not in done and remove_packages():
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        with open(STATE, "a") as f:
+            f.write(PACKAGES_DONE + "\n")
     acted = []
     seen = set()
     for directory in [USER_APPS] + data_dirs():
