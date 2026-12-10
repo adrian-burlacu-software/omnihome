@@ -61,8 +61,11 @@ object GuestOverlay {
         }.toList()
     }
 
-    private fun validPath(path: String): Boolean =
+    /** The one path rule for every overlay source, the APK's manifest and a downloaded bundle alike. */
+    internal fun validPath(path: String): Boolean =
         path.isNotEmpty() && !path.startsWith('/') && path.split('/').none { it == ".." || it == "." || it.isEmpty() }
+
+    internal fun sha256Of(file: File): String = digestFile(file, ByteArray(65536))
 
     private fun digest(input: InputStream, buffer: ByteArray = ByteArray(65536)): String {
         val sha = MessageDigest.getInstance("SHA-256")
