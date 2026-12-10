@@ -30,6 +30,8 @@
 #      (omnihome-remove-apps.py).
 #   9. The lists of Omarchy's menu (its app list among them) stay where a finger scrolled them
 #      (omnihome-menu-scroll.py, issue #13).
+#  10. The Apps page (the dock's app grid) scrolls by touch, and a tap on its search bar brings
+#      up the keyboard (omnihome-appgrid.py, issue #13).
 set -u
 D=${OMNIHOME_COMPLETE_DIR:-/etc/phoshdroid/complete}
 BIN=${OMNIHOME_LOCAL_BIN:-/usr/local/bin}
@@ -173,4 +175,6 @@ python3 "$D/omnihome-menu-keyboard.py" "$OMARCHY/shell/Ui/FilterInput.qml"
 python3 "$D/omnihome-remove-apps.py"
 # ---- 9. the menu's lists scroll by touch
 python3 "$D/omnihome-menu-scroll.py" "$OMARCHY/shell/plugins/menu/Menu.qml"
+# ---- 10. the Apps page: touch scrolling and the keyboard
+python3 "$D/omnihome-appgrid.py" "$OMARCHY/shell/plugins/dock/AppGrid.qml"
 exit 0
