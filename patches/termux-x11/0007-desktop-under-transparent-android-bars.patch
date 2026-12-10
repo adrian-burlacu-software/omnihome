@@ -28,7 +28,7 @@ diff --git i/app/src/main/java/com/termux/x11/utils/FullscreenWorkaround.java w/
      public static FullscreenWorkaround assistActivity(Activity activity) {
          return new FullscreenWorkaround(activity);
      }
-@@ -370,6 +390,16 @@
+@@ -370,6 +390,13 @@
          int top = 0;
          int right = 0;
          int bottom = Math.max(0, bottomInset);
@@ -37,15 +37,12 @@ diff --git i/app/src/main/java/com/termux/x11/utils/FullscreenWorkaround.java w/
 +            if (insets == null && mRootContent != null)
 +                insets = ViewCompat.getRootWindowInsets(mRootContent);
 +            reportReserved(insets, bottom);
-+            // The keyboard button follows the navigation bar (MainActivity.layoutExtraKeysButton).
-+            if (mActivity instanceof MainActivity)
-+                mHandler.post(((MainActivity) mActivity)::layoutExtraKeysButton);
 +            return new int[] { 0, 0, 0, bottom };
 +        }
          if (!fullscreen && insets != null) {
              Insets sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
              left = sysBars.left;
-@@ -380,6 +410,29 @@
+@@ -380,6 +407,29 @@
          return new int[] { left, top, right, bottom };
      }
  
@@ -78,53 +75,7 @@ diff --git i/app/src/main/java/com/termux/x11/utils/FullscreenWorkaround.java w/
 diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/java/com/termux/x11/MainActivity.java
 --- i/app/src/main/java/com/termux/x11/MainActivity.java
 +++ w/app/src/main/java/com/termux/x11/MainActivity.java
-@@ -949,7 +949,7 @@
-      * the bar is shown, so the keys never cover it. Called from onCreate and
-      * from every path that re-evaluates the bar.
-      */
--    private void layoutExtraKeysButton() {
-+    public void layoutExtraKeysButton() {
-         View button = findViewById(R.id.extra_keys_button);
-         if (button == null)
-             return;
-@@ -959,6 +959,36 @@
-         ViewPager pager = getTerminalToolbarViewPager();
-         ViewGroup.LayoutParams lp = pager.getLayoutParams();
-         int lift = (pager.getVisibility() == View.VISIBLE && lp != null) ? lp.height : 0;
-+        float scale = 1.f;
-+        // Omnihome: with the desktop under Android's bars and nothing below the button (no key bar,
-+        // no keyboard), the root reaches the screen's bottom edge, so the button would sit on the
-+        // navigation bar. With gesture navigation that strip takes taps (no tappable element there):
-+        // the button goes in it, centred and shrunk to fit. With buttons, the bar takes every tap
-+        // there, so the button goes just above it.
-+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(button);
-+        if (lift == 0 && insets != null && !prefs.fullscreen.get()
-+                && com.termux.x11.utils.FullscreenWorkaround.barsOverDesktop
-+                && insets.getInsets(WindowInsetsCompat.Type.ime()).bottom == 0) {
-+            int nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
-+            int tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom;
-+            int height = button.getHeight() > 0 ? button.getHeight() : button.getLayoutParams().height;
-+            int margin = button.getLayoutParams() instanceof ViewGroup.MarginLayoutParams
-+                    ? ((ViewGroup.MarginLayoutParams) button.getLayoutParams()).bottomMargin : 0;
-+            if (nav > 0 && height > 0) {
-+                if (tappable == 0) {
-+                    scale = Math.min(1.f, nav * 0.9f / height);
-+                    // Centre on the strip: its middle is nav/2 above the bottom edge.
-+                    button.setTranslationY(margin + height / 2.f - nav / 2.f);
-+                } else {
-+                    button.setTranslationY(-nav);
-+                }
-+                button.setScaleX(scale);
-+                button.setScaleY(scale);
-+                return;
-+            }
-+        }
-+        button.setScaleX(scale);
-+        button.setScaleY(scale);
-         button.setTranslationY(-lift);
-     }
- 
-@@ -1136,8 +1166,24 @@
+@@ -1136,8 +1136,24 @@
                      getWindow().getAttributes().layoutInDisplayCutoutMode = LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
              }
  
@@ -151,7 +102,7 @@ diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/j
          }
  
          window.setFlags(FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS | FLAG_KEEP_SCREEN_ON | FLAG_TRANSLUCENT_STATUS, 0);
-@@ -1153,7 +1199,11 @@
+@@ -1153,7 +1169,11 @@
                                  | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
              } else {
                  window.clearFlags(FLAG_FULLSCREEN);
