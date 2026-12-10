@@ -1138,3 +1138,20 @@ same mutation gate used by model downloads and reset.
   install loads the system prompt instead of prefilling it. The guest links it into the state directory only when
   the key it computes matches the seed manifest; any mismatch, and every other APK, prefills as before
   (`docs/omarchy/llamacpp-backend.md`, "The baked prefix seed").
+
+## 18. Guest-script overlay source (host -> guest)
+
+`/etc/phoshdroid/**` is written by the host at every cold start (`GuestOverlay.sync`, section 16) from one of two
+sources, whichever resolves: the APK's assets, or a **signed overlay bundle** the app downloaded and verified
+earlier ([overlay-ota.md](overlay-ota.md)). The bundle is used only while its `versionCode` is greater than the
+APK's, so the guest can rely on:
+
+- the tree is complete and has the same layout either way; the guest cannot tell which source wrote it except
+  from the host's `overlay-source=` log field, and must not try to;
+- a bundle writes **only** under `etc/phoshdroid/` (the APK's overlay may name any path under the guest root);
+- guest scripts can therefore be **newer than the APK that is running them**, never older than its baseline. A
+  script that needs a host behaviour introduced after the baseline must have `--min-app` set in its bundle, and
+  must still run when an install has not taken the update (the APK baseline is what a fresh install and every
+  failed update use);
+- nothing is deleted: a file dropped from the overlay stays in the guest, as before;
+- the host never rewrites the tree while a session runs: a downloaded bundle is applied at the next cold start.
