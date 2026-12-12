@@ -126,8 +126,13 @@ export XWAYLAND_NO_GLAMOR=1
 # which the compositor never sees, so XWayland applications are covered too. The
 # image links the bridge into gtk3 itself (there is no gtk-3.0/modules/libatk-bridge.so,
 # so GTK_MODULES is not set: gail:atk-bridge would name modules the image does not
-# have). The three switches that used to disable accessibility are gone on purpose.
-export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 ACCESSIBILITY_ENABLED=1
+# have). When keyboard_follows_focus is turned off in Settings (OMDROID_TEXT_FOCUS=0),
+# skip accessibility activation and the focus sensors to save memory and D-Bus traffic.
+if [ "${OMDROID_TEXT_FOCUS:-1}" = "0" ]; then
+    unset QT_LINUX_ACCESSIBILITY_ALWAYS_ON ACCESSIBILITY_ENABLED
+else
+    export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 ACCESSIBILITY_ENABLED=1
+fi
 # The accessibility bus must activate services without a systemd user manager.
 export ATSPI_DBUS_IMPLEMENTATION=dbus-daemon
 unset VK_ICD_FILENAMES FD_KGSL_ENABLE_DMABUF HYPRLAND_ANDROID_DMABUF \
@@ -264,6 +269,10 @@ rm -f "$XDG_RUNTIME_DIR/omarchy-ready"
 session_env="$HOME/.config/omdroid/session.env"
 export MALLOC_ARENA_MAX=2
 export MESA_SHADER_CACHE_MAX_SIZE=128M
+# On 4-6 GB devices (OMDROID_LOW_MEM=1 from the host), tighten the shader cache
+# and halve steady-state watcher socket polls; session.env below can override both.
+[ "${OMDROID_LOW_MEM:-0}" = 1 ] && export MESA_SHADER_CACHE_MAX_SIZE=32M
+[ "${OMDROID_LOW_MEM:-0}" = 1 ] && [ -z "${OMDROID_WATCH_HEARTBEAT:-}" ] && export OMDROID_WATCH_HEARTBEAT=4.0
 # Ring of the nested output: two buffers, one 25 MB frame less in the session.
 # AQ_WAYLAND_SWAPCHAIN=3 in session.env restores Hyprland three-buffer ring.
 export AQ_WAYLAND_SWAPCHAIN=2
@@ -311,14 +320,16 @@ python3 /etc/phoshdroid/omarchy-watch.py > /tmp/omarchy-watch.log 2>&1 &
 # itself (it probes the wayland sockets, since WAYLAND_DISPLAY here names none)
 # and runs under a restart loop, so nothing here blocks the session, and it
 # never grabs the keyboard: typing is untouched.
-bash /etc/phoshdroid/omdroid-text-focus-run.sh &
+if [ "${OMDROID_TEXT_FOCUS:-1}" != "0" ]; then
+    bash /etc/phoshdroid/omdroid-text-focus-run.sh &
+fi
 
 # Cursor-shape text-focus sensor (docs/omarchy/ime-text-focus.md): loads the
 # Hyprland plugin that watches wp_cursor_shape_v1, cursor surface SHM buffers,
 # and XWayland XFixes cursor names for I-beam cursors, covering X11 clients
 # that never speak zwp_text_input_v3. Set OMDROID_TEXT_FOCUS_CURSOR=0 in
 # session.env to disable it before load.
-if [ "${OMDROID_TEXT_FOCUS_CURSOR:-1}" != "0" ]; then
+if [ "${OMDROID_TEXT_FOCUS:-1}" != "0" ] && [ "${OMDROID_TEXT_FOCUS_CURSOR:-1}" != "0" ]; then
     bash /etc/phoshdroid/bin/omdroid-text-focus-cursor-run.sh &
 fi
 
@@ -353,17 +364,21 @@ python3 /etc/phoshdroid/bin/omdroid-session-portals.py || echo "portal services:
 exec dbus-run-session \
     --config-file=/home/omarchy/.config/omarchy/proot-session-bus.conf \
     bash --noprofile --norc -lc '
-        if [ -f /usr/share/dbus-1/services/org.a11y.Bus.service ]; then
-            install -Dm644 /usr/share/dbus-1/services/org.a11y.Bus.service \
-                "$HOME/.config/omarchy/dbus-services/org.a11y.Bus.service"
+        if [ "${OMDROID_TEXT_FOCUS:-1}" != "0" ]; then
+            if [ -f /usr/share/dbus-1/services/org.a11y.Bus.service ]; then
+                install -Dm644 /usr/share/dbus-1/services/org.a11y.Bus.service \
+                    "$HOME/.config/omarchy/dbus-services/org.a11y.Bus.service"
+            else
+                echo "a11y: org.a11y.Bus.service is missing from the image"
+            fi
+            if [ -x /usr/lib/at-spi-bus-launcher ]; then
+                /usr/lib/at-spi-bus-launcher --launch-immediately &
+            else
+                echo "a11y: /usr/lib/at-spi-bus-launcher is missing"
+            fi
+            echo "a11y: session bus $DBUS_SESSION_BUS_ADDRESS"
+            bash /etc/phoshdroid/omdroid-text-focus-a11y-run.sh &
         else
-            echo "a11y: org.a11y.Bus.service is missing from the image"
+            echo "a11y: skipped (OMDROID_TEXT_FOCUS=0)"
         fi
-        if [ -x /usr/lib/at-spi-bus-launcher ]; then
-            /usr/lib/at-spi-bus-launcher --launch-immediately &
-        else
-            echo "a11y: /usr/lib/at-spi-bus-launcher is missing"
-        fi
-        echo "a11y: session bus $DBUS_SESSION_BUS_ADDRESS"
-        bash /etc/phoshdroid/omdroid-text-focus-a11y-run.sh &
         exec cage -- /etc/phoshdroid/session-child.sh'

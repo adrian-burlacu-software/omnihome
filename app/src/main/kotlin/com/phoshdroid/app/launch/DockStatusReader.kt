@@ -74,6 +74,7 @@ object DockStatusReader {
                     // falls back to densityDpi and then to "unknown".
                     xdpi = real.xdpi,
                     ydpi = real.ydpi,
+                    refreshHz = display.refreshRate,
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "dock: skipped display ${display.displayId}: ${e.message}")

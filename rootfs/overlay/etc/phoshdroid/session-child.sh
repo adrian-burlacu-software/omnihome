@@ -38,6 +38,11 @@ gpu_software_env() {
     export OMARCHY_GPU_MODE=software
     export MESA_LOADER_DRIVER_OVERRIDE=swrast LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
     unset VK_ICD_FILENAMES FD_KGSL_ENABLE_DMABUF HYPRLAND_ANDROID_DMABUF PAN_I_WANT_A_BROKEN_VULKAN_DRIVER
+    # Cap a 90/120 Hz refresh hint to 60 Hz when falling back to llvmpipe.
+    if [ "${AQ_WAYLAND_REFRESH_MHZ:-0}" -gt 60000 ] 2>/dev/null; then
+        export AQ_WAYLAND_REFRESH_MHZ=60000
+        export OMARCHY_REFRESH_MHZ=60000
+    fi
 }
 
 if [ -n "${OMDROID_GPU:-}" ] && [ "$OMDROID_GPU" != software ] && [ "${OMDROID_GPU_SOURCE:-}" = auto ] \

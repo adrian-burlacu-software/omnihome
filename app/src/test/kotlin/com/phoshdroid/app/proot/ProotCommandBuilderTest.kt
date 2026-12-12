@@ -197,4 +197,27 @@ class ProotCommandBuilderTest {
         assertEquals("1", builder().buildEnvironment(1080, 2000, 2, 120_000)["OMNIHOME_ANDROID_BARS"])
         assertEquals("0", builder().buildEnvironment(1080, 2000, 2, 120_000, androidSystemBars = false)["OMNIHOME_ANDROID_BARS"])
     }
+
+    @Test
+    fun `lowMemory exports OMDROID_LOW_MEM`() {
+        val env = builder().buildEnvironment(width = 0, height = 0, scale = 2, refreshMhz = 60_000, lowMemory = true)
+
+        assertEquals("1", env["OMDROID_LOW_MEM"])
+    }
+
+    @Test
+    fun `disabled textFocus drops accessibility exports and sets OMDROID_TEXT_FOCUS=0`() {
+        val env =
+            builder().buildEnvironment(
+                width = 0,
+                height = 0,
+                scale = 2,
+                refreshMhz = 60_000,
+                textFocusEnabled = false,
+            )
+
+        assertEquals("0", env["OMDROID_TEXT_FOCUS"])
+        assertFalse(env.containsKey("QT_LINUX_ACCESSIBILITY_ALWAYS_ON"))
+        assertFalse(env.containsKey("ACCESSIBILITY_ENABLED"))
+    }
 }

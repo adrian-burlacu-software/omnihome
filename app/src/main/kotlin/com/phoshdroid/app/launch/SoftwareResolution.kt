@@ -52,20 +52,65 @@ object SoftwareResolution {
     /** The logical scale the half path runs at: the same desktop, drawn at half size. */
     const val HALF_GUEST_SCALE = 1
 
+    /** Stored `display_resolution` value: half on software GPU or tight RAM, native otherwise. */
+    const val PREF_AUTO = "auto"
+
+    /** Stored `display_resolution` value: always keep the full native X root. */
+    const val PREF_NATIVE = "native"
+
+    /** Stored `display_resolution` value: render at half each axis whenever scale is 2 and undocked. */
+    const val PREF_HALF = "half"
+
+    fun normalisePreference(raw: String?): String =
+        when (raw?.trim()?.lowercase()) {
+            PREF_NATIVE -> PREF_NATIVE
+            PREF_HALF -> PREF_HALF
+            else -> PREF_AUTO
+        }
+
     /** True only when the guest rasterises on the CPU, at scale 2, with no external display. */
     fun shouldScaleHalf(
         gpu: GpuMode,
         scale: Int,
         docked: Boolean,
-    ): Boolean = gpu == GpuMode.SOFTWARE && scale == 2 && !docked
+    ): Boolean = shouldScaleHalf(gpu, scale, docked, PREF_AUTO, tightMemory = false)
+
+    /**
+     * Extended resolution rule: supports an explicit user choice (`auto` / `native` / `half`)
+     * and automatic half-resolution on tight-RAM (<= 4 GB) devices in addition to software GPU.
+     * Docked monitors and scale-1 displays always remain native.
+     */
+    fun shouldScaleHalf(
+        gpu: GpuMode,
+        scale: Int,
+        docked: Boolean,
+        preference: String,
+        tightMemory: Boolean = false,
+    ): Boolean {
+        if (docked || scale != 2) return false
+        return when (normalisePreference(preference)) {
+            PREF_HALF -> true
+            PREF_NATIVE -> false
+            else -> gpu == GpuMode.SOFTWARE || tightMemory
+        }
+    }
 
     /** The whole display decision for a session, from the values the launcher already resolved. */
     fun forSession(
         gpu: GpuMode,
         scale: Int,
         docked: Boolean,
+    ): SessionDisplay = forSession(gpu, scale, docked, PREF_AUTO, tightMemory = false)
+
+    /** The whole display decision for a session, honouring user resolution mode and RAM tier. */
+    fun forSession(
+        gpu: GpuMode,
+        scale: Int,
+        docked: Boolean,
+        preference: String,
+        tightMemory: Boolean = false,
     ): SessionDisplay {
-        val half = shouldScaleHalf(gpu, scale, docked)
+        val half = shouldScaleHalf(gpu, scale, docked, preference, tightMemory)
         return SessionDisplay(
             resolutionMode = if (half) MODE_SCALED else MODE_NATIVE,
             displayScale = if (half) PERCENT_HALF else PERCENT_FULL,

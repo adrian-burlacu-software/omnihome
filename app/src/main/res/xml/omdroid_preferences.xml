@@ -27,11 +27,20 @@
             app:summary="With a physical keyboard attached, a built-in screen at least this big uses the desktop layout" />
 
         <ListPreference
+            app:key="display_resolution"
+            app:title="Display Resolution"
+            app:entries="@array/display_resolution_entries"
+            app:entryValues="@array/display_resolution_values"
+            app:defaultValue="auto"
+            app:useSimpleSummaryProvider="true" />
+
+        <ListPreference
             app:key="refresh_mhz"
             app:title="Panel Refresh"
             app:entries="@array/refresh_entries"
             app:entryValues="@array/refresh_values"
-            app:defaultValue="120000" />
+            app:defaultValue="auto"
+            app:useSimpleSummaryProvider="true" />
         <SwitchPreferenceCompat
             app:key="android_system_bars"
             app:title="Android status and navigation bars"

@@ -188,6 +188,8 @@ class ProotCommandBuilder(
         gpu: GpuMode = GpuMode.KGSL,
         gpuSource: String = GpuModeRule.SOURCE_SETTING,
         androidSystemBars: Boolean = true,
+        lowMemory: Boolean = false,
+        textFocusEnabled: Boolean = true,
     ): Map<String, String> {
         val hyprlandStage = "/opt/omarchy-android/hyprland"
         val mesa = GpuModeRule.MESA
@@ -262,6 +264,14 @@ class ProotCommandBuilder(
         }
         if (bindSdcard) {
             env["OMARCHY_SHARE"] = "storage"
+        }
+        if (lowMemory) {
+            env["OMDROID_LOW_MEM"] = "1"
+        }
+        if (!textFocusEnabled) {
+            env.remove("QT_LINUX_ACCESSIBILITY_ALWAYS_ON")
+            env.remove("ACCESSIBILITY_ENABLED")
+            env["OMDROID_TEXT_FOCUS"] = "0"
         }
         return env
     }

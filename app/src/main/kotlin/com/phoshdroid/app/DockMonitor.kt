@@ -7,10 +7,12 @@ import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.phoshdroid.app.launch.DeviceMemory
 import com.phoshdroid.app.launch.DisplayLaunch
 import com.phoshdroid.app.launch.DockState
 import com.phoshdroid.app.launch.DockStatus
 import com.phoshdroid.app.launch.DockStatusReader
+import com.phoshdroid.app.launch.SoftwareResolution
 import com.phoshdroid.app.launch.UiModeFile
 import com.phoshdroid.app.launch.UiModePolicy
 import com.phoshdroid.app.launch.UiScale
@@ -213,19 +215,30 @@ class DockMonitor(
     private fun applyUiScale(status: DockStatus) {
         val rootfs = guestRootfs() ?: return
         val target = if (status.docked) status.display else status.builtin
-        val scale =
-            UiScale.forDisplay(
-                try {
-                    PhoshdroidPreferences(app).uiScale
-                } catch (e: Exception) {
-                    null
-                },
-                target,
-            )
-        if (scale == null) {
+        val prefs =
+            try {
+                PhoshdroidPreferences(app)
+            } catch (e: Exception) {
+                null
+            }
+        val baseScale = UiScale.forDisplay(prefs?.uiScale, target)
+        if (baseScale == null) {
             Log.i(TAG, "dock: ui-scale not written, display unreadable")
             return
         }
+        // Omnihome: the per-GPU detector, as the session uses; the Adreno-only check read Mali and
+        // Xclipse as software and halved the resolution at every dock or undock. Its renderer
+        // query is cached per build, so this is a few file checks.
+        val gpuMode = com.phoshdroid.app.launch.GpuDetector.forSession(app, prefs?.gpuMode, rootfs).first
+        val memoryTier = DeviceMemory.read(app)
+        val scale =
+            SoftwareResolution.forSession(
+                gpu = gpuMode,
+                scale = baseScale,
+                docked = status.docked,
+                preference = prefs?.displayResolution ?: SoftwareResolution.PREF_AUTO,
+                tightMemory = memoryTier.tightMemory,
+            ).guestScale
         val outcome =
             try {
                 UiScaleFile(rootfs).apply(scale)

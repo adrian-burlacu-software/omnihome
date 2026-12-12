@@ -23,6 +23,7 @@ tests=(
   "uwsm-launch:python3 $here/test_uwsm_launch.py"
   "curated-install:python3 $here/test_curated_install.py"
   "session-env:bash $here/session-env-test.sh"
+  "low-spec-guest:python3 $here/test_low_spec_guest.py"
   "xwayland-display:python3 $here/test_xwayland_display.py"
   "backgrounds:bash $here/backgrounds-test.sh"
   "net-prep:bash $here/net-prep-test.sh"

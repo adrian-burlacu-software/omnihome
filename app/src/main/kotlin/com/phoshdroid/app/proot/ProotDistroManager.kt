@@ -51,10 +51,23 @@ class ProotDistroManager(
         gpu: GpuMode = GpuMode.KGSL,
         gpuSource: String = GpuModeRule.SOURCE_SETTING,
         androidSystemBars: Boolean = true,
+        lowMemory: Boolean = false,
+        textFocusEnabled: Boolean = true,
     ): Process {
         return processRunner.start(
             commandBuilder.buildLoginCommand(startupScript, bindSdcard),
-            commandBuilder.buildEnvironment(width, height, scale, refreshMhz, bindSdcard, gpu, gpuSource, androidSystemBars),
+            commandBuilder.buildEnvironment(
+                width,
+                height,
+                scale,
+                refreshMhz,
+                bindSdcard,
+                gpu,
+                gpuSource,
+                androidSystemBars = androidSystemBars,
+                lowMemory = lowMemory,
+                textFocusEnabled = textFocusEnabled,
+            ),
         )
     }
 
