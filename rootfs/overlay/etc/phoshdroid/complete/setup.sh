@@ -113,12 +113,20 @@ else
     python3 "$D/omdroid-menu-ext.py" remove 2>&1 | tee -a "$LOG" || setup_failed=1
 fi
 
+browser_flag_args=()
+if [ "${OMDROID_GPU:-}" = software ] && [ "${OMDROID_BROWSER_SOFTWARE_GPU:-1}" != 0 ]; then
+    browser_flag_args+=(--software-gpu)
+fi
+if [ "${OMDROID_LOW_MEM:-0}" = 1 ] && [ "${OMDROID_BROWSER_LOW_MEM:-1}" != 0 ]; then
+    browser_flag_args+=(--low-mem)
+fi
+
 # --- Brave -----------------------------------------------------------------------
 # brave-bin aborts before a window because proot cannot give it a setuid sandbox helper
 # (the mode does not survive the image being packed and extracted). Its wrapper reads
 # ~/.config/brave-flags.conf, so one marked block gets it started; only when it is installed.
 if [ "$brave" != 0 ] && command -v brave > /dev/null 2>&1; then
-    python3 "$D/omdroid-brave-flags.py" apply 2>&1 | tee -a "$LOG" || setup_failed=1
+    python3 "$D/omdroid-brave-flags.py" apply "${browser_flag_args[@]}" 2>&1 | tee -a "$LOG" || setup_failed=1
 elif [ "$brave" = 0 ] && [ -e "$HOME/.config/brave-flags.conf" ]; then
     python3 "$D/omdroid-brave-flags.py" remove 2>&1 | tee -a "$LOG" || setup_failed=1
 fi
@@ -209,11 +217,11 @@ if [ "$browser" != 0 ]; then
     # an X11 client cannot reach the protocol (the image's Xwayland has no text-input bridge),
     # so OMDROID_CHROMIUM_WAYLAND=1 also moves the platform. That is a rendering change, hence
     # off: the flag on its own is inert until the platform moves.
+    chromium_args=(apply "${browser_flag_args[@]}")
     if [ "${OMDROID_CHROMIUM_WAYLAND:-0}" = 1 ]; then
-        python3 "$D/omdroid-chromium-flags.py" apply --wayland 2>&1 | tee -a "$LOG" || setup_failed=1
-    else
-        python3 "$D/omdroid-chromium-flags.py" apply 2>&1 | tee -a "$LOG" || setup_failed=1
+        chromium_args+=(--wayland)
     fi
+    python3 "$D/omdroid-chromium-flags.py" "${chromium_args[@]}" 2>&1 | tee -a "$LOG" || setup_failed=1
     say "browser: chromium-family browsers launch with the sandbox off (proot)"
 else
     for name in $browsers; do

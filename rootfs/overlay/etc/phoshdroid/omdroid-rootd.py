@@ -784,8 +784,22 @@ def main(argv):
         default=False,
         help="fail closed unless a valid per-session secret token is loaded",
     )
+    parser.add_argument(
+        "--idle-timeout",
+        type=float,
+        default=None,
+        help="exit cleanly after this many idle seconds (0 disables; defaults to OMDROID_ROOTD_IDLE_TIMEOUT)",
+    )
     args = parser.parse_args(argv)
     PEER_UIDS.update(args.allow_peer_uid)
+
+    if args.idle_timeout is not None:
+        idle_timeout = max(0.0, float(args.idle_timeout))
+    else:
+        try:
+            idle_timeout = max(0.0, float(os.environ.get("OMDROID_ROOTD_IDLE_TIMEOUT", "0")))
+        except ValueError:
+            idle_timeout = 0.0
 
     try:
         token_source = configure_token(args.token_file, args.require_token)
@@ -817,29 +831,69 @@ def main(argv):
         flush=True,
     )
 
-    def stop(_signum, _frame):
-        # The session is going away (or the broker is being stopped): remove our
-        # socket so no stale path outlives the broker, then leave without touching
-        # whatever a running command is doing.
+    reclaim_path = os.path.join(directory or ".", "reclaim")
+    state_lock = threading.Lock()
+    state = {"active": 0, "last_activity": time.monotonic()}
+
+    def unlink_own_socket():
         try:
             now = os.stat(args.socket)
             if (now.st_dev, now.st_ino) == (mine.st_dev, mine.st_ino):
                 os.unlink(args.socket)
         except OSError:
             pass
+
+    def stop(_signum, _frame):
+        # The session is going away (or the broker is being stopped): remove our
+        # socket so no stale path outlives the broker, then leave without touching
+        # whatever a running command is doing.
+        unlink_own_socket()
         os._exit(0)
+
+    def handle_tracked(client_sock):
+        try:
+            handle(client_sock)
+        finally:
+            with state_lock:
+                state["active"] -= 1
+                state["last_activity"] = time.monotonic()
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    # Periodic poll lets us honour graceful memory-pressure reclaim and optional
+    # idle timeout without interrupting any active sudo/makepkg command.
+    server.settimeout(1.0)
 
     while True:
         try:
             client, _addr = server.accept()
+        except socket.timeout:
+            with state_lock:
+                active_now = state["active"]
+                idle_for = time.monotonic() - state["last_activity"]
+            if active_now == 0:
+                reclaim = os.path.exists(reclaim_path)
+                timed_out = idle_timeout > 0 and idle_for >= idle_timeout
+                if reclaim or timed_out:
+                    reason = "reclaim" if reclaim else ("idle %.0fs" % idle_for)
+                    if reclaim:
+                        try:
+                            os.unlink(reclaim_path)
+                        except OSError:
+                            pass
+                    unlink_own_socket()
+                    print("root-broker exiting cleanly (%s)" % reason, flush=True)
+                    return 0
+            continue
         except OSError as exc:
             if exc.errno == errno.EINTR:
                 continue
             raise
-        threading.Thread(target=handle, args=(client,), daemon=True).start()
+        client.settimeout(None)
+        with state_lock:
+            state["active"] += 1
+            state["last_activity"] = time.monotonic()
+        threading.Thread(target=handle_tracked, args=(client,), daemon=True).start()
 
 
 if __name__ == "__main__":

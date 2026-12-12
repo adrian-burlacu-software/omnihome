@@ -26,6 +26,7 @@ import struct
 import sys
 import termios
 import threading
+import time
 import tty
 
 CH_STDIN = 0
@@ -198,13 +199,51 @@ class Screen:
         return "%d %d" % (rows, cols)
 
 
-def relay(request, prog, path=None):
-    """Send one request to the broker, relay its frames, return the exit code."""
+def _connect_with_wake(target_path):
+    """Connect to the broker socket, waking an on-demand host broker if its watcher is active."""
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     client.settimeout(2.0)
     try:
-        client.connect(path or socket_path())
+        client.connect(target_path)
+        return client
     except OSError:
+        client.close()
+
+    if os.environ.get("OMDROID_ROOTD_WAKE", "1") == "0":
+        return None
+    directory = os.path.dirname(target_path)
+    if not directory or not os.path.exists(os.path.join(directory, "watcher")):
+        return None
+
+    wake_file = os.path.join(directory, "wake")
+    try:
+        with open(wake_file, "wb") as handle:
+            handle.write(b"1\n")
+    except OSError:
+        return None
+
+    try:
+        timeout = float(os.environ.get("OMDROID_ROOTD_WAKE_TIMEOUT", "5.0"))
+    except ValueError:
+        timeout = 5.0
+    deadline = time.monotonic() + max(0.2, timeout)
+    while time.monotonic() < deadline:
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.settimeout(2.0)
+        try:
+            client.connect(target_path)
+            return client
+        except OSError:
+            client.close()
+        time.sleep(0.05)
+    return None
+
+
+def relay(request, prog, path=None):
+    """Send one request to the broker, relay its frames, return the exit code."""
+    target_path = path or socket_path()
+    client = _connect_with_wake(target_path)
+    if client is None:
         sys.stderr.write(
             "%s: the root broker is not running (start the Omdroid session)\n" % prog
         )

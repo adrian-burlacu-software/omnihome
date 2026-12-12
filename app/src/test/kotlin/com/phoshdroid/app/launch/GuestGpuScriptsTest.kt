@@ -196,6 +196,21 @@ class GuestGpuScriptsTest {
         assertTrue(out.contains("gpu: mode=kgsl source=setting from=host"), out)
     }
 
+    @Test
+    fun `OMDROID_TEXT_FOCUS=0 drops accessibility exports in the guest block`() {
+        val (guest, _) =
+            runGpuBlock(
+                mapOf(
+                    "OMDROID_GPU" to "kgsl",
+                    "OMDROID_GPU_SOURCE" to "auto",
+                    "OMDROID_TEXT_FOCUS" to "0",
+                ),
+            )
+
+        assertNull(guest["QT_LINUX_ACCESSIBILITY_ALWAYS_ON"])
+        assertNull(guest["ACCESSIBILITY_ENABLED"])
+    }
+
     // ---- session-child.sh: the one-shot fallback ---------------------------------------------
 
     private val fakeLog get() = File(dir, "hyprland-starts.log")

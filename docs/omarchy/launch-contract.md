@@ -1158,3 +1158,43 @@ the generation the APK carries, so the guest can rely on:
   run when an install has not taken the update (the APK baseline is what a fresh install and every failed update use);
 - nothing is deleted: a file dropped from the overlay stays in the guest, as before;
 - the host never rewrites the tree while a session runs: a downloaded bundle is applied at the next cold start.
+
+## 19. Low-memory and non-Adreno desktop tuning (host <-> guest)
+
+Desktop sessions adapt automatically to 4–6 GB RAM devices (`DeviceMemory`: `lowMemory` at
+`<= 6.5 GB` total RAM or `ActivityManager.isLowRamDevice`, `tightMemory` at `<= 4.5 GB`) and
+non-Adreno software-GPU sessions (`OMDROID_GPU=software`), while 8 GB+ Adreno devices keep their
+prior defaults:
+
+- **Refresh rate (`RefreshRate`)**: `refresh_mhz` defaults to `auto`, matching the target display's
+  reported refresh rate (snapped to 30 / 60 / 90 / 120 Hz) and capping `auto` at `60000` mHz in
+  `software` mode or on `lowMemory` devices. Explicit user choices (`30000`..`120000`) always win.
+  When `session-child.sh` falls back from KGSL to software, it also caps `AQ_WAYLAND_REFRESH_MHZ`
+  above `60000` down to `60000`.
+- **Display resolution (`SoftwareResolution`, `display_resolution`)**: `auto` enables Xlorie
+  half-resolution (`displayResolutionMode=scaled`, `displayScale=200`, guest scale 1) for undocked
+  scale-2 sessions on `software` GPU or `tightMemory` (`<= 4 GB`) devices; `half` opts any undocked
+  scale-2 device (including 6 GB budget Snapdragon) into Performance half-resolution; `native`
+  keeps full resolution. Docked displays and scale-1 sessions remain native.
+- **Guest environment (`OMDROID_LOW_MEM=1`, `OMDROID_TEXT_FOCUS=0`)**:
+  - When `OMDROID_LOW_MEM=1`, `start.sh` tightens `MESA_SHADER_CACHE_MAX_SIZE=32M` and defaults
+    `OMDROID_WATCH_HEARTBEAT=4.0` before sourcing `~/.config/omdroid/session.env` (which can override
+    either).
+  - When `keyboard_follows_focus` is off in Settings, the host passes `OMDROID_TEXT_FOCUS=0` and
+    drops `QT_LINUX_ACCESSIBILITY_ALWAYS_ON` / `ACCESSIBILITY_ENABLED`; `start.sh` skips
+    `at-spi-bus-launcher` and the three text-focus sensors.
+- **Browser flags (`omdroid-chromium-flags.py`, `omdroid-brave-flags.py`)**: in `software` mode
+  (`OMDROID_GPU=software`, override `OMDROID_BROWSER_SOFTWARE_GPU=0`), `setup.sh` passes
+  `--software-gpu`, which parks `--use-gl=angle` / `--use-angle=vulkan` reversibly and adds
+  `--disable-gpu` and `--disable-gpu-compositing`. In `OMDROID_LOW_MEM=1` (override
+  `OMDROID_BROWSER_LOW_MEM=0`), `setup.sh` passes `--low-mem` (`--renderer-process-limit=2`,
+  bounded disk/media caches, and a 512 MB V8 heap cap).
+- **On-demand and reclaimable root broker (`RootBrokerPolicy`)**:
+  - `ProotService` watches `<prefix>/tmp/omdroid-root/` and writes `<prefix>/tmp/omdroid-root/watcher`
+    while a desktop session is active. On `lowMemory` desktop sessions, the broker is not started at
+    boot; on the first `sudo`/`fakeroot` call, `omdroid_root.py` detects `watcher`, writes `wake`,
+    and waits for `sock`. Without `watcher`, `omdroid_root.py` fails fast as before.
+  - On `lowMemory` desktop sessions the broker also receives `OMDROID_ROOTD_IDLE_TIMEOUT=300` (exit
+    cleanly after 5 minutes idle), and on `onTrimMemory(>= TRIM_MEMORY_RUNNING_LOW)` or `onLowMemory`
+    the host writes `reclaim`. `omdroid-rootd.py` checks `reclaim` and idle timeout only when zero
+    requests are active, so an in-flight `pacman` or `makepkg` command is never interrupted.

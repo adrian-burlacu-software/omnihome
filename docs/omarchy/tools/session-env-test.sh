@@ -89,6 +89,16 @@ out="$(run_block)"
 check "an empty MALLOC_ARENA_MAX drops the cap" \
   "values:|128M||" "$(printf '%s\n' "$out" | grep '^values:')"
 
+rm -f "$home/.config/omdroid/session.env"
+out="$(HOME="$home" OMDROID_LOW_MEM=1 bash -c "$block"$'\n''printf "lowmem:%s|%s\n" "${MESA_SHADER_CACHE_MAX_SIZE-}" "${OMDROID_WATCH_HEARTBEAT-}"')"
+check "OMDROID_LOW_MEM=1 tightens shader cache and watcher heartbeat" \
+  "lowmem:32M|4.0" "$(printf '%s\n' "$out" | grep '^lowmem:')"
+
+printf '%s\n' 'MESA_SHADER_CACHE_MAX_SIZE=64M' 'OMDROID_WATCH_HEARTBEAT=2.0' > "$home/.config/omdroid/session.env"
+out="$(HOME="$home" OMDROID_LOW_MEM=1 bash -c "$block"$'\n''printf "lowmem:%s|%s\n" "${MESA_SHADER_CACHE_MAX_SIZE-}" "${OMDROID_WATCH_HEARTBEAT-}"')"
+check "session.env overrides OMDROID_LOW_MEM defaults" \
+  "lowmem:64M|2.0" "$(printf '%s\n' "$out" | grep '^lowmem:')"
+
 if [ "$fail" -eq 0 ]; then
   echo "VERDICT: PASS"
   exit 0
