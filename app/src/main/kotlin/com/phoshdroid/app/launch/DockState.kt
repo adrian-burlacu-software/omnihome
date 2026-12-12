@@ -20,6 +20,7 @@ data class DisplayInfo(
     val densityDpi: Int,
     val xdpi: Float = 0f,
     val ydpi: Float = 0f,
+    val refreshHz: Float = 0f,
 )
 
 /** The input devices Android reports, for the dock log line and the UI mode rule. */

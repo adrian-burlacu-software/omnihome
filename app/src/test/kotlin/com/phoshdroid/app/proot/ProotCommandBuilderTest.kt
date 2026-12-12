@@ -188,4 +188,27 @@ class ProotCommandBuilderTest {
         assertFalse(cmd.contains("/sdcard:/home/omarchy/Phone"))
         assertFalse(cmd.contains("/sdcard:/sdcard"))
     }
+
+    @Test
+    fun `lowMemory exports OMDROID_LOW_MEM`() {
+        val env = builder().buildEnvironment(width = 0, height = 0, scale = 2, refreshMhz = 60_000, lowMemory = true)
+
+        assertEquals("1", env["OMDROID_LOW_MEM"])
+    }
+
+    @Test
+    fun `disabled textFocus drops accessibility exports and sets OMDROID_TEXT_FOCUS=0`() {
+        val env =
+            builder().buildEnvironment(
+                width = 0,
+                height = 0,
+                scale = 2,
+                refreshMhz = 60_000,
+                textFocusEnabled = false,
+            )
+
+        assertEquals("0", env["OMDROID_TEXT_FOCUS"])
+        assertFalse(env.containsKey("QT_LINUX_ACCESSIBILITY_ALWAYS_ON"))
+        assertFalse(env.containsKey("ACCESSIBILITY_ENABLED"))
+    }
 }

@@ -60,6 +60,9 @@ class SessionPrep(
         // a broker that was killed or never ended, so no session starts next to the previous
         // session's socket. Its request log (`rootd.log`) stays.
         stale.add(File(tmpDir, ROOT_BROKER_SOCKET))
+        stale.add(File(tmpDir, ROOT_BROKER_WATCHER))
+        stale.add(File(tmpDir, ROOT_BROKER_WAKE))
+        stale.add(File(tmpDir, ROOT_BROKER_RECLAIM))
         // `proot-<pid>` sockets and `proot-<pid>-*` directories from dead
         // sessions. `proot-exit.log` deliberately does not match.
         tmpDir.listFiles()?.filter { PROOT_ENTRY.matches(it.name) }?.let { stale.addAll(it) }
@@ -78,5 +81,14 @@ class SessionPrep(
 
         /** The fake-root broker's socket under `<prefix>/tmp` (omdroid-rootd.py `DEFAULT_SOCKET`). */
         const val ROOT_BROKER_SOCKET = "omdroid-root/sock"
+
+        /** Presence marker written while ProotService watches for lazy broker wake requests. */
+        const val ROOT_BROKER_WATCHER = "omdroid-root/watcher"
+
+        /** Lazy-start trigger written by `omdroid_root.py` when the broker is not running. */
+        const val ROOT_BROKER_WAKE = "omdroid-root/wake"
+
+        /** Graceful idle-reclaim marker written by `ProotService` on memory pressure. */
+        const val ROOT_BROKER_RECLAIM = "omdroid-root/reclaim"
     }
 }

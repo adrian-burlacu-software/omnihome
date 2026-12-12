@@ -89,12 +89,27 @@
         <item>software</item>
     </string-array>
 
+    <string-array name="display_resolution_entries">
+        <item>Auto (half on software GPU or 4 GB RAM)</item>
+        <item>Native (sharpest)</item>
+        <item>Performance (half resolution, less RAM)</item>
+    </string-array>
+    <string-array name="display_resolution_values">
+        <item>auto</item>
+        <item>native</item>
+        <item>half</item>
+    </string-array>
+
     <string-array name="refresh_entries">
+        <item>Auto (match panel, 60 Hz cap on low-spec/software)</item>
+        <item>30 Hz (battery / low-spec)</item>
         <item>60 Hz</item>
         <item>90 Hz</item>
         <item>120 Hz</item>
     </string-array>
     <string-array name="refresh_values">
+        <item>auto</item>
+        <item>30000</item>
         <item>60000</item>
         <item>90000</item>
         <item>120000</item>

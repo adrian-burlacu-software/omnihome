@@ -40,6 +40,18 @@ FLAGS = (
     "--password-store=basic",
 )
 
+SOFTWARE_GPU_FLAGS = (
+    "--disable-gpu",
+    "--disable-gpu-compositing",
+)
+
+LOW_MEM_FLAGS = (
+    "--renderer-process-limit=2",
+    "--disk-cache-size=67108864",
+    "--media-cache-size=33554432",
+    "--js-flags=--max-old-space-size=512",
+)
+
 
 def flags_path() -> pathlib.Path:
     home = os.environ.get("HOME") or str(pathlib.Path.home())
@@ -47,13 +59,20 @@ def flags_path() -> pathlib.Path:
     return pathlib.Path(config) / "brave-flags.conf"
 
 
-def block() -> list[str]:
-    return [
+def block(software_gpu: bool = False, low_mem: bool = False) -> list[str]:
+    lines = [
         BEGIN,
         "# proot cannot provide Brave's setuid sandbox helper; there is no keyring either.",
         *FLAGS,
-        END,
     ]
+    if software_gpu:
+        lines.append("# Software GPU mode: skip the freedreno Vulkan GPU process.")
+        lines.extend(SOFTWARE_GPU_FLAGS)
+    if low_mem:
+        lines.append("# 4-6 GB RAM tier: bound renderer processes and caches against Android LMKD.")
+        lines.extend(LOW_MEM_FLAGS)
+    lines.append(END)
+    return lines
 
 
 def strip_block(lines: list[str]) -> list[str]:
@@ -80,6 +99,16 @@ def trailing(text: str) -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Brave flags for the guest session")
     parser.add_argument("mode", choices=("apply", "remove", "show"))
+    parser.add_argument(
+        "--software-gpu",
+        action="store_true",
+        help="disable GPU compositing when running in software mode",
+    )
+    parser.add_argument(
+        "--low-mem",
+        action="store_true",
+        help="bound renderer process count and caches for 4-6 GB devices",
+    )
     args = parser.parse_args(argv)
 
     path = flags_path()
@@ -87,11 +116,11 @@ def main(argv: list[str]) -> int:
     lines = strip_block(trailing(original).splitlines()) if original.strip() else []
 
     if args.mode == "show":
-        print("\n".join(block()))
+        print("\n".join(block(args.software_gpu, args.low_mem)))
         return 0
 
     if args.mode == "apply":
-        lines += block()
+        lines += block(args.software_gpu, args.low_mem)
     text = trailing("\n".join(lines))
     if path.is_file() and path.read_text() == text:
         print(f"{path}: unchanged")

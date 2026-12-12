@@ -27,6 +27,7 @@ import com.phoshdroid.app.ime.ImeFocusRule
 import com.phoshdroid.app.ime.TextFocusState
 import com.phoshdroid.app.ime.ImeBridge
 import com.phoshdroid.app.ime.TextFocusWatcher
+import com.phoshdroid.app.launch.DeviceMemory
 import com.phoshdroid.app.launch.DockStatusReader
 import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
@@ -34,6 +35,8 @@ import com.phoshdroid.app.launch.GuestTimezone
 import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.launch.MemorySignals
 import com.phoshdroid.app.launch.ProcessLimits
+import com.phoshdroid.app.launch.RefreshRate
+import com.phoshdroid.app.launch.RootBrokerPolicy
 import com.phoshdroid.app.launch.SessionAction
 import com.phoshdroid.app.launch.SessionKind
 import com.phoshdroid.app.launch.SessionRequest
@@ -394,6 +397,7 @@ class ProotService : Service() {
     @Volatile
     private var userRequest: SessionAction? = null
     private var requestObserver: FileObserver? = null
+    private var brokerWakeObserver: FileObserver? = null
     private var textFocusWatcher: TextFocusWatcher? = null
     private var imeBridge: ImeBridge? = null
     private val requestFinished = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -403,10 +407,12 @@ class ProotService : Service() {
     // The display the desktop was handed to (a4): Android's settings pages open there too, so a
     // docked session raises them on the monitor instead of out of sight on the built-in screen.
     private var sessionDisplayId: Int? = null
-    private var refreshMhz = 120_000
+    private var refreshMhz = RefreshRate.MHZ_60
     private var bindSdcard = true
     private var gpu = GpuMode.KGSL
     private var gpuSource = GpuModeRule.SOURCE_SETTING
+    private var lowMemory = false
+    private var textFocusEnabled = true
     private var sessionKind = SessionKind.DESKTOP
     private var headlessScript = ProotCommandBuilder.HEADLESS_AI_SCRIPT
     private var headlessModelName: String? = null
@@ -517,6 +523,21 @@ class ProotService : Service() {
         headlessModelName = intent.getStringExtra(EXTRA_MODEL_NAME)
         headlessModelPath = intent.getStringExtra(EXTRA_MODEL_PATH)
 
+        // The GPU path is decided once per session and handed to the guest as OMDROID_GPU
+        // (contract section 9). One log line, so a device round can see why a path was chosen.
+        val gpuPreference = prefs.gpuMode
+        val kgslUsable = GpuModeRule.isKgslUsable()
+        gpu = GpuModeRule.resolve(gpuPreference, kgslUsable)
+        gpuSource = GpuModeRule.source(gpuPreference)
+        val memoryTier = DeviceMemory.read(this)
+        lowMemory = memoryTier.lowMemory
+        textFocusEnabled = prefs.keyboardFollowsFocus
+        android.util.Log.i(
+            "Phoshdroid",
+            "gpu: preference=$gpuPreference kgsl-usable=$kgslUsable -> ${gpu.value} source=$gpuSource " +
+                "low-mem=$lowMemory text-focus=$textFocusEnabled",
+        )
+
         if (sessionKind == SessionKind.DESKTOP) {
             width = intent.getIntExtra(EXTRA_WIDTH, 0)
             height = intent.getIntExtra(EXTRA_HEIGHT, 0)
@@ -530,7 +551,15 @@ class ProotService : Service() {
                         resources.displayMetrics.densityDpi,
                         minOf(width, height),
                     )
-            refreshMhz = prefs.refreshMhz
+            refreshMhz =
+                intent.getIntExtra(EXTRA_REFRESH_MHZ, 0)
+                    .takeIf { it in RefreshRate.MIN_EXPLICIT_MHZ..RefreshRate.MAX_EXPLICIT_MHZ }
+                    ?: RefreshRate.resolve(
+                        stored = prefs.refreshMode,
+                        displayRefreshHz = 0f,
+                        gpu = gpu,
+                        lowMemory = lowMemory,
+                    )
         }
         // Android storage at ~/Phone (contract section 10): the tri-state rule decides (`on` by
         // default, `auto` follows all-files access, `off` disables sharing). One log line, so a
@@ -541,16 +570,6 @@ class ProotService : Service() {
         android.util.Log.i(
             "Phoshdroid",
             "share: mode=$shareMode all-files=$allFiles -> bind=$bindSdcard",
-        )
-        // The GPU path is decided once per session and handed to the guest as OMDROID_GPU
-        // (contract section 9). One log line, so a device round can see why a path was chosen.
-        val gpuPreference = prefs.gpuMode
-        val kgslUsable = GpuModeRule.isKgslUsable()
-        gpu = GpuModeRule.resolve(gpuPreference, kgslUsable)
-        gpuSource = GpuModeRule.source(gpuPreference)
-        android.util.Log.i(
-            "Phoshdroid",
-            "gpu: preference=$gpuPreference kgsl-usable=$kgslUsable -> ${gpu.value} source=$gpuSource",
         )
 
         // Android 12+ kills a session's child processes past a limit; lift it when the grant allows, else
@@ -601,6 +620,9 @@ class ProotService : Service() {
                 lastReleaseAtMs = lastMemoryReleaseAtMs,
             )
         applyMemoryReleaseDecision(decision, "onTrimMemory($levelName/$level)")
+        if (RootBrokerPolicy.shouldReclaimOnTrim(level, activeKind(), brokerProcess?.isAlive == true)) {
+            reclaimIdleDesktopBroker("onTrimMemory($levelName/$level)")
+        }
     }
 
     override fun onLowMemory() {
@@ -614,6 +636,18 @@ class ProotService : Service() {
                 lastReleaseAtMs = lastMemoryReleaseAtMs,
             )
         applyMemoryReleaseDecision(decision, "onLowMemory")
+        if (RootBrokerPolicy.shouldReclaimOnLowMemory(activeKind(), brokerProcess?.isAlive == true)) {
+            reclaimIdleDesktopBroker("onLowMemory")
+        }
+    }
+
+    private fun reclaimIdleDesktopBroker(source: String) {
+        try {
+            val marker = RootBrokerPolicy.writeReclaimMarker(File(prefixDir, "tmp"))
+            android.util.Log.i("Phoshdroid", "memory: $source requested idle root-broker reclaim (${marker.name})")
+        } catch (e: Exception) {
+            android.util.Log.w("Phoshdroid", "memory: $source could not write root-broker reclaim marker", e)
+        }
     }
 
     private fun isLiveAiSession(): Boolean =
@@ -680,7 +714,12 @@ class ProotService : Service() {
         androidControls =
             AndroidControls(applicationContext, File(prefixDir), sessionDisplayId).also { it.start() }
 
-        startBroker()
+        startBrokerWakeWatcher()
+        if (RootBrokerPolicy.startEagerly(sessionKind, lowMemory)) {
+            startBroker()
+        } else {
+            android.util.Log.i("ProotService", "session: root-broker deferred (low-memory mode; starts on demand)")
+        }
         val hostManifest = assets.open(com.phoshdroid.app.launch.HostRuntimeUpdate.MANIFEST_ASSET)
             .use(com.phoshdroid.app.launch.HostRuntimeUpdate.Manifest::read)
         val hostRuntime = com.phoshdroid.app.launch.HostRuntimeUpdate(File(filesDir, "host-runtime")).installed(hostManifest)
@@ -912,9 +951,54 @@ class ProotService : Service() {
      * start, or dies later, is logged and nothing else. The session runs either
      * way, and `sudo` answers with its one-line error while it is gone.
      */
-    private fun startBroker() {
+    private fun startBrokerWakeWatcher() {
+        val dir = File(File(prefixDir, "tmp"), RootBrokerPolicy.DIR)
+        dir.mkdirs()
+        dir.setReadable(false, false)
+        dir.setWritable(false, false)
+        dir.setExecutable(false, false)
+        dir.setReadable(true, true)
+        dir.setWritable(true, true)
+        dir.setExecutable(true, true)
+        File(dir, RootBrokerPolicy.WAKE_FILE).delete()
+        try {
+            File(dir, RootBrokerPolicy.WATCHER_FILE).writeText("1\n")
+        } catch (_: Exception) {
+        }
+        brokerWakeObserver?.stopWatching()
+        val observer =
+            object : FileObserver(dir, CREATE or MOVED_TO or CLOSE_WRITE) {
+                override fun onEvent(
+                    event: Int,
+                    path: String?,
+                ) {
+                    if (path == RootBrokerPolicy.WAKE_FILE) {
+                        File(dir, RootBrokerPolicy.WAKE_FILE).delete()
+                        if (!stopping && !destroyed && active && sessionKind == SessionKind.DESKTOP) {
+                            startBroker()
+                        }
+                    }
+                }
+            }
+        observer.startWatching()
+        brokerWakeObserver = observer
+    }
+
+    private fun stopBrokerWakeWatcher() {
+        brokerWakeObserver?.stopWatching()
+        brokerWakeObserver = null
+        try {
+            File(File(File(prefixDir, "tmp"), RootBrokerPolicy.DIR), RootBrokerPolicy.WATCHER_FILE).delete()
+        } catch (_: Exception) {
+        }
+    }
+
+    @Synchronized private fun startBroker() {
         val builder = commandBuilder ?: return
-        if (brokerProcess != null) return
+        if (brokerProcess?.isAlive == true) return
+        val brokerDir = File(File(prefixDir, "tmp"), RootBrokerPolicy.DIR)
+        File(brokerDir, RootBrokerPolicy.RECLAIM_FILE).delete()
+        File(brokerDir, RootBrokerPolicy.WAKE_FILE).delete()
         val runtimeDir = File(builder.runtimeDir)
         if (sessionKind == SessionKind.AI) {
             try {
@@ -950,6 +1034,8 @@ class ProotService : Service() {
                         bindSdcard = bindSdcard,
                         gpu = gpu,
                         gpuSource = gpuSource,
+                        lowMemory = lowMemory,
+                        textFocusEnabled = textFocusEnabled,
                     )
             }
         val brokerCommand =
@@ -962,6 +1048,7 @@ class ProotService : Service() {
                 baseEnv = baseEnv,
                 sessionKind = sessionKind,
             )
+        val idleTimeout = RootBrokerPolicy.idleTimeoutSeconds(sessionKind, lowMemory)
         val process =
             try {
                 ProcessBuilder(brokerCommand)
@@ -969,6 +1056,9 @@ class ProotService : Service() {
                     .apply {
                         RootBrokerAuth.SENSITIVE_TOKEN_ENV_KEYS.forEach { environment().remove(it) }
                         environment().putAll(brokerEnv)
+                        if (idleTimeout > 0) {
+                            environment()["OMDROID_ROOTD_IDLE_TIMEOUT"] = idleTimeout.toString()
+                        }
                     }
                     .start()
             } catch (e: Exception) {
@@ -990,6 +1080,11 @@ class ProotService : Service() {
                 } catch (_: InterruptedException) {
                     -1
                 }
+            synchronized(this@ProotService) {
+                if (brokerProcess === process) {
+                    brokerProcess = null
+                }
+            }
             android.util.Log.i("ProotService", "session: root-broker exited $code: $output")
             try {
                 File(prefixDir, "tmp/root-broker.log").writeText("exit=$code\n$output")
@@ -1176,6 +1271,8 @@ class ProotService : Service() {
                 refreshMhz = refreshMhz,
                 gpu = gpu,
                 gpuSource = gpuSource,
+                lowMemory = lowMemory,
+                textFocusEnabled = textFocusEnabled,
             )
         prootProcess = launched
 
@@ -1206,6 +1303,8 @@ class ProotService : Service() {
                             refreshMhz = refreshMhz,
                             gpu = gpu,
                             gpuSource = gpuSource,
+                            lowMemory = lowMemory,
+                            textFocusEnabled = textFocusEnabled,
                         ).also { prootProcess = it }
                     }
                     if (stopping || !coordinator.isCurrent(gen)) {
@@ -1374,6 +1473,7 @@ class ProotService : Service() {
         }
         releaseWakeLock()
         stopRequestWatcher()
+        stopBrokerWakeWatcher()
         stopTextFocusWatcher()
         imeBridge?.stop()
         imeBridge = null
@@ -1525,6 +1625,7 @@ class ProotService : Service() {
         private const val EXTRA_HEIGHT = "height"
         private const val EXTRA_SCALE = "scale"
         private const val EXTRA_DISPLAY = "display"
+        private const val EXTRA_REFRESH_MHZ = "refresh_mhz"
         private const val EXTRA_SESSION_MODE = "session_mode"
         private const val EXTRA_HEADLESS_SCRIPT = "headless_script"
         private const val EXTRA_MODEL_NAME = "model_name"
@@ -1651,6 +1752,7 @@ class ProotService : Service() {
             height: Int,
             scale: Int,
             displayId: Int? = null,
+            refreshMhz: Int? = null,
         ) {
             active = true
             currentKind = SessionKind.DESKTOP
@@ -1662,6 +1764,7 @@ class ProotService : Service() {
                     putExtra(EXTRA_SCALE, scale)
                     // Absent means "the default display": an undocked launch never asks for one.
                     if (displayId != null) putExtra(EXTRA_DISPLAY, displayId)
+                    if (refreshMhz != null) putExtra(EXTRA_REFRESH_MHZ, refreshMhz)
                 }
             context.startForegroundService(intent)
         }

@@ -26,6 +26,7 @@ import com.phoshdroid.app.extraction.AssetExtractor
 import com.phoshdroid.app.extraction.GuestImage
 import com.phoshdroid.app.extraction.GuestImageInstaller
 import com.phoshdroid.app.extraction.OverlayBackup
+import com.phoshdroid.app.launch.DeviceMemory
 import com.phoshdroid.app.launch.DisplayGeometry
 import com.phoshdroid.app.launch.DisplayLaunch
 import com.phoshdroid.app.launch.DockState
@@ -46,6 +47,7 @@ import com.phoshdroid.app.launch.LaunchAction
 import com.phoshdroid.app.launch.LaunchDecision
 import com.phoshdroid.app.launch.LaunchReadiness
 import com.phoshdroid.app.launch.ReadyDecision
+import com.phoshdroid.app.launch.RefreshRate
 import com.phoshdroid.app.launch.SessionPrep
 import com.phoshdroid.app.launch.SoftwareResolution
 import com.phoshdroid.app.launch.UiModeFile
@@ -630,6 +632,7 @@ class LauncherActivity : AppCompatActivity() {
         // preferences, the predicted X root, OMARCHY_SCALE and the live ui-scale file all read
         // this one answer, so they cannot disagree.
         val sessionPrefs = PhoshdroidPreferences(this)
+        val memoryTier = DeviceMemory.read(this)
         val gpuMode = GpuModeRule.resolve(sessionPrefs.gpuMode, GpuModeRule.isKgslUsable())
         val sessionDisplay =
             SoftwareResolution.forSession(
@@ -641,12 +644,23 @@ class LauncherActivity : AppCompatActivity() {
                         minOf(winWidth, winHeight),
                     ),
                 docked = dock.docked,
+                preference = sessionPrefs.displayResolution,
+                tightMemory = memoryTier.tightMemory,
+            )
+        val targetDisplay = if (dock.docked) dock.display else dock.builtin
+        val sessionRefreshMhz =
+            RefreshRate.resolve(
+                stored = sessionPrefs.refreshMode,
+                displayRefreshHz = targetDisplay?.refreshHz ?: 0f,
+                gpu = gpuMode,
+                lowMemory = memoryTier.lowMemory,
             )
         if (sessionDisplay.halfResolution) geometry = SoftwareResolution.xRoot(geometry)
         logLaunch(
             "display-mode ${sessionDisplay.resolutionMode} scale=${sessionDisplay.displayScale} " +
                 "gpu=${gpuMode.value} guest-scale=${sessionDisplay.guestScale} " +
-                "root=${geometry.width}x${geometry.height}",
+                "refresh=${sessionRefreshMhz}mHz low-mem=${memoryTier.lowMemory} " +
+                "tight-mem=${memoryTier.tightMemory} root=${geometry.width}x${geometry.height}",
         )
         androidx.preference.PreferenceManager
             .getDefaultSharedPreferences(this)
@@ -800,7 +814,14 @@ class LauncherActivity : AppCompatActivity() {
                 "${if (scaleOutcome?.written == true) "written" else "kept"}",
         )
         val launchStartedAtMs = System.currentTimeMillis()
-        ProotService.start(this, launchWidth, launchHeight, sessionScale, dock.launchDisplayId)
+        ProotService.start(
+            this,
+            launchWidth,
+            launchHeight,
+            sessionScale,
+            dock.launchDisplayId,
+            sessionRefreshMhz,
+        )
         logLaunch("session-started")
         statusText.text = getString(R.string.starting_desktop)
 

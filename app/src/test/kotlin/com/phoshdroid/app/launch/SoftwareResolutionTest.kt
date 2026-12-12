@@ -104,4 +104,68 @@ class SoftwareResolutionTest {
     fun `the half root keeps the bottom gap`() {
         assertEquals(XGeometry(1600, 1068, 7), SoftwareResolution.xRoot(XGeometry(3200, 2136, 7)))
     }
+
+    @Test
+    fun `auto halves KGSL on 4 GB tight-memory devices`() {
+        assertTrue(
+            SoftwareResolution.shouldScaleHalf(
+                GpuMode.KGSL,
+                scale = 2,
+                docked = false,
+                preference = SoftwareResolution.PREF_AUTO,
+                tightMemory = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `explicit half preference enables performance mode on 6 GB KGSL devices`() {
+        val session =
+            SoftwareResolution.forSession(
+                GpuMode.KGSL,
+                scale = 2,
+                docked = false,
+                preference = SoftwareResolution.PREF_HALF,
+                tightMemory = false,
+            )
+        assertTrue(session.halfResolution)
+        assertEquals("scaled", session.resolutionMode)
+        assertEquals(200, session.displayScale)
+        assertEquals(1, session.guestScale)
+    }
+
+    @Test
+    fun `explicit native preference keeps full resolution even in software mode or tight RAM`() {
+        assertFalse(
+            SoftwareResolution.shouldScaleHalf(
+                GpuMode.SOFTWARE,
+                scale = 2,
+                docked = false,
+                preference = SoftwareResolution.PREF_NATIVE,
+                tightMemory = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `docked and scale-1 sessions remain native even with half preference`() {
+        assertFalse(
+            SoftwareResolution.shouldScaleHalf(
+                GpuMode.KGSL,
+                scale = 2,
+                docked = true,
+                preference = SoftwareResolution.PREF_HALF,
+                tightMemory = true,
+            ),
+        )
+        assertFalse(
+            SoftwareResolution.shouldScaleHalf(
+                GpuMode.KGSL,
+                scale = 1,
+                docked = false,
+                preference = SoftwareResolution.PREF_HALF,
+                tightMemory = true,
+            ),
+        )
+    }
 }

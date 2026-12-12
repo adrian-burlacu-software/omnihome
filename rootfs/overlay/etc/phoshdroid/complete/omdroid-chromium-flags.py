@@ -34,10 +34,23 @@ import sys
 BEGIN = "# >>> omdroid: text focus drives the Android keyboard (ime-text-focus-host.md)"
 END = "# <<< omdroid"
 
-# The platform switches the image's own part of the file sets, and the prefix that parks them
-# while --wayland is on. Both are matched as whole lines so nothing else is touched.
+# The platform and GPU switches the image's own part of the file sets, and the prefix that
+# parks them when overridden. Both are matched as whole lines so nothing else is touched.
 X11_LINES = ("--ozone-platform=x11", "--ozone-platform-hint=x11")
+GPU_ANGLE_LINES = ("--use-gl=angle", "--use-angle=vulkan")
 PARKED = "# omdroid parked: "
+
+LOW_MEM_FLAGS = (
+    "--renderer-process-limit=2",
+    "--disk-cache-size=67108864",
+    "--media-cache-size=33554432",
+    "--js-flags=--max-old-space-size=512",
+)
+
+SOFTWARE_GPU_FLAGS = (
+    "--disable-gpu",
+    "--disable-gpu-compositing",
+)
 
 
 def flags_path() -> pathlib.Path:
@@ -46,7 +59,7 @@ def flags_path() -> pathlib.Path:
     return pathlib.Path(config) / "chromium-flags.conf"
 
 
-def block(wayland: bool) -> list[str]:
+def block(wayland: bool, software_gpu: bool = False, low_mem: bool = False) -> list[str]:
     lines = [
         BEGIN,
         "# Chromium reaches the compositor's text-input protocol only this way.",
@@ -64,6 +77,12 @@ def block(wayland: bool) -> list[str]:
     if wayland:
         lines.insert(1, "# --ozone-platform=wayland: this file's x11 lines are parked below.")
         lines.append("--ozone-platform=wayland")
+    if software_gpu:
+        lines.append("# Software GPU mode: skip the freedreno Vulkan GPU process.")
+        lines.extend(SOFTWARE_GPU_FLAGS)
+    if low_mem:
+        lines.append("# 4-6 GB RAM tier: bound renderer processes and caches against Android LMKD.")
+        lines.extend(LOW_MEM_FLAGS)
     lines.append(END)
     return lines
 
@@ -87,8 +106,8 @@ def unpark(lines: list[str]) -> list[str]:
     return [line[len(PARKED):] if line.startswith(PARKED) else line for line in lines]
 
 
-def park(lines: list[str]) -> list[str]:
-    return [PARKED + line if line.strip() in X11_LINES else line for line in lines]
+def park(lines: list[str], targets: tuple[str, ...]) -> list[str]:
+    return [PARKED + line if line.strip() in targets else line for line in lines]
 
 
 def trailing(text: str) -> str:
@@ -101,6 +120,16 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Chromium text-input flags for the guest session")
     parser.add_argument("mode", choices=("apply", "remove", "show"))
     parser.add_argument("--wayland", action="store_true", help="also move the ozone platform to wayland")
+    parser.add_argument(
+        "--software-gpu",
+        action="store_true",
+        help="park Vulkan/ANGLE flags and disable GPU compositing for software mode",
+    )
+    parser.add_argument(
+        "--low-mem",
+        action="store_true",
+        help="bound renderer process count and caches for 4-6 GB devices",
+    )
     args = parser.parse_args(argv)
 
     path = flags_path()
@@ -111,16 +140,18 @@ def main(argv: list[str]) -> int:
     lines = strip_block(lines)
 
     if args.mode == "show":
-        print("\n".join(block(args.wayland)))
+        print("\n".join(block(args.wayland, args.software_gpu, args.low_mem)))
         return 0
 
     if args.mode == "apply":
+        targets: list[str] = []
         if args.wayland:
-            lines = park(lines)
-        elif any(line.startswith(PARKED) for line in lines):
-            # A previous session parked them; --wayland is off now.
-            lines = unpark(lines)
-        lines += block(args.wayland)
+            targets.extend(X11_LINES)
+        if args.software_gpu:
+            targets.extend(GPU_ANGLE_LINES)
+        if targets:
+            lines = park(lines, tuple(targets))
+        lines += block(args.wayland, args.software_gpu, args.low_mem)
     elif args.mode == "remove":
         lines = unpark(lines)
 
@@ -132,7 +163,14 @@ def main(argv: list[str]) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     what = "applied" if args.mode == "apply" else "removed"
-    extra = " (ozone platform moved to wayland)" if args.mode == "apply" and args.wayland else ""
+    notes = []
+    if args.mode == "apply" and args.wayland:
+        notes.append("ozone platform moved to wayland")
+    if args.mode == "apply" and args.software_gpu:
+        notes.append("software GPU flags enabled")
+    if args.mode == "apply" and args.low_mem:
+        notes.append("low-memory limits enabled")
+    extra = f" ({', '.join(notes)})" if notes else ""
     print(f"chromium-flags: {what}{extra} in {path}")
     return 0
 
