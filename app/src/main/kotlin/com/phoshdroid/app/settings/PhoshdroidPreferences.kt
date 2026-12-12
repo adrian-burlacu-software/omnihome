@@ -55,10 +55,44 @@ class PhoshdroidPreferences(context: Context) {
         get() = prefs.getBoolean("phantom_limit_fix", true)
         set(value) = prefs.edit().putBoolean("phantom_limit_fix", value).apply()
 
-    /** Panel refresh reported to the guest, in millihertz (Hyprland's unit). */
+    /**
+     * Panel refresh preference: `auto` (matches the target display and caps to 60 Hz on
+     * software GPU or 4–6 GB devices) or an explicit millihertz value (`30000`, `60000`,
+     * `90000`, `120000`). Resolved by [com.phoshdroid.app.launch.RefreshRate.resolve].
+     */
+    var refreshMode: String
+        get() = com.phoshdroid.app.launch.RefreshRate.normalise(prefs.getString("refresh_mhz", null))
+        set(value) = prefs.edit().putString("refresh_mhz", com.phoshdroid.app.launch.RefreshRate.normalise(value)).apply()
+
+    /** Panel refresh reported to the guest, in millihertz (legacy explicit-rate view). */
     var refreshMhz: Int
-        get() = prefs.getString("refresh_mhz", "120000")?.toIntOrNull() ?: 120_000
+        get() =
+            com.phoshdroid.app.launch.RefreshRate.resolve(
+                stored = refreshMode,
+                displayRefreshHz = 0f,
+                gpu = com.phoshdroid.app.launch.GpuMode.KGSL,
+                lowMemory = false,
+            )
         set(value) = prefs.edit().putString("refresh_mhz", value.toString()).apply()
+
+    /**
+     * Display resolution preference: `auto` (half resolution on software GPU or <= 4 GB
+     * tight-RAM devices, native otherwise), `native`, or `half` (Performance half-resolution
+     * for undocked scale-2 devices, including budget Adreno phones).
+     */
+    var displayResolution: String
+        get() =
+            com.phoshdroid.app.launch.SoftwareResolution.normalisePreference(
+                prefs.getString("display_resolution", null),
+            )
+        set(value) =
+            prefs
+                .edit()
+                .putString(
+                    "display_resolution",
+                    com.phoshdroid.app.launch.SoftwareResolution.normalisePreference(value),
+                )
+                .apply()
 
     /**
      * Whether the Android keyboard follows the desktop's text focus: shown when a guest client

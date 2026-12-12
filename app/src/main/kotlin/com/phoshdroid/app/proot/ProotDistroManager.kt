@@ -50,10 +50,22 @@ class ProotDistroManager(
         refreshMhz: Int,
         gpu: GpuMode = GpuMode.KGSL,
         gpuSource: String = GpuModeRule.SOURCE_SETTING,
+        lowMemory: Boolean = false,
+        textFocusEnabled: Boolean = true,
     ): Process {
         return processRunner.start(
             commandBuilder.buildLoginCommand(startupScript, bindSdcard),
-            commandBuilder.buildEnvironment(width, height, scale, refreshMhz, bindSdcard, gpu, gpuSource),
+            commandBuilder.buildEnvironment(
+                width,
+                height,
+                scale,
+                refreshMhz,
+                bindSdcard,
+                gpu,
+                gpuSource,
+                lowMemory,
+                textFocusEnabled,
+            ),
         )
     }
 
