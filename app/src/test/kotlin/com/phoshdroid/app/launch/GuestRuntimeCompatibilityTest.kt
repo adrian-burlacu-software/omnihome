@@ -133,7 +133,7 @@ class GuestRuntimeCompatibilityTest {
             }
             "omdroid" -> {
                 assertTrue(req.cohortRequired)
-                assertEquals("20261202-2", req.version)
+                assertEquals("20261216-1", req.version)
                 assertThrows(IllegalStateException::class.java) {
                     GuestRuntimeCompatibility.checkTarget(root, req)
                 }

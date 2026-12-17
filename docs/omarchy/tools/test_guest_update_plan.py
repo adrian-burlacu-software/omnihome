@@ -215,6 +215,42 @@ Include = /etc/pacman.d/mirrorlist
                     upgrade.retire_legacy_files(root, legacy, set(), moved.append)
                 self.assertEqual(b'user customized library', file.read_bytes())
 
+    def test_duplicate_local_db_entries_keep_lowest_version_and_report_orphans(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db, state = root / 'local', root / 'state'
+            db.mkdir()
+            state.mkdir()
+            old = db / 'vapoursynth-77-2'
+            old.mkdir()
+            (old / 'desc').write_text('%NAME%\nvapoursynth\n\n%VERSION%\n77-2\n\n')
+            (old / 'files').write_text('%FILES%\nusr/\nusr/lib/libvapoursynth.so\n\n')
+            newer = db / 'vapoursynth-81-1'
+            newer.mkdir()
+            (newer / 'desc').write_text('%NAME%\nvapoursynth\n\n%VERSION%\n81-1\n\n')
+            (newer / 'files').write_text(
+                '%FILES%\nusr/\nusr/lib/libvapoursynth.so\nusr/lib/python3.14/site-packages/vapoursynth-81.dist-info/METADATA\n\n'
+            )
+            single = db / 'bash-5.3-1'
+            single.mkdir()
+            (single / 'desc').write_text('%NAME%\nbash\n\n%VERSION%\n5.3-1\n\n')
+            (single / 'files').write_text('%FILES%\nusr/bin/bash\n\n')
+            vercmp = lambda a, b: -1 if a < b else (1 if a > b else 0)
+            with patch('builtins.print'):
+                orphans = upgrade.deduplicate_local_database(db, state, vercmp=vercmp)
+            self.assertTrue(old.is_dir())
+            self.assertFalse(newer.exists())
+            self.assertTrue((state / 'duplicate-db-entries/vapoursynth-81-1/desc').is_file())
+            self.assertTrue(single.is_dir())
+            self.assertEqual(
+                ['usr/lib/libvapoursynth.so', 'usr/lib/python3.14/site-packages/vapoursynth-81.dist-info/METADATA'],
+                orphans,
+            )
+            # Only files not owned by remaining DB entries are candidates for move_unowned.
+            owners = upgrade.package_owners(db)
+            self.assertIn('usr/lib/libvapoursynth.so', owners)
+            self.assertNotIn('usr/lib/python3.14/site-packages/vapoursynth-81.dist-info/METADATA', owners)
+
     def test_missing_default_cache_does_not_block_downloads(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -60,6 +60,8 @@ GROUND = PALETTE["background"]
 WHITE = "#ffffff"
 
 ACCENT = PALETTE["accent"]
+ANDROID_GREEN = "#3ddc84"
+CONCEPT_ACCENT = {"a": ANDROID_GREEN, "b": ACCENT, "c": ACCENT}
 DARK_WORD = PALETTE["bright_foreground"]
 
 # --------------------------------------------------------------------------
@@ -459,7 +461,7 @@ ICONS = {"a": ICON_A, "b": ICON_B, "c": ICON_C}
 # Which concept is copied to docs/brand/omdroid-logo{,-dark,-light}.svg and
 # docs/brand/omdroid-icon.svg, and which one the README header uses. Change this
 # one value (and re-run) if the parent picks a different concept.
-CHOSEN = "d"
+CHOSEN = "a"
 
 ICON_CELL = 16          # SVG units per mark cell
 MARK = 32               # mark grid, cells
@@ -1372,18 +1374,19 @@ def glyph_ship(out, g, paper, ink, raw_accent, accent, drawable_dir, mipmap_dir)
 def stage_android(out, drawable_dir, mipmap_dir, tf_adaptive):
     """Copy the generator's android/*.xml into the app's resource dirs and report each one."""
     staged = []
+    desktop_out = os.path.join(CONCEPTS, CHOSEN)
     pairs = [
-        ("ic_launcher_background.xml", os.path.join(drawable_dir, "ic_launcher_background.xml")),
-        ("ic_launcher_foreground.xml", os.path.join(drawable_dir, "ic_launcher_foreground.xml")),
-        ("ic_launcher_monochrome.xml", os.path.join(drawable_dir, "ic_launcher_monochrome.xml")),
-        ("ic_tensorfold_background.xml", os.path.join(drawable_dir, "ic_tensorfold_background.xml")),
-        ("ic_tensorfold_foreground.xml", os.path.join(drawable_dir, "ic_tensorfold_foreground.xml")),
-        ("ic_tensorfold_monochrome.xml", os.path.join(drawable_dir, "ic_tensorfold_monochrome.xml")),
-        ("ic_launcher_tile.xml", os.path.join(drawable_dir, "ic_launcher_tile.xml")),
-        ("ic_launcher.xml", os.path.join(mipmap_dir, "ic_launcher.xml")),
+        (desktop_out, "ic_launcher_background.xml", os.path.join(drawable_dir, "ic_launcher_background.xml")),
+        (desktop_out, "ic_launcher_foreground.xml", os.path.join(drawable_dir, "ic_launcher_foreground.xml")),
+        (desktop_out, "ic_launcher_monochrome.xml", os.path.join(drawable_dir, "ic_launcher_monochrome.xml")),
+        (desktop_out, "ic_launcher_tile.xml", os.path.join(drawable_dir, "ic_launcher_tile.xml")),
+        (desktop_out, "ic_launcher.xml", os.path.join(mipmap_dir, "ic_launcher.xml")),
+        (out, "ic_tensorfold_background.xml", os.path.join(drawable_dir, "ic_tensorfold_background.xml")),
+        (out, "ic_tensorfold_foreground.xml", os.path.join(drawable_dir, "ic_tensorfold_foreground.xml")),
+        (out, "ic_tensorfold_monochrome.xml", os.path.join(drawable_dir, "ic_tensorfold_monochrome.xml")),
     ]
-    for name, dest in pairs:
-        src = os.path.join(out, "android", name)
+    for source_dir, name, dest in pairs:
+        src = os.path.join(source_dir, "android", name)
         before = open(dest, "rb").read() if os.path.exists(dest) else None
         shutil.copyfile(src, dest)
         after = open(dest, "rb").read()
@@ -1733,17 +1736,18 @@ def main():
     # ---- per-concept outputs
     for name in ("a", "b", "c"):
         cells = icons[name]
+        accent_color = CONCEPT_ACCENT[name]
         out = os.path.join(CONCEPTS, name)
         os.makedirs(os.path.join(out, "android"), exist_ok=True)
 
         mark = svg_doc(MARK * ICON_CELL, MARK * ICON_CELL,
-                       [(ACCENT, cells, ICON_CELL, 0, 0)], comment="Omdroid concept %s mark" % name)
+                       [(accent_color, cells, ICON_CELL, 0, 0)], comment="Omdroid concept %s mark" % name)
         tile = svg_doc(TILE * ICON_CELL, TILE * ICON_CELL,
-                       [(ACCENT, cells, ICON_CELL, PAD * ICON_CELL, PAD * ICON_CELL)],
+                       [(accent_color, cells, ICON_CELL, PAD * ICON_CELL, PAD * ICON_CELL)],
                        bg=GROUND, comment="Omdroid concept %s icon tile" % name)
 
         dark = svg_doc(lock_w, lock_h,
-                       [(ACCENT, cells, ICON_CELL, 0, 0),
+                       [(accent_color, cells, ICON_CELL, 0, 0),
                         (DARK_WORD, word, WORD_CELL, MARK * ICON_CELL + LOCK_GAP, wy)],
                        comment="Omdroid concept %s lockup, dark pages" % name)
         light = svg_doc(lock_w, lock_h,
@@ -1771,7 +1775,7 @@ def main():
                         for y in range(MARK)) + "\n")
 
         # ---- Android vector drawables, 108x108 viewport, mark 2 units per cell
-        fg = svg_doc(108, 108, [(ACCENT, cells, 2, 22, 22)], comment="foreground")
+        fg = svg_doc(108, 108, [(accent_color, cells, 2, 22, 22)], comment="foreground")
         fg = fg.replace('<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">',
                         '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
                         '    android:width="108dp" android:height="108dp"\n'
@@ -1781,8 +1785,14 @@ def main():
                     r'    <path\n        android:fillColor="\1"\n        android:pathData="\2"/>', fg)
         write(os.path.join(out, "android", "ic_launcher_foreground.xml"), fg)
 
-        mono = fg.replace(ACCENT, WHITE)
+        mono = fg.replace(accent_color, WHITE)
         write(os.path.join(out, "android", "ic_launcher_monochrome.xml"), mono)
+
+        tile_vector = svg_to_vector(
+            svg_doc(108, 108, [(GROUND, frozenset({(0, 0)}), 108, 0, 0),
+                               (accent_color, cells, 2, 22, 22)],
+                    comment="Omdroid concept %s tile: the icon as a square (launcher screen, docs)" % name))
+        write(os.path.join(out, "android", "ic_launcher_tile.xml"), tile_vector)
 
         write(os.path.join(out, "android", "ic_launcher_background.xml"),
               '<?xml version="1.0" encoding="utf-8"?>\n'
@@ -1809,7 +1819,7 @@ def main():
             if not ok:
                 ok1 = False
                 detail1 = filename + ": " + detail
-        for filename in ("ic_launcher_foreground.xml", "ic_launcher_monochrome.xml"):
+        for filename in ("ic_launcher_foreground.xml", "ic_launcher_monochrome.xml", "ic_launcher_tile.xml"):
             text = open(os.path.join(out, "android", filename), encoding="utf-8").read()
             ok, detail = check_paths(text, filename)
             if not ok:
@@ -1822,17 +1832,17 @@ def main():
         used = set()
         for filename in ("icon.svg", "icon-tile.svg", "lockup-dark.svg", "lockup-light.svg",
                          "android/ic_launcher_foreground.xml", "android/ic_launcher_monochrome.xml",
-                         "android/ic_launcher_background.xml"):
+                         "android/ic_launcher_background.xml", "android/ic_launcher_tile.xml"):
             text = open(os.path.join(out, filename), encoding="utf-8").read()
             used |= {c.lower() for c in re.findall(r"#[0-9a-fA-F]{6}", text)}
-        allowed = {v.lower() for v in PALETTE.values()} | {WHITE}
+        allowed = {v.lower() for v in PALETTE.values()} | {WHITE, ANDROID_GREEN.lower()}
         extra = used - allowed
         print("CHECK2 %s palette %s %s" % (name.upper(), "PASS" if not extra else "FAIL",
                                            "colours " + " ".join(sorted(used))))
         results[(name, 2)] = not extra
 
         # ---- check 3: contrast
-        r_tile = contrast(ACCENT, GROUND)
+        r_tile = contrast(accent_color, GROUND)
         r_light = contrast(LIGHT_INK, WHITE)
         ok3 = r_tile >= 4.5 and r_light >= 4.5
         print("CHECK3 %s contrast %s accent/ground %.2f  dark-lockup %.2f  light-lockup %s/white %.2f"
@@ -1979,6 +1989,7 @@ def main():
     shutil.copyfile(os.path.join(a, "lockup-dark.svg"), os.path.join(ROOT, "omdroid-logo-dark.svg"))
     shutil.copyfile(os.path.join(a, "lockup-light.svg"), os.path.join(ROOT, "omdroid-logo-light.svg"))
     shutil.copyfile(os.path.join(a, "icon.svg"), os.path.join(ROOT, "omdroid-icon.svg"))
+    shutil.copyfile(os.path.join(a, "icon-512.png"), os.path.join(ROOT, "omdroid-icon-512.png"))
 
     # ---- V5: both contact sheets, bounds-checked
     ok_sheet = contact_sheet(icons, d_chosen)

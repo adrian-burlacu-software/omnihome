@@ -164,6 +164,17 @@ object GuestRuntimeAccess {
 
     fun rejected(context: Context): Boolean = state(context).let { it.roots.rejected(it.bundle.cohort) && !retryRequested }
 
+    fun formatFailure(context: Context, headline: String, error: Throwable? = null): String {
+        val app = context.applicationContext
+        val candidate = runCatching { state(app).let { it.roots.failedCandidateName(it.bundle.cohort) } }.getOrNull()
+        return GuestUpdateDiagnostics.format(
+            headline = headline,
+            transactionsDir = File(app.filesDir, "guest-update-transactions"),
+            candidateName = candidate,
+            error = error,
+        )
+    }
+
     /** Only an explicit retry-button action calls this, never lifecycle resume/recovery. */
     fun requestRetry() { retryRequested = true }
 

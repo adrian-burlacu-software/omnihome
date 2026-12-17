@@ -597,7 +597,7 @@
   {
     "soname": "libexpat.so.1",
     "package": "expat",
-    "version": "2.10.0-1",
+    "version": "2.11.0-1",
     "dependency": "libexpat.so=1-64",
     "reason": "official SONAME dependency"
   },

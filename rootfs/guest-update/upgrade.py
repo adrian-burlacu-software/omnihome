@@ -8,6 +8,7 @@ an active root. The host verifies the result before doing that separately.
 import argparse
 import ctypes
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -68,6 +69,66 @@ def package_owners(database=Path('/var/lib/pacman/local')):
                   for block in file.read_text().strip().split('\n\n') if block.strip()}
         owned.update(fields.get('%FILES%', []))
     return owned
+
+
+def deduplicate_local_database(database, state, vercmp=None):
+    """Repair duplicate local pacman entries left by pre-migration tar overlays.
+
+    Pre-#71 APK updates extracted rootfs archives over existing guests, leaving
+    both an older and newer local DB directory for packages upgraded in-guest
+    (such as vapoursynth 77-2 alongside 81-1). Keep the lowest version so the
+    signed transaction reinstalls the locked package cleanly, archive extra DB
+    directories under state, and return their non-directory paths so orphaned
+    files are backed up before pacman checks for conflicts.
+    """
+    if vercmp is None:
+        alpm = ctypes.CDLL('libalpm.so')
+        alpm.alpm_pkg_vercmp.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        alpm.alpm_pkg_vercmp.restype = ctypes.c_int
+        vercmp = lambda a, b: alpm.alpm_pkg_vercmp(a.encode(), b.encode())
+    grouped = {}
+    for entry in sorted(database.iterdir()):
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        desc = entry / 'desc'
+        if desc.is_symlink() or not desc.is_file():
+            continue
+        fields = {block.splitlines()[0]: block.splitlines()[1:]
+                  for block in desc.read_text().strip().split('\n\n') if block.strip()}
+        names = fields.get('%NAME%')
+        versions = fields.get('%VERSION%')
+        if names and versions:
+            grouped.setdefault(names[0], []).append((versions[0], entry))
+    orphaned = []
+    retired = {}
+    backup_root = state / 'duplicate-db-entries'
+    for pkg_name, entries in sorted(grouped.items()):
+        if len(entries) <= 1:
+            continue
+        entries.sort(key=functools.cmp_to_key(
+            lambda a, b: vercmp(a[0], b[0]) or (-1 if a[1].name < b[1].name else (1 if a[1].name > b[1].name else 0))))
+        kept_version, kept_dir = entries[0]
+        moved = []
+        backup_root.mkdir(parents=True, exist_ok=True)
+        for version, entry in entries[1:]:
+            files_record = entry / 'files'
+            if not files_record.is_symlink() and files_record.is_file():
+                file_fields = {block.splitlines()[0]: block.splitlines()[1:]
+                               for block in files_record.read_text().strip().split('\n\n') if block.strip()}
+                for rel in file_fields.get('%FILES%', []):
+                    if rel.endswith('/'):
+                        continue
+                    parts = PurePosixPath(rel)
+                    if parts.is_absolute() or '..' in parts.parts:
+                        raise ValueError('Invalid package file path in duplicate DB entry: ' + rel)
+                    orphaned.append(rel)
+            entry.rename(backup_root / entry.name)
+            moved.append(entry.name)
+        retired[pkg_name] = {'kept': kept_dir.name, 'kept_version': kept_version, 'moved': moved}
+    if retired:
+        (state / 'duplicate-db-entries.json').write_text(json.dumps(retired, indent=2, sort_keys=True) + '\n')
+        print('Archived duplicate pacman DB entries: ' + json.dumps(retired, sort_keys=True), flush=True)
+    return sorted(set(orphaned))
 
 
 def protected_targets(config, inputs, versions, before):
@@ -243,6 +304,7 @@ def apply(inputs, cohort):
     graphics = inputs / 'graphics' / manifest['graphics_package']
     directory_modes = graphics_directory_modes(graphics)
     (state / 'graphics-directory-modes-before.json').write_text(json.dumps(directory_modes, indent=2) + '\n')
+    duplicate_orphans = deduplicate_local_database(Path('/var/lib/pacman/local'), state)
     before = inventory()
     (state / 'packages-before.json').write_text(json.dumps(before, indent=2) + '\n')
     run(['pacman', '-Dk'])
@@ -353,6 +415,8 @@ def apply(inputs, cohort):
         if not name.startswith('.') and not name.endswith('/'):
             move_unowned(name)
     move_unowned('etc/phoshdroid/lib/libaquamarine.so.13')
+    for name in duplicate_orphans:
+        move_unowned(name)
     legacy = json.loads((inputs / 'legacy-files.json').read_text())
     retire_legacy_files(Path('/'), legacy, owners, move_unowned)
     # The new graphics package participates in this same dependency solve;

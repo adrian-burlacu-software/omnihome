@@ -1,8 +1,8 @@
 {
   "format": 1,
-  "sha256": "8a7de65bfdb0a23048793551bec95066d4ce7a82bb8ea0fdf9de0100b3372038",
-  "bytes": 63950604,
-  "graphics_manifest_sha256": "130103531c21342ff1a6d3aaa97f51cdbf3da12740f87f4007f1916facca5170",
+  "sha256": "6511fd2a602faa6f43f2008543203a0e12ae6a4e5a4e4ece572c9f6ec666de09",
+  "bytes": 63950460,
+  "graphics_manifest_sha256": "b66dc98904a4758a82393d34041ea77926b988430ec30ebe08ff0130383218bf",
   "build_inputs": {
     "format": 1,
     "source": {
@@ -48,33 +48,7 @@
           "version": "27.0.0-devel",
           "sha256": "e1860daf3c9521eafbeedef3c0b3d2737ff32f4693089bc07c0587f883189cfc",
           "url": "https://codeload.github.com/lfdevs/mesa-for-android-container/tar.gz/02f1b6a44612f40ef40329476edf5e35b344e5ee"
-        },
-        "cursor": {
-          "fix_commit": "81dcfe6bdf5f9e859dd2f5815bbc6a3b6b5d274f",
-          "pull_request": "https://github.com/zweck/omdroid/pull/72",
-          "api": "0.2",
-          "hyprland_patched_sha": "7cbca81a6eb5f81c0867d29ed59886b50e82b584",
-          "files": {
-            "cursor_buffer_access.hpp": "043b118cbc94560bf58dc331a4f77c6d37b531606faaef6e49789be5e34c718e",
-            "cursor_focus_core.cpp": "47cc7845558a579f868db38f6fce221d1c066c58b1fc5ea2dc8f97b6f122b483",
-            "cursor_focus_core.hpp": "bbae149b3a9f71b3c3010df90db82064a1dd83cc27e1f5b4dd7f4c89cab465f4",
-            "omdroid-text-focus-cursor.cpp": "29a130419416df4b8b2bfe6e11971a47f79e9013eadc60f65824453b4553b50b",
-            "selftest.cpp": "3ceaa4a2a28e753582a8f53a0a6b37c93cc1156ede1abae948db6371cdce2fc1",
-            "xfixes_watcher.cpp": "9427b9e998d46770a7a00f279ab7d309d58d88cf79bc0c15f6af3b0270b217de",
-            "xfixes_watcher.hpp": "c7e771751678579ed0aed48d8abf2673cedcabf7796165aa82f713874539419e"
-          }
         }
-      },
-      "path_remapping": {
-        "builder": "rootfs/graphics-runtime/build.py",
-        "components": [
-          "aquamarine",
-          "cursor"
-        ],
-        "flags": [
-          "-ffile-prefix-map",
-          "-fmacro-prefix-map"
-        ]
       }
     },
     "artifacts": [
@@ -146,7 +120,7 @@
       },
       {
         "path": "opt/omarchy-android/hyprland/bin/Hyprland",
-        "sha256": "ab55c95ade590bb5a0e355a1c4bb15bb6d85e6be40bfb27c8423e7bd82cc9540",
+        "sha256": "3e494615635c1f8d607a2ffc5454c9c3d7503d549b613d5ce40afdbdffaa5022",
         "needed": [
           "libxcb-icccm.so.4",
           "libxcb-composite.so.0",
@@ -265,7 +239,7 @@
       },
       {
         "path": "opt/omarchy-android/hyprland/bin/hyprctl",
-        "sha256": "7f4942f7b7b4af32dbd9858fc3605302756e43a205138bf528359b5b883a0b31",
+        "sha256": "bea3e5e02c61d9a50634daaa1364df7eb9f38b361600ec945bf818b638ddcde7",
         "needed": [
           "libhyprutils.so.13",
           "libhyprwire.so.3",
@@ -520,7 +494,7 @@
       },
       {
         "path": "usr/lib/omarchy-hyprland-titlebars/titlebars.so",
-        "sha256": "824a1aa55bbd0dabae3e645cbcde010d68e4bec5147f0ebea525d74dba0cc161",
+        "sha256": "a4ac63b141b99460ae07eab611372ae64166f4f3814a56b354b9fc824d916cac",
         "needed": [
           "libaquamarine.so.15",
           "libhyprcursor.so.0",
@@ -1158,7 +1132,7 @@
       {
         "soname": "libexpat.so.1",
         "package": "expat",
-        "version": "2.10.0-1",
+        "version": "2.11.0-1",
         "dependency": "libexpat.so=1-64",
         "reason": "official SONAME dependency"
       },

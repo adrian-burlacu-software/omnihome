@@ -48,13 +48,18 @@ def prepare(image, image_sha256, sysroot, host, cache, keyring):
         raise ValueError('This build cohort requires Clang 23.1.5')
     cache.mkdir(parents=True, exist_ok=True)
     host.mkdir(parents=True)
-    for package in host_lock['tools']:
-        target = cache / Path(urllib.parse.urlparse(package['url']).path).name
-        upgrade.download(package['url'], target, package['sha256'])
-        signature = target.with_name(target.name + '.sig')
-        upgrade.download(package['url'] + '.sig', signature)
-        subprocess.run(['gpgv', '--keyring', str(keyring), str(signature), str(target)], check=True)
-        subprocess.run(['bsdtar', '-xf', str(target), '-C', str(host)], check=True)
+    with tempfile.TemporaryDirectory(prefix='omdroid-arch-keyring-') as keyring_tmp:
+        verify_keyring = keyring
+        if keyring.read_bytes().lstrip().startswith(b'-----BEGIN PGP PUBLIC KEY BLOCK-----'):
+            verify_keyring = Path(keyring_tmp) / 'archlinux.gpg'
+            subprocess.run(['gpg', '--batch', '--yes', '--dearmor', '--output', str(verify_keyring), str(keyring)], check=True)
+        for package in host_lock['tools']:
+            target = cache / Path(urllib.parse.urlparse(package['url']).path).name
+            upgrade.download(package['url'], target, package['sha256'])
+            signature = target.with_name(target.name + '.sig')
+            upgrade.download(package['url'] + '.sig', signature)
+            subprocess.run(['gpgv', '--keyring', str(verify_keyring), str(signature), str(target)], check=True)
+            subprocess.run(['bsdtar', '-xf', str(target), '-C', str(host)], check=True)
     upgrade.fetch_packages({'repositories': {}, 'packages': build_lock['packages']}, cache)
     # Extract from the image rather than copying an installed root: its
     # execute-only helper files cannot be read by a rootless cp process.

@@ -64,6 +64,17 @@ class MobileQuickSettingsTest(unittest.TestCase):
         # All Linux-only hardware probes must short-circuit under android.hosted.
         self.assertGreaterEqual(qml.count("if (android.hosted) return"), 7)
 
+    def test_omamobile_plugins_resolve_helpers_via_path_not_usr_bin(self):
+        omamobile_plugins = QS_QML.parents[1]
+        launcher_model = (omamobile_plugins / "omamobile.launcher/LauncherModel.js").read_text()
+        self.assertIn('var LAUNCH = "omamobile-launch"', launcher_model)
+        for source in list(omamobile_plugins.rglob("*.qml")) + list(omamobile_plugins.rglob("*.js")):
+            self.assertNotIn(
+                "/usr/bin/omamobile-",
+                source.read_text(),
+                f"{source} must invoke omamobile helpers via PATH (/usr/local/bin), not /usr/bin",
+            )
+
 
 if __name__ == "__main__":
     result = unittest.main(exit=False)
