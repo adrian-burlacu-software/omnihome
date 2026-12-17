@@ -543,7 +543,7 @@ class LauncherActivity : AppCompatActivity() {
                 return false
             }
             if (GuestRuntimeAccess.rejected(this)) {
-                showSessionProblem(getString(R.string.guest_update_retry))
+                showGuestUpdateProblem(getString(R.string.guest_update_retry))
                 return false
             }
             showProgress(getString(R.string.updating_desktop))
@@ -568,7 +568,7 @@ class LauncherActivity : AppCompatActivity() {
                 throw error
             } catch (error: Exception) {
                 android.util.Log.e("Phoshdroid", "Guest package update failed", error)
-                showSessionProblem(getString(R.string.guest_update_retry))
+                showGuestUpdateProblem(getString(R.string.guest_update_retry), error)
                 return false
             } finally {
                 progressUpdates.cancel()
@@ -1228,6 +1228,12 @@ class LauncherActivity : AppCompatActivity() {
     private fun showSessionProblem(headline: String) {
         val tail = sessionLogTail(SESSION_LOG_TAIL_LINES)
         showError(if (tail.isEmpty()) headline else "$headline\n\n$tail", copyable = true)
+        startAgainButton.visibility = View.VISIBLE
+    }
+
+    /** Error view for a failed staged guest migration: never shows an unrelated session log. */
+    private fun showGuestUpdateProblem(headline: String, error: Throwable? = null) {
+        showError(GuestRuntimeAccess.formatFailure(applicationContext, headline, error), copyable = true)
         startAgainButton.visibility = View.VISIBLE
     }
 

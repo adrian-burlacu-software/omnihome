@@ -48,6 +48,9 @@ class GuestRootUpdate(
 
     fun rejected(cohort: String): Boolean = readState()?.let { it.phase == "failed" && it.cohort == cohort } ?: false
 
+    fun failedCandidateName(cohort: String): String? =
+        readState()?.takeIf { it.phase == "failed" && it.cohort == cohort }?.candidate
+
     /** Call before starting guest processes. Keep unsuccessful roots for recovery/inspection. */
     fun recover() {
         if (resetPending) { reset(); return }
