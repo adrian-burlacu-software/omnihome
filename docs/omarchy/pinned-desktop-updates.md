@@ -15,12 +15,34 @@ runtime. The Termux prefix and native host runtime have separate locks; see
 [the guest migration contract](../../rootfs/guest-update/README.md).
 
 ```bash
-# Set OMDROID_GRAPHICS_PACKAGE, OMDROID_GRAPHICS_KEY and
-# OMDROID_GRAPHICS_FINGERPRINT for the reviewed signed graphics artifact.
+# 1. Download the reviewed signed graphics package, detached signature and
+#    public key from the graphics-runtime-20261216-1 GitHub release and verify
+#    their SHA-256 digests against SHA256SUMS:
+#      omdroid-graphics-runtime-20261216-1-aarch64.pkg.tar.zst
+#        sha256: fddc26545617840cf44561ad96df2a821f077e599529eb198c1cdcaa0d62c934
+#      omdroid-graphics-runtime-20261216-1-aarch64.pkg.tar.zst.sig
+#        sha256: fa9d54343237d28bec0ebaf7bdf7a93a853e2df90ddacc1ef0dda612e609036d
+#      omdroid-graphics-signing-key.asc
+#        sha256: d0105541350afa4cdefeec0f5762295d53fb2741defc6d67ac4e42e2c7402216
+export OMDROID_GRAPHICS_PACKAGE=/path/to/omdroid-graphics-runtime-20261216-1-aarch64.pkg.tar.zst
+export OMDROID_GRAPHICS_KEY=/path/to/omdroid-graphics-signing-key.asc
+export OMDROID_GRAPHICS_FINGERPRINT=0A207E92949308CEDC89CF3D05531843B49A734E
+
+# 2. Build the full desktop image (and optionally the headless agent image).
 ./rootfs/package-omarchy-rootfs.sh
 ./rootfs/package-omarchy-rootfs.sh --variant agent
+
+# 3. Rebuild the Termux bootstrap and native host runtime (requires NDK 27.2.12479018).
+export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/27.2.12479018"
 ./rootfs/build-bootstrap.sh
 ```
+
+The detached `.sig` file must sit beside `OMDROID_GRAPHICS_PACKAGE` with the
+same basename plus `.sig`. `build-bootstrap.sh` forwards to
+`rootfs/package-host-runtime.py`, which requires `ANDROID_NDK_HOME` (or `--ndk`)
+pointing to NDK `27.2.12479018` to compile the pinned native helpers. To rebuild
+the graphics package itself from pinned sources instead of using the published
+release asset, see [rootfs/graphics-runtime/README.md](../../rootfs/graphics-runtime/README.md).
 
 `docs/omarchy/tools/build-chain.sh` packages and verifies the desktop image before
 assembling the APK; `--no-repack` reuses generated assets. The application version

@@ -4,8 +4,8 @@
   "repositories": {
     "omarchy": {
       "url": "https://pkgs.omarchy.org/stable/aarch64/omarchy.db",
-      "sha256": "59a372b9214dd8dcdd72e5c1e157539b611f10b0dc3f56747612249d1c60d03a",
-      "bytes": 136828
+      "sha256": "4d1c69e23345c78e31d5fa6760179c5230a1436a6d273acb286a2f24a784834e",
+      "bytes": 142656
     },
     "core": {
       "url": "https://arm-stable-mirror.omarchy.org/aarch64/core/core.db",
@@ -221,12 +221,12 @@
     },
     {
       "name": "aquamarine",
-      "version": "0.16.0-1.3",
+      "version": "0.16.0-1.4",
       "repo": "omarchy",
-      "filename": "aquamarine-0.16.0-1.3-aarch64.pkg.tar.zst",
-      "url": "https://pkgs.omarchy.org/stable/aarch64/aquamarine-0.16.0-1.3-aarch64.pkg.tar.zst",
-      "sha256": "2934e0bde98f294504b8e702c8c7ed09189906be8ff31a271c7e1a7b061b1fb7",
-      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxMi+QAKCRDwE07mgMrFceVLAQC1WWgp8zwHkq3uJnOj/aO8FnNiqnwvxj0HMWr9vDSbRwEAnwCS1Hqt6rD+GkzQZJvV0243L/zNZtayQgKUFZ17aAc=",
+      "filename": "aquamarine-0.16.0-1.4-aarch64.pkg.tar.zst",
+      "url": "https://pkgs.omarchy.org/stable/aarch64/aquamarine-0.16.0-1.4-aarch64.pkg.tar.zst",
+      "sha256": "805f6b690bd41c5d8e1fb7d93103d7e94c7ef2b1d71a21495a13e3f3075825ae",
+      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxZbaQAKCRDwE07mgMrFcWPhAQDnJT8fZG+TXqnL+4h49kI2x9GQOYJFZKCFKIUwLtnhRwEAlxunYyPE+bC9AxFLDhfrBmlhBwILqeRKPlFkXGyq2Qg=",
       "dependencies": [
         "libgcc",
         "libstdc++",
@@ -654,12 +654,12 @@
     },
     {
       "name": "chromium",
-      "version": "158.0.8127.107-2",
+      "version": "159.0.8154.58-3",
       "repo": "omarchy",
-      "filename": "chromium-158.0.8127.107-2-aarch64.pkg.tar.zst",
-      "url": "https://pkgs.omarchy.org/stable/aarch64/chromium-158.0.8127.107-2-aarch64.pkg.tar.zst",
-      "sha256": "d881ac53b76975302270b5f7da5873c3169322f354050de9b6b341dd1051b98c",
-      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxB+1gAKCRDwE07mgMrFcUxFAQDZhB9bsRvgGksdcCAOYHU9T6U2kGAcojEFojyIYOJeagEA7WyH1JGow3XUK8TY1tKaBM123U1c++CCGhljjdSwsQU=",
+      "filename": "chromium-159.0.8154.58-3-aarch64.pkg.tar.zst",
+      "url": "https://pkgs.omarchy.org/stable/aarch64/chromium-159.0.8154.58-3-aarch64.pkg.tar.zst",
+      "sha256": "9fa3bcb13ff59125fe419fdb05343e386e2c31c35da2e657c7db7fb4d848a88b",
+      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxnY2QAKCRDwE07mgMrFcakEAQCBHiB8ajDOLUgoGkB4Y16/2JlshVMqHjtiRg5q7a2ROQEApaPCqVBWUsbqt4DOaTlNNpj/tN4YkwM03+LILPEGSgY=",
       "dependencies": [
         "alsa-lib",
         "at-spi2-core",
@@ -1379,12 +1379,12 @@
     },
     {
       "name": "folio",
-      "version": "0.8.4-1",
+      "version": "0.8.7-1",
       "repo": "omarchy",
-      "filename": "folio-0.8.4-1-aarch64.pkg.tar.zst",
-      "url": "https://pkgs.omarchy.org/stable/aarch64/folio-0.8.4-1-aarch64.pkg.tar.zst",
-      "sha256": "287093cfed650d5c7bb0bf0da2c00411789b215bc0678c86188a521d2260de95",
-      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxMsUwAKCRDwE07mgMrFcbQZAQCcAVoavia2qv7GuFpiWSxRz4VK9JYaNotOxQjEwiuG8wEAgZX7bOL8x4+4zhqC93Z8N57Ie2zhLz+zYm+nuYHJdQc=",
+      "filename": "folio-0.8.7-1-aarch64.pkg.tar.zst",
+      "url": "https://pkgs.omarchy.org/stable/aarch64/folio-0.8.7-1-aarch64.pkg.tar.zst",
+      "sha256": "01f769364f912d7f688ed490af4897df3c869ab7d143cc37635d29c361169fb8",
+      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxncWAAKCRDwE07mgMrFcfAHAQCtW8d3n90HP5TWrmD99WghbEJ9vbvF1g81LFvuBryHKgEA9xgasJSYZMXcw0XlCoiqszPttfXhTa2liUbXxEeBNg8=",
       "dependencies": [
         "glib2",
         "hicolor-icon-theme",
@@ -2833,12 +2833,12 @@
     },
     {
       "name": "hyprland",
-      "version": "0.57.2-12",
+      "version": "0.57.2-12.1",
       "repo": "omarchy",
-      "filename": "hyprland-0.57.2-12-aarch64.pkg.tar.zst",
-      "url": "https://pkgs.omarchy.org/stable/aarch64/hyprland-0.57.2-12-aarch64.pkg.tar.zst",
-      "sha256": "d0cbc49893fb31827b9f46987e96a331fbba1712b8a0b317ce159a22ea1d5898",
-      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxMjZAAKCRDwE07mgMrFcR9HAP0VaqOtgfkUvUOEHrl3Bdn05xlrvCyh5HHXXavZPAutlAEAx3TcUZlazdgcu+nrgPslCoSDiFEYgZxQ/WrvL2VtYA4=",
+      "filename": "hyprland-0.57.2-12.1-aarch64.pkg.tar.zst",
+      "url": "https://pkgs.omarchy.org/stable/aarch64/hyprland-0.57.2-12.1-aarch64.pkg.tar.zst",
+      "sha256": "0ef1669a9f27bfe4c27aeffd1ff583ae989bc7ec256c8b728df0bc6399d8ea4c",
+      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxna6QAKCRDwE07mgMrFcSFgAQDDoji1MvtsolAEKo/YSGQwfz7DyNkImuG2lp8brzGsQgD+N0nXVTxroS2IHGsiyRiZbZgGQ/LgNkW6v2Vn2rJoAAU=",
       "dependencies": [
         "cairo",
         "aquamarine>=0.16.0-1.2",
@@ -7676,22 +7676,22 @@
     },
     {
       "name": "omarchy-keyring",
-      "version": "20261203-1",
+      "version": "20261203-2",
       "repo": "omarchy",
-      "filename": "omarchy-keyring-20261203-1-any.pkg.tar.zst",
-      "url": "https://pkgs.omarchy.org/stable/aarch64/omarchy-keyring-20261203-1-any.pkg.tar.zst",
-      "sha256": "ff593d83b09465e7424e7d1f7be8a4892e9ddd677d95ffb849d2f4c9a896ad95",
-      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxH5mwAKCRDwE07mgMrFccuIAPwMXLu+PHdENpwNoc8UFzJe82LiZjVXNw1Wmp4U+YQ1+wD/YObm4Pe0LTaqU8eLp3JakHGWQtVRe70Il+Z1LZZVwwA=",
+      "filename": "omarchy-keyring-20261203-2-any.pkg.tar.zst",
+      "url": "https://pkgs.omarchy.org/stable/aarch64/omarchy-keyring-20261203-2-any.pkg.tar.zst",
+      "sha256": "a931412ec90e676bba5c22d3a17435df47850e6e5664c23e24daec83446998ab",
+      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxka9wAKCRDwE07mgMrFcU87AP4iPfoq+desw4mYq9PkXdAVNtbhoDvsDxq81MM9scaJHgEAjYqdz6WJIHDNc4ztPAPk1P84tcJ9Ko+Y+NOWVmUUtAM=",
       "dependencies": []
     },
     {
       "name": "omarchy-nvim",
-      "version": "2026.9.21-6",
+      "version": "2026.9.21-8",
       "repo": "omarchy",
-      "filename": "omarchy-nvim-2026.9.21-6-any.pkg.tar.zst",
-      "url": "https://pkgs.omarchy.org/stable/aarch64/omarchy-nvim-2026.9.21-6-any.pkg.tar.zst",
-      "sha256": "77a75114117b57f6052c1d84e436b609db359604ae0441301908057e9053bd13",
-      "signature": "iHQEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxMjwwAKCRDwE07mgMrFcckqAQDFfJlLLkX0JcX922qGpzHy1KyPRD8h7WBTJU49e7dw4wD1EaywNNneflnfi8HS5BVfr/7EfKcCONQ29nY6QNCGAg==",
+      "filename": "omarchy-nvim-2026.9.21-8-aarch64.pkg.tar.zst",
+      "url": "https://pkgs.omarchy.org/stable/aarch64/omarchy-nvim-2026.9.21-8-aarch64.pkg.tar.zst",
+      "sha256": "34779451c14509bba3c10ebc887f44c01888f44156992531d2b3d0083ba51317",
+      "signature": "iHUEABYKAB0WIQRA37Yw/0K8/7BHBGzwE07mgMrFcQUCaxSywQAKCRDwE07mgMrFcb0wAQDoVDjo7gTqJkGzAbmIl62MYaaNQW5tQB7hh6S0RZPn/gEAof1L3lNYSxDQeyY0x7vt5OlCZdDmAKZ1NsXnm87l4wk=",
       "dependencies": [
         "neovim>=0.9.0",
         "git"
