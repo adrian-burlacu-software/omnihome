@@ -42,9 +42,9 @@ looknfeel="$config/hypr/looknfeel.lua"
 plugin_dir="$config/omarchy/plugins"
 vendor="$etc/omamobile"
 
-plugin_ids="omamobile.bar omamobile.quicksettings omamobile.launcher omamobile.back omamobile.switcher"
-panel_ids="omamobile.quicksettings omamobile.launcher omamobile.back omamobile.switcher"
-helper_names="omamobile-launch omamobile-home omamobile-browser-setup omamobile-cell-watch omamobile-call-watch"
+plugin_ids="omamobile.bar omamobile.home omamobile.quicksettings omamobile.launcher omamobile.back omamobile.switcher"
+panel_ids="omamobile.home omamobile.quicksettings omamobile.launcher omamobile.back omamobile.switcher"
+helper_names="omamobile-launch omamobile-home omamobile-widget omamobile-browser-setup omamobile-cell-watch omamobile-call-watch"
 
 # The touch-sized theme pass, as section/key/value: a 44 logical px bar, 16 px
 # base type, 44 px control rows. All are shell.toml keys the shell documents
@@ -222,7 +222,7 @@ shell_json_apply() { # mobile|desktop
     local tmp
     tmp="$(mktemp "$state/shell.json.XXXXXX")" || return 1
     jq -S --arg bar "omamobile.bar" --arg qs "omamobile.quicksettings" \
-      --argjson panels '["omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' '
+      --argjson panels '["omamobile.home","omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' '
       .version = (.version // 1)
       | .bar = ((.bar // {}) + {id: $bar, quickSettings: $qs})
       | .plugins = (((.plugins // []) + ($panels | map({id: .}))) | unique_by(.id))
@@ -232,7 +232,7 @@ shell_json_apply() { # mobile|desktop
     else
       chmod --reference="$shell_json" "$tmp" 2>/dev/null || true
       mv -f "$tmp" "$shell_json" || return 1
-      log "shell.json: bar.id=omamobile.bar, four panels enabled"
+      log "shell.json: bar.id=omamobile.bar, five panels enabled"
     fi
   else
     local prior
@@ -244,7 +244,7 @@ shell_json_apply() { # mobile|desktop
     local tmp
     tmp="$(mktemp "$state/shell.json.XXXXXX")" || return 1
     jq -S --argjson prior "$prior" \
-      --argjson panels '["omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' '
+      --argjson panels '["omamobile.home","omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' '
       .bar = (.bar // {})
       | (if .bar.id == "omamobile.bar" then
            (if $prior.id == null then del(.bar.id) else .bar.id = $prior.id end)
