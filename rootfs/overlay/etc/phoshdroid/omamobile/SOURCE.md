@@ -39,6 +39,7 @@ stands on hardware, systemd or a service proot does not have (see the R5 researc
 | `bin/omamobile-call-watch` | stub; no `omatel-agent` and no systemd user units. Same reason. |
 | `SOURCE.md` | this file |
 | `plugins/omdroid.android/` | Shared Android state reader, Qt-translatable labels, and bounded settings request helper. Android owns the hardware hidden by proot. The desktop network adapter also consumes its Wi-Fi state, distinguishing connected, disconnected, off and unknown observations. The desktop Bluetooth adapter reuses the bundled panel with bounded Android device observations, optional Nearby devices access, timed discovery, system-confirmed pairing, and Android-managed profile controls. |
+| `plugins/omdroid.store/` | Omdroid-native touch-friendly App Store (`Store.qml`, `StoreModel.js`, `store-backend.py`, `catalog.json`, `omdroid-store.desktop`, `omdroid-store.svg`). Enabled in both mobile and desktop modes, backed by pacman sync/local DBs, optional AppStream XML, curated ARM64 apps & Web Apps, optional AUR RPC v5 search, and streaming `sudo pacman`/`yay` transactions. |
 ### Changed upstream files
 
 One line per upstream file Omdroid edits, with the device evidence that forced it

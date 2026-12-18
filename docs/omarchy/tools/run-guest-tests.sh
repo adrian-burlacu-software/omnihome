@@ -21,6 +21,8 @@ tests=(
   "ime-transport:python3 $here/test_ime_transport.py"
   "mobile-qs:python3 $here/test_mobile_quicksettings.py"
   "mobile-widgets:python3 $here/test_mobile_widgets.py"
+  "store-backend:python3 $here/test_store_backend.py"
+  "store-plugin:python3 $here/test_store_plugin.py"
   "omamobile-launch:python3 $here/test_omamobile_launch.py"
   "bwrap-overlay:python3 $here/test_bwrap_overlay.py"
   "uwsm-launch:python3 $here/test_uwsm_launch.py"
