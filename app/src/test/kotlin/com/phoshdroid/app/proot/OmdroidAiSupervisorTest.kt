@@ -395,6 +395,7 @@ class OmdroidAiSupervisorTest {
                 useRealProxy = false,
                 llamaShimBody =
                     """
+                    trap '' TERM
                     echo x >> "${'$'}HOME/llama-launches"
                     # Wait until release marker exists, then die with SIGKILL (exit 137)
                     # to simulate a crash racing with an in-flight release.

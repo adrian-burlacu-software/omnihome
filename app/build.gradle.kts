@@ -63,8 +63,8 @@ android {
         applicationId = "com.phoshdroid.app"
         minSdk = 31
         targetSdk = 35
-        versionCode = 38
-        versionName = "0.0.38-alpha"
+        versionCode = 39
+        versionName = "0.0.39-alpha"
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
         // The generation of the guest-script overlay this APK carries in its assets, read from
         // rootfs/overlay/GENERATION above. A downloaded overlay is used only while its generation is higher,
