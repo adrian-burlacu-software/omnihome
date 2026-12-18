@@ -71,6 +71,21 @@ function fresh(state, key, now) {
   return typeof at === "number" && isFinite(at) && now >= at && now - at < TTL_MS
 }
 
+// Milliseconds until the earliest currently-fresh observation ages past TTL_MS,
+// or 0 when no field is fresh. Lets AndroidState arm a single-shot expiry timer
+// instead of waking every 3 s forever while the host keeps refreshing at 8 s.
+function nextExpiryMs(state, now) {
+  if (!state || state.schema !== 2 || !state.observed) return 0
+  var soonest = Infinity
+  Object.keys(state.observed).forEach(function(key) {
+    var at = state.observed[key]
+    if (typeof at !== "number" || !isFinite(at) || now < at) return
+    var remaining = (at + TTL_MS) - now
+    if (remaining > 0 && remaining < soonest) soonest = remaining
+  })
+  return soonest === Infinity ? 0 : Math.ceil(soonest)
+}
+
 // Connection state is independent of optional link metrics. Missing observations
 // must not turn into a disconnected/off claim.
 function wifiKind(state, now) {

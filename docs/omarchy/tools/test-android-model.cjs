@@ -162,6 +162,10 @@ assert.equal(torch.torchEnabled, true);
 assert.equal(model.fresh(torch, 'torchAvailable', 2000), true);
 assert.equal(model.fresh(torch, 'torchEnabled', 10999), true);
 assert.equal(model.fresh(torch, 'torchEnabled', 11000), false);
+assert.equal(model.nextExpiryMs(torch, 2000), 9000);
+assert.equal(model.nextExpiryMs(torch, 10999), 1);
+assert.equal(model.nextExpiryMs(torch, 11000), 0);
+assert.equal(model.nextExpiryMs({}, 2000), 0);
 for (const invalid of ['true', 1, null]) {
   const parsed = read({schema: 2, timestamp: 2000, observed: {torchAvailable: 1000, torchEnabled: 1000},
     torchAvailable: invalid, torchEnabled: invalid});

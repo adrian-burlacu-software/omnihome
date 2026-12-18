@@ -14,6 +14,12 @@ if [ "${OMDROID_MEM:-1}" = 0 ]; then
     echo "mem: OMDROID_MEM=0, restoring originals and starting nothing"
 fi
 
+# Omarchy 4.6+ decodes wallpapers at screen size upstream (Background.qml decodeSize),
+# so the legacy pre-4.6 QML sha256 patcher is only needed on older guest payloads.
+if [ "${OMDROID_MEM:-1}" != 0 ] && [ -f "${OMARCHY_PATH:-/usr/share/omarchy}/omdroid-platform" ]; then
+    exit 0
+fi
+
 # Quickshell files: patched copies over the image ones, originals kept beside them.
 if [ -f "$dir/qml-apply.sh" ]; then
     bash "$dir/qml-apply.sh" || echo "mem: qml-apply rc=$?"

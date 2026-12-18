@@ -32,7 +32,8 @@ class UwsmLaunchTests(unittest.TestCase):
                         ['--property', 'Description=two words', '-p', 'OOMPolicy=continue', '--'],
                         ['--property=OOMPolicy=continue', '--'],
                         ['-pOOMPolicy=continue', '-pDescription=two words', '--'],
-                        ['-pEnvironment=NAME=value', '--property=OnFailure=', '--']]:
+                        ['-pEnvironment=NAME=value', '--property=OnFailure=', '--'],
+                        ['-t', 'service', '-s', 'a', '-a', 'org.omarchy.webapp', '-T', '-S', '--']]:
             with self.subTest(options=options):
                 command = ['python3', '-c', 'import json,sys; print(json.dumps(sys.argv[1:]))',
                            '--app-id=org.omarchy.terminal', 'two words', '-p', '--', '']

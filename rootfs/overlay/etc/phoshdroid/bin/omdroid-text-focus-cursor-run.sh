@@ -81,13 +81,34 @@ newest_signature() {
 
 write_zero
 
+# Zero-fork pause via an unlinked O_RDWR FIFO: avoids spawning /usr/bin/sleep
+# every poll_s seconds for the lifetime of the session.
+wait_fd=""
+wait_fifo="$runtime/omdroid-cursor-wait.$$"
+if mkfifo "$wait_fifo" 2>/dev/null; then
+    if exec {wait_fd}<>"$wait_fifo" 2>/dev/null; then
+        rm -f "$wait_fifo"
+    else
+        rm -f "$wait_fifo"
+        wait_fd=""
+    fi
+fi
+
+pause_s() {
+    if [ -n "$wait_fd" ]; then
+        read -r -t "$1" -u "$wait_fd" || true
+    else
+        sleep "$1"
+    fi
+}
+
 while :; do
     waited=0
     sig=""
     while [ "$waited" -lt "$discover_s" ]; do
         sig="$(newest_signature || true)"
         [ -n "$sig" ] && break
-        sleep 1
+        pause_s 1
         waited=$((waited + 1))
     done
 
@@ -127,7 +148,7 @@ while :; do
 
         attempts=$((attempts + 1))
         echo "text-focus-cursor: load attempt $attempts/5 on $sig failed (rc=$rc): $load_out"
-        sleep "$poll_s"
+        pause_s "$poll_s"
     done
 
     if [ "$loaded" -ne 1 ]; then
@@ -138,7 +159,7 @@ while :; do
 
     sock="$runtime/hypr/$sig/.socket.sock"
     while [ -S "$sock" ]; do
-        sleep "$poll_s"
+        pause_s "$poll_s"
     done
 
     echo "text-focus-cursor: Hyprland instance $sig went away; resetting record and watching for restart"
