@@ -208,12 +208,14 @@ shell_json_apply() { # mobile|desktop
   [ -f "$shell_json" ] || return 0
   # No owned IDs and no saved mobile state means desktop has nothing to restore.
   # Escaped JSON may encode an owned ID, so leave those cases to jq.
-  if [ "$mode" = desktop ] && [ ! -f "$state/prior.shell-json" ]; then
+  if [ "$mode" = desktop ] && [ ! -f "$state/prior.shell-json" ] && [ ! -f "$vendor/plugins/omdroid.store/manifest.json" ]; then
     local contents
     contents="$(<"$shell_json")"
     if [[ "$contents" != *omamobile* && "$contents" != *\\* ]]; then return 0; fi
   fi
   command -v jq >/dev/null 2>&1 || { log "no jq; shell.json untouched"; return 1; }
+  local store_panels='[]'
+  [ -f "$vendor/plugins/omdroid.store/manifest.json" ] && store_panels='["omdroid.store"]'
   if [ "$mode" = "mobile" ]; then
     if [ ! -f "$state/prior.shell-json" ]; then
       jq -c '{id: (.bar.id // null), quickSettings: (.bar.quickSettings // null)}' \
@@ -222,17 +224,18 @@ shell_json_apply() { # mobile|desktop
     local tmp
     tmp="$(mktemp "$state/shell.json.XXXXXX")" || return 1
     jq -S --arg bar "omamobile.bar" --arg qs "omamobile.quicksettings" \
-      --argjson panels '["omamobile.home","omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' '
+      --argjson panels '["omamobile.home","omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' \
+      --argjson always "$store_panels" '
       .version = (.version // 1)
       | .bar = ((.bar // {}) + {id: $bar, quickSettings: $qs})
-      | .plugins = (((.plugins // []) + ($panels | map({id: .}))) | unique_by(.id))
+      | .plugins = (((.plugins // []) + (($panels + $always) | map({id: .}))) | unique_by(.id))
     ' "$shell_json" > "$tmp" || { rm -f "$tmp"; return 1; }
     if same_bytes "$tmp" "$shell_json"; then
       rm -f "$tmp"
     else
       chmod --reference="$shell_json" "$tmp" 2>/dev/null || true
       mv -f "$tmp" "$shell_json" || return 1
-      log "shell.json: bar.id=omamobile.bar, five panels enabled"
+      log "shell.json: bar.id=omamobile.bar, mobile panels enabled"
     fi
   else
     local prior
@@ -244,7 +247,8 @@ shell_json_apply() { # mobile|desktop
     local tmp
     tmp="$(mktemp "$state/shell.json.XXXXXX")" || return 1
     jq -S --argjson prior "$prior" \
-      --argjson panels '["omamobile.home","omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' '
+      --argjson panels '["omamobile.home","omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' \
+      --argjson always "$store_panels" '
       .bar = (.bar // {})
       | (if .bar.id == "omamobile.bar" then
            (if $prior.id == null then del(.bar.id) else .bar.id = $prior.id end)
@@ -254,7 +258,7 @@ shell_json_apply() { # mobile|desktop
             else .bar.quickSettings = $prior.quickSettings end)
          else . end)
       | (if .bar == {} then del(.bar) else . end)
-      | .plugins = ((.plugins // []) | map(select((.id as $i | $panels | index($i)) | not)))
+      | .plugins = ((((.plugins // []) | map(select((.id as $i | $panels | index($i)) | not))) + ($always | map({id: .}))) | unique_by(.id))
     ' "$shell_json" > "$tmp" || { rm -f "$tmp"; return 1; }
     if same_bytes "$tmp" "$shell_json"; then
       rm -f "$tmp"
@@ -421,6 +425,36 @@ LUA
 }
 
 # ------------------------------------------------------------- plugin links --
+
+link_store() {
+  local src="$vendor/plugins/omdroid.store" dst icon_dir desktop_dst icon_dst
+  [ -f "$src/manifest.json" ] || return 0
+  mkdir -p "$plugin_dir" "$apps_dir"
+  dst="$plugin_dir/omdroid.store"
+  if [ -L "$dst" ]; then
+    [ "$(readlink "$dst")" = "$src" ] || ln -sfn "$src" "$dst"
+  elif [ ! -e "$dst" ]; then
+    ln -s "$src" "$dst" && log "linked omdroid.store"
+  fi
+  if [ -f "$src/omdroid-store.desktop" ]; then
+    desktop_dst="$apps_dir/omdroid-store.desktop"
+    if [ -L "$desktop_dst" ]; then
+      [ "$(readlink "$desktop_dst")" = "$src/omdroid-store.desktop" ] || ln -sfn "$src/omdroid-store.desktop" "$desktop_dst"
+    elif [ ! -e "$desktop_dst" ]; then
+      ln -s "$src/omdroid-store.desktop" "$desktop_dst"
+    fi
+  fi
+  if [ -f "$src/omdroid-store.svg" ]; then
+    icon_dir="$home/.local/share/icons/hicolor/scalable/apps"
+    mkdir -p "$icon_dir"
+    icon_dst="$icon_dir/omdroid-store.svg"
+    if [ -L "$icon_dst" ]; then
+      [ "$(readlink "$icon_dst")" = "$src/omdroid-store.svg" ] || ln -sfn "$src/omdroid-store.svg" "$icon_dst"
+    elif [ ! -e "$icon_dst" ]; then
+      ln -s "$src/omdroid-store.svg" "$icon_dst"
+    fi
+  fi
+}
 
 link_plugins() {
   local id src dst
@@ -651,7 +685,9 @@ ui_cache_digest() {
       printf 'MISS:%s\n' "$looknfeel"
     fi
 
-    for p in "$toggles/screensaver-off" "$vendor/plugins/omdroid.android" "$plugin_dir/omdroid.android"; do
+    for p in "$toggles/screensaver-off" "$vendor/plugins/omdroid.android" "$plugin_dir/omdroid.android" \
+             "$vendor/plugins/omdroid.store/manifest.json" "$plugin_dir/omdroid.store" \
+             "$apps_dir/omdroid-store.desktop" "$home/.local/share/icons/hicolor/scalable/apps/omdroid-store.svg"; do
       if [ -L "$p" ]; then
         stat_paths+=("$p")
         [ -e "$p" ] && printf 'LOK:%s\n' "$p" || printf 'LBAD:%s\n' "$p"
@@ -820,6 +856,7 @@ case "$mode" in
     shell_json_apply mobile || failed=1
     looknfeel_apply mobile || failed=1
     link_plugins || failed=1
+    link_store || failed=1
     link_helpers || failed=1
     link_app_icons || failed=1
     screensaver_off || failed=1
@@ -829,6 +866,7 @@ case "$mode" in
     shell_json_apply desktop || failed=1
     looknfeel_apply desktop || failed=1
     unlink_plugins || failed=1
+    link_store || failed=1
     unlink_app_icons || failed=1
     screensaver_off || failed=1
     ;;
