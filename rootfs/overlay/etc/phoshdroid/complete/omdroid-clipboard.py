@@ -304,9 +304,21 @@ class Bridge:
     def run(self):
         fd = x11.XConnectionNumber(self.dpy)
         while True:
+            rfds = [fd]
+            wl_fd = self.wl.notify_fd() if self.wl else None
+            if wl_fd is not None:
+                rfds.append(wl_fd)
+            # With an event pipe from wl-paste --watch we sleep up to 5 s idle
+            # (0 Hz steady state) and still wake immediately on X11 or Wayland
+            # clipboard changes. Fall back to 0.25 s polling only if no pipe.
+            timeout = 5.0 if (wl_fd is not None or not self.wl) else 0.25
             try:
-                r, _, _ = select.select([fd], [], [], 0.05)
+                r, _, _ = select.select(rfds, [], [], timeout)
             except InterruptedError:
+                continue
+            except (OSError, ValueError):
+                if self.wl:
+                    self.wl.check()
                 continue
             while x11.XPending(self.dpy):
                 buf = ctypes.create_string_buffer(EVENT_BYTES)
@@ -321,7 +333,10 @@ class Bridge:
                         self.to_wayland(self.read_property())
                 elif self.xfixes_base is not None and etype == self.xfixes_base:
                     self.handle_x_changed()
-            self.pump_wl()
+            if wl_fd is not None and wl_fd in r:
+                self.wl.drain_notify()
+            if wl_fd is None or wl_fd in r or not r:
+                self.pump_wl()
 
 
 class WaylandWatch:
@@ -343,9 +358,36 @@ class WaylandWatch:
             pass
 
     def command(self):
-        sink = ('cat > "%s.new" && mv -f "%s.new" "%s"'
+        sink = ('cat > "%s.new" && mv -f "%s.new" "%s" && printf ".\\n"'
                 % (self.path, self.path, self.path))
         return ["wl-paste", "--watch", "sh", "-c", sink]
+
+    def notify_fd(self):
+        if self.proc is None or self.proc.stdout is None:
+            return None
+        try:
+            fd = self.proc.stdout.fileno()
+            return fd if fd >= 0 else None
+        except (OSError, ValueError):
+            return None
+
+    def drain_notify(self):
+        fd = self.notify_fd()
+        if fd is None:
+            return
+        try:
+            data = os.read(fd, 4096)
+            if not data:
+                # EOF: wl-paste exited; check() will restart it on backoff.
+                try:
+                    self.proc.stdout.close()
+                except OSError:
+                    pass
+                self.proc.stdout = None
+        except BlockingIOError:
+            pass
+        except OSError:
+            pass
 
     def start(self, wait):
         """The session's clipboard lives on Hyprland's socket, which is not the
@@ -358,7 +400,7 @@ class WaylandWatch:
                 env = dict(os.environ)
                 env["WAYLAND_DISPLAY"] = name
                 try:
-                    proc = subprocess.Popen(self.command(), stdout=subprocess.DEVNULL,
+                    proc = subprocess.Popen(self.command(), stdout=subprocess.PIPE,
                                             stderr=subprocess.DEVNULL, env=env)
                 except FileNotFoundError:
                     say("wl-paste is not installed; guest-to-Android copies are off")
@@ -370,10 +412,20 @@ class WaylandWatch:
                         break
                     time.sleep(0.05)
                 if proc.poll() is None:
+                    if proc.stdout is not None:
+                        try:
+                            os.set_blocking(proc.stdout.fileno(), False)
+                        except OSError:
+                            pass
                     self.proc = proc
                     self.display = name
                     say("wayland: watching %s" % name)
                     return True
+                if proc.stdout is not None:
+                    try:
+                        proc.stdout.close()
+                    except OSError:
+                        pass
             if time.time() >= deadline:
                 say("no Wayland compositor accepted wl-paste (tried %s)"
                     % ", ".join(self.candidates()))

@@ -7,6 +7,9 @@ import "AndroidModel.js" as Model
 Item {
   id: root
   readonly property bool hosted: Quickshell.env("OMARCHY_PROOT") === "1"
+  // Callers with a closed panel (QuickSettings) can set active: root.opened
+  // so no FileView watch or expiry timer runs while the panel is hidden.
+  property bool active: true
   property var snapshot: ({})
   property double now: Date.now()
   readonly property bool available: hosted && snapshot.schema === 2
@@ -34,21 +37,44 @@ Item {
     if (!hosted) return
     Quickshell.execDetached(["python3", String(Qt.resolvedUrl("android-control.py")).replace(/^file:\/\//, ""), page])
   }
+  function refresh() {
+    if (!hosted) return
+    data.reload()
+  }
+  function armExpiry() {
+    expiryTimer.stop()
+    if (!hosted || !active) return
+    var ms = Model.nextExpiryMs(root.snapshot, root.now)
+    if (ms > 0) {
+      expiryTimer.interval = Math.max(250, ms + 50)
+      expiryTimer.start()
+    }
+  }
+  onActiveChanged: {
+    if (hosted && active) {
+      root.now = Date.now()
+      data.reload()
+      armExpiry()
+    } else {
+      expiryTimer.stop()
+    }
+  }
   FileView {
     id: data
-    path: root.hosted ? "/tmp/omdroid-android/state.json" : ""
-    watchChanges: root.hosted
+    path: root.hosted && root.active ? "/tmp/omdroid-android/state.json" : ""
+    watchChanges: root.hosted && root.active
     onFileChanged: reload()
-    onLoaded: { root.now = Date.now(); root.snapshot = Model.parse(text()) }
-    onLoadFailed: root.snapshot = ({})
+    onLoaded: { root.now = Date.now(); root.snapshot = Model.parse(text()); root.armExpiry() }
+    onLoadFailed: { root.snapshot = ({}); expiryTimer.stop() }
   }
+  // Single-shot timer armed for the earliest field's TTL deadline: never fires
+  // while the host keeps publishing every 8 s, eliminating 3 s idle wakeups.
   Timer {
-    interval: 3000
-    repeat: true
-    running: root.hosted
-    // The file's own watch reloads it. The timer only ages the readings, which is what makes a
-    // field expire when the host has stopped publishing (contract section 13) - one timer, no
-    // re-parse per tick.
-    onTriggered: root.now = Date.now()
+    id: expiryTimer
+    repeat: false
+    onTriggered: {
+      root.now = Date.now()
+      root.armExpiry()
+    }
   }
 }

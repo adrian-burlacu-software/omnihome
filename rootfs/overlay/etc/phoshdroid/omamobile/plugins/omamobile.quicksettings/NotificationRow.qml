@@ -167,7 +167,7 @@ Item {
       target: row
       property: "swipeOffset"
       to: swipeAnimation.to
-      duration: swipeAnimation.dismiss ? 140 : 200
+      duration: Style.duration(swipeAnimation.dismiss ? 140 : 200)
       easing.type: swipeAnimation.dismiss ? Easing.InQuad : Easing.OutBack
     }
     ScriptAction {
@@ -183,7 +183,7 @@ Item {
       target: row
       property: "fold"
       to: 0
-      duration: 160
+      duration: Style.duration(160)
       easing.type: Easing.OutCubic
     }
     ScriptAction {

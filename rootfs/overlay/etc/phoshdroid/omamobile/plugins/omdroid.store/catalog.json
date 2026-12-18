@@ -1,0 +1,321 @@
+{
+  "version": 1,
+  "categories": [
+    { "id": "all", "label": "All", "glyph": "󰀻" },
+    { "id": "omarchy", "label": "Omarchy", "glyph": "󰣇" },
+    { "id": "productivity", "label": "Productivity", "glyph": "󰈙" },
+    { "id": "creative", "label": "Creative", "glyph": "󰏘" },
+    { "id": "browsers", "label": "Browsers", "glyph": "󰖟" },
+    { "id": "developer", "label": "Developer", "glyph": "󰨞" },
+    { "id": "media", "label": "Media", "glyph": "󰎁" },
+    { "id": "utilities", "label": "Utilities", "glyph": "󰒓" }
+  ],
+  "featured": [
+    {
+      "id": "omawrite",
+      "name": "Omawrite",
+      "category": "omarchy",
+      "glyph": "󰏫",
+      "summary": "Fast distraction-free Markdown and note writer built for Omarchy.",
+      "repo": "omarchy",
+      "desktopIds": ["omawrite", "org.omarchy.omawrite"]
+    },
+    {
+      "id": "omacalc",
+      "name": "Omacalc",
+      "category": "omarchy",
+      "glyph": "󰪚",
+      "summary": "Clean native calculator following your live Omarchy theme.",
+      "repo": "omarchy",
+      "desktopIds": ["omacalc", "org.omarchy.omacalc"]
+    },
+    {
+      "id": "omacut",
+      "name": "Omacut",
+      "category": "creative",
+      "glyph": "󰕧",
+      "summary": "Lightweight video trimmer and editor native to Omarchy.",
+      "repo": "omarchy",
+      "desktopIds": ["omacut", "org.omarchy.omacut"]
+    },
+    {
+      "id": "folio",
+      "name": "Folio",
+      "category": "omarchy",
+      "glyph": "󰉋",
+      "summary": "Native Omarchy file manager with keyboard and touch navigation.",
+      "repo": "omarchy",
+      "desktopIds": ["folio", "org.omarchy.folio"]
+    },
+    {
+      "id": "omaview",
+      "name": "Omaview",
+      "category": "media",
+      "glyph": "󰋩",
+      "summary": "Fast image and document viewer styled for Omarchy.",
+      "repo": "omarchy",
+      "desktopIds": ["omaview", "org.omarchy.omaview"]
+    },
+    {
+      "id": "hype",
+      "name": "Hype",
+      "category": "omarchy",
+      "glyph": "󰐊",
+      "summary": "Slide deck and presentation tool native to Omarchy.",
+      "repo": "omarchy",
+      "desktopIds": ["hype", "org.omarchy.hype"]
+    },
+    {
+      "id": "plain",
+      "name": "Plain",
+      "category": "productivity",
+      "glyph": "󰈔",
+      "summary": "Minimal plain-text editor built for speed and focus.",
+      "repo": "omarchy",
+      "desktopIds": ["plain", "org.omarchy.plain"]
+    },
+    {
+      "id": "signed",
+      "name": "Signed",
+      "category": "productivity",
+      "glyph": "󰷈",
+      "summary": "PDF reader and document signing app for Omarchy.",
+      "repo": "omarchy",
+      "desktopIds": ["signed", "org.omarchy.signed"]
+    },
+    {
+      "id": "chromium",
+      "name": "Chromium",
+      "category": "browsers",
+      "glyph": "󰊯",
+      "summary": "Open-source web browser powering Omarchy Web Apps.",
+      "repo": "omarchy",
+      "desktopIds": ["chromium"]
+    },
+    {
+      "id": "firefox",
+      "name": "Firefox",
+      "category": "browsers",
+      "glyph": "󰈹",
+      "summary": "Independent, privacy-focused desktop web browser.",
+      "repo": "extra",
+      "desktopIds": ["firefox"]
+    },
+    {
+      "id": "libreoffice-fresh",
+      "name": "LibreOffice",
+      "category": "productivity",
+      "glyph": "󰏆",
+      "summary": "Full desktop office suite: Writer, Calc, and Impress.",
+      "repo": "extra",
+      "desktopIds": ["libreoffice-startcenter", "libreoffice-writer"]
+    },
+    {
+      "id": "xournalpp",
+      "name": "Xournal++",
+      "category": "productivity",
+      "glyph": "󰙏",
+      "summary": "Handwriting, stylus notes, and PDF annotation app.",
+      "repo": "extra",
+      "desktopIds": ["com.github.xournalpp.xournalpp"]
+    },
+    {
+      "id": "evince",
+      "name": "Document Viewer",
+      "category": "productivity",
+      "glyph": "󰈦",
+      "summary": "Fast PDF, PostScript, and DjVu document reader.",
+      "repo": "extra",
+      "desktopIds": ["org.gnome.Evince"]
+    },
+    {
+      "id": "thunderbird",
+      "name": "Thunderbird",
+      "category": "productivity",
+      "glyph": "󰇮",
+      "summary": "Full-featured email, calendar, and RSS client.",
+      "repo": "extra",
+      "desktopIds": ["org.mozilla.Thunderbird", "thunderbird"]
+    },
+    {
+      "id": "gimp",
+      "name": "GIMP",
+      "category": "creative",
+      "glyph": "󰏘",
+      "summary": "GNU Image Manipulation Program for photo editing and graphics.",
+      "repo": "extra",
+      "desktopIds": ["gimp"]
+    },
+    {
+      "id": "inkscape",
+      "name": "Inkscape",
+      "category": "creative",
+      "glyph": "󰕙",
+      "summary": "Professional SVG vector graphics editor.",
+      "repo": "extra",
+      "desktopIds": ["org.inkscape.Inkscape"]
+    },
+    {
+      "id": "krita",
+      "name": "Krita",
+      "category": "creative",
+      "glyph": "󰃣",
+      "summary": "Digital painting and illustration studio great with styluses.",
+      "repo": "extra",
+      "desktopIds": ["org.kde.krita"]
+    },
+    {
+      "id": "mpv",
+      "name": "mpv",
+      "category": "media",
+      "glyph": "󰐌",
+      "summary": "Minimal, high-performance media player.",
+      "repo": "extra",
+      "desktopIds": ["mpv"]
+    },
+    {
+      "id": "vlc",
+      "name": "VLC",
+      "category": "media",
+      "glyph": "󰕼",
+      "summary": "Versatile multimedia player supporting almost every format.",
+      "repo": "extra",
+      "desktopIds": ["vlc"]
+    },
+    {
+      "id": "audacity",
+      "name": "Audacity",
+      "category": "media",
+      "glyph": "󰕾",
+      "summary": "Multi-track audio recorder and editor.",
+      "repo": "extra",
+      "desktopIds": ["audacity"]
+    },
+    {
+      "id": "loupe",
+      "name": "Image Viewer",
+      "category": "media",
+      "glyph": "󰋫",
+      "summary": "Touch-friendly GNOME image viewer with pinch-to-zoom.",
+      "repo": "extra",
+      "desktopIds": ["org.gnome.Loupe"]
+    },
+    {
+      "id": "neovim",
+      "name": "Neovim",
+      "category": "developer",
+      "glyph": "",
+      "summary": "Hyperextensible terminal-based code editor.",
+      "repo": "extra",
+      "desktopIds": ["nvim"]
+    },
+    {
+      "id": "helix",
+      "name": "Helix",
+      "category": "developer",
+      "glyph": "󰅩",
+      "summary": "Modern modal code editor with built-in LSP and tree-sitter.",
+      "repo": "extra",
+      "desktopIds": ["Helix"]
+    },
+    {
+      "id": "lazygit",
+      "name": "Lazygit",
+      "category": "developer",
+      "glyph": "󰊢",
+      "summary": "Interactive terminal UI for Git workflows.",
+      "repo": "extra",
+      "desktopIds": []
+    },
+    {
+      "id": "github-cli",
+      "name": "GitHub CLI",
+      "category": "developer",
+      "glyph": "󰊤",
+      "summary": "Manage pull requests, issues, and releases from the terminal.",
+      "repo": "extra",
+      "desktopIds": []
+    },
+    {
+      "id": "btop",
+      "name": "Activity Monitor (btop)",
+      "category": "utilities",
+      "glyph": "󰍛",
+      "summary": "Visual CPU, memory, disk, and process monitor.",
+      "repo": "extra",
+      "desktopIds": ["Activity Monitor", "btop"]
+    },
+    {
+      "id": "meld",
+      "name": "Meld",
+      "category": "developer",
+      "glyph": "󰦓",
+      "summary": "Visual diff and merge tool for files and Git repos.",
+      "repo": "extra",
+      "desktopIds": ["org.gnome.Meld"]
+    },
+    {
+      "id": "gnome-clocks",
+      "name": "Clocks",
+      "category": "utilities",
+      "glyph": "󰥔",
+      "summary": "World clocks, alarms, stopwatch, and countdown timers.",
+      "repo": "extra",
+      "desktopIds": ["org.gnome.clocks"]
+    },
+    {
+      "id": "gnome-maps",
+      "name": "Maps",
+      "category": "utilities",
+      "glyph": "󰍎",
+      "summary": "OpenStreetMap desktop maps and route planner.",
+      "repo": "extra",
+      "desktopIds": ["org.gnome.Maps"]
+    },
+    {
+      "id": "baobab",
+      "name": "Disk Usage",
+      "category": "utilities",
+      "glyph": "󰋊",
+      "summary": "Visual folder-size analyzer for reclaiming storage.",
+      "repo": "extra",
+      "desktopIds": ["org.gnome.baobab"]
+    },
+    {
+      "id": "telegram-desktop",
+      "name": "Telegram",
+      "category": "browsers",
+      "glyph": "󰔁",
+      "summary": "Fast native desktop messaging app.",
+      "repo": "extra",
+      "desktopIds": ["org.telegram.desktop"]
+    },
+    {
+      "id": "foot",
+      "name": "Foot Terminal",
+      "category": "developer",
+      "glyph": "󰆍",
+      "summary": "Fast, lightweight Wayland terminal emulator.",
+      "repo": "extra",
+      "desktopIds": ["foot"]
+    }
+  ],
+  "webapps": [
+    { "name": "X", "url": "https://x.com/", "icon": "x", "category": "browsers", "glyph": "󰇷", "summary": "X (Twitter) as a standalone window." },
+    { "name": "YouTube", "url": "https://youtube.com/", "icon": "youtube", "category": "media", "glyph": "󰗃", "summary": "Watch videos in a dedicated full-screen app window." },
+    { "name": "ChatGPT", "url": "https://chatgpt.com/", "icon": "chatgpt", "category": "productivity", "glyph": "󰚩", "summary": "OpenAI ChatGPT desktop web app." },
+    { "name": "Claude", "url": "https://claude.ai/", "icon": "claude", "category": "productivity", "glyph": "󰧑", "summary": "Anthropic Claude assistant web app." },
+    { "name": "GitHub", "url": "https://github.com/", "icon": "github", "category": "developer", "glyph": "󰊤", "summary": "Repositories, pull requests, and issues." },
+    { "name": "WhatsApp", "url": "https://web.whatsapp.com/", "icon": "whatsapp", "category": "browsers", "glyph": "󰖣", "summary": "WhatsApp Web messaging window." },
+    { "name": "Discord", "url": "https://discord.com/app", "icon": "discord", "category": "browsers", "glyph": "󰙯", "summary": "Voice, chat, and community servers." },
+    { "name": "Spotify", "url": "https://open.spotify.com/", "icon": "spotify", "category": "media", "glyph": "󰓇", "summary": "Stream music and podcasts." },
+    { "name": "Gmail", "url": "https://mail.google.com/", "icon": "gmail", "category": "productivity", "glyph": "󰊫", "summary": "Google Mail in its own app window." },
+    { "name": "Google Docs", "url": "https://docs.google.com/", "icon": "google-docs", "category": "productivity", "glyph": "󰈙", "summary": "Cloud documents and real-time collaboration." },
+    { "name": "Google Maps", "url": "https://maps.google.com/", "icon": "google-maps", "category": "utilities", "glyph": "󰍎", "summary": "Maps, directions, and local places." },
+    { "name": "Reddit", "url": "https://www.reddit.com/", "icon": "reddit", "category": "browsers", "glyph": "󰑍", "summary": "Communities and discussions." },
+    { "name": "Netflix", "url": "https://www.netflix.com/", "icon": "netflix", "category": "media", "glyph": "󰝆", "summary": "Streaming movies and series." },
+    { "name": "Notion", "url": "https://www.notion.so/", "icon": "notion", "category": "productivity", "glyph": "󰠮", "summary": "Notes, wikis, and project workspaces." },
+    { "name": "Linear", "url": "https://linear.app/", "icon": "linear", "category": "developer", "glyph": "󰄬", "summary": "Fast issue tracking for software teams." },
+    { "name": "Figma", "url": "https://www.figma.com/", "icon": "figma", "category": "creative", "glyph": "󰏘", "summary": "Collaborative interface design tool." }
+  ]
+}

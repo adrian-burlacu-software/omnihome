@@ -42,9 +42,9 @@ looknfeel="$config/hypr/looknfeel.lua"
 plugin_dir="$config/omarchy/plugins"
 vendor="$etc/omamobile"
 
-plugin_ids="omamobile.bar omamobile.quicksettings omamobile.launcher omamobile.back omamobile.switcher"
-panel_ids="omamobile.quicksettings omamobile.launcher omamobile.back omamobile.switcher"
-helper_names="omamobile-launch omamobile-home omamobile-browser-setup omamobile-cell-watch omamobile-call-watch"
+plugin_ids="omamobile.bar omamobile.home omamobile.quicksettings omamobile.launcher omamobile.back omamobile.switcher"
+panel_ids="omamobile.home omamobile.quicksettings omamobile.launcher omamobile.back omamobile.switcher"
+helper_names="omamobile-launch omamobile-home omamobile-widget omamobile-browser-setup omamobile-cell-watch omamobile-call-watch"
 
 # The touch-sized theme pass, as section/key/value: a 44 logical px bar, 16 px
 # base type, 44 px control rows. All are shell.toml keys the shell documents
@@ -208,12 +208,14 @@ shell_json_apply() { # mobile|desktop
   [ -f "$shell_json" ] || return 0
   # No owned IDs and no saved mobile state means desktop has nothing to restore.
   # Escaped JSON may encode an owned ID, so leave those cases to jq.
-  if [ "$mode" = desktop ] && [ ! -f "$state/prior.shell-json" ]; then
+  if [ "$mode" = desktop ] && [ ! -f "$state/prior.shell-json" ] && [ ! -f "$vendor/plugins/omdroid.store/manifest.json" ]; then
     local contents
     contents="$(<"$shell_json")"
     if [[ "$contents" != *omamobile* && "$contents" != *\\* ]]; then return 0; fi
   fi
   command -v jq >/dev/null 2>&1 || { log "no jq; shell.json untouched"; return 1; }
+  local store_panels='[]'
+  [ -f "$vendor/plugins/omdroid.store/manifest.json" ] && store_panels='["omdroid.store"]'
   if [ "$mode" = "mobile" ]; then
     if [ ! -f "$state/prior.shell-json" ]; then
       jq -c '{id: (.bar.id // null), quickSettings: (.bar.quickSettings // null)}' \
@@ -222,17 +224,18 @@ shell_json_apply() { # mobile|desktop
     local tmp
     tmp="$(mktemp "$state/shell.json.XXXXXX")" || return 1
     jq -S --arg bar "omamobile.bar" --arg qs "omamobile.quicksettings" \
-      --argjson panels '["omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' '
+      --argjson panels '["omamobile.home","omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' \
+      --argjson always "$store_panels" '
       .version = (.version // 1)
       | .bar = ((.bar // {}) + {id: $bar, quickSettings: $qs})
-      | .plugins = (((.plugins // []) + ($panels | map({id: .}))) | unique_by(.id))
+      | .plugins = (((.plugins // []) + (($panels + $always) | map({id: .}))) | unique_by(.id))
     ' "$shell_json" > "$tmp" || { rm -f "$tmp"; return 1; }
     if same_bytes "$tmp" "$shell_json"; then
       rm -f "$tmp"
     else
       chmod --reference="$shell_json" "$tmp" 2>/dev/null || true
       mv -f "$tmp" "$shell_json" || return 1
-      log "shell.json: bar.id=omamobile.bar, four panels enabled"
+      log "shell.json: bar.id=omamobile.bar, mobile panels enabled"
     fi
   else
     local prior
@@ -244,7 +247,8 @@ shell_json_apply() { # mobile|desktop
     local tmp
     tmp="$(mktemp "$state/shell.json.XXXXXX")" || return 1
     jq -S --argjson prior "$prior" \
-      --argjson panels '["omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' '
+      --argjson panels '["omamobile.home","omamobile.quicksettings","omamobile.launcher","omamobile.back","omamobile.switcher"]' \
+      --argjson always "$store_panels" '
       .bar = (.bar // {})
       | (if .bar.id == "omamobile.bar" then
            (if $prior.id == null then del(.bar.id) else .bar.id = $prior.id end)
@@ -254,7 +258,7 @@ shell_json_apply() { # mobile|desktop
             else .bar.quickSettings = $prior.quickSettings end)
          else . end)
       | (if .bar == {} then del(.bar) else . end)
-      | .plugins = ((.plugins // []) | map(select((.id as $i | $panels | index($i)) | not)))
+      | .plugins = ((((.plugins // []) | map(select((.id as $i | $panels | index($i)) | not))) + ($always | map({id: .}))) | unique_by(.id))
     ' "$shell_json" > "$tmp" || { rm -f "$tmp"; return 1; }
     if same_bytes "$tmp" "$shell_json"; then
       rm -f "$tmp"
@@ -273,16 +277,69 @@ shell_json_apply() { # mobile|desktop
 
 look_begin='-- >>> omdroid mobile ui >>>'
 look_end='-- <<< omdroid mobile ui <<<'
+perf_begin='-- >>> omdroid perf ui >>>'
+perf_end='-- <<< omdroid perf ui <<<'
+
+desktop_disable_animations() {
+  [ "${OMDROID_ANIMATIONS:-0}" != "1" ] && { [ "${OMDROID_GPU:-}" = "software" ] || [ "${OMDROID_LOW_MEM:-0}" = "1" ]; }
+}
+
+apply_marked_block() { # file begin end block_content_file
+  local file="$1" begin="$2" end="$3" block="$4" tmp
+  tmp="$(mktemp "$state/looknfeel.lua.XXXXXX")" || return 1
+  awk -v begin="$begin" -v end="$end" -v blockfile="$block" '
+    function emit_block(line) {
+      while ((getline line < blockfile) > 0) print line
+      close(blockfile)
+    }
+    $0 == begin {
+      if (!replaced) {
+        emit_block()
+        replaced = 1
+      }
+      skip = 1
+      next
+    }
+    $0 == end { skip = 0; next }
+    !skip { print }
+    END {
+      if (!replaced) emit_block()
+    }
+  ' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
+  if same_bytes "$tmp" "$file"; then
+    rm -f "$tmp"
+    return 2
+  fi
+  chmod --reference="$file" "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$file"
+}
+
+remove_marked_block() { # file begin end
+  local file="$1" begin="$2" end="$3" contents tmp
+  [ -f "$file" ] || return 2
+  contents="$(<"$file")"
+  if [[ "$contents" != *"$begin"* ]]; then
+    return 2
+  fi
+  tmp="$(mktemp "$state/looknfeel.lua.XXXXXX")" || return 1
+  awk -v begin="$begin" -v end="$end" '
+    $0 == begin { skip = 1; next }
+    $0 == end { skip = 0; next }
+    !skip { print }
+  ' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
+  chmod --reference="$file" "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$file"
+}
 
 looknfeel_apply() { # mobile|desktop
-  local mode="$1" tmp block
+  local mode="$1" block rc
   if [ "$mode" = "mobile" ]; then
     if [ ! -f "$looknfeel" ]; then
       log "no $looknfeel; Hyprland gaps left alone"
       return 0
     fi
-    tmp="$(mktemp "$state/looknfeel.lua.XXXXXX")" || return 1
-    block="$(mktemp "$state/looknfeel.block.XXXXXX")" || { rm -f "$tmp"; return 1; }
+    remove_marked_block "$looknfeel" "$perf_begin" "$perf_end" || true
+    block="$(mktemp "$state/looknfeel.block.XXXXXX")" || return 1
     {
       printf '%s\n' "$look_begin"
       cat <<'LUA'
@@ -307,64 +364,97 @@ LUA
 -- No animations in the mobile UI: each transition is one frame instead of a
 -- dozen full-damage frames on a CPU-rendered shell. Put OMDROID_ANIMATIONS=1
 -- in ~/.config/omdroid/session.env to keep the Omarchy animations.
-hl.config({ animations = { enabled = false } })
+hl.config({ animations = { enabled = false }, misc = { animate_manual_resizes = false, animate_mouse_windowdragging = false } })
 LUA
       fi
       printf '%s\n' "$look_end"
-    } > "$block" || { rm -f "$tmp" "$block"; return 1; }
-    # Replace an existing mobile block in place instead of moving it to EOF so
-    # sibling blocks (like complete/omdroid-hypr-block.py) never ping-pong order.
-    awk -v begin="$look_begin" -v end="$look_end" -v blockfile="$block" '
-      function emit_block(line) {
-        while ((getline line < blockfile) > 0) print line
-        close(blockfile)
-      }
-      $0 == begin {
-        if (!replaced) {
-          emit_block()
-          replaced = 1
-        }
-        skip = 1
-        next
-      }
-      $0 == end { skip = 0; next }
-      !skip { print }
-      END {
-        if (!replaced) emit_block()
-      }
-    ' "$looknfeel" > "$tmp" || { rm -f "$tmp" "$block"; return 1; }
+    } > "$block" || { rm -f "$block"; return 1; }
+    apply_marked_block "$looknfeel" "$look_begin" "$look_end" "$block"
+    rc=$?
     rm -f "$block"
-    if same_bytes "$tmp" "$looknfeel"; then
-      rm -f "$tmp"
+    if [ "$rc" -eq 2 ]; then
       [ -f "$state/looknfeel.sha256" ] || sha256sum "$looknfeel" | awk '{print $1}' > "$state/looknfeel.sha256" 2>/dev/null
       return 0
+    elif [ "$rc" -ne 0 ]; then
+      return 1
     fi
-    chmod --reference="$looknfeel" "$tmp" 2>/dev/null || true
-    mv -f "$tmp" "$looknfeel"
     log "looknfeel.lua: mobile rules in place"
     sha256sum "$looknfeel" | awk '{print $1}' > "$state/looknfeel.sha256" 2>/dev/null
   else
     [ -f "$looknfeel" ] || return 0
-    local contents
-    contents="$(<"$looknfeel")"
-    if [[ "$contents" != *"$look_begin"* ]]; then
+    remove_marked_block "$looknfeel" "$look_begin" "$look_end"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+      rm -f "$state/looknfeel.sha256"
+      log "looknfeel.lua: mobile rules removed"
+    elif [ "$rc" -eq 2 ]; then
       [ ! -f "$state/looknfeel.sha256" ] || rm -f "$state/looknfeel.sha256"
-      return 0
+    else
+      return 1
     fi
-    tmp="$(mktemp "$state/looknfeel.lua.XXXXXX")" || return 1
-    awk -v begin="$look_begin" -v end="$look_end" '
-      $0 == begin { skip = 1; next }
-      $0 == end { skip = 0; next }
-      !skip { print }
-    ' "$looknfeel" > "$tmp" || return 1
-    chmod --reference="$looknfeel" "$tmp" 2>/dev/null || true
-    mv -f "$tmp" "$looknfeel"
-    rm -f "$state/looknfeel.sha256"
-    log "looknfeel.lua: mobile rules removed"
+    if desktop_disable_animations; then
+      block="$(mktemp "$state/looknfeel.perf.XXXXXX")" || return 1
+      {
+        printf '%s\n' "$perf_begin"
+        cat <<'LUA'
+-- Software GPU or low-memory desktop tier: collapse multi-frame window and
+-- shell animations to a single frame. Put OMDROID_ANIMATIONS=1 in
+-- ~/.config/omdroid/session.env to keep animations on.
+hl.config({ animations = { enabled = false }, misc = { animate_manual_resizes = false, animate_mouse_windowdragging = false } })
+LUA
+        printf '%s\n' "$perf_end"
+      } > "$block" || { rm -f "$block"; return 1; }
+      apply_marked_block "$looknfeel" "$perf_begin" "$perf_end" "$block"
+      rc=$?
+      rm -f "$block"
+      if [ "$rc" -eq 0 ]; then
+        log "looknfeel.lua: software/low-memory desktop animations disabled"
+      elif [ "$rc" -ne 2 ]; then
+        return 1
+      fi
+    else
+      remove_marked_block "$looknfeel" "$perf_begin" "$perf_end"
+      rc=$?
+      if [ "$rc" -eq 0 ]; then
+        log "looknfeel.lua: software/low-memory desktop rules removed"
+      elif [ "$rc" -ne 2 ]; then
+        return 1
+      fi
+    fi
   fi
 }
 
 # ------------------------------------------------------------- plugin links --
+
+link_store() {
+  local src="$vendor/plugins/omdroid.store" dst icon_dir desktop_dst icon_dst
+  [ -f "$src/manifest.json" ] || return 0
+  mkdir -p "$plugin_dir" "$apps_dir"
+  dst="$plugin_dir/omdroid.store"
+  if [ -L "$dst" ]; then
+    [ "$(readlink "$dst")" = "$src" ] || ln -sfn "$src" "$dst"
+  elif [ ! -e "$dst" ]; then
+    ln -s "$src" "$dst" && log "linked omdroid.store"
+  fi
+  if [ -f "$src/omdroid-store.desktop" ]; then
+    desktop_dst="$apps_dir/omdroid-store.desktop"
+    if [ -L "$desktop_dst" ]; then
+      [ "$(readlink "$desktop_dst")" = "$src/omdroid-store.desktop" ] || ln -sfn "$src/omdroid-store.desktop" "$desktop_dst"
+    elif [ ! -e "$desktop_dst" ]; then
+      ln -s "$src/omdroid-store.desktop" "$desktop_dst"
+    fi
+  fi
+  if [ -f "$src/omdroid-store.svg" ]; then
+    icon_dir="$home/.local/share/icons/hicolor/scalable/apps"
+    mkdir -p "$icon_dir"
+    icon_dst="$icon_dir/omdroid-store.svg"
+    if [ -L "$icon_dst" ]; then
+      [ "$(readlink "$icon_dst")" = "$src/omdroid-store.svg" ] || ln -sfn "$src/omdroid-store.svg" "$icon_dst"
+    elif [ ! -e "$icon_dst" ]; then
+      ln -s "$src/omdroid-store.svg" "$icon_dst"
+    fi
+  fi
+}
 
 link_plugins() {
   local id src dst
@@ -561,8 +651,8 @@ ui_cache_digest() {
     local -a stat_paths=()
     local -a hash_paths=()
 
-    printf 'v1|mode=%s|pin=%s|anim=%s|root=%s|home=%s|omarchy=%s|etc=%s|bin=%s\n' \
-      "$mode" "$pin" "${OMDROID_ANIMATIONS:-0}" "$root" "$home" "$omarchy_path" "$etc" "$local_bin"
+    printf 'v1|mode=%s|pin=%s|anim=%s|gpu=%s|lowmem=%s|root=%s|home=%s|omarchy=%s|etc=%s|bin=%s\n' \
+      "$mode" "$pin" "${OMDROID_ANIMATIONS:-0}" "${OMDROID_GPU:-}" "${OMDROID_LOW_MEM:-0}" "$root" "$home" "$omarchy_path" "$etc" "$local_bin"
 
     for p in "$0" "$mode_file" "$pin_file" "$theme_file" "$shell_json" \
              "$state/theme.keys" "$state/prior.shell-json" "$state/screensaver-off.ours"; do
@@ -595,7 +685,9 @@ ui_cache_digest() {
       printf 'MISS:%s\n' "$looknfeel"
     fi
 
-    for p in "$toggles/screensaver-off" "$vendor/plugins/omdroid.android" "$plugin_dir/omdroid.android"; do
+    for p in "$toggles/screensaver-off" "$vendor/plugins/omdroid.android" "$plugin_dir/omdroid.android" \
+             "$vendor/plugins/omdroid.store/manifest.json" "$plugin_dir/omdroid.store" \
+             "$apps_dir/omdroid-store.desktop" "$home/.local/share/icons/hicolor/scalable/apps/omdroid-store.svg"; do
       if [ -L "$p" ]; then
         stat_paths+=("$p")
         [ -e "$p" ] && printf 'LOK:%s\n' "$p" || printf 'LBAD:%s\n' "$p"
@@ -764,6 +856,7 @@ case "$mode" in
     shell_json_apply mobile || failed=1
     looknfeel_apply mobile || failed=1
     link_plugins || failed=1
+    link_store || failed=1
     link_helpers || failed=1
     link_app_icons || failed=1
     screensaver_off || failed=1
@@ -773,6 +866,7 @@ case "$mode" in
     shell_json_apply desktop || failed=1
     looknfeel_apply desktop || failed=1
     unlink_plugins || failed=1
+    link_store || failed=1
     unlink_app_icons || failed=1
     screensaver_off || failed=1
     ;;

@@ -862,7 +862,9 @@ def main(argv):
     signal.signal(signal.SIGINT, stop)
     # Periodic poll lets us honour graceful memory-pressure reclaim and optional
     # idle timeout without interrupting any active sudo/makepkg command.
-    server.settimeout(1.0)
+    # Keep steady-state wakeups low (<= 0.2 Hz) when idle_timeout is off or long.
+    poll_s = 5.0 if idle_timeout <= 0 else min(5.0, max(0.25, float(idle_timeout) / 4.0))
+    server.settimeout(poll_s)
 
     while True:
         try:

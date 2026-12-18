@@ -241,6 +241,21 @@ def open_display(display, tries=300, delay=0.2):
     return None
 
 
+def write_fit_out(tw, th):
+    """Atomically publish the confirmed `<w> <h>` geometry to FIT_OUT."""
+    tmp = f"{FIT_OUT}.tmp.{os.getpid()}"
+    try:
+        with open(tmp, "w") as fh:
+            fh.write(f"{tw} {th}\n")
+        os.replace(tmp, FIT_OUT)
+    except OSError as e:
+        print(f"fit-x11: cannot write {FIT_OUT}: {e}", flush=True)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
 def wait_mode(dpy, wait):
     """One-shot: resize and confirm. Exit 0 on confirmed geometry, 1 on the cap.
 
@@ -255,11 +270,7 @@ def wait_mode(dpy, wait):
         if t:
             fit_once(dpy)
             if fits(dpy, *t):
-                try:
-                    with open(FIT_OUT, "w") as fh:
-                        fh.write(f"{t[0]} {t[1]}\n")
-                except OSError as e:
-                    print(f"fit-x11: cannot write {FIT_OUT}: {e}", flush=True)
+                write_fit_out(t[0], t[1])
                 print(f"fit-x11: confirmed {t[0]}x{t[1]} after "
                       f"{time.monotonic() - start:.2f}s", flush=True)
                 return 0
@@ -282,9 +293,23 @@ def main(argv=None):
     if wait is not None:
         return wait_mode(dpy, wait)
     fd = subscribe_root_events(dpy)
+    last_published = None
     while True:
-        fit_once(dpy)
-        wait_next(dpy, fd, poll)
+        t = target(dpy)
+        moved = fit_once(dpy)
+        fitted = bool(t and fits(dpy, *t))
+        if fitted and (last_published != t or not os.path.exists(FIT_OUT)):
+            write_fit_out(t[0], t[1])
+            last_published = t
+        # Poll quickly until cage's initial window maps and fits, then rest on
+        # root X11 events (StructureNotify/XRandR) with a 5 s safety heartbeat.
+        if not fitted or moved:
+            delay = min(poll, 0.05)
+        elif fd is not None and XEVENTS:
+            delay = max(poll, 5.0)
+        else:
+            delay = poll
+        wait_next(dpy, fd, delay)
 
 
 if __name__ == "__main__":

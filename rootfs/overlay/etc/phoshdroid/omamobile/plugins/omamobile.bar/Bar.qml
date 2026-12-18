@@ -34,9 +34,11 @@ Item {
 
   // setup-user runs before the compositor. Retry its once-only browser fit
   // here, where live monitor geometry also resolves computed/auto Lua scales.
+  // Under Omdroid (android.hosted), omamobile-browser-setup is a no-op stub,
+  // so skip the startup fork.
   Process {
     command: ["omamobile-browser-setup"]
-    running: true
+    running: !android.hosted
   }
 
   // Scalar bar state the host mirrors to other plugins (notifications and the

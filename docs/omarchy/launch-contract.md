@@ -126,7 +126,13 @@ not work under proot) and `su`/`run0`/`pkexec` cannot help, but 70 of Omarchy's 
   before its guest: its command differs from the headless command by the same three things, its
   environment is the headless session's, and it stops when that session stops, is replaced or
   ends on its own.
-  Logs: `session: root-broker started` and `session: root-broker exited <code>` under logcat tag
+- **Start**: Desktop sessions defer starting the fake-root broker until the first
+  `sudo` / `fakeroot` request touches `<prefix>/tmp/omdroid-root/wake` (watched while
+  `<prefix>/tmp/omdroid-root/watcher` is present), pass `--idle-timeout 300`, and
+  reclaim an idle broker on `onTrimMemory` / `onLowMemory`; headless Agent sessions
+  continue to start the broker eagerly before the guest.
+  Logs: `session: root-broker started`, `session: root-broker deferred (starts on demand)`,
+  and `session: root-broker exited <code>` under logcat tag
   `ProotService`; the broker's own output is mirrored to `<prefix>/tmp/root-broker.log`.
   A broker that is missing or dies changes nothing else: the desktop and the session lifecycle
   never depend on it.
