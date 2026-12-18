@@ -6,19 +6,23 @@ Licence: MIT (`LICENSE` in this directory is upstream's, unchanged).
 
 ## What was copied
 
-From `packages/omamobile-shell/`:
+From `packages/omamobile-shell/` (base plugins at `d9f42e3b0c2d`; `omamobile.home`, `omamobile-widget`, `shell/`, and `owl-widgets/` added at `b25ec787`, 2026-12-17, with `SimonSchubert/omarchy-widgets` MIT at `b63886b`):
 
 - `plugins/omamobile.bar/` — phone status bar (bar kind)
+- `plugins/omamobile.home/` — swipeable home screens, built-in widgets, user QML widgets, and the pure-JS/QML OWL widget engine (`owl/`)
 - `plugins/omamobile.quicksettings/` — pull-down quick settings sheet (panel, keepLoaded)
 - `plugins/omamobile.launcher/` — dock, home pill and app drawer (panel, keepLoaded)
 - `plugins/omamobile.back/` — edge-swipe back gesture (panel, keepLoaded)
 - `plugins/omamobile.switcher/` — recent apps as cards (panel, keepLoaded)
 - `bin/omamobile-launch` — launches an app, a command or a URL on a new workspace
 - `bin/omamobile-home` — the back gesture's "go home"
+- `bin/omamobile-widget` — user widget and OWL store CLI (`init`, `scan`, `check`, `new`, `copy-example`, `store-copy`, `store-fetch`)
+- `shell/` — widget contract (`WIDGETS.md`, `OWL.md`), template (`widget-template/`), and examples (`widget-examples/`)
+- `owl-widgets/` — SHA-256-verified OWL widget store (`index.json`, `order.txt`, 105 widgets including Omamobile's 7 Open-Meteo overrides, MIT `LICENSE`)
 
-Not copied: `omamobile.home`, `omamobile.keyboard`, `omamobile.fingerprint`,
+Not copied: `omamobile.keyboard`, `omamobile.fingerprint`,
 `omamobile.call`, `omamobile.mobilenetwork`, `omamobile.voice`, `omamobile.access`,
-`omamobile.update`, `omamobile-settings`, `omamobile-owl-widgets`, `omamobile-apps`,
+`omamobile.update`, `omamobile-settings`, `omamobile-apps`,
 the squeekboard layouts, the OMARCHY patch series and the systemd units. Each one
 stands on hardware, systemd or a service proot does not have (see the R5 research,
 `docs/omarchy/r5-omamobile-research.md` section 1).
@@ -55,6 +59,8 @@ One line per upstream file Omdroid edits, with the device evidence that forced i
 | `plugins/omamobile.quicksettings/` (`QuickSettings.qml`, `tile-state.sh`, subpanels, tiles) | Skips PRoot-unavailable probes (`hotspot`, `dictation`, `data`) in `tile-state.sh`, short-circuits `android.hosted` steps in `runOpenRefresh()`, reads `clockFormat` via `FileView` instead of spawning `sh`/`grep`/`head`, lazy-loads `RecordPanel`/`WifiPanel`/`BluetoothPanel` behind `Loader`s, and routes transition animations through `Style.duration(...)`. | Eliminates ~12+ doomed PRoot forks per boot/open, removes the 528 ms refresh tail on sheet open, avoids allocating unused panels under Android, and collapses software-render transition frames when `Style.reduceMotion` is active. |
 | `plugins/omamobile.launcher/Launcher.qml` & `omamobile.switcher/Switcher.qml` | Queues rapid app launches in `Launcher.qml` so overlapping taps never drop, and routes drawer/switcher animations through `Style.duration(...)`. | Reusing a single `Process` dropped a second tap while `omamobile-launch` ran; `Style.duration(...)` matches upstream `reduceMotion` behavior. |
 | `bin/omamobile-launch` | Speaks directly to Hyprland's `.socket.sock`, caches `hyprland_exec_works()` per `HYPRLAND_INSTANCE_SIGNATURE`, wraps `Terminal=true` apps in `xdg-terminal-exec`, honors `Path=`, cleans embedded `%[fFuU...]`/`%%` codes, unwraps `uwsm-app`/`setsid` and isolates Chromium `--app=` PWAs in `matchers()`, and extends `wayland_fallback()` to `omarchy-launch-webapp`/`omarchy-launch-browser` whenever `DISPLAY` is unset or dead. | Removes the 1.0 s uncached probe stall and 4–5 `hyprctl` forks on every tap, and fixes web apps (e.g., X) and TUI desktop entries that previously exited silently when XWayland was unavailable. |
+| `bin/omamobile-widget` | Falls back to `/etc/phoshdroid/omamobile/shell` and `/etc/phoshdroid/omamobile/owl-widgets` when `/usr/share/omamobile/...` is absent. | Lets APK overlay updates deliver widget docs, examples, templates, and all 105 OWL widgets to existing installs without requiring a rootfs repack. |
+| `plugins/omamobile.home/` (`Home.qml`, `BatteryWidget.qml`, `TogglesWidget.qml`, `WeatherWidget.qml`, `OwlPhoneHost.qml`, `CommandWidget.qml`, `WidgetHost.qml`) | Guards `inotifywait` with a one-shot availability check; enables `owlEnabled` by default under `android.hosted` with bundled `owlStoreDir` + `owlStoreCache` fallback; enables edit mode (add, remove, move, resize, widget store) in landscape tablets & unfolded foldables with inverse-transposed coordinates and clamped `owlDp`; routes launches through a queued `Process` spawner (`spawnCommand`); wires `BatteryWidget`, `TogglesWidget`, and `OwlPhoneHost` (`android.battery`, `android.volume`, `android.modes`, `torch`, `volume`) to `omdroid.android` `AndroidState` (active only while `homeShown`); defaults Weather `useLocation` to `false` under PRoot (no GeoClue); disables per-widget `MultiEffect` `roundClip` layers under software rendering or `OMDROID_LOW_MEM=1`. | Prevents a 2 s `inotifywait` fork storm when `inotify-tools` is absent, unlocks home/widget editing on landscape tablets and unfolded foldables, replaces broken UPower/BlueZ/GeoClue/brightnessctl/wpctl calls with live Android state, avoids `Quickshell.execDetached` drops on 0.3.x, and bounds software/low-RAM offscreen layer usage. |
 
 The bar and quick settings read Android's state through `omdroid.android` only when
 `OMARCHY_PROOT=1`; see the two rows above. The bridge's file format, liveness rule and
