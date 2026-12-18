@@ -585,27 +585,43 @@ def ui_mode(path=None, pin_path=None):
     return read_mode(pin_path or UI_PIN) or read_mode(path or UI_FILE) or "mobile"
 
 
+_SCALE_CACHE = {}
+
+
 def configured_scale(path=None):
     """Read the literal scale saved by Omarchy's Display panel; never evaluate Lua.
 
     The shipped declaration uses the launch environment. The panel replaces it
     with a numeric literal when the user chooses a scale. That explicit choice
     takes precedence over Android's automatic density choice, including 1.6x.
+    Stat-cached so steady-state ticks never reopen/regex-scan monitors.lua.
     """
+    target = path or MONITOR_CONFIG
     try:
-        with open(path or MONITOR_CONFIG) as fh:
+        st = os.stat(target)
+        key = (st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        _SCALE_CACHE.pop(target, None)
+        return None
+    cached = _SCALE_CACHE.get(target)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    try:
+        with open(target) as fh:
             text = fh.read(65536)
     except (OSError, UnicodeError):
         return None
+    value = None
     match = re.search(
         r"^[ \t]*local[ \t]+omarchy_monitor_scale[ \t]*=[ \t]*([0-9]+(?:\.[0-9]+)?)[ \t]*(?:--[^\n]*)?$",
         text, re.MULTILINE,
     )
     if match:
-        value = float(match.group(1))
-        if 1 <= value <= 4:
-            return value
-    return None
+        parsed = float(match.group(1))
+        if 1 <= parsed <= 4:
+            value = parsed
+    _SCALE_CACHE[target] = (key, value)
+    return value
 
 
 def wanted_scale(path=None, monitor_path=None):
@@ -1258,7 +1274,15 @@ def main():
             log("layers fit %dx%d after relayout (background=%s bar=%s)" %
                 (key[0], key[1], surface(st["bg"]), surface(st["bar"])))
             relayout_pending = False
-        wait_for_tick(poll_interval(time.monotonic(), fast_until, hot_until, st))
+        tick_now = time.monotonic()
+        delay = poll_interval(tick_now, fast_until, hot_until, st)
+        # When settled and real X11 root-resize events are subscribed, sleep up
+        # to HEARTBEAT instead of waking 4x/s; X11 events still wake immediately.
+        if (ready and st["mon_is_root"] and st["layers_exact"] and fault is None
+                and not PENDING_RESTART and _X_EVENTS and XEVENTS
+                and time is _REAL_TIME and tick_now >= hot_until and tick_now >= fast_until):
+            delay = max(delay, HEARTBEAT)
+        wait_for_tick(delay)
 
 
 if __name__ == "__main__":

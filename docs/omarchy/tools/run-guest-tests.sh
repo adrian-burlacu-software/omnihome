@@ -31,7 +31,7 @@ tests=(
   "net-prep:bash $here/net-prep-test.sh"
   "ai-mode:bash $here/ai-mode-test.sh"
   "prefix-state:python3 $here/prefix-state-test.py"
-  "setup-cache:python3 -m unittest $here/test_setup_cache.py"
+  "setup-cache:python3 $here/test_setup_cache.py"
   "complete-hook:bash $here/complete-hook-test.sh"
   "share-hook:python3 $here/share-hook-test.py"
   "watch-bgfit:python3 $here/watch-bgfit-test.py"

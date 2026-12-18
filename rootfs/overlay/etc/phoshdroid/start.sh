@@ -41,16 +41,15 @@ export OMARCHY_OUTPUT_WIDTH OMARCHY_OUTPUT_HEIGHT OMARCHY_REFRESH_MHZ OMARCHY_SC
 # copies are stock Arch builds and must never come first.
 export PATH=/opt/omarchy-android/hyprland/bin:/usr/local/sbin:/usr/local/bin:$OMARCHY_PATH/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export XDG_DATA_DIRS=/opt/omarchy-android/hyprland/share:/usr/local/share:/usr/share
-# Name resolution config that the image cannot keep current: the hosts line in
-# /etc/nsswitch.conf names systemd-only modules (the guest has no systemd), and
-# the 2020 pacman mirrorlist lists hosts that no longer exist in DNS, which is
-# what prints "Could not resolve host" for every transaction that falls past the
-# first entry (docs/omarchy/guest-dns.md). The helper rewrites both from the APK
-# overlay on every start and leaves a mirrorlist the user wrote alone.
-python3 /etc/phoshdroid/bin/omdroid-net-prep.py || echo "net-prep: name resolution config incomplete; continuing"
+# Run DNS/mirrorlist repair, legacy XWayland DISPLAY migration, and session-bus
+# portal registration in one Python process to avoid three PRoot cold starts.
+python3 /etc/phoshdroid/bin/omdroid-preflight.py "$HOME/.config/hypr/looknfeel.lua" \
+    || echo "preflight: startup prep incomplete; continuing"
 # The newer official package avoids Python imports during login initialization.
-# Apply the bundled upgrade once, before the first session login shell.
-bash /etc/phoshdroid/bin/omdroid-upgrade-vapoursynth.sh || echo "vapoursynth: package upgrade failed; will retry next session"
+# Apply the bundled upgrade once, skipping the bash fork once already installed.
+if [ ! -f /var/lib/pacman/local/vapoursynth-81-1/desc ]; then
+    bash /etc/phoshdroid/bin/omdroid-upgrade-vapoursynth.sh || echo "vapoursynth: package upgrade failed; will retry next session"
+fi
 # /etc/phoshdroid/lib comes first: it holds the APK-synced aquamarine with touch
 # (libaquamarine.so.15, see lib/README.md), which wins over the image copy below.
 export LD_LIBRARY_PATH=/etc/phoshdroid/lib:/opt/omarchy-android/mesa/root/usr/lib:/opt/omarchy-android/aquamarine/lib
@@ -133,30 +132,15 @@ else
 fi
 echo "gpu: mode=$OMDROID_GPU source=$OMDROID_GPU_SOURCE from=$gpu_from"
 
-# Fake root: the sudo client ships in the overlay and the broker is the second
-# proot the host app starts. chmod because the APK overlay sync only marks .sh
-# and .py files executable, and this one has no suffix.
-chmod 755 /etc/phoshdroid/sudo
+# Fake root and build shims: chmod once because APK overlay sync only marks .sh
+# and .py files executable, and these three have no suffix.
+chmod 755 /etc/phoshdroid/sudo /etc/phoshdroid/fakeroot /etc/phoshdroid/yay
 ln -sfn /etc/phoshdroid/sudo /usr/local/bin/sudo
-
-# build tools: makepkg calls fakeroot for its package step, and real fakeroot
-# needs SysV IPC, which Android does not have. The shim sends that step to the
-# same root broker instead. yay is the AUR helper the Omarchy scripts expect;
-# the shim installs yay-bin on first use. Both are linked here for the same
-# reason as sudo: an updated install rewrites /etc/phoshdroid only.
-chmod 755 /etc/phoshdroid/fakeroot /etc/phoshdroid/yay
 ln -sfn /etc/phoshdroid/fakeroot /usr/local/bin/fakeroot
 ln -sfn /etc/phoshdroid/yay /usr/local/bin/yay
 
 mkdir -p /run/user/1000
 rm -f /run/user/1000/wayland-omarchy /run/user/1000/wayland-omarchy.lock
-
-# The base image pins DISPLAY=:0 in looknfeel.lua. Remove that stock override
-# before UI setup and Hyprland startup so X11 apps inherit the XWayland display
-# chosen by Hyprland, including after a config reload. Cage and the host-side
-# resize/clipboard helpers keep the outer DISPLAY set below.
-python3 /etc/phoshdroid/bin/omdroid-migrate-xwayland.py "$HOME/.config/hypr/looknfeel.lua" \
-    || echo "xwayland: display migration incomplete; will retry next session"
 
 # UI mode for this session: mobile (the Omamobile phone shell pieces vendored in
 # /etc/phoshdroid/omamobile) or the stock desktop. Reads $HOME/.config/omdroid/ui
@@ -192,11 +176,12 @@ if [ -e /etc/phoshdroid/trace ]; then
 fi
 
 # Xlorie has no window manager, so the cage x11 window would stay at the wlroots
-# default of 1024x768 in the corner of the screen. This poller resizes it to
-# the X root (each side rounded down to even) and follows later root size
-# changes; wlroots turns the resize into the new output mode. 0.25 s so a live
-# size change reaches cage quickly.
+# default of 1024x768 in the corner of the screen. This helper resizes it to
+# the X root (each side rounded down to even), publishes /tmp/omarchy-fit for
+# session-child.sh, and follows later root size changes via X11 events.
+rm -f /tmp/omarchy-fit
 python3 /etc/phoshdroid/fit-x11.py "$DISPLAY" 0.25 > /tmp/fit-x11.log 2>&1 &
+export PHOSHDROID_FIT_DAEMON=1
 
 # A marker left behind by the previous session would hand the host over early.
 rm -f "$XDG_RUNTIME_DIR/omarchy-ready"
@@ -239,7 +224,11 @@ bash /etc/phoshdroid/complete/omdroid-uwsm.sh
 # The host owns this session endpoint. Start the IME transport without delaying rendering.
 python3 /etc/phoshdroid/complete/omdroid-ime.py --launch &
 
-for hook in /etc/phoshdroid/mem/session-start.sh /etc/phoshdroid/share/session-start.sh /etc/phoshdroid/complete/session-start.sh /etc/phoshdroid/audio/session-start.sh; do
+# Fast-path audio symlink to avoid spawning bash when already linked.
+if [ "$(readlink /usr/local/bin/omarchy-proot-audio 2>/dev/null || true)" != "/etc/phoshdroid/audio/omarchy-proot-audio.py" ]; then
+    ln -sfn /etc/phoshdroid/audio/omarchy-proot-audio.py /usr/local/bin/omarchy-proot-audio
+fi
+for hook in /etc/phoshdroid/mem/session-start.sh /etc/phoshdroid/share/session-start.sh /etc/phoshdroid/complete/session-start.sh; do
     if [ -f "$hook" ]; then
         bash "$hook" || echo "hook $hook rc=$?"
     fi
@@ -294,9 +283,7 @@ export PHOSHDROID_XDISPLAY="$DISPLAY"
 # The text-focus watcher resolves and logs the
 # accessibility address asynchronously; a diagnostic gdbus query must not hold
 # up cage while the accessibility service starts.
-# Register the current official portal services before the session bus reads
-# its curated directory. They activate on demand; custom entries stay intact.
-python3 /etc/phoshdroid/bin/omdroid-session-portals.py || echo "portal services: preparation failed"
+# Portal services were already registered by omdroid-preflight.py above.
 exec dbus-run-session \
     --config-file=/home/omarchy/.config/omarchy/proot-session-bus.conf \
     bash --noprofile --norc -lc '

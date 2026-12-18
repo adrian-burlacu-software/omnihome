@@ -22,7 +22,34 @@
 # Runs inside dbus-run-session, with the guest environment already exported.
 X=${PHOSHDROID_XDISPLAY:-:0}
 rm -f /tmp/omarchy-fit
-python3 /etc/phoshdroid/fit-x11.py --wait "${FIT_WAIT:-10}" "$X"
+# Prefer the already-running fit-x11.py daemon (started by start.sh) which
+# atomically publishes /tmp/omarchy-fit once cage's window fits, saving a
+# full Python 3 cold start on the critical path before Hyprland. Fall back to
+# one-shot --wait if no daemon wrote the file within 1.5 s.
+fit_ready=0
+if [ -n "${PHOSHDROID_FIT_DAEMON:-}" ]; then
+    wait_fifo="${XDG_RUNTIME_DIR:-/tmp}/omarchy-fit-wait.$$"
+    wait_fd=""
+    if mkfifo "$wait_fifo" 2>/dev/null; then
+        exec {wait_fd}<>"$wait_fifo"
+        rm -f "$wait_fifo"
+    fi
+    for _ in $(seq 1 30); do
+        if [ -s /tmp/omarchy-fit ]; then
+            fit_ready=1
+            break
+        fi
+        if [ -n "$wait_fd" ]; then
+            read -r -t 0.05 -u "$wait_fd" || true
+        else
+            sleep 0.05
+        fi
+    done
+    [ -n "$wait_fd" ] && exec {wait_fd}<&-
+fi
+if [ "$fit_ready" -eq 0 ]; then
+    python3 /etc/phoshdroid/fit-x11.py --wait "${FIT_WAIT:-10}" "$X"
+fi
 if read -r fw fh < /tmp/omarchy-fit; then
     export OMARCHY_OUTPUT_WIDTH=$fw OMARCHY_OUTPUT_HEIGHT=$fh
 fi

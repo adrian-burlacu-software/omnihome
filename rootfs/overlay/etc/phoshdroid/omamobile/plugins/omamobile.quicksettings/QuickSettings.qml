@@ -48,7 +48,7 @@ import "../omdroid.android" as Android
 Item {
   id: root
 
-  Android.AndroidState { id: android }
+  Android.AndroidState { id: android; active: root.opened }
   function openAndroid(page) { android.open(page); root.dismiss() }
 
   // Injected by the host.
