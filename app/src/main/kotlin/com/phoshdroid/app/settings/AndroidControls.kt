@@ -25,6 +25,7 @@ import android.os.BatteryManager
 import android.os.Bundle
 import android.os.FileObserver
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
@@ -72,12 +73,14 @@ class AndroidControls(
     private val requests = AndroidControlRequests(requestsDirectory)
     private val state = AndroidState()
     private val main = Handler(Looper.getMainLooper())
+    private var workerThread: HandlerThread? = null
+    @Volatile private var worker: Handler? = null
     @Volatile private var running = false
     private val wifiNetworks = AndroidWifiNetworks(context, directory, main, displayId, ::requestWifiName)
     private val bluetooth = AndroidBluetooth(context, directory, main, displayId)
     private val torch = AndroidTorchState()
     private var torchCallbackRegistered = false
-    private var scheduled = false
+    @Volatile private var scheduled = false
     private var requestObserver: FileObserver? = null
     private var registered = false
     private var lastWarningAt = 0L
@@ -123,8 +126,8 @@ class AndroidControls(
             override fun run() {
                 if (!running) return
                 publishNow(refreshAll = true)
-                bluetooth.refreshState()
-                main.postDelayed(this, AndroidState.REFRESH_MS)
+                main.post { if (running) bluetooth.refreshState() }
+                worker?.postDelayed(this, AndroidState.REFRESH_MS)
             }
         }
 
@@ -209,17 +212,31 @@ class AndroidControls(
         torch.clear()
         state.clear()
         running = true
+        val thread = HandlerThread("AndroidControls").also { it.start() }
+        val bg = Handler(thread.looper)
+        workerThread = thread
+        worker = bg
         register()
         watchRequests()
         wifiNetworks.start()
         bluetooth.start()
-        publishNow()
-        main.postDelayed(refresh, AndroidState.REFRESH_MS)
+        // Query camera torch characteristics and write the initial snapshot off
+        // the main thread so startup Binder IPC never delays Proot or UI rendering.
+        bg.post {
+            if (!running) return@post
+            registerTorch()
+            publishNow()
+            bg.postDelayed(refresh, AndroidState.REFRESH_MS)
+        }
     }
 
     fun stop() {
         if (!running) return
         running = false
+        worker?.removeCallbacksAndMessages(null)
+        workerThread?.quitSafely()
+        workerThread = null
+        worker = null
         main.removeCallbacksAndMessages(null)
         scheduled = false
         requestObserver?.stopWatching()
@@ -267,7 +284,6 @@ class AndroidControls(
             }
             context.getSystemService(ConnectivityManager::class.java)
                 ?.registerNetworkCallback(NetworkRequest.Builder().build(), networkCallback)
-            registerTorch()
         } catch (error: Exception) {
             warn("Android controls: could not register the state listeners", error)
         }
@@ -360,11 +376,12 @@ class AndroidControls(
         open(action)
     }
 
-    /** Coalesces a burst of callbacks into one publish on the next main-loop turn. */
+    /** Coalesces a burst of callbacks into one publish on the background worker thread. */
     private fun schedule() {
+        val bg = worker ?: return
         if (!running || scheduled) return
         scheduled = true
-        main.post {
+        bg.post {
             scheduled = false
             if (running) publishNow()
         }

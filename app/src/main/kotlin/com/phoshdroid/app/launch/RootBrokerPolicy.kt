@@ -32,24 +32,30 @@ object RootBrokerPolicy {
     /** Graceful reclaim request written by `ProotService` on memory pressure. */
     const val RECLAIM_FILE = "reclaim"
 
-    /** Idle timeout (seconds) handed to `omdroid-rootd.py` in low-memory desktop mode. */
-    const val LOW_MEM_IDLE_TIMEOUT_S = 300
+    /** Idle timeout (seconds) handed to `omdroid-rootd.py` in desktop sessions. */
+    const val DESKTOP_IDLE_TIMEOUT_S = 300
+
+    /** Retained alias for tests and callers expecting the original constant name. */
+    const val LOW_MEM_IDLE_TIMEOUT_S = DESKTOP_IDLE_TIMEOUT_S
 
     fun startEagerly(
         sessionKind: SessionKind,
-        lowMemory: Boolean,
+        @Suppress("UNUSED_PARAMETER") lowMemory: Boolean,
     ): Boolean =
         when (sessionKind) {
             SessionKind.AI -> true
-            SessionKind.DESKTOP -> !lowMemory
+            // Desktop sessions always wake the fake-root broker on demand via
+            // <prefix>/tmp/omdroid-root/wake, avoiding boot CPU contention and
+            // ~15-20 MB RSS + 2 phantom-process slots when sudo is never used.
+            SessionKind.DESKTOP -> false
         }
 
     fun idleTimeoutSeconds(
         sessionKind: SessionKind,
-        lowMemory: Boolean,
+        @Suppress("UNUSED_PARAMETER") lowMemory: Boolean,
     ): Int =
-        if (sessionKind == SessionKind.DESKTOP && lowMemory) {
-            LOW_MEM_IDLE_TIMEOUT_S
+        if (sessionKind == SessionKind.DESKTOP) {
+            DESKTOP_IDLE_TIMEOUT_S
         } else {
             0
         }

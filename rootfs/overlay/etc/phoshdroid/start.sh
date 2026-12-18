@@ -99,10 +99,6 @@ export HYPRLAND_SHM_DAMAGE=1
 export HYPRLAND_EGL_NO_MODIFIERS=1 HYPRLAND_EGL_SURFACELESS=1
 export HYPRLAND_NO_SD_NOTIFY=1 HYPRLAND_NO_SD_VARS=1 HYPRLAND_NO_RT=1
 export QT_QPA_PLATFORM=wayland GDK_BACKEND=wayland SDL_VIDEODRIVER=wayland
-# Under QT_QUICK_BACKEND=software (Quickshell), Qt Wayland default 100 ms
-# frameCallbackTimeout synthesizes idle redraw loops whenever frames lag or no
-# callbacks arrive. Raise to 5 s (upstream Omamobile 0045) unless overridden.
-export QT_WAYLAND_FRAME_CALLBACK_TIMEOUT="${QT_WAYLAND_FRAME_CALLBACK_TIMEOUT:-5000}"
 export XWAYLAND_NO_GLAMOR=1
 # Accessibility is the OS-wide text-focus source (docs/omarchy/ime-text-focus-host.md).
 # GTK3, GTK4, Qt and Chromium publish "this object took focus" on the AT-SPI bus,
@@ -132,8 +128,8 @@ else
 fi
 echo "gpu: mode=$OMDROID_GPU source=$OMDROID_GPU_SOURCE from=$gpu_from"
 
-# Fake root and build shims: chmod once because APK overlay sync only marks .sh
-# and .py files executable, and these three have no suffix.
+# Fake root: chmod once because APK overlay sync only marks .sh and .py files
+# executable, and sudo/fakeroot/yay have no suffix.
 chmod 755 /etc/phoshdroid/sudo /etc/phoshdroid/fakeroot /etc/phoshdroid/yay
 ln -sfn /etc/phoshdroid/sudo /usr/local/bin/sudo
 ln -sfn /etc/phoshdroid/fakeroot /usr/local/bin/fakeroot
@@ -206,6 +202,10 @@ export MESA_SHADER_CACHE_MAX_SIZE=128M
 # Ring of the nested output: two buffers, one 25 MB frame less in the session.
 # AQ_WAYLAND_SWAPCHAIN=3 in session.env restores Hyprland three-buffer ring.
 export AQ_WAYLAND_SWAPCHAIN=2
+# Under QT_QUICK_BACKEND=software (Quickshell), Qt Wayland default 100 ms
+# frameCallbackTimeout synthesizes idle redraw loops when frames lag or idle.
+# Raise to 5 s (upstream Omamobile 0045); session.env below can override.
+export QT_WAYLAND_FRAME_CALLBACK_TIMEOUT="${QT_WAYLAND_FRAME_CALLBACK_TIMEOUT:-5000}"
 if [ -f "$session_env" ]; then
     set -a
     . "$session_env"

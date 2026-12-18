@@ -376,7 +376,7 @@ internal class SanitizedGuestProcessRunner : ProcessRunner {
 class ProotService : Service() {
     private var prootProcess: Process? = null
         set(value) { value?.let { managedProcesses.add(it) }; field = value }
-    private var nativeAudio: NativeAudio? = null
+    @Volatile private var nativeAudio: NativeAudio? = null
     private var brokerProcess: Process? = null
         set(value) { value?.let { managedProcesses.add(it) }; field = value }
     private var commandBuilder: ProotCommandBuilder? = null
@@ -711,13 +711,28 @@ class ProotService : Service() {
         if (RootBrokerPolicy.startEagerly(sessionKind, lowMemory)) {
             startBroker()
         } else {
-            android.util.Log.i("ProotService", "session: root-broker deferred (low-memory mode; starts on demand)")
+            android.util.Log.i("ProotService", "session: root-broker deferred (starts on demand)")
         }
-        val hostManifest = assets.open(com.phoshdroid.app.launch.HostRuntimeUpdate.MANIFEST_ASSET)
-            .use(com.phoshdroid.app.launch.HostRuntimeUpdate.Manifest::read)
-        val hostRuntime = com.phoshdroid.app.launch.HostRuntimeUpdate(File(filesDir, "host-runtime")).installed(hostManifest)
-        nativeAudio = NativeAudio(hostRuntime, File(filesDir, "audio")) { android.util.Log.i("ProotService", it) }.also { it.start() }
+        // Start proot immediately; launch native PulseAudio concurrently so
+        // asset parsing and daemon startup never block the guest boot path.
         startProot(gen)
+        Thread({
+            if (stopping || !coordinator.isCurrent(gen)) return@Thread
+            try {
+                val hostManifest = assets.open(com.phoshdroid.app.launch.HostRuntimeUpdate.MANIFEST_ASSET)
+                    .use(com.phoshdroid.app.launch.HostRuntimeUpdate.Manifest::read)
+                val hostRuntime = com.phoshdroid.app.launch.HostRuntimeUpdate(File(filesDir, "host-runtime")).installed(hostManifest)
+                val audio = NativeAudio(hostRuntime, File(filesDir, "audio")) { android.util.Log.i("ProotService", it) }
+                if (stopping || !coordinator.isCurrent(gen)) return@Thread
+                nativeAudio = audio
+                audio.start()
+                if (stopping || !coordinator.isCurrent(gen)) {
+                    audio.stop()
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("ProotService", "session: native audio startup failed: ${e.message}")
+            }
+        }, "NativeAudioStart").start()
     }
 
     /**
@@ -1323,14 +1338,31 @@ class ProotService : Service() {
         }, "ProotMonitor").start()
     }
 
-    /** Reads the guest's output to EOF, waits for it and records the exit code. */
+    /** Reads the guest's output to EOF (keeping a bounded 64 KiB tail), waits for it and records the exit code. */
     private fun runProcess(
         proc: Process?,
         label: String,
     ): Pair<Int, String> {
+        val maxTailChars = 65536
         val output =
             try {
-                proc?.inputStream?.bufferedReader()?.readText() ?: ""
+                proc?.inputStream?.bufferedReader()?.use { reader ->
+                    val tail = StringBuilder()
+                    val buf = CharArray(4096)
+                    while (true) {
+                        val n = reader.read(buf)
+                        if (n < 0) break
+                        tail.append(buf, 0, n)
+                        if (tail.length > maxTailChars * 2) {
+                            tail.delete(0, tail.length - maxTailChars)
+                        }
+                    }
+                    if (tail.length > maxTailChars) {
+                        tail.substring(tail.length - maxTailChars)
+                    } else {
+                        tail.toString()
+                    }
+                } ?: ""
             } catch (e: java.io.IOException) {
                 "<$label read interrupted: ${e.message}>"
             }
