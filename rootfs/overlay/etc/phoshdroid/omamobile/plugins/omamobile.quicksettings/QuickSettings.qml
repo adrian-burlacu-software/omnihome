@@ -71,8 +71,8 @@ Item {
       Qt.callLater(root.dismiss)
       return
     }
-    wifiPicker.close()
-    bluetoothPanelItem.close()
+    if (wifiPickerLoader.item) wifiPickerLoader.item.close()
+    if (bluetoothPanelLoader.item) bluetoothPanelLoader.item.close()
     if (editing) finishEditing()
     expanded = payload.expanded === true
     if (payload.page === "edit") startEditing()
@@ -104,20 +104,27 @@ Item {
 
   function runOpenRefresh() {
     if (!opened || openRefreshMoving || openRefreshIndex < 0) return
-    var index = openRefreshIndex++
-    switch (index) {
-      // Prioritize what is visible immediately on the first screen.
-      case 0: refreshNotifications(); break
-      case 1: refreshDnd(); break
-      case 2: brightness.refresh(); break
-      case 3: refreshProbe(); break
-      case 4: torch.refresh(); break
-      case 5: rotationLock.refresh(); break
-      case 6: location.refresh(); break
-      case 7: nfc.refresh(); break
-      case 8: fingerprint.refresh(); break
-      case 9: keyboard.refresh(); break
-      case 10: if (!clockFormatRead.running) clockFormatRead.running = true; break
+    while (openRefreshIndex < 11) {
+      var index = openRefreshIndex++
+      // Under android.hosted, hardware/Linux-only steps (2,4,5,6,7,8,9) are
+      // no-ops handled by AndroidState; skip them immediately instead of
+      // paying 48 ms of timer latency per no-op step.
+      if (android.hosted && (index === 2 || (index >= 4 && index <= 9))) continue
+      switch (index) {
+        // Prioritize what is visible immediately on the first screen.
+        case 0: refreshNotifications(); break
+        case 1: refreshDnd(); break
+        case 2: brightness.refresh(); break
+        case 3: refreshProbe(); break
+        case 4: torch.refresh(); break
+        case 5: rotationLock.refresh(); break
+        case 6: location.refresh(); break
+        case 7: nfc.refresh(); break
+        case 8: fingerprint.refresh(); break
+        case 9: keyboard.refresh(); break
+        case 10: clockFormatFile.reload(); break
+      }
+      break
     }
     if (openRefreshIndex >= 11) openRefreshIndex = -1
     else resumeOpenRefresh()
@@ -157,8 +164,8 @@ Item {
       torch: torch.available ? torch.enabled : null,
       brightness: brightness.available ? brightness.percent : null,
       volume: audio.available ? Math.round(audio.volume * 100) : null,
-      wifiPanel: wifiPicker.opened,
-      bluetoothPanel: bluetoothPanelItem.opened,
+      wifiPanel: wifiPickerLoader.item ? wifiPickerLoader.item.opened : false,
+      bluetoothPanel: bluetoothPanelLoader.item ? bluetoothPanelLoader.item.opened : false,
       notifications: notifications.length,
       media: media.player ? { app: MediaModel.appName(media.player), title: String(media.player.trackTitle || ""),
                               playing: MediaModel.playing(media.player) } : null
@@ -198,11 +205,11 @@ Item {
   function openBluetooth() {
     if (!bluetooth.available) return "unavailable"
     openBluetoothPanel()
-    return bluetoothPanelItem.snapshot()
+    return bluetoothPanelLoader.item ? bluetoothPanelLoader.item.snapshot() : ({})
   }
 
   function bluetoothPanel() {
-    return bluetoothPanelItem.snapshot()
+    return bluetoothPanelLoader.item ? bluetoothPanelLoader.item.snapshot() : ({})
   }
 
   // `shell call omamobile.quicksettings openWifi ''`: the same as the tile's
@@ -210,11 +217,11 @@ Item {
   function openWifi() {
     if (!wifi.available) return "unavailable"
     openWifiPanel()
-    return wifiPicker.snapshot()
+    return wifiPickerLoader.item ? wifiPickerLoader.item.snapshot() : ({})
   }
 
   function wifiPanel() {
-    return wifiPicker.snapshot()
+    return wifiPickerLoader.item ? wifiPickerLoader.item.snapshot() : ({})
   }
 
   // `shell call omamobile.quicksettings toggleTile <name>`: the same
@@ -606,7 +613,7 @@ Item {
       probeLater.restart()
     }
     function start(audio) {
-      recordPanelItem.close()
+      if (recordPanelLoader.item) recordPanelLoader.item.close()
       root.setOptimistic("screen-record", true)
       root.dismiss()
       Quickshell.execDetached(["sh", root.scriptPath("tile-action.sh"), "screen-record", "on", audio])
@@ -664,19 +671,19 @@ Item {
   // ---------------------------------------------------------------- clock
 
   // The header follows the bar clock's 12/24-hour choice (Omarchy's clock
-  // 12-hour formats all carry "AP"), read from shell.json on open.
+  // 12-hour formats all carry "AP"), read from shell.json via FileView with
+  // zero subprocess forks.
   property bool twelveHour: false
 
-  Process {
-    id: clockFormatRead
-    command: ["sh", "-c", "grep -o '\"clockFormat\": *\"[^\"]*\"' \"${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json\" | head -1"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var format = String(text || "").replace(/^"clockFormat": *"/, "").replace(/"\s*$/, "")
-        root.twelveHour = /AP/i.test(format)
-      }
+  FileView {
+    id: clockFormatFile
+    path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/shell.json"
+    printErrors: false
+    onLoaded: {
+      var m = String(text() || "").match(/"clockFormat"\s*:\s*"([^"]*)"/)
+      root.twelveHour = m ? /AP/i.test(m[1]) : false
     }
+    onLoadFailed: root.twelveHour = false
   }
 
 
@@ -748,33 +755,53 @@ Item {
 
   // One page at a time. Under proot the Android pages go through openAndroid, which dismisses
   // the sheet first (a page opened under a live sheet on the built-in display is out of sight).
+  // Subpanels stay unloaded until opened so mobile startup pays zero memory for unused pages.
   function openPage(page) {
     if (android.hosted && (page === "wifi" || page === "bluetooth")) { root.openAndroid(page); return }
-    if (page !== "wifi") wifiPicker.close()
-    if (page !== "bluetooth") bluetoothPanelItem.close()
-    if (page !== "record") recordPanelItem.close()
-    if (page === "wifi") wifiPicker.open()
-    else if (page === "bluetooth") bluetoothPanelItem.open()
-    else if (page === "record") recordPanelItem.open()
+    if (page !== "wifi" && wifiPickerLoader.item) wifiPickerLoader.item.close()
+    if (page !== "bluetooth" && bluetoothPanelLoader.item) bluetoothPanelLoader.item.close()
+    if (page !== "record" && recordPanelLoader.item) recordPanelLoader.item.close()
+    if (page === "wifi") {
+      wifiPickerLoader.active = true
+      if (wifiPickerLoader.item) wifiPickerLoader.item.open()
+    } else if (page === "bluetooth") {
+      bluetoothPanelLoader.active = true
+      if (bluetoothPanelLoader.item) bluetoothPanelLoader.item.open()
+    } else if (page === "record") {
+      recordPanelLoader.active = true
+      if (recordPanelLoader.item) recordPanelLoader.item.open()
+    }
   }
 
-  RecordPanel {
-    id: recordPanelItem
-    onBackRequested: root.backToSheet(recordPanelItem)
-    onStartRequested: function(audio) { screenRecord.start(audio) }
+  Loader {
+    id: recordPanelLoader
+    active: false
+    sourceComponent: Component {
+      RecordPanel {
+        id: recordPanel
+        onBackRequested: root.backToSheet(recordPanel)
+        onStartRequested: function(audio) { screenRecord.start(audio) }
+      }
+    }
   }
 
   // A page's back glyph: close it and bring the sheet back.
   function backToSheet(page) {
-    page.close()
+    if (page) page.close()
     var summoned = root.shell && typeof root.shell.summon === "function" && root.shell.summon(root.pluginId, "{}")
     if (!summoned) root.open("{}")
   }
 
-  WifiPanel {
-    id: wifiPicker
-    device: wifi.device
-    onBackRequested: root.backToSheet(wifiPicker)
+  Loader {
+    id: wifiPickerLoader
+    active: false
+    sourceComponent: Component {
+      WifiPanel {
+        id: wifiPanel
+        device: wifi.device
+        onBackRequested: root.backToSheet(wifiPanel)
+      }
+    }
   }
 
   // ---------------------------------------------------------------- Bluetooth
@@ -819,13 +846,19 @@ Item {
   }
 
   // The panel behind the Bluetooth tile's chevron or a long-press; its own
-  // window, like the Wi-Fi picker.
-  BluetoothPanel {
-    id: bluetoothPanelItem
-    adapter: bluetooth.adapter
-    powerPending: bluetooth.pending
-    onBackRequested: root.backToSheet(bluetoothPanelItem)
-    onPowerToggleRequested: bluetooth.toggle()
+  // window, like the Wi-Fi picker. Loaded lazily so it costs nothing when unused.
+  Loader {
+    id: bluetoothPanelLoader
+    active: false
+    sourceComponent: Component {
+      BluetoothPanel {
+        id: bluetoothPanel
+        adapter: bluetooth.adapter
+        powerPending: bluetooth.pending
+        onBackRequested: root.backToSheet(bluetoothPanel)
+        onPowerToggleRequested: bluetooth.toggle()
+      }
+    }
   }
 
   Timer {
@@ -1557,7 +1590,7 @@ Item {
   // 0 = tucked above the screen, 1 = fully down. Driving the window's
   // visibility from this lets the sheet finish sliding up before it unmaps.
   property real reveal: opened ? 1 : 0
-  Behavior on reveal { NumberAnimation { id: revealAnimation; duration: 220; easing.type: Easing.OutCubic } }
+  Behavior on reveal { NumberAnimation { id: revealAnimation; duration: Style.duration(220); easing.type: Easing.OutCubic } }
 
   readonly property color foreground: Commons.Color.popups.text
   readonly property int pad: Style.spacing.panelPadding
@@ -1860,7 +1893,7 @@ Item {
                     width: index === pager.currentIndex ? height * 2.6 : height
                     radius: height / 2
                     color: index === pager.currentIndex ? Commons.Color.accent : Util.alpha(root.foreground, 0.45)
-                    Behavior on width { NumberAnimation { duration: 120 } }
+                    Behavior on width { NumberAnimation { duration: Style.duration(120) } }
                   }
 
                   TapHandler {
@@ -1923,9 +1956,9 @@ Item {
                   model: editModel
                   property int dragIndex: -1
 
-                  move: Transition { NumberAnimation { properties: "x,y"; duration: 140; easing.type: Easing.OutCubic } }
-                  moveDisplaced: Transition { NumberAnimation { properties: "x,y"; duration: 140; easing.type: Easing.OutCubic } }
-                  removeDisplaced: Transition { NumberAnimation { properties: "x,y"; duration: 140 } }
+                  move: Transition { NumberAnimation { properties: "x,y"; duration: Style.duration(140); easing.type: Easing.OutCubic } }
+                  moveDisplaced: Transition { NumberAnimation { properties: "x,y"; duration: Style.duration(140); easing.type: Easing.OutCubic } }
+                  removeDisplaced: Transition { NumberAnimation { properties: "x,y"; duration: Style.duration(140) } }
 
                   delegate: Item {
                     width: editGrid.cellWidth

@@ -38,6 +38,8 @@ import json
 import os
 import re
 import shlex
+import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -73,8 +75,47 @@ def log(message):
 # ---------------------------------------------------------------- Hyprland
 
 
+def hypr_socket_path():
+    """Active Hyprland command socket path, or None if unavailable/overridden."""
+    if os.environ.get("OMAMOBILE_HYPRCTL"):
+        return None
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not sig:
+        return None
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    path = os.path.join(runtime, "hypr", sig, ".socket.sock")
+    return path if os.path.exists(path) else None
+
+
+def hypr_ipc(request, timeout=3.0):
+    """Send one raw Hyprland socket request without forking hyprctl, or None."""
+    path = hypr_socket_path()
+    if not path:
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(path)
+            sock.sendall(request.encode("utf-8"))
+            chunks = []
+            while True:
+                data = sock.recv(65536)
+                if not data:
+                    break
+                chunks.append(data)
+        return b"".join(chunks).decode("utf-8", "replace")
+    except OSError:
+        return None
+
+
 def hyprctl(*args):
-    """(ok, output) of one hyprctl call."""
+    """(ok, output) of one hyprctl call (via Hyprland's IPC socket when available)."""
+    if args:
+        raw = hypr_ipc("/" + " ".join(str(a) for a in args))
+        if raw is not None:
+            out = raw.strip()
+            ok = "error" not in out.lower() and not out.startswith("unknown request")
+            return ok, out
     try:
         proc = subprocess.run([HYPRCTL] + list(args), capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -89,6 +130,12 @@ def hyprctl(*args):
 
 def query(what):
     """hyprctl -j WHAT as JSON, or None."""
+    raw = hypr_ipc("j/" + str(what))
+    if raw is not None:
+        try:
+            return json.loads(raw or "null")
+        except ValueError:
+            pass
     try:
         proc = subprocess.run([HYPRCTL, "-j", what], capture_output=True, text=True, timeout=5)
         if proc.returncode != 0:
@@ -154,10 +201,11 @@ def workspace_selector(workspace):
 # ---------------------------------------------------------------- starting things
 
 
-def spawn(argv):
+def spawn(argv, cwd=None):
     """Start argv detached, without Hyprland (the fallback)."""
+    workdir = cwd if cwd and os.path.isdir(cwd) else None
     try:
-        subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL,
+        subprocess.Popen(argv, cwd=workdir, start_new_session=True, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
     except OSError as error:
@@ -173,56 +221,93 @@ def ensure_empty_screen():
         focus_empty()
 
 
-def shell_command(argv):
+def shell_command(argv, cwd=None):
     """argv for Hyprland's exec (sh -c), run as if from here: Hyprland's own
     directory and PATH aren't the caller's (a login shell's ~/.local/bin, a
     widget's folder)."""
     parts = []
-    try:
-        parts.append("cd -- %s 2>/dev/null;" % shlex.quote(os.getcwd()))
-    except OSError:
-        pass
+    target_dir = cwd if cwd and os.path.isdir(cwd) else None
+    if not target_dir:
+        try:
+            target_dir = os.getcwd()
+        except OSError:
+            target_dir = None
+    if target_dir:
+        parts.append("cd -- %s 2>/dev/null;" % shlex.quote(target_dir))
     parts.append("exec env -- %s %s" % (shlex.quote("PATH=" + os.environ.get("PATH", "/usr/bin:/bin")),
                                          shlex.join(argv)))
     return " ".join(parts)
+
+
+def _hypr_exec_cache_path():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not runtime or not sig or not os.path.isdir(runtime):
+        return None
+    safe_sig = re.sub(r"[^A-Za-z0-9._-]", "_", sig)
+    return os.path.join(runtime, "omamobile-hypr-exec-%s.cache" % safe_sig)
 
 
 def hyprland_exec_works():
     """Whether Hyprland's Lua exec actually starts a command here.
 
     hyprctl eval answers "ok" for a request it accepted, not for one that
-    ran, and this Hyprland (0.56 under proot) accepts the exec and starts
-    nothing. Prove it with a marker before trusting it with a launch."""
-    marker = "/tmp/omamobile-hypr-exec-probe"
+    ran, and Hyprland under proot accepts the exec and starts nothing. Cache
+    the probe result per Hyprland instance so every app tap doesn't stall."""
+    cache_path = _hypr_exec_cache_path()
+    if cache_path:
+        try:
+            with open(cache_path, "r", encoding="utf-8") as fh:
+                cached = fh.read().strip()
+            if cached in ("0", "1"):
+                return cached == "1"
+        except OSError:
+            pass
+    marker = os.path.join(
+        os.environ.get("XDG_RUNTIME_DIR") or "/tmp",
+        "omamobile-hypr-exec-probe-%d" % os.getpid(),
+    )
     try:
         os.unlink(marker)
     except OSError:
         pass
-    hyprctl("eval", exec_lua(shell_command(["touch", marker])))
-    deadline = time.time() + 1.0
-    while time.time() < deadline:
-        if os.path.exists(marker):
-            try:
-                os.unlink(marker)
-            except OSError:
-                pass
-            return True
-        time.sleep(0.05)
-    return False
+    ok, _ = hyprctl("eval", exec_lua(shell_command(["touch", marker])))
+    works = False
+    if ok:
+        # 0.35 s is plenty for local touch while avoiding a 1 s freeze on PRoot.
+        deadline = time.time() + 0.35
+        while time.time() < deadline:
+            if os.path.exists(marker):
+                works = True
+                break
+            time.sleep(0.025)
+    try:
+        os.unlink(marker)
+    except OSError:
+        pass
+    if cache_path:
+        try:
+            tmp = "%s.tmp.%d" % (cache_path, os.getpid())
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write("1\n" if works else "0\n")
+            os.replace(tmp, cache_path)
+        except OSError:
+            pass
+    return works
 
 
-def launch(argv):
+def launch(argv, cwd=None):
     """argv on a new empty workspace, through Hyprland's exec with the rule."""
     ensure_empty_screen()
     if hyprland_exec_works():
-        ok, out = hyprctl("eval", exec_lua(shell_command(argv)))
+        ok, out = hyprctl("eval", exec_lua(shell_command(argv, cwd=cwd)))
         log("launch %r ok=%r out=%r" % (argv, ok, out))
         if ok:
             return True
         warn("Hyprland exec failed (%s); starting %s directly" % (out, argv[0]))
     else:
         log("launch %r: Hyprland exec starts nothing here, spawning directly" % (argv,))
-    return spawn(argv)
+    return spawn(argv, cwd=cwd)
 
 
 # ---------------------------------------------------------------- desktop entries
@@ -291,18 +376,56 @@ def read_entry(path):
     return entry
 
 
+_FIELD_CODE_RE = re.compile(r"%(%|f|F|u|U|d|D|n|N|i|c|k|v|m)")
+
+
 def exec_words(exec_line):
-    """Exec's words, field codes dropped."""
+    """Exec's words, Desktop Entry field codes dropped and %% unescaped."""
     try:
         words = shlex.split(exec_line or "")
     except ValueError:
         words = (exec_line or "").split()
-    return [w for w in words if not re.fullmatch(r"%[a-zA-Z%]", w)]
+    out = []
+    for word in words:
+        if re.fullmatch(r"%[a-zA-Z]", word):
+            continue
+        cleaned = _FIELD_CODE_RE.sub(lambda m: "%" if m.group(1) == "%" else "", word)
+        if cleaned or word == "":
+            out.append(cleaned)
+    return out
 
 
 def is_terminal(entry):
     categories = [c for c in (entry.get("Categories") or "").split(";") if c]
     return "TerminalEmulator" in categories or (entry.get("Terminal") or "").lower() == "true"
+
+
+def unwrap_exec_prefix(words):
+    """Strip env/setsid/nohup/uwsm-app prefixes to inspect the real program."""
+    rest = list(words)
+    while rest:
+        base = os.path.basename(rest[0])
+        if base == "env" or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", rest[0]):
+            rest = rest[1:]
+        elif base in ("setsid", "nohup"):
+            rest = rest[1:]
+            while rest and rest[0].startswith("-") and rest[0] != "--":
+                rest = rest[1:]
+            if rest and rest[0] == "--":
+                rest = rest[1:]
+        elif base in ("uwsm-app", "uwsm"):
+            rest = rest[1:]
+            while rest and rest[0].startswith("-"):
+                opt = rest[0]
+                rest = rest[1:]
+                if opt == "--":
+                    break
+                if opt in ("-p", "--property", "-t", "--type", "-s", "--slice",
+                           "-a", "--app-id", "-u", "--unit", "-d", "--description") and rest:
+                    rest = rest[1:]
+        else:
+            break
+    return rest
 
 
 def matchers(app_id, entry):
@@ -316,14 +439,19 @@ def matchers(app_id, entry):
         last = app_id.rsplit(".", 1)[1]
         if len(last) > 2 and last.lower() not in GENERIC:
             classes.add(last)
-    words = exec_words(entry.get("Exec"))
-    while words and (words[0] == "env" or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0])):
-        words = words[1:]
+    words = unwrap_exec_prefix(exec_words(entry.get("Exec")))
     if words:
         program = os.path.basename(words[0])
         if program == "omarchy-launch-webapp" and len(words) > 1:
             match = re.match(r"^[a-z]+://([^/:?#]+)", words[1], re.I)
             host = match.group(1) if match else None
+        elif program in CHROMIUM_FAMILY:
+            app_arg = next((w[6:] for w in words[1:] if w.startswith("--app=")), None)
+            if app_arg:
+                match = re.match(r"^[a-z]+://([^/:?#]+)", app_arg, re.I)
+                host = match.group(1) if match else None
+            else:
+                classes.add(program)
         elif program in ("xdg-terminal-exec", "omarchy-launch-tui", "omarchy-launch-or-focus-tui"):
             for word in words[1:]:
                 # TUI.float and TUI.tile are shared by many entries: no match.
@@ -391,28 +519,71 @@ CHROMIUM_FAMILY = (
     "vivaldi-stable",
 )
 
-WAYLAND_CHROMIUM_FLAGS = [
+WAYLAND_CHROMIUM_BASE_FLAGS = [
     "--ozone-platform=wayland",
-    "--use-angle=swiftshader",
-    "--disable-features=Vulkan",
     "--no-sandbox",
     "--disable-dev-shm-usage",
 ]
 
+WAYLAND_CHROMIUM_SOFTWARE_FLAGS = [
+    "--use-angle=swiftshader",
+    "--disable-features=Vulkan",
+]
+
+WEBAPP_LAUNCHERS = (
+    "omarchy-launch-webapp",
+    "omarchy-launch-browser",
+)
+
+
+def x11_display_live():
+    """True when DISPLAY names a live local X11 socket (or non-local display)."""
+    display = os.environ.get("DISPLAY") or ""
+    if not display:
+        return False
+    match = re.match(r"^:(\d+)(?:\.\d+)?$", display)
+    if not match:
+        return True
+    sock_path = "/tmp/.X11-unix/X%s" % match.group(1)
+    if not os.path.exists(sock_path):
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.2)
+            sock.connect(sock_path)
+        return True
+    except OSError:
+        return False
+
 
 def wayland_fallback(argv):
-    """A Chromium where there is no X server to land on.
+    """Ensure Chromium and Omarchy web apps use Wayland when XWayland is unavailable.
 
-    Chromium tries X11 first, and this guest has no X display: Xwayland cannot
-    start on the Android driver (no DRM node for its screen, no Vulkan
-    swapchain for its presenter), so an unqualified launch exits with "Missing
-    X server or $DISPLAY". Wayland with software GL renders instead, at
-    software speed."""
-    if os.environ.get("DISPLAY"):
+    If XWayland failed to start (DISPLAY unset or dead socket), Chromium with
+    an x11 flag exits with "Missing X server or $DISPLAY". Pass Wayland flags
+    directly to Chromium and through omarchy-launch-webapp/omarchy-launch-browser,
+    only forcing SwiftShader when software GPU mode is active."""
+    if not argv or x11_display_live():
         return argv
-    if os.path.basename(argv[0]) not in CHROMIUM_FAMILY:
+    base = os.path.basename(argv[0])
+    extra = list(WAYLAND_CHROMIUM_BASE_FLAGS)
+    if os.environ.get("OMDROID_GPU") == "software" or os.environ.get("LIBGL_ALWAYS_SOFTWARE") == "1":
+        extra += WAYLAND_CHROMIUM_SOFTWARE_FLAGS
+    if base in CHROMIUM_FAMILY:
+        return [argv[0]] + [f for f in extra if f not in argv] + list(argv[1:])
+    if base in WEBAPP_LAUNCHERS:
+        return list(argv) + [f for f in extra if f not in argv]
+    return argv
+
+
+def terminal_wrap(argv):
+    """Wrap a Terminal=true desktop entry command in an installed terminal emulator."""
+    if not argv:
         return argv
-    return [argv[0]] + [f for f in WAYLAND_CHROMIUM_FLAGS if f not in argv] + list(argv[1:])
+    for candidate, sep in (("xdg-terminal-exec", "--"), ("alacritty", "-e"), ("foot", "--"), ("kitty", "--")):
+        if shutil.which(candidate):
+            return [candidate, sep] + list(argv)
+    return argv
 
 
 def cmd_app(args):
@@ -432,9 +603,13 @@ def cmd_app(args):
     # cleanly having started nothing. Start the entry's own Exec instead,
     # and keep gtk-launch for an id whose entry cannot be read.
     entry_file = find_desktop_file(app_id)
-    words = exec_words(read_entry(entry_file).get("Exec")) if entry_file else []
+    entry = read_entry(entry_file) if entry_file else {}
+    words = exec_words(entry.get("Exec")) if entry_file else []
     if words:
-        return 0 if launch(scoped(wayland_fallback(words))) else 1
+        if (entry.get("Terminal") or "").lower() == "true":
+            words = terminal_wrap(words)
+        entry_cwd = entry.get("Path") or None
+        return 0 if launch(scoped(wayland_fallback(words)), cwd=entry_cwd) else 1
     return 0 if launch(scoped(["gtk-launch", app_id + ".desktop"])) else 1
 
 

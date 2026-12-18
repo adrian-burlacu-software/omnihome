@@ -20,6 +20,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 tests=(
   "ime-transport:python3 $here/test_ime_transport.py"
   "mobile-qs:python3 $here/test_mobile_quicksettings.py"
+  "omamobile-launch:python3 $here/test_omamobile_launch.py"
   "bwrap-overlay:python3 $here/test_bwrap_overlay.py"
   "uwsm-launch:python3 $here/test_uwsm_launch.py"
   "curated-install:python3 $here/test_curated_install.py"

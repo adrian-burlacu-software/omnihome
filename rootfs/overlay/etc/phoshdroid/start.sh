@@ -100,6 +100,10 @@ export HYPRLAND_SHM_DAMAGE=1
 export HYPRLAND_EGL_NO_MODIFIERS=1 HYPRLAND_EGL_SURFACELESS=1
 export HYPRLAND_NO_SD_NOTIFY=1 HYPRLAND_NO_SD_VARS=1 HYPRLAND_NO_RT=1
 export QT_QPA_PLATFORM=wayland GDK_BACKEND=wayland SDL_VIDEODRIVER=wayland
+# Under QT_QUICK_BACKEND=software (Quickshell), Qt Wayland default 100 ms
+# frameCallbackTimeout synthesizes idle redraw loops whenever frames lag or no
+# callbacks arrive. Raise to 5 s (upstream Omamobile 0045) unless overridden.
+export QT_WAYLAND_FRAME_CALLBACK_TIMEOUT="${QT_WAYLAND_FRAME_CALLBACK_TIMEOUT:-5000}"
 export XWAYLAND_NO_GLAMOR=1
 # Accessibility is the OS-wide text-focus source (docs/omarchy/ime-text-focus-host.md).
 # GTK3, GTK4, Qt and Chromium publish "this object took focus" on the AT-SPI bus,

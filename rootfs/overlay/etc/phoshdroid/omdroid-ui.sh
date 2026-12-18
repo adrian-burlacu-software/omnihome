@@ -273,16 +273,69 @@ shell_json_apply() { # mobile|desktop
 
 look_begin='-- >>> omdroid mobile ui >>>'
 look_end='-- <<< omdroid mobile ui <<<'
+perf_begin='-- >>> omdroid perf ui >>>'
+perf_end='-- <<< omdroid perf ui <<<'
+
+desktop_disable_animations() {
+  [ "${OMDROID_ANIMATIONS:-0}" != "1" ] && { [ "${OMDROID_GPU:-}" = "software" ] || [ "${OMDROID_LOW_MEM:-0}" = "1" ]; }
+}
+
+apply_marked_block() { # file begin end block_content_file
+  local file="$1" begin="$2" end="$3" block="$4" tmp
+  tmp="$(mktemp "$state/looknfeel.lua.XXXXXX")" || return 1
+  awk -v begin="$begin" -v end="$end" -v blockfile="$block" '
+    function emit_block(line) {
+      while ((getline line < blockfile) > 0) print line
+      close(blockfile)
+    }
+    $0 == begin {
+      if (!replaced) {
+        emit_block()
+        replaced = 1
+      }
+      skip = 1
+      next
+    }
+    $0 == end { skip = 0; next }
+    !skip { print }
+    END {
+      if (!replaced) emit_block()
+    }
+  ' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
+  if same_bytes "$tmp" "$file"; then
+    rm -f "$tmp"
+    return 2
+  fi
+  chmod --reference="$file" "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$file"
+}
+
+remove_marked_block() { # file begin end
+  local file="$1" begin="$2" end="$3" contents tmp
+  [ -f "$file" ] || return 2
+  contents="$(<"$file")"
+  if [[ "$contents" != *"$begin"* ]]; then
+    return 2
+  fi
+  tmp="$(mktemp "$state/looknfeel.lua.XXXXXX")" || return 1
+  awk -v begin="$begin" -v end="$end" '
+    $0 == begin { skip = 1; next }
+    $0 == end { skip = 0; next }
+    !skip { print }
+  ' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
+  chmod --reference="$file" "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$file"
+}
 
 looknfeel_apply() { # mobile|desktop
-  local mode="$1" tmp block
+  local mode="$1" block rc
   if [ "$mode" = "mobile" ]; then
     if [ ! -f "$looknfeel" ]; then
       log "no $looknfeel; Hyprland gaps left alone"
       return 0
     fi
-    tmp="$(mktemp "$state/looknfeel.lua.XXXXXX")" || return 1
-    block="$(mktemp "$state/looknfeel.block.XXXXXX")" || { rm -f "$tmp"; return 1; }
+    remove_marked_block "$looknfeel" "$perf_begin" "$perf_end" || true
+    block="$(mktemp "$state/looknfeel.block.XXXXXX")" || return 1
     {
       printf '%s\n' "$look_begin"
       cat <<'LUA'
@@ -307,60 +360,63 @@ LUA
 -- No animations in the mobile UI: each transition is one frame instead of a
 -- dozen full-damage frames on a CPU-rendered shell. Put OMDROID_ANIMATIONS=1
 -- in ~/.config/omdroid/session.env to keep the Omarchy animations.
-hl.config({ animations = { enabled = false } })
+hl.config({ animations = { enabled = false }, misc = { animate_manual_resizes = false, animate_mouse_windowdragging = false } })
 LUA
       fi
       printf '%s\n' "$look_end"
-    } > "$block" || { rm -f "$tmp" "$block"; return 1; }
-    # Replace an existing mobile block in place instead of moving it to EOF so
-    # sibling blocks (like complete/omdroid-hypr-block.py) never ping-pong order.
-    awk -v begin="$look_begin" -v end="$look_end" -v blockfile="$block" '
-      function emit_block(line) {
-        while ((getline line < blockfile) > 0) print line
-        close(blockfile)
-      }
-      $0 == begin {
-        if (!replaced) {
-          emit_block()
-          replaced = 1
-        }
-        skip = 1
-        next
-      }
-      $0 == end { skip = 0; next }
-      !skip { print }
-      END {
-        if (!replaced) emit_block()
-      }
-    ' "$looknfeel" > "$tmp" || { rm -f "$tmp" "$block"; return 1; }
+    } > "$block" || { rm -f "$block"; return 1; }
+    apply_marked_block "$looknfeel" "$look_begin" "$look_end" "$block"
+    rc=$?
     rm -f "$block"
-    if same_bytes "$tmp" "$looknfeel"; then
-      rm -f "$tmp"
+    if [ "$rc" -eq 2 ]; then
       [ -f "$state/looknfeel.sha256" ] || sha256sum "$looknfeel" | awk '{print $1}' > "$state/looknfeel.sha256" 2>/dev/null
       return 0
+    elif [ "$rc" -ne 0 ]; then
+      return 1
     fi
-    chmod --reference="$looknfeel" "$tmp" 2>/dev/null || true
-    mv -f "$tmp" "$looknfeel"
     log "looknfeel.lua: mobile rules in place"
     sha256sum "$looknfeel" | awk '{print $1}' > "$state/looknfeel.sha256" 2>/dev/null
   else
     [ -f "$looknfeel" ] || return 0
-    local contents
-    contents="$(<"$looknfeel")"
-    if [[ "$contents" != *"$look_begin"* ]]; then
+    remove_marked_block "$looknfeel" "$look_begin" "$look_end"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+      rm -f "$state/looknfeel.sha256"
+      log "looknfeel.lua: mobile rules removed"
+    elif [ "$rc" -eq 2 ]; then
       [ ! -f "$state/looknfeel.sha256" ] || rm -f "$state/looknfeel.sha256"
-      return 0
+    else
+      return 1
     fi
-    tmp="$(mktemp "$state/looknfeel.lua.XXXXXX")" || return 1
-    awk -v begin="$look_begin" -v end="$look_end" '
-      $0 == begin { skip = 1; next }
-      $0 == end { skip = 0; next }
-      !skip { print }
-    ' "$looknfeel" > "$tmp" || return 1
-    chmod --reference="$looknfeel" "$tmp" 2>/dev/null || true
-    mv -f "$tmp" "$looknfeel"
-    rm -f "$state/looknfeel.sha256"
-    log "looknfeel.lua: mobile rules removed"
+    if desktop_disable_animations; then
+      block="$(mktemp "$state/looknfeel.perf.XXXXXX")" || return 1
+      {
+        printf '%s\n' "$perf_begin"
+        cat <<'LUA'
+-- Software GPU or low-memory desktop tier: collapse multi-frame window and
+-- shell animations to a single frame. Put OMDROID_ANIMATIONS=1 in
+-- ~/.config/omdroid/session.env to keep animations on.
+hl.config({ animations = { enabled = false }, misc = { animate_manual_resizes = false, animate_mouse_windowdragging = false } })
+LUA
+        printf '%s\n' "$perf_end"
+      } > "$block" || { rm -f "$block"; return 1; }
+      apply_marked_block "$looknfeel" "$perf_begin" "$perf_end" "$block"
+      rc=$?
+      rm -f "$block"
+      if [ "$rc" -eq 0 ]; then
+        log "looknfeel.lua: software/low-memory desktop animations disabled"
+      elif [ "$rc" -ne 2 ]; then
+        return 1
+      fi
+    else
+      remove_marked_block "$looknfeel" "$perf_begin" "$perf_end"
+      rc=$?
+      if [ "$rc" -eq 0 ]; then
+        log "looknfeel.lua: software/low-memory desktop rules removed"
+      elif [ "$rc" -ne 2 ]; then
+        return 1
+      fi
+    fi
   fi
 }
 
@@ -561,8 +617,8 @@ ui_cache_digest() {
     local -a stat_paths=()
     local -a hash_paths=()
 
-    printf 'v1|mode=%s|pin=%s|anim=%s|root=%s|home=%s|omarchy=%s|etc=%s|bin=%s\n' \
-      "$mode" "$pin" "${OMDROID_ANIMATIONS:-0}" "$root" "$home" "$omarchy_path" "$etc" "$local_bin"
+    printf 'v1|mode=%s|pin=%s|anim=%s|gpu=%s|lowmem=%s|root=%s|home=%s|omarchy=%s|etc=%s|bin=%s\n' \
+      "$mode" "$pin" "${OMDROID_ANIMATIONS:-0}" "${OMDROID_GPU:-}" "${OMDROID_LOW_MEM:-0}" "$root" "$home" "$omarchy_path" "$etc" "$local_bin"
 
     for p in "$0" "$mode_file" "$pin_file" "$theme_file" "$shell_json" \
              "$state/theme.keys" "$state/prior.shell-json" "$state/screensaver-off.ours"; do

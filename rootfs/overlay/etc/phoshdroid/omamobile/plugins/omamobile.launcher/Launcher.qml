@@ -82,11 +82,25 @@ Item {
 
   // Quickshell.execDetached spawns nothing on the 0.3.1 runtime the guest
   // image carries (no process, no error), so launches go through a Process of
-  // this plugin's own, which does start the command there.
+  // this plugin's own, which does start the command there. Queue rapid taps so
+  // a second launch never drops while an earlier omamobile-launch is finishing.
+  property var pendingLaunches: []
+
+  function startNextLaunch() {
+    if (launcherSpawner.running || pendingLaunches.length === 0) return
+    var next = pendingLaunches.shift()
+    launcherSpawner.command = next
+    launcherSpawner.running = true
+    console.log("omamobile-launcher: spawn", next.join(" "))
+  }
+
   Process {
     id: launcherSpawner
     running: false
-    onExited: (exitCode, exitStatus) => console.log("omamobile-launcher: exited", exitCode, exitStatus)
+    onExited: (exitCode, exitStatus) => {
+      console.log("omamobile-launcher: exited", exitCode, exitStatus)
+      Qt.callLater(root.startNextLaunch)
+    }
   }
 
   readonly property int columns: Math.max(3, Math.min(6, Number(settings.columns) || 4))
@@ -162,9 +176,8 @@ Item {
     console.log("omamobile-launcher: launch", entry.id)
     if (appLibrary && typeof appLibrary.beginLaunchFeedback === "function" && !LauncherModel.opensShellSurface(entry))
       appLibrary.beginLaunchFeedback(appLibrary.entryName(entry))
-    launcherSpawner.command = LauncherModel.appArgv(entry.id)
-    launcherSpawner.running = true
-    console.log("omamobile-launcher: spawn", launcherSpawner.command.join(" "))
+    pendingLaunches.push(LauncherModel.appArgv(entry.id))
+    startNextLaunch()
     dismiss()
   }
 
@@ -391,7 +404,7 @@ Item {
   function settleTo(open, speed) {
     settle.stop()
     var to = open ? 1 : 0
-    var ms = LauncherModel.settleMs((to - progress) * travel, travel, speed)
+    var ms = Style.duration(LauncherModel.settleMs((to - progress) * travel, travel, speed))
     settle.toOpen = open
     if (ms <= 0) {
       progress = to

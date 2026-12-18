@@ -12,8 +12,9 @@ property() {
     case "${1%%=*}" in [A-Z]*) ;; *) fail "invalid unit property: $1" ;; esac
     case "${1%%=*}" in *[!A-Za-z0-9]*) fail "invalid unit property: $1" ;; esac
 }
-# Unit properties belong to UWSM, not the child process. Omarchy presentation
-# terminals pass -p OOMPolicy=continue before the command separator.
+# Unit/scope options belong to UWSM, not the child process. Omarchy scripts and
+# desktop entries pass -p/--property, -t/--type, -s/--slice, -a/--app-id,
+# -u/--unit, -d/--description, -T/--terminal, or -S/--silent before `--`.
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --) shift; break ;;
@@ -25,6 +26,13 @@ while [ "$#" -gt 0 ]; do
             property "${1#*=}"
             shift ;;
         -p?*) property "${1#-p}"; shift ;;
+        -t|--type|-s|--slice|-a|--app-id|-u|--unit|-d|--description)
+            [ "$#" -ge 2 ] || fail "missing option value: $1"
+            shift 2 ;;
+        --type=*|--slice=*|--app-id=*|--unit=*|--description=*)
+            shift ;;
+        -T|--terminal|-S|--silent)
+            shift ;;
         -*) fail "unsupported launcher option: $1" ;;
         *) break ;;
     esac
