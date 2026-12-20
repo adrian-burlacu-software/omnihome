@@ -1,0 +1,15 @@
+diff --git i/lorie/src/main/java/com/termux/x11/MainActivity.java w/lorie/src/main/java/com/termux/x11/MainActivity.java
+index 9196a85..1831f22 100644
+--- i/lorie/src/main/java/com/termux/x11/MainActivity.java
++++ w/lorie/src/main/java/com/termux/x11/MainActivity.java
+@@ -1361,7 +1361,9 @@ public class MainActivity extends AppCompatActivity {
+         ViewPager pager = getTerminalToolbarViewPager();
+         ViewGroup.LayoutParams lp = pager.getLayoutParams();
+         int lift = (pager.getVisibility() == View.VISIBLE && lp != null) ? lp.height : 0;
+-        button.setTranslationY(-lift - navLift());
++        // Omnihome: the window is not resized for the Android keyboard, so the button also goes
++        // up by its height; with both keyboards up it sat behind the Android one.
++        button.setTranslationY(-lift - imeHeight - navLift());
+     }
+ 
+     public boolean handleKey(KeyEvent e) {

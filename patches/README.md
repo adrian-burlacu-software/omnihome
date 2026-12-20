@@ -36,6 +36,9 @@ target the `lorie/` layout of Termux:X11 that Omdroid 0.0.39 pins (`10bbe3b`).
   the display cutout. Only the keyboard and the key bar shrink the X view; what the bars and
   cutout cover of it goes to `DesktopUnderBars.listener`, and the guest keeps windows and panels
   clear of it. The key bar and its button ride above the navigation bar.
+- `0007-keyboard-button-above-the-android-keyboard`: the window is not resized for the Android
+  keyboard, so the keyboard button also goes up by the keyboard's height; with both keyboards
+  up it sat hidden behind the Android one.
 
 The 0.1.x/0.2.x line (branch `release-0.1`) carried older versions of these for the `app/`
 layout Omdroid 0.0.37 pinned, including a wtype path for on-screen text that Omdroid's IME

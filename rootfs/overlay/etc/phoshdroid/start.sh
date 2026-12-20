@@ -161,6 +161,10 @@ case "$OMDROID_GPU" in
         # GTK4's GL renderers on Zink map a window but leave it black, so GTK
         # draws with its CPU renderer, cairo, which is ample for app windows.
         export GSK_RENDERER=cairo
+        # Qt Quick apps (Omarchy 4.6's Files, Hype, Write, Calculator...) hit the
+        # same: their GL (Zink) window maps black, and Qt's Vulkan path fails to
+        # present. They draw with Qt Quick's software renderer, as the shell does.
+        export QT_QUICK_BACKEND=software
         omnihome_gpu_api=opengl
         ;;
     *)

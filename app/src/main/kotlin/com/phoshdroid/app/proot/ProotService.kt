@@ -836,6 +836,7 @@ class ProotService : Service() {
     }
 
     private fun stopTextFocusWatcher() {
+        lastTextFocus = null
         com.termux.x11.utils.DesktopUnderBars.listener = null
         textFocusWatcher?.stop()
         textFocusWatcher = null
@@ -847,6 +848,9 @@ class ProotService : Service() {
 
     /** True while the keyboard on screen is one the text-focus rule put up (see applyTextFocus). */
     private var focusRaisedKeyboard = false
+
+    /** The text-focus answer applyTextFocus last acted on, null at a session's start. */
+    private var lastTextFocus: com.phoshdroid.app.ime.TextFocusState? = null
     private var pendingTextFocus: Runnable? = null
 
     /**
@@ -901,6 +905,12 @@ class ProotService : Service() {
                 docked = dock.docked,
                 keyboardWithHardwareKeyboard = MainActivity.showImeWhileExternalConnected(),
             )
+        // Omnihome: focus puts the keyboard up only when a field newly took it
+        // (TextFocusState.gainedFocusSince); a field that merely still holds focus leaves a
+        // keyboard the user put down where it is.
+        val previous = lastTextFocus
+        lastTextFocus = state
+        val staleShow = action == ImeAction.SHOW && !state.gainedFocusSince(previous)
         // Omnihome: focus takes down only a keyboard focus put up. One the user raised (the
         // keyboard button) stays while they type, even when the field under it lets go of focus
         // on a key, as Omarchy's menu does; they close it themselves.
@@ -912,6 +922,7 @@ class ProotService : Service() {
         val accepted =
             when {
                 ownedHide -> null
+                staleShow -> null
                 action == ImeAction.SHOW ->
                     MainActivity.showKeyboard().also { if (it && !visibleBefore) focusRaisedKeyboard = true }
                 action == ImeAction.HIDE -> MainActivity.hideKeyboard().also { focusRaisedKeyboard = false }
@@ -921,7 +932,7 @@ class ProotService : Service() {
             "Phoshdroid",
             "ime: focus=${if (state.field) 1 else 0} src=${state.source.label}" +
                 " hint=${focus.hint} purpose=${focus.purpose}" +
-                " action=$action${if (ownedHide) "(user's keyboard, left up)" else ""} kbd=${if (hardwareKeyboard) 1 else 0}" +
+                " action=$action${if (ownedHide) "(user's keyboard, left up)" else ""}${if (staleShow) "(no new focus, left alone)" else ""} kbd=${if (hardwareKeyboard) 1 else 0}" +
                 " typed=${if (lastKeyDown > 0) (now - lastKeyDown) / 1000 else -1}s" +
                 " docked=${if (dock.docked) 1 else 0}" +
                 (accepted?.let { " ok=$it" } ?: ""),

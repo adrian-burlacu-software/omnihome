@@ -166,4 +166,24 @@ class TextFocusStateTest {
         assertEquals(TextFocusSource.NONE, afterDisappear.source)
         assertEquals(ImeAction.HIDE, decide(afterDisappear))
     }
+
+    @Test
+    fun `a field that still holds focus is not new focus`() {
+        val menuField = TextFocusState(inputMethod = TextFocus(true, "0", "0"), accessibility = TextFocus(true, "0", "0"))
+        // The menu closes: its Wayland text input goes, its accessibility record stays at 1.
+        val menuClosed = TextFocusState(accessibility = TextFocus(true, "0", "0"))
+        assertEquals(true, menuField.gainedFocusSince(null))
+        assertEquals(true, menuField.gainedFocusSince(TextFocusState.NONE))
+        assertEquals(false, menuClosed.gainedFocusSince(menuField))
+        assertEquals(false, menuField.gainedFocusSince(menuField))
+    }
+
+    @Test
+    fun `a source turning on or a changed record is new focus`() {
+        val a11y = TextFocusState(accessibility = TextFocus(true, "0", "0"))
+        assertEquals(true, a11y.copy(inputMethod = TextFocus(true, "0", "0")).gainedFocusSince(a11y))
+        assertEquals(true, TextFocusState(accessibility = TextFocus(true, "0", "13")).gainedFocusSince(a11y))
+        assertEquals(true, a11y.gainedFocusSince(TextFocusState.NONE))
+        assertEquals(false, TextFocusState.NONE.gainedFocusSince(a11y))
+    }
 }

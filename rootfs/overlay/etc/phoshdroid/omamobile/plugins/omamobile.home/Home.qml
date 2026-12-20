@@ -683,7 +683,7 @@ Item {
   // stays mapped, while under software rendering it maps on warm/gesture;
   // either way it has no openlayer event to go by; drawerProgress below).
   readonly property bool homeShown: HomeModel.homeShown(owlPanelOff, appOnScreen, coveringLayers) && drawerProgress < 1
-  onHomeShownChanged: if (softwareRender && homeShown) refreshWallpaper()
+  onHomeShownChanged: if (softwareRender && homeShown) { refreshWallpaper(); surface.refreshReserved() }
   readonly property bool owlPaused: !homeShown
   // The app drawer (omamobile.launcher's root, through its DrawerLink.js,
   // which DrawerLinkClient.qml beside it imports), for the swipe up and for
@@ -1268,12 +1268,33 @@ Item {
     // it. Nothing here draws or takes touches below dockInset anyway.
     mask: Region { item: touchArea }
 
+    // Omnihome: where this surface sits on the screen, so the copy lines up with the wallpaper
+    // around it. Under Android's bars the monitor keeps space at the top AND the bottom (and a
+    // side for a cutout), so "all of it above" left a visible seam and a repeated strip. Hyprland's
+    // reserved area is [left, top, right, bottom] in logical pixels, the same as the surface.
+    property int reservedRevision: 0
+    readonly property var monitorReserved: {
+      reservedRevision
+      var m = Hyprland.focusedMonitor
+      var r = m && m.lastIpcObject ? m.lastIpcObject.reserved : null
+      return r && r.length === 4 ? r : null
+    }
+    function refreshReserved() {
+      if (typeof Hyprland.refreshMonitors === "function") Hyprland.refreshMonitors()
+      reservedSettle.restart()
+    }
+    Timer { id: reservedSettle; interval: 80; onTriggered: surface.reservedRevision += 1 }
+    onHeightChanged: if (root.softwareRender) refreshReserved()
+    onWidthChanged: if (root.softwareRender) refreshReserved()
+    Component.onCompleted: if (root.softwareRender) refreshReserved()
+
     Image {
       id: homeWallpaper
       visible: root.softwareRender
-      x: 0
-      y: surface.screen && surface.screen.height ? -(surface.screen.height - surface.height) : 0
-      width: parent.width
+      x: surface.monitorReserved ? -surface.monitorReserved[0] : 0
+      y: surface.monitorReserved ? -surface.monitorReserved[1]
+        : (surface.screen && surface.screen.height ? -(surface.screen.height - surface.height) : 0)
+      width: surface.screen && surface.screen.width ? surface.screen.width : parent.width
       height: surface.screen && surface.screen.height ? surface.screen.height : parent.height
       fillMode: Image.PreserveAspectCrop
       asynchronous: true

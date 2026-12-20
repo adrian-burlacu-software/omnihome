@@ -84,6 +84,23 @@ data class TextFocusState(
             }
         }
 
+    /**
+     * Omnihome: whether a text field took focus since [previous], the answer acted on before this
+     * one: a source that held no field now holds one, or a source's record changed. A field that
+     * merely still holds focus is not new. Omarchy's menu field (Qt Quick) never reports losing
+     * focus when the menu closes, so its accessibility record stays `1`; the next unrelated change
+     * in another source (the menu's own Wayland text input going away) re-sent that `1`, and the
+     * keyboard the user had just put down came back a moment after the menu closed. With no
+     * [previous] answer (a new session), any field is new.
+     */
+    fun gainedFocusSince(previous: TextFocusState?): Boolean {
+        if (previous == null) return field
+        fun gained(before: TextFocus, now: TextFocus) = now.field && (!before.field || before != now)
+        return gained(previous.inputMethod, inputMethod) ||
+            gained(previous.accessibility, accessibility) ||
+            gained(previous.cursor, cursor)
+    }
+
     companion object {
         /** Nothing has text focus; also the answer when no file can be read. */
         val NONE = TextFocusState()

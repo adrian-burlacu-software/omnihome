@@ -16,6 +16,7 @@ last duplicate key). `apply` replaces an older block with the current one, `remo
 the block and nothing else. Both are idempotent.
 """
 import argparse
+import json
 import os
 import sys
 
@@ -25,7 +26,17 @@ END = "  // omdroid:end"
 # One entry per line. A reused id resets every field the entry does not name (normalizeItem
 # fills the rest with empty strings), so a visible row repeats its icon and action; a hidden
 # row carries a label only (no action: Menu hides an empty menu).
+# Omnihome: Omarchy's Apps opens its dock's app grid (omarchy.dock), which omarchy-plugin-index.sh
+# leaves out in mobile mode, so the entry did nothing there ("Target not found"). In mobile mode it
+# opens the mobile UI's own app drawer (omamobile.launcher) instead; in desktop mode, the dock's grid.
+APPS_ACTION = (
+    '[ "$(cat ~/.config/omdroid/ui 2>/dev/null || echo mobile)" = mobile ] '
+    "&& omarchy-shell shell summon omamobile.launcher '{}' || omarchy-shell omarchy.dock apps"
+)
+
 ENTRIES = [
+    ('apps', json.dumps({"icon": "\U000f003b", "label": "Apps", "aliases": ["app", "applications"],
+                         "provider": "apps", "action": APPS_ACTION}, ensure_ascii=False)),
     ('install.store', '{"icon":"\U000f03d6","label":"App Store","aliases":["store","software"],"action":"omarchy-shell shell summon omdroid.store \'{}\'","description":"Browse and install ARM64 Linux apps, packages, and web apps"}'),
     ('system.screensaver', '{"label":"Screensaver"}'),
     ('system.lock', '{"label":"Lock"}'),
