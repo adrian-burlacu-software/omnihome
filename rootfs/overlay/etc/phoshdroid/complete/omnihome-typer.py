@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Omnihome typing helper: types what the Android on-screen keyboard sends, with wtype.
+"""Omnihome control helper: Android's Back and Home and the key bar's shortcuts, for the desktop.
 
-Between the X server and Hyprland (cage on wlroots' X11 backend, Hyprland nested on cage) Shift
-is lost, so on-screen typing arrived unshifted. wtype gives Hyprland a keymap holding the exact
-character, so no modifier is involved: capitals, symbols, accents and emoji arrive as typed.
+Between the X server and Hyprland (cage on wlroots' X11 backend, Hyprland nested on cage)
+modifiers are lost, so the host sends what needs them, and Android's Back and Home, here instead.
+On-screen text goes through the IME transport (omdroid-ime.py); this helper still types text and
+keys sent to it with wtype, which gives Hyprland a keymap holding the exact character.
 
 The host (app/.../input/GuestTyping.kt) writes one line per item into the FIFO, in order:
-  t <base64 utf-8>   text
-  k <keysym name>    a key: BackSpace, Return, Left, ...
+  t <base64 utf-8>   text (no longer sent by the host)
+  k <keysym name>    a key: BackSpace, Return, Left, ... (no longer sent by the host)
   b                  Android's Back: the shell's omamobile.back goes one step back (closes a
                      sheet or the drawer, else Escape to the focused app); Escape if the shell
                      does not answer

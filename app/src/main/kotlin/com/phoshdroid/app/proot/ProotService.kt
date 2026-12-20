@@ -814,7 +814,7 @@ class ProotService : Service() {
     }
 
     /**
-     * Omnihome: with the desktop under Android's bars (FullscreenWorkaround.barsOverDesktop), the
+     * Omnihome: with the desktop under Android's bars (DesktopUnderBars), the
      * space the bars and a cutout cover goes to the guest as `omnihome-reserved` in its runtime
      * dir (`top right bottom left surfaceWidth surfaceHeight`, surface pixels), where
      * omarchy-watch.py reserves it on Hyprland's monitor. Written when it changes (rotation, the
@@ -823,8 +823,8 @@ class ProotService : Service() {
     private fun startReservedPublisher() {
         val builder = commandBuilder ?: return
         val dir = File(builder.runtimeDir)
-        com.termux.x11.utils.FullscreenWorkaround.reservedListener =
-            com.termux.x11.utils.FullscreenWorkaround.ReservedListener { top, right, bottom, left, w, h ->
+        com.termux.x11.utils.DesktopUnderBars.listener =
+            com.termux.x11.utils.DesktopUnderBars.ReservedListener { top, right, bottom, left, w, h ->
                 try {
                     val tmp = File(dir, ".omnihome-reserved.tmp")
                     tmp.writeText("$top $right $bottom $left $w $h\n")
@@ -836,7 +836,7 @@ class ProotService : Service() {
     }
 
     private fun stopTextFocusWatcher() {
-        com.termux.x11.utils.FullscreenWorkaround.reservedListener = null
+        com.termux.x11.utils.DesktopUnderBars.listener = null
         textFocusWatcher?.stop()
         textFocusWatcher = null
         pendingTextFocus?.let { textFocusHandler.removeCallbacks(it) }
@@ -1748,9 +1748,6 @@ class ProotService : Service() {
         // guest (finishSession).
         @Volatile
         private var active = false
-
-        /** Whether a desktop or headless session is running (Omnihome's home screen status line). */
-        fun hasLiveProcesses(): Boolean = active
 
         @Volatile
         private var currentKind: SessionKind? = null

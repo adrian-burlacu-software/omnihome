@@ -108,7 +108,7 @@ jobs:
           sudo cp -a rootfs/omnihome-image/. "$TREE/tmp/omnihome-image/"
           rc=0
           sudo chroot "$TREE" /usr/bin/env -i PATH=/usr/bin:/usr/sbin HOME=/root LANG=C.UTF-8 \
-            OMNIHOME_IMAGE_VERSION="$VC" OMNIHOME_IMAGE_DIR=/tmp/omnihome-image OMNIHOME_IMAGE_BASE=omdroid-0.0.37-alpha \
+            OMNIHOME_IMAGE_VERSION="$VC" OMNIHOME_IMAGE_DIR=/tmp/omnihome-image OMNIHOME_IMAGE_BASE=omdroid-0.0.39-alpha \
             bash /tmp/omnihome-image/customize.sh || rc=$?
           for d in dev/pts dev sys proc; do sudo umount -l "$TREE/$d"; done
           tac "$WORK/made-dirs" | while read -r d; do sudo rmdir "$TREE/$d"; done

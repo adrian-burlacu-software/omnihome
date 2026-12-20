@@ -463,7 +463,7 @@ class LauncherActivity : AppCompatActivity() {
         com.termux.x11.MainActivity.handedOver = true
         // Omnihome: the desktop under Android's bars, its wallpaper showing through them.
         val bars = PhoshdroidPreferences(this)
-        com.termux.x11.utils.FullscreenWorkaround.barsOverDesktop = bars.androidSystemBars && bars.wallpaperBehindBars
+        com.termux.x11.utils.DesktopUnderBars.enabled = bars.androidSystemBars && bars.wallpaperBehindBars
         try {
             val waylandIntent =
                 Intent(this, Class.forName("com.termux.x11.MainActivity"))
@@ -774,7 +774,8 @@ class LauncherActivity : AppCompatActivity() {
             .putBoolean("fullscreen", !sessionPrefs.androidSystemBars)
             // Omnihome Settings > Display (issue #8): Termux:X11's default kept the screen on, so
             // the phone never slept. Off by default; the Stay awake tile switches it too.
-            .putBoolean("keepScreenOn", sessionPrefs.keepScreenOn)
+            // Termux:X11's screenIdleTimeout: "never" keeps it on, "system" follows Android's timeout.
+            .putString("screenIdleTimeout", if (sessionPrefs.keepScreenOn) "never" else "system")
             // hideCutout=false keeps the window clear of a display cutout in every
             // rotation, so the host needs no top gap.
             .putBoolean("hideCutout", false)

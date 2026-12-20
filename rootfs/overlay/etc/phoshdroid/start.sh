@@ -330,6 +330,9 @@ python3 /etc/phoshdroid/omarchy-watch.py > /tmp/omarchy-watch.log 2>&1 &
 if [ "${OMDROID_TEXT_FOCUS:-1}" != "0" ]; then
     bash /etc/phoshdroid/omdroid-text-focus-run.sh &
 fi
+# Omnihome: Android's Back and Home and the key bar's shortcuts reach the desktop through this
+# helper (omnihome-typer.py); on-screen text goes through the IME transport above.
+bash /etc/phoshdroid/complete/omnihome-typer-run.sh &
 
 # Cursor-shape text-focus sensor (docs/omarchy/ime-text-focus.md): loads the
 # Hyprland plugin that watches wp_cursor_shape_v1, cursor surface SHM buffers,

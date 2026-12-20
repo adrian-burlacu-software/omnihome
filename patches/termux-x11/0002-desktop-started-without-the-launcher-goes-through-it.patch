@@ -1,9 +1,10 @@
-diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/java/com/termux/x11/MainActivity.java
---- i/app/src/main/java/com/termux/x11/MainActivity.java
-+++ w/app/src/main/java/com/termux/x11/MainActivity.java
-@@ -154,6 +154,18 @@
-     @SuppressLint("StaticFieldLeak")
-     private static MainActivity instance;
+diff --git i/lorie/src/main/java/com/termux/x11/MainActivity.java w/lorie/src/main/java/com/termux/x11/MainActivity.java
+index 5057b1a..ca1399e 100644
+--- i/lorie/src/main/java/com/termux/x11/MainActivity.java
++++ w/lorie/src/main/java/com/termux/x11/MainActivity.java
+@@ -162,6 +162,16 @@ public class MainActivity extends AppCompatActivity {
+     private String tag = "";
+     private boolean redirected;
  
 +    /**
 +     * Omnihome (issue #11): set by the app's launcher just before it hands over to this activity,
@@ -14,15 +15,13 @@ diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/j
 +     * app's launcher instead (which starts the session and hands over) and finishes.
 +     */
 +    public static volatile boolean handedOver = false;
-+    /** This instance finished in onCreate without a hand-over (nothing was set up). */
-+    private boolean redirected = false;
 +
-     public MainActivity() {
-         instance = this;
-     }
-@@ -171,6 +183,22 @@
-     protected void onCreate(Bundle savedInstanceState) {
-         super.onCreate(savedInstanceState);
+     /** Redirects a tagged intent that landed on plain MainActivity to MainActivityTagged. Returns the parsed tag, or null if it relaunched. */
+     private String relaunchAsTaggedIfNeeded(Intent intent, boolean finishSelf) {
+         // Tag comes from the launch Intent's data: either the host of a "termux-x11-window://<tag>"
+@@ -323,6 +333,22 @@ public class MainActivity extends AppCompatActivity {
+ 
+         app = (LorieApp) getApplication();
  
 +        if (!handedOver) {
 +            redirected = true;
@@ -40,17 +39,6 @@ diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/j
 +            return;
 +        }
 +
-         prefs = new Prefs(this);
-         int modeValue = Integer.parseInt(prefs.touchMode.get()) - 1;
-         if (modeValue > 2)
-@@ -304,6 +332,10 @@
- 
-     @Override
-     protected void onDestroy() {
-+        if (redirected) {
-+            super.onDestroy();
-+            return;
-+        }
-         startedForInput = false;
-         resumedForInput = false;
-         windowFocusedForInput = false;
+         String parsedTag = relaunchAsTaggedIfNeeded(getIntent(), true);
+         if (parsedTag == null) {
+             redirected = true;

@@ -1,0 +1,255 @@
+diff --git i/lorie/src/main/java/com/termux/x11/LorieView.java w/lorie/src/main/java/com/termux/x11/LorieView.java
+index ac1cab2..016c328 100644
+--- i/lorie/src/main/java/com/termux/x11/LorieView.java
++++ w/lorie/src/main/java/com/termux/x11/LorieView.java
+@@ -169,6 +169,9 @@ public class LorieView extends FrameLayout implements InputStub {
+         }
+ 
+         void sendKey(int k) {
++            // Omnihome: with the key bar's CTRL, ALT or SUPER on, the key is a shortcut.
++            if (com.termux.x11.input.TypeAsKeys.barShortcut(com.termux.x11.input.TypeAsKeys.keysymName(k)))
++                return;
+             ImeEditSink sink = imeEditSink;
+             if (sink != null) {
+                 emittedImeTail = "";
+@@ -246,6 +249,14 @@ public class LorieView extends FrameLayout implements InputStub {
+          * @noinspection SameReturnValue*/
+         boolean replaceText(CharSequence newText, boolean reuse) {
+             ComposingTextEdit edit = ComposingTextEdit.between(currentComposingText, newText);
++            // Omnihome: one character typed with the key bar's CTRL, ALT or SUPER on is a shortcut.
++            // It counts as typed (composing text keeps it), so a later commit of the same text
++            // does not send it again.
++            if (edit.deleteBefore == 0 && com.termux.x11.input.TypeAsKeys.barShortcutText(edit.text)) {
++                currentComposingText = reuse && newText != null ? newText.toString() : null;
++                commitedText = true;
++                return true;
++            }
+             ImeEditSink sink = imeEditSink;
+             if (sink != null) {
+                 if (!sink.replace(edit.deleteBefore, 0, edit.text)) return false;
+@@ -312,6 +323,13 @@ public class LorieView extends FrameLayout implements InputStub {
+ 
+         @Override
+         public boolean sendKeyEvent(KeyEvent event) {
++            // Omnihome: a key from the on-screen keyboard with the key bar's CTRL, ALT or SUPER on
++            // is a shortcut.
++            if ((event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP)
++                    && !KeyEvent.isModifierKey(event.getKeyCode())
++                    && com.termux.x11.input.TypeAsKeys.barShortcutKey(event.getKeyCode(), event.getUnicodeChar(),
++                            event.getAction() == KeyEvent.ACTION_DOWN))
++                return true;
+             ImeEditSink sink = imeEditSink;
+             if (sink != null && (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP)) {
+                 boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+diff --git i/lorie/src/main/java/com/termux/x11/input/TypeAsKeys.java w/lorie/src/main/java/com/termux/x11/input/TypeAsKeys.java
+new file mode 100644
+index 0000000..131b105
+--- /dev/null
++++ w/lorie/src/main/java/com/termux/x11/input/TypeAsKeys.java
+@@ -0,0 +1,126 @@
++package com.termux.x11.input;
++
++import android.view.KeyEvent;
++
++/**
++ * Omnihome: the desktop's own Back and the key bar's shortcuts, carried past the X server.
++ *
++ * On-screen text goes through {@link ImeEditSink} (the app's IME bridge). Two things still cannot
++ * take the X path in this stack (X server, then cage on wlroots' X11 backend, then Hyprland nested
++ * on cage), which loses modifiers: the key bar's CTRL, ALT and SUPER combined with a key, and
++ * Android's Back as one step back in the desktop's shell. The app installs a {@link Sink} that
++ * hands both to a helper in the guest, which presses shortcuts with a virtual keyboard of real
++ * keycodes and asks the shell to go back.
++ */
++public final class TypeAsKeys {
++    /** Where the desktop's control input goes; each call returns false when it was not taken. */
++    public interface Sink {
++        /**
++         * Android's Back, for the desktop: one step back there (a sheet, the drawer, an app's
++         * dialog), as Back does in an Android app. False if it was not taken.
++         */
++        default boolean back() { return false; }
++
++        /**
++         * A shortcut from the key bar's CTRL, ALT and SUPER: {@code mods} as "ctrl+super" (shift
++         * too, when the bar has it on with another), {@code key} a keysym name (Return, Left, ...)
++         * or one character. False if it was not taken.
++         */
++        default boolean shortcut(String mods, String key) { return false; }
++    }
++
++    public static volatile Sink sink;
++
++    /**
++     * The key bar's CTRL, ALT and SUPER. With a sink they stay on the bar instead of going to the
++     * X server: the next key or character goes to the desktop as a shortcut through the sink, and
++     * the bar's modifiers are turned off.
++     */
++    public interface BarModifiers {
++        /** The modifiers on now, as "ctrl+alt+shift+super" in that order; "" if none. */
++        String held();
++
++        /** Turns the bar's modifiers off. */
++        void release();
++    }
++
++    public static volatile BarModifiers barModifiers;
++
++    private TypeAsKeys() {}
++
++    /** The bar's modifiers on now, or "" (none, or no bar). */
++    public static String heldBarModifiers() {
++        BarModifiers bar = barModifiers;
++        String held = bar == null ? "" : bar.held();
++        return held == null ? "" : held;
++    }
++
++    /**
++     * Sends {@code key} (a keysym name or one character) with the bar's modifiers through the
++     * sink and turns them off; false (nothing sent) with no modifiers on or no sink.
++     */
++    public static boolean barShortcut(String key) {
++        String mods = heldBarModifiers();
++        Sink target = sink;
++        if (mods.isEmpty() || target == null || key == null || key.isEmpty())
++            return false;
++        target.shortcut(mods, key);
++        BarModifiers bar = barModifiers;
++        if (bar != null)
++            bar.release();
++        return true;
++    }
++
++    /** {@link #barShortcut} for one typed character; false for anything longer. */
++    public static boolean barShortcutText(CharSequence text) {
++        if (text == null)
++            return false;
++        String s = text.toString();
++        return s.codePointCount(0, s.length()) == 1 && barShortcut(s);
++    }
++
++    /** The xkb keysym names of the keys a shortcut can be made with; null for others. */
++    public static String keysymName(int keyCode) {
++        switch (keyCode) {
++            case KeyEvent.KEYCODE_DEL: return "BackSpace";
++            case KeyEvent.KEYCODE_FORWARD_DEL: return "Delete";
++            case KeyEvent.KEYCODE_ENTER:
++            case KeyEvent.KEYCODE_NUMPAD_ENTER: return "Return";
++            case KeyEvent.KEYCODE_TAB: return "Tab";
++            case KeyEvent.KEYCODE_ESCAPE: return "Escape";
++            case KeyEvent.KEYCODE_SPACE: return "space";
++            case KeyEvent.KEYCODE_DPAD_LEFT: return "Left";
++            case KeyEvent.KEYCODE_DPAD_RIGHT: return "Right";
++            case KeyEvent.KEYCODE_DPAD_UP: return "Up";
++            case KeyEvent.KEYCODE_DPAD_DOWN: return "Down";
++            case KeyEvent.KEYCODE_MOVE_HOME: return "Home";
++            case KeyEvent.KEYCODE_MOVE_END: return "End";
++            case KeyEvent.KEYCODE_PAGE_UP: return "Prior";
++            case KeyEvent.KEYCODE_PAGE_DOWN: return "Next";
++            default: return null;
++        }
++    }
++
++    /**
++     * A key from the on-screen keyboard with the bar's modifiers on: sent as a shortcut on press,
++     * its release swallowed. False if it should go its usual way.
++     */
++    public static boolean barShortcutKey(int keyCode, int unicode, boolean pressed) {
++        if (!pressed) {
++            synchronized (SHORTCUT_DOWN) {
++                return SHORTCUT_DOWN.remove(keyCode);
++            }
++        }
++        String name = unicode >= 0x20 && unicode != 0x7f && Character.isValidCodePoint(unicode)
++                ? new String(Character.toChars(unicode)) : keysymName(keyCode);
++        if (!barShortcut(name))
++            return false;
++        synchronized (SHORTCUT_DOWN) {
++            SHORTCUT_DOWN.add(keyCode);
++        }
++        return true;
++    }
++
++    /** Keys whose press went out as a shortcut: only their release is swallowed. */
++    private static final java.util.Set<Integer> SHORTCUT_DOWN = new java.util.HashSet<>();
++}
+diff --git i/lorie/src/main/java/com/termux/x11/utils/TermuxX11ExtraKeys.java w/lorie/src/main/java/com/termux/x11/utils/TermuxX11ExtraKeys.java
+index 37bdd5c..6af680d 100644
+--- i/lorie/src/main/java/com/termux/x11/utils/TermuxX11ExtraKeys.java
++++ w/lorie/src/main/java/com/termux/x11/utils/TermuxX11ExtraKeys.java
+@@ -47,6 +47,29 @@ public class TermuxX11ExtraKeys implements ExtraKeysView.IExtraKeysView {
+         mExtraKeysView = extrakeysview;
+         mExtraKeysView.setExtraKeysViewClient(this);
+         mClipboardManager = (ClipboardManager) mActivity.getSystemService(Context.CLIPBOARD_SERVICE);
++        // Omnihome: the bar's CTRL, ALT and SUPER, for shortcuts through the desktop's control sink.
++        com.termux.x11.input.TypeAsKeys.barModifiers = new com.termux.x11.input.TypeAsKeys.BarModifiers() {
++            @Override public String held() {
++                if (mExtraKeysView == null)
++                    return "";
++                boolean ctrl = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.CTRL, false));
++                boolean alt = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.ALT, false));
++                boolean meta = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.META, false));
++                if (!ctrl && !alt && !meta)
++                    return "";
++                boolean shift = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.SHIFT, false));
++                StringBuilder mods = new StringBuilder();
++                if (ctrl) mods.append("+ctrl");
++                if (alt) mods.append("+alt");
++                if (shift) mods.append("+shift");
++                if (meta) mods.append("+super");
++                return mods.substring(1);
++            }
++
++            @Override public void release() {
++                unsetSpecialKeys();
++            }
++        };
+     }
+ 
+     static final String ACTION_START_PREFERENCES_ACTIVITY = "com.termux.x11.start_preferences_activity";
+@@ -88,6 +111,16 @@ public class TermuxX11ExtraKeys implements ExtraKeysView.IExtraKeysView {
+     }
+ 
+     protected void onTerminalExtraKeyButtonClick(@SuppressWarnings("unused") View view, String key, boolean ctrlDown, boolean altDown, boolean shiftDown, boolean metaDown, @SuppressWarnings("unused") boolean fnDown) {
++        // Omnihome: a bar key (ESC, an arrow, /, ...) with the bar's CTRL, ALT or SUPER on is a
++        // shortcut, through the desktop's control sink.
++        if (key != null) {
++            Integer barKeyCode = PRIMARY_KEY_CODES_FOR_STRINGS.get(key);
++            String target = barKeyCode != null ? com.termux.x11.input.TypeAsKeys.keysymName(barKeyCode)
++                    : (key.codePointCount(0, key.length()) == 1 ? key : null);
++            if (com.termux.x11.input.TypeAsKeys.barShortcut(target))
++                return;
++        }
++
+         if (this.ctrlDown != ctrlDown) {
+             this.ctrlDown = ctrlDown;
+             mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_CTRL_LEFT, ctrlDown);
+@@ -169,11 +202,15 @@ public class TermuxX11ExtraKeys implements ExtraKeysView.IExtraKeysView {
+             switch (buttonInfo.key) {
+                 case "CTRL":
+                     pressed = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.CTRL, false));
+-                    mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_CTRL_LEFT, pressed);
++                    // Omnihome: with a control sink it stays on the bar (TypeAsKeys.BarModifiers).
++                    if (com.termux.x11.input.TypeAsKeys.sink == null)
++                        mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_CTRL_LEFT, pressed);
+                     break;
+                 case "ALT":
+                     pressed = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.ALT, false));
+-                    mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_ALT_LEFT, pressed);
++                    // Omnihome: with a control sink it stays on the bar (TypeAsKeys.BarModifiers).
++                    if (com.termux.x11.input.TypeAsKeys.sink == null)
++                        mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_ALT_LEFT, pressed);
+                     break;
+                 case "SHIFT":
+                     pressed = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.SHIFT, false));
+@@ -181,7 +218,9 @@ public class TermuxX11ExtraKeys implements ExtraKeysView.IExtraKeysView {
+                     break;
+                 case "META":
+                     pressed = Boolean.TRUE.equals(mExtraKeysView.readSpecialButton(SpecialButton.META, false));
+-                    mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_META_LEFT, pressed);
++                    // Omnihome: with a control sink it stays on the bar (TypeAsKeys.BarModifiers).
++                    if (com.termux.x11.input.TypeAsKeys.sink == null)
++                        mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_META_LEFT, pressed);
+                     break;
+             }
+         }, 100);

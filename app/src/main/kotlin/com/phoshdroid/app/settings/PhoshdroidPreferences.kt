@@ -74,7 +74,7 @@ class PhoshdroidPreferences(context: Context) {
 
     /**
      * With Android's bars on screen, the desktop runs under them and its wallpaper shows through,
-     * instead of black bars above and below it (FullscreenWorkaround.barsOverDesktop); the guest
+     * instead of black bars above and below it (DesktopUnderBars); the guest
      * keeps windows and panels clear of them. On by default.
      */
     var wallpaperBehindBars: Boolean

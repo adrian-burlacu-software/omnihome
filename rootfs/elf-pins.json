@@ -8,6 +8,8 @@
     "rootfs/overlay/etc/phoshdroid/bin/omdroid-text-focus": "f9e6841f02dc1c49938b9e3cc61ce7c4e67ec956f83548ff574d537715ccda37",
     "rootfs/overlay/etc/phoshdroid/bin/omdroid-text-focus-a11y": "8d2a11395bc38ff9bec78c45e73e5edc855732154c9d63191ed71180247c8d28",
     "rootfs/overlay/etc/phoshdroid/bin/omdroid-text-focus-cursor.so": "4990c168a57229576cd9152fb18245fb2de4284e68954966f2b057c3a9b9a8dd",
-    "rootfs/overlay/etc/phoshdroid/lib/libaquamarine.so.15": "23b8a849b88cdfbdcfeb9da30a7087c0cc26b812ac36236f2e1b0695fdf2a001"
+    "rootfs/overlay/etc/phoshdroid/lib/libaquamarine.so.15": "23b8a849b88cdfbdcfeb9da30a7087c0cc26b812ac36236f2e1b0695fdf2a001",
+    "rootfs/overlay/etc/phoshdroid/vulkan/panvk/libvulkan_panfrost.so": "b675214731cadda0c4fcb72d3c1eb12d63bb656d01f1aa86536843dbaedc9e9b",
+    "rootfs/overlay/etc/phoshdroid/vulkan/radv-xclipse/libvulkan_radeon.so": "12ad92fbb6c44224070bab4a0b10c6625908592c2b7b296ad4e0753b5c3476d0"
   }
 }

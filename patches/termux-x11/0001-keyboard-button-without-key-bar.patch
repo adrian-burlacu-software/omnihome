@@ -1,8 +1,8 @@
 diff --git i/lorie/src/main/java/com/termux/x11/MainActivity.java w/lorie/src/main/java/com/termux/x11/MainActivity.java
-index 914a899..7e31f97 100644
+index 028869b..5057b1a 100644
 --- i/lorie/src/main/java/com/termux/x11/MainActivity.java
 +++ w/lorie/src/main/java/com/termux/x11/MainActivity.java
-@@ -894,6 +894,15 @@ public class MainActivity extends AppCompatActivity {
+@@ -1235,6 +1235,15 @@ public class MainActivity extends AppCompatActivity {
              View decor = getWindow().getDecorView();
              WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decor);
              boolean imeVisible = insets != null && insets.isVisible(WindowInsetsCompat.Type.ime());

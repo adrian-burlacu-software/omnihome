@@ -52,6 +52,14 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Apply Omnihome's submodule patches
+        # The app is built against Termux:X11 with these applied (patches/README.md), as releases are.
+        run: |
+          for p in patches/termux-x11/*.patch; do
+            echo "applying $p"
+            git -C termux-x11 apply --verbose "../$p"
+          done
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

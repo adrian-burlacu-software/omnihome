@@ -9,36 +9,25 @@ import java.io.File
 import java.io.FileDescriptor
 
 /**
- * Omnihome: on-screen typing goes into the desktop through the guest's typing helper
- * (omnihome-typer.py, which runs wtype against Hyprland) instead of the X server.
- *
- * Why: between the X server and Hyprland (cage on wlroots' X11 backend, then Hyprland nested
- * on cage) Shift is lost, so `aA_-$` arrived as `aa--4`, whether Termux:X11 sent text or real
- * Shift + key presses. wtype gives Hyprland a keymap that holds the exact character, so no
- * modifier is involved at all: capitals, symbols, accents and emoji all arrive as typed.
+ * Omnihome: the desktop's control input that the X path cannot carry, through the guest's helper
+ * (omnihome-typer.py): Android's Back and Home, and the key bar's CTRL, ALT and SUPER shortcuts.
+ * Between the X server and Hyprland (cage on wlroots' X11 backend, then Hyprland nested on cage)
+ * modifiers are lost, so the helper presses shortcuts with a virtual keyboard of real keycodes
+ * (omnihome-vkbd.py) and asks the desktop's shell to go back or home. On-screen text goes through
+ * the IME bridge (ime/ImeBridge.kt) instead.
  *
  * The channel is a FIFO the helper creates under the shared /tmp: one line per item, in order,
- * `t <base64 utf-8>` for text, `k <keysym name>` for a key (BackSpace, Return, ...) and `b` for
- * Android's Back (the desktop's shell goes one step back) and `h` for Android's Home (the desktop
- * goes home). Each line
- * is written with a single write of at most PIPE_BUF bytes, so lines never interleave. When there
- * is no reader (helper not running yet, desktop stopped) or the path is not a FIFO, the sink says
- * so and Termux:X11 falls back to its own path.
+ * `b` for Android's Back (the desktop's shell goes one step back), `h` for Android's Home (the
+ * desktop goes home), `s <mods> <keysym>` and `c <mods> <base64>` for a shortcut. The helper also
+ * still types `t <base64 utf-8>` text and `k <keysym name>` keys. Each line is written with a
+ * single write of at most PIPE_BUF bytes, so lines never interleave. When there is no reader
+ * (helper not running yet, desktop stopped) or the path is not a FIFO, the sink says so and
+ * Termux:X11 falls back to its own path.
  */
 class GuestTyping(
     private val fifo: File,
 ) : TypeAsKeys.Sink {
     private var fd: FileDescriptor? = null
-
-    @Synchronized
-    override fun text(text: String): Boolean {
-        if (text.isEmpty()) return true
-        // Pieces of at most 1 KiB of UTF-8 keep every line under PIPE_BUF (4 KiB) after base64.
-        return pieces(text).all { send(lineForText(it)) }
-    }
-
-    @Synchronized
-    override fun key(keysymName: String): Boolean = keysymName.matches(KEY_NAME) && send("k $keysymName\n")
 
     /** Android's Back: the helper asks the desktop's shell to go one step back (`b`). */
     @Synchronized
@@ -116,7 +105,7 @@ class GuestTyping(
         fun install(prefixDir: File): GuestTyping =
             GuestTyping(File(prefixDir, FIFO)).also {
                 TypeAsKeys.sink = it
-                Log.i(TAG, "on-screen typing goes through the guest typing helper when it runs")
+                Log.i(TAG, "Back, Home and key bar shortcuts go through the guest helper when it runs")
             }
 
         fun uninstall(typing: GuestTyping?) {
@@ -124,9 +113,13 @@ class GuestTyping(
             typing?.close()
         }
 
+        /** A `t` line; the helper still types these (its tests use them). */
         fun lineForText(text: String): String = "t " + java.util.Base64.getEncoder().encodeToString(text.toByteArray()) + "\n"
 
-        /** Splits at code point boundaries into pieces of at most [PIECE_BYTES] bytes of UTF-8. */
+        /**
+         * Splits at code point boundaries into pieces of at most [PIECE_BYTES] bytes of UTF-8, so
+         * every `t` line stays under PIPE_BUF (4 KiB) after base64.
+         */
         fun pieces(text: String): List<String> {
             val out = ArrayList<String>()
             val piece = StringBuilder()

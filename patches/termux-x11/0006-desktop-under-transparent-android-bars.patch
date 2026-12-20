@@ -1,0 +1,193 @@
+diff --git i/lorie/src/main/java/com/termux/x11/MainActivity.java w/lorie/src/main/java/com/termux/x11/MainActivity.java
+index 9d5208b..9196a85 100644
+--- i/lorie/src/main/java/com/termux/x11/MainActivity.java
++++ w/lorie/src/main/java/com/termux/x11/MainActivity.java
+@@ -423,6 +423,8 @@ public class MainActivity extends AppCompatActivity {
+ 
+         lorieView.setCallback((screenWidth, screenHeight, inputTransform) ->
+                 mInputHandler.handleInputTransformChanged(screenWidth, screenHeight, inputTransform));
++        // Omnihome: a new size (rotation, a display move) changes what Android's bars cover.
++        lorieView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> reportReserved());
+ 
+         displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+         orientationListener = new OrientationEventListener(this) {
+@@ -1203,7 +1205,8 @@ public class MainActivity extends AppCompatActivity {
+     private void applyContentInsets() {
+         int pos = getPagerPosition();
+         // Only a bar at the bottom has to step aside for the keyboard.
+-        int bottomMargin = pos == PAGER_POSITION_BOTTOM ? imeHeight : 0;
++        // Omnihome: under Android's bars, also for the navigation bar (navLift).
++        int bottomMargin = pos == PAGER_POSITION_BOTTOM ? imeHeight + navLift() : 0;
+ 
+         // A bottom bar reserving its own space always sits right above the keyboard via bottomMargin,
+         // so content must stop there too, regardless of Reseed.
+@@ -1213,7 +1216,7 @@ public class MainActivity extends AppCompatActivity {
+         getLorieView().setContentInsets(pos == PAGER_POSITION_LEFT ? ekbarContentInset : 0,
+                 pos == PAGER_POSITION_TOP ? ekbarContentInset : 0,
+                 pos == PAGER_POSITION_RIGHT ? ekbarContentInset : 0,
+-                imeContentInset + (pos == PAGER_POSITION_BOTTOM ? ekbarContentInset : 0));
++                imeContentInset + (pos == PAGER_POSITION_BOTTOM && ekbarContentInset > 0 ? ekbarContentInset + navLift() : 0));
+         getLorieView().setObscuredBottom(imeHeight - imeContentInset);
+ 
+         ViewPager pager = getTerminalToolbarViewPager();
+@@ -1222,6 +1225,65 @@ public class MainActivity extends AppCompatActivity {
+             pagerParams.bottomMargin = bottomMargin;
+             pager.setLayoutParams(pagerParams);
+         }
++        layoutExtraKeysButton();
++        reportReserved();
++    }
++
++    /** Omnihome: the desktop runs under Android's bars (DesktopUnderBars) in this window now. */
++    private boolean underBars() {
++        return com.termux.x11.utils.DesktopUnderBars.enabled && prefs != null && !prefs.fullscreen.get();
++    }
++
++    /**
++     * Omnihome: pixels the key bar and its button go up so they sit above Android's navigation
++     * bar, which the desktop runs under and which takes every tap in its strip. Less by what the
++     * keyboard already covers of it, and zero whenever the desktop runs between the bars.
++     */
++    private int navLift() {
++        if (!underBars())
++            return 0;
++        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(getWindow().getDecorView());
++        if (insets == null)
++            return 0;
++        return Math.max(0, insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom - imeHeight);
++    }
++
++    private int[] lastReserved;
++
++    /**
++     * Omnihome: tells DesktopUnderBars.listener what Android's bars and cutout cover of the
++     * desktop: of the X view's drawable area (keyboard and key bar already excluded), in that
++     * area's pixels. Reported only when it changes.
++     */
++    private void reportReserved() {
++        com.termux.x11.utils.DesktopUnderBars.ReservedListener listener = com.termux.x11.utils.DesktopUnderBars.listener;
++        if (listener == null || !underBars())
++            return;
++        View decor = getWindow().getDecorView();
++        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decor);
++        LorieView view = getLorieView();
++        if (insets == null || view == null || decor.getWidth() <= 0 || decor.getHeight() <= 0)
++            return;
++        androidx.core.graphics.Insets bars = insets.getInsets(
++                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
++        android.graphics.Rect area = view.getAvailableRect();
++        int[] at = new int[2];
++        view.getLocationInWindow(at);
++        int w = area.width(), h = area.height();
++        int[] reserved = {
++                Math.max(0, bars.top - (at[1] + area.top)),
++                Math.max(0, bars.right - (decor.getWidth() - (at[0] + area.right))),
++                Math.max(0, bars.bottom - (decor.getHeight() - (at[1] + area.bottom))),
++                Math.max(0, bars.left - (at[0] + area.left)),
++                w, h };
++        if (w <= 0 || h <= 0 || java.util.Arrays.equals(reserved, lastReserved))
++            return;
++        lastReserved = reserved;
++        try {
++            listener.reserved(reserved[0], reserved[1], reserved[2], reserved[3], w, h);
++        } catch (RuntimeException e) {
++            android.util.Log.w("MainActivity", "reserved: listener failed", e);
++        }
+     }
+ 
+     public void setImeHeight(int height) {
+@@ -1299,7 +1361,7 @@ public class MainActivity extends AppCompatActivity {
+         ViewPager pager = getTerminalToolbarViewPager();
+         ViewGroup.LayoutParams lp = pager.getLayoutParams();
+         int lift = (pager.getVisibility() == View.VISIBLE && lp != null) ? lp.height : 0;
+-        button.setTranslationY(-lift);
++        button.setTranslationY(-lift - navLift());
+     }
+ 
+     public boolean handleKey(KeyEvent e) {
+@@ -1437,8 +1499,10 @@ public class MainActivity extends AppCompatActivity {
+     private void applyImmersiveMode() {
+         boolean isFullscreen = prefs.fullscreen.get();
+ 
++        // Omnihome: under Android's bars the layout stays behind them (DesktopUnderBars).
++        boolean under = underBars();
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+-            getWindow().setDecorFitsSystemWindows(!isFullscreen);
++            getWindow().setDecorFitsSystemWindows(!isFullscreen && !under);
+             WindowInsetsController controller = getWindow().getInsetsController();
+             if (controller != null) {
+                 if (!isFullscreen)
+@@ -1449,7 +1513,10 @@ public class MainActivity extends AppCompatActivity {
+                 }
+             }
+         } else
+-            getWindow().getDecorView().setSystemUiVisibility(!isFullscreen ? 0 :
++            getWindow().getDecorView().setSystemUiVisibility(!isFullscreen ? (!under ? 0 :
++                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
++                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
++                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN) :
+                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                         | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                         | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+@@ -1544,7 +1611,7 @@ public class MainActivity extends AppCompatActivity {
+ 
+         if (SDK_INT >= VERSION_CODES.P) {
+             WindowManager.LayoutParams attributes = window.getAttributes();
+-            int cutoutMode = !hideCutout ? LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER :
++            int cutoutMode = !hideCutout && !underBars() ? LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER :
+                     (SDK_INT >= VERSION_CODES.R ? LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS : LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
+             if (attributes.layoutInDisplayCutoutMode != cutoutMode) {
+                 attributes.layoutInDisplayCutoutMode = cutoutMode;
+@@ -1556,9 +1623,19 @@ public class MainActivity extends AppCompatActivity {
+         applyScreenIdleTimeout();
+         applyImmersiveMode();
+ 
++        // Omnihome: under Android's bars they are see-through, and the desktop shows behind them.
++        boolean under = underBars();
++        window.setStatusBarColor(under ? android.graphics.Color.TRANSPARENT : android.graphics.Color.BLACK);
++        window.setNavigationBarColor(under ? android.graphics.Color.TRANSPARENT : android.graphics.Color.BLACK);
++        if (SDK_INT >= VERSION_CODES.Q) {
++            window.setStatusBarContrastEnforced(!under);
++            window.setNavigationBarContrastEnforced(!under);
++        }
++
+         View contentChild = ((FrameLayout) findViewById(android.R.id.content)).getChildAt(0);
+-        if (contentChild.getFitsSystemWindows() == fullscreen) {
+-            contentChild.setFitsSystemWindows(!fullscreen);
++        boolean fits = !fullscreen && !under;
++        if (contentChild.getFitsSystemWindows() != fits) {
++            contentChild.setFitsSystemWindows(fits);
+             ViewCompat.requestApplyInsets(contentChild);
+         }
+ 
+diff --git i/lorie/src/main/java/com/termux/x11/utils/DesktopUnderBars.java w/lorie/src/main/java/com/termux/x11/utils/DesktopUnderBars.java
+new file mode 100644
+index 0000000..398b65e
+--- /dev/null
++++ w/lorie/src/main/java/com/termux/x11/utils/DesktopUnderBars.java
+@@ -0,0 +1,25 @@
++package com.termux.x11.utils;
++
++/**
++ * Omnihome: the desktop runs under Android's status and navigation bars instead of between them,
++ * so its wallpaper shows through the bars. The app sets {@link #enabled} before it hands over to
++ * MainActivity (with Android's bars on screen). The X view is then the whole window; only the
++ * keyboard and the key bar shrink it, and the space the bars and a display cutout cover goes to
++ * {@link #listener} instead, so the guest keeps windows and panels clear of it.
++ */
++public final class DesktopUnderBars {
++    private DesktopUnderBars() {}
++
++    public static volatile boolean enabled = false;
++
++    /** Receives the space Android's bars and cutout take over the desktop. */
++    public interface ReservedListener {
++        /**
++         * Surface pixels each edge loses to Android's bars or a display cutout, and the size of
++         * the surface those pixels are measured in (the X root may be scaled from it).
++         */
++        void reserved(int top, int right, int bottom, int left, int surfaceWidth, int surfaceHeight);
++    }
++
++    public static volatile ReservedListener listener;
++}

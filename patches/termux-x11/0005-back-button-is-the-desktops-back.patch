@@ -1,0 +1,40 @@
+diff --git i/lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java w/lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java
+index 0b67f2e..932ae79 100644
+--- i/lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java
++++ w/lorie/src/main/java/com/termux/x11/input/TouchInputHandler.java
+@@ -585,6 +585,23 @@ public class TouchInputHandler {
+             case "release pointer and keyboard capture": return (key, down) -> { if (down) setCapturingEnabled(false); };
+             case "toggle fullscreen": return (key, down) -> { if (down) mActivity.prefs.fullscreen.put(!mActivity.prefs.fullscreen.get()); };
+             case "exit": return (key, down) -> { if (down) mActivity.finish(); };
++            // Omnihome: Back as on an Android phone. The on-screen keyboard goes down first, as
++            // Back does in any Android app; otherwise the desktop takes one step back (its shell
++            // closes a sheet or the drawer, or the focused app gets Escape). Acts on release, so
++            // a held key does one thing.
++            case "desktop back": return (key, down) -> {
++                if (down)
++                    return;
++                if (MainActivity.keyboardVisible()) {
++                    MainActivity.hideKeyboard();
++                    return;
++                }
++                TypeAsKeys.Sink sink = TypeAsKeys.sink;
++                if (sink != null && sink.back())
++                    return;
++                mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_ESCAPE, true);
++                mActivity.getLorieView().sendKeyEvent(0, KeyEvent.KEYCODE_ESCAPE, false);
++            };
+             case "send volume up": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, KEYCODE_VOLUME_UP, down);
+             case "send volume down": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, KEYCODE_VOLUME_DOWN, down);
+             case "send media action": return (key, down) -> mActivity.getLorieView().sendKeyEvent(0, key, down);
+diff --git i/lorie/src/main/res/values/arrays.xml w/lorie/src/main/res/values/arrays.xml
+index b34086f..a8a42ab 100644
+--- i/lorie/src/main/res/values/arrays.xml
++++ w/lorie/src/main/res/values/arrays.xml
+@@ -87,6 +87,7 @@
+         <item>toggle fullscreen</item>
+         <item>restart activity</item>
+         <item>exit</item>
++        <item>desktop back</item>
+     </string-array>
+     <string-array name="userActionsVolumeDownValues">
+         <item>@array/userActionsValues</item>

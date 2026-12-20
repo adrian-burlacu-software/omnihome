@@ -3,12 +3,13 @@ name: Release
 # Builds the signed Omnihome APK and publishes it as a GitHub pre-release, which is what the
 # in-app updater (update/AppUpdater.kt) and `omarchy update` install from.
 #
-# The 0.1.x line runs on Omdroid 0.0.37's guest image: its rootfs.bin, bootstrap.bin and
+# The 0.3.x line runs on Omdroid 0.0.39's guest image: its rootfs.bin, bootstrap.bin and
 # desktop.bin are taken from that release's APK (pinned by SHA-256 below), and everything
 # Omnihome adds -- the launcher, the updater, the per-vendor Vulkan drivers -- is app code or
-# guest overlay that this build packages around them.
+# guest overlay that this build packages around them. (The 0.1.x and 0.2.x line, branch
+# release-0.1, ran on 0.0.37's.)
 #
-# Publish: push a tag omnihome-v<versionName> (e.g. omnihome-v0.2.0-alpha) on the release-0.1
+# Publish: push a tag omnihome-v<versionName> (e.g. omnihome-v0.3.0-alpha) on the release-0.3
 # branch. Omnihome's own prefix: the fork carries upstream Omdroid's v<version> tags, which used
 # the same numbers (v0.1.12 to v0.1.16 collided), so a plain v tag no longer starts a release.
 
@@ -25,8 +26,8 @@ permissions:
   contents: read
 
 env:
-  BASE_APK_URL: https://github.com/zweck/omdroid/releases/download/v0.0.37-alpha/omdroid-0.0.37-alpha.apk
-  BASE_APK_SHA256: 61d5f541c884e7579ed8a1c3ecd5a269d20583d76ed0cee48b959976a6983d68
+  BASE_APK_URL: https://github.com/zweck/omdroid/releases/download/v0.0.39-alpha/omdroid-0.0.39-alpha.apk
+  BASE_APK_SHA256: 5bea8f75470667610c7b53918699bc1c34fbb6b54ced0de3cc0c83ed4f272ced
   # The Omnihome signing certificate (README: Releasing). An APK with any other signer is refused.
   SIGNING_CERT_SHA256: f316e2b2dbedf4df921238ec2d66df01f53aced8206f80b7b31e0b73b19abb6d
 
@@ -98,7 +99,7 @@ jobs:
         run: |
           curl -fsSL --retry 3 -o base.apk "$BASE_APK_URL"
           echo "$BASE_APK_SHA256  base.apk" | sha256sum -c -
-          unzip -o base.apk assets/rootfs.bin assets/bootstrap.bin assets/desktop.bin assets/desktop.properties -d base
+          unzip -o base.apk assets/rootfs.bin assets/bootstrap.bin assets/desktop.bin assets/desktop.properties assets/guest-update.bin -d base
           mv base/assets/* app/src/main/assets/
           rm -rf base base.apk
 
@@ -169,7 +170,7 @@ jobs:
           with open Mesa GPU drivers picked per phone (Adreno: Turnip/freedreno, Mali: PanVK,
           Samsung Xclipse: RADV), falling back to software only when needed.
 
-          Alpha. Built on Omdroid 0.0.37's guest image. Installs next to Omdroid (its own package id).
+          Alpha. Built on Omdroid 0.0.39's guest image. Installs next to Omdroid (its own package id).
 
           **Verify:** \`sha256sum -c ${{ steps.out.outputs.name }}.sha256\`. Signing certificate SHA-256:
           \`${{ steps.out.outputs.cert }}\`. Later updates arrive through \`omarchy update\`
