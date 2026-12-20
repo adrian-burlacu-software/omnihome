@@ -190,7 +190,7 @@ object GuestRuntimeAccess {
         migrationThread = Thread.currentThread()
         progress.begin()
         val transaction = GuestPackageTransaction(File(app.applicationInfo.nativeLibraryDir),
-            File(app.filesDir, "guest-update-transactions"), File(app.filesDir, ".gu"))
+            File(app.filesDir, "guest-update-transactions"), GuestPackageTransaction.runtimeParent(app.dataDir))
         try {
             check(GuestUpdateService.isActive()) { "The desktop update service has stopped" }
             val source = state.roots.activeRoot()

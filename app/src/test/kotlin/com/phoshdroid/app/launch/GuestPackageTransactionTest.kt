@@ -119,4 +119,15 @@ class GuestPackageTransactionTest {
         assertTrue(error.message!!.contains("temporary path is too long"))
         assertEquals(0, clone.listFiles()!!.size)
     }
+
+    @Test fun `the runtime path fits for Omnihome's package id, for any Android user`() {
+        // The real id: with Omdroid's filesDir/.gu this came to 72 bytes and every update failed.
+        val appId = "io.github.adrianburlacusoftware.omnihome"
+        for (user in listOf(0, 10, 150)) {
+            val temporary = File(GuestPackageTransaction.runtimeParent(File("/data/user/$user/$appId")),
+                "x".repeat(GuestPackageTransaction.TEMPORARY_NAME_LENGTH))
+            assertTrue(temporary.path.toByteArray().size <= GuestPackageTransaction.MAX_TEMPORARY_PATH_BYTES,
+                "${temporary.path} is ${temporary.path.length} bytes")
+        }
+    }
 }

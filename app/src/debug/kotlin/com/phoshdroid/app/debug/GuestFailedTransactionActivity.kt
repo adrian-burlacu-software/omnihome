@@ -46,7 +46,7 @@ class GuestFailedTransactionActivity : Activity() {
                     assets.open(GuestUpdateBundle.PAYLOAD_ASSET)
                 }
                 val log = GuestPackageTransaction(File(applicationInfo.nativeLibraryDir),
-                    File(output, "transactions"), File(filesDir, ".gu")).run(source, root, inputs, manifest)
+                    File(output, "transactions"), GuestPackageTransaction.runtimeParent(dataDir)).run(source, root, inputs, manifest)
                 GuestRuntimeCompatibility.checkTarget(root, requirement)
                 File(output, "result.txt").writeText("Validated unpublished copy: $root\nTransaction log: $log\n")
             }

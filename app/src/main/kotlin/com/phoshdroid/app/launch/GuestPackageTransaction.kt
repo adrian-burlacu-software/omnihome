@@ -18,6 +18,22 @@ class GuestPackageTransaction(
     private var process: Process? = null
     val hasLiveProcess: Boolean get() = process?.isAlive == true
 
+    companion object {
+        /** PRoot's private runtime (PROOT_TMP_DIR) of a transaction is named this long. */
+        internal const val TEMPORARY_NAME_LENGTH = 8
+
+        /** The longest PROOT_TMP_DIR path a transaction accepts, in UTF-8 bytes. */
+        internal const val MAX_TEMPORARY_PATH_BYTES = 70
+
+        /**
+         * Omnihome: where the transactions' PRoot runtimes go, `<dataDir>/t`. Omdroid's
+         * `filesDir/.gu` fits its short package id, but with Omnihome's
+         * (io.github.adrianburlacusoftware.omnihome) the path came to 72 bytes and every
+         * desktop update stopped with "temporary path is too long". This is 64.
+         */
+        fun runtimeParent(dataDir: File): File = File(dataDir, "t")
+    }
+
     fun run(source: File, candidate: File, inputs: File, manifest: GuestUpdateBundle.Manifest,
             onStage: (GuestUpdateProgress.Stage) -> Unit = {}): File {
         require(source.canonicalFile != candidate.canonicalFile) { "The original guest cannot be the migration target" }
@@ -34,8 +50,10 @@ class GuestPackageTransaction(
         }
         // PRoot rewrites long UNIX socket names through PROOT_TMP_DIR. Nesting
         // it under the full clone/transaction name breaks GPG-agent startup.
-        val temporary = File(runtimeParent, UUID.randomUUID().toString().take(8))
-        check(temporary.absolutePath.toByteArray(Charsets.UTF_8).size <= 70) { "Guest transaction temporary path is too long" }
+        val temporary = File(runtimeParent, UUID.randomUUID().toString().take(TEMPORARY_NAME_LENGTH))
+        check(temporary.absolutePath.toByteArray(Charsets.UTF_8).size <= MAX_TEMPORARY_PATH_BYTES) {
+            "Guest transaction temporary path is too long"
+        }
         check(temporary.mkdir()) { "Cannot create private guest transaction runtime" }
         ProotLinkStorage.prepare(candidate)
         val state = File(candidate, "var/lib/omdroid").apply { check(isDirectory || mkdirs()) }
