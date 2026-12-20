@@ -44,7 +44,9 @@ class LayerGraceTest(unittest.TestCase):
         def state(t):
             return {'root': (2800, 1752), 'monitors': sim.monitor(2800, 1752),
                     'layers': sim.layers(1400, 876, 1400, dock=bool(recovered) or not missing(t)),
-                    'clients': [{'workspace': {'name': '1'}, 'fullscreen': 0}]}
+                    # Omnihome: an empty workspace, where the dock belongs; with a window on
+                    # screen a missing dock is skipped (omarchy-watch.window_here).
+                    'clients': []}
         return sim.run_sim(sim.DEFAULT_WATCH, duration, state, act_hook=recovered.append)
 
     def test_single_missing_sample_after_long_steady_state_does_not_restart(self):

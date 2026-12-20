@@ -21,7 +21,7 @@ PATH = sys.argv[1] if len(sys.argv) > 1 else "/usr/share/omarchy/shell/plugins/i
 # The edit's version is in its mark: a file with an older edit is redone from the original kept
 # beside it.
 MARK_PREFIX = "// Omnihome (omnihome-picker-fit.py"
-MARK = MARK_PREFIX + " v4)"
+MARK = MARK_PREFIX + " v5)"
 EDITS = [
     (
         """  property int expandedWidth: 768
@@ -37,9 +37,15 @@ EDITS = [
 """,
     ),
     (
-        """                layer.enabled: true
+        # Omarchy 4.6 turns the mask's layer on with the mask shape's (root.opened); before it, always.
+        (
+            """                layer.enabled: true
                 layer.smooth: true
                 layer.effect: MultiEffect {""",
+            """                layer.enabled: maskShape.layer.enabled
+                layer.smooth: true
+                layer.effect: MultiEffect {""",
+        ),
         f"""                {MARK}: the mask draws nothing on the phone's GPU.
                 layer.enabled: false
                 layer.smooth: true
@@ -98,13 +104,19 @@ def main():
         except OSError:
             print("picker-fit: an older edit and no original beside it; left as it is")
             return 0
-    if not all(text.count(old) == 1 for old, _ in EDITS):
-        print("picker-fit: Omarchy's image picker changed; left as it is")
-        return 0
+    # An edit's old text may come in more than one form (Omarchy versions); exactly one form,
+    # exactly once.
+    chosen = []
+    for olds, new in EDITS:
+        found = [old for old in ((olds,) if isinstance(olds, str) else olds) if text.count(old) == 1]
+        if len(found) != 1:
+            print("picker-fit: Omarchy's image picker changed; left as it is")
+            return 0
+        chosen.append((found[0], new))
     if not os.path.exists(backup):
         with open(backup, "w") as f:
             f.write(text)
-    for old, new in EDITS:
+    for old, new in chosen:
         text = text.replace(old, new)
     tmp = PATH + ".omnihome-tmp"
     with open(tmp, "w") as f:
