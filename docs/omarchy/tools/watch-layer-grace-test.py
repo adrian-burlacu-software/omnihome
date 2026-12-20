@@ -64,6 +64,17 @@ class LayerGraceTest(unittest.TestCase):
         self.assertGreaterEqual(result['acts'][0], 1017)
         self.assertLessEqual(result['acts'][0], 1017.25)
 
+    def test_restarts_that_never_bring_the_dock_back_stop_at_the_cap(self):
+        # Omnihome: a restarted shell that comes back without its dock (S25 FE, 0.3.2) was judged
+        # whole at once ("layers fit again 0.0 s"), which reset the budget: a restart every ~25 s
+        # for good. Each one now counts, and the watcher gives up after RETRY_CAP.
+        def state(t):
+            return {'root': (2800, 1752), 'monitors': sim.monitor(2800, 1752),
+                    'layers': sim.layers(1400, 876, 1400, dock=t < 1012), 'clients': []}
+        result = sim.run_sim(sim.DEFAULT_WATCH, 300, state, act_hook=lambda t: None)
+        self.assertGreaterEqual(len(result['acts']), 1)
+        self.assertLessEqual(len(result['acts']), 3)
+
 
 class BarRecognitionTest(unittest.TestCase):
     """Readiness must accept the bar the mobile UI actually draws."""

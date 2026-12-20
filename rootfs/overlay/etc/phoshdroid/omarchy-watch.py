@@ -579,6 +579,21 @@ def bottom_state(st, mode, clients=None):
     return "missing", "no dock and no home strip"
 
 
+def bottom_whole(st, mode):
+    """Omnihome: the bottom layer judged for real after a restart: `ok` or `skip` only.
+
+    `unknown` (no dock and no strip, and the verdict needs the client list) is resolved with
+    the client list here. Counting it as whole made every restart look like a fix ("layers fit
+    again 0.0 s"), which reset the attempt budget, and a shell that came back without its dock
+    was restarted every ~25 s for good.
+    """
+    verdict = bottom_state(st, mode)[0]
+    if verdict == "unknown":
+        sig = signature()
+        verdict = bottom_state(st, mode, hypr("clients", sig) if sig else None)[0]
+    return verdict in ("ok", "skip")
+
+
 def bar_expected(mode=None):
     """Omnihome: whether a top bar belongs on screen at all.
 
@@ -1067,8 +1082,7 @@ def settle(timeout=8.0, mode=None):
         st = evaluate()
         # "unknown" (needs the client list) never blocks: this wait polls every
         # 0.25 s and must not fork a client query per tick.
-        if (not st.get("missing") and st.get("layers_ok")
-                and bottom_state(st, mode)[0] != "missing"):
+        if not st.get("missing") and st.get("layers_ok") and bottom_whole(st, mode):
             return time.monotonic() - t0
         time.sleep(0.25)
     return None
@@ -1178,8 +1192,7 @@ def recover(st):
     while time.monotonic() - t0 < RECOVER_WAIT:
         time.sleep(0.5)
         now = evaluate()
-        if (not now.get("missing") and now.get("layers_ok")
-                and bottom_state(now, ui_mode())[0] != "missing"):
+        if not now.get("missing") and now.get("layers_ok") and bottom_whole(now, ui_mode()):
             took = time.monotonic() - t0
             log("recovery: recovered after one recovery restart %.1f s" % took)
             return True, "recovered after one recovery restart %.1f s" % took
@@ -1461,8 +1474,10 @@ def main():
                                     log("act: layers still do not fit 8 s after the restart (%s)"
                                         % facts)
                             else:
+                                # Omnihome: not reset here. A restart that only looks like a fix
+                                # must still count; the budget resets once the desktop stays
+                                # whole ("whole again" below) or the size changes.
                                 log("act: layers fit again %.1f s after the restart" % took)
-                                attempts = 0
                             hot_until = time.monotonic() + HOT_S
                             hypr_data = None
                     size_since = time.monotonic()
