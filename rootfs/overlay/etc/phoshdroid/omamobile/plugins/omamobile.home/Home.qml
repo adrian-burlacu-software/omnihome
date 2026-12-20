@@ -15,6 +15,7 @@ import "owl/catalog.js" as OwlCatalog
 import "owl/phone.js" as OwlPhone
 import "owl" as Owl
 import "Readable.js" as Readable
+import "../omdroid.android" as Android
 
 // Home screens, after Android launchers (Omalauncher, Pixel Launcher): pages
 // of app shortcuts and widgets on the wallpaper, swiped sideways, with page
@@ -41,6 +42,31 @@ import "Readable.js" as Readable
 // default coding agent.
 Item {
   id: root
+
+  // Shared Android host state for PRoot-hosted Omdroid sessions, paused while
+  // an app covers the home screen.
+  Android.AndroidState { id: androidState; active: root.homeShown }
+  readonly property var android: androidState
+
+  // Queued Process spawner: Quickshell.execDetached can silently drop launches
+  // under PRoot on 0.3.x runtimes, so Omdroid routes home launches here.
+  property var pendingSpawns: []
+  function startNextSpawn() {
+    if (homeSpawner.running || pendingSpawns.length === 0) return
+    homeSpawner.command = pendingSpawns.shift()
+    homeSpawner.running = true
+  }
+  function spawnCommand(argv) {
+    if (!argv || !argv.length) return
+    if (!android.hosted) { Quickshell.execDetached(argv); return }
+    pendingSpawns.push(argv)
+    startNextSpawn()
+  }
+  Process {
+    id: homeSpawner
+    running: false
+    onExited: Qt.callLater(root.startNextSpawn)
+  }
 
   // Injected by the host.
   property var shell: null
@@ -338,22 +364,39 @@ Item {
     onLoadFailed: root.agentId = ""
   }
 
+  property bool inotifyChecked: false
+  property bool hasInotify: false
+  Process {
+    id: inotifyCheck
+    command: ["sh", "-c", "command -v inotifywait >/dev/null 2>&1"]
+    onExited: function(code) {
+      root.inotifyChecked = true
+      root.hasInotify = code === 0
+      if (root.hasInotify) widgetWatcher.running = true
+    }
+  }
+
   Process {
     id: widgetsInit
     command: [UserWidgets.TOOL, "init"]
-    onExited: { widgetWatcher.running = true; root.scanWidgets() }
+    onExited: {
+      if (!root.inotifyChecked) inotifyCheck.running = true
+      else if (root.hasInotify) widgetWatcher.running = true
+      root.scanWidgets()
+    }
   }
 
-  // Same watch as Omarchy's PluginRegistry on ~/.config/omarchy/plugins.
+  // Same watch as Omarchy's PluginRegistry on ~/.config/omarchy/plugins,
+  // only started when inotifywait is actually installed (avoids a 2 s fork storm under PRoot).
   Process {
     id: widgetWatcher
     command: ["inotifywait", "-m", "-r", "-q", "-e", "close_write,create,delete,move", "--format", "%w%f", root.widgetsDir]
     stdout: SplitParser {
       onRead: function(path) { widgetScanTimer.restart() }
     }
-    onExited: widgetWatcherRestart.restart()
+    onExited: if (root.hasInotify) widgetWatcherRestart.restart()
   }
-  Timer { id: widgetWatcherRestart; interval: 2000; onTriggered: widgetWatcher.running = true }
+  Timer { id: widgetWatcherRestart; interval: 2000; onTriggered: if (root.hasInotify) widgetWatcher.running = true }
   Timer { id: widgetScanTimer; interval: 400; onTriggered: root.scanWidgets() }
 
   property bool scanPending: false
@@ -433,7 +476,9 @@ Item {
   // off by default: ~/.config/omamobile/features.json {"owlWidgets": true}.
   // A folder with a widget.owl is listed by the scan; it runs once the user
   // has approved its exact list of commands, URLs and files.
-  property bool owlEnabled: false
+  // Enabled by default on Omdroid (android.hosted); users can still override in
+  // ~/.config/omamobile/features.json {"owlWidgets": false}.
+  property bool owlEnabled: android.hosted
   FileView {
     path: root.configDir + "/features.json"
     watchChanges: true
@@ -442,9 +487,9 @@ Item {
     onLoaded: {
       let features = {}
       try { features = JSON.parse(text() || "{}") || {} } catch (e) { features = {} }
-      root.owlEnabled = features.owlWidgets === true
+      root.owlEnabled = features.owlWidgets !== undefined ? features.owlWidgets === true : root.android.hosted
     }
-    onLoadFailed: root.owlEnabled = false
+    onLoadFailed: root.owlEnabled = root.android.hosted
   }
 
   readonly property string homeDir: Quickshell.env("HOME")
@@ -463,7 +508,9 @@ Item {
   // widget draws at one size in both orientations. From the landscape width
   // it drew 2.2 times larger into cells 2.6 times shorter, and its rows
   // landed on each other (#85).
-  readonly property real owlDp: OwlPhone.dpFor(landscape ? owlShortSide : owlPageWidth)
+  // Clamp reference width so landscape tablets and unfolded foldables keep
+  // crisp widget scaling instead of ballooning >2x on wide displays.
+  readonly property real owlDp: OwlPhone.dpFor(Math.min(600, landscape ? owlShortSide : owlPageWidth))
   // The portrait page's height, which the catalog sizes widgets in (the
   // file's grid is portrait): in landscape, this pager's height plus the
   // screen's long side less its short one, since the bar and the dock take
@@ -483,7 +530,6 @@ Item {
   readonly property var viewLayout: landscape
     ? HomeModel.transposeLayout(layout, userCatalog, { portrait: [owlShortSide, owlPortraitPagerHeight], landscape: [owlPageWidth, owlPagerHeight] })
     : layout
-  onLandscapeChanged: if (landscape && editing) setEditing(false)
 
   // What each OWL widget compiles to, its sizes and what it may do.
   readonly property var owlInfo: {
@@ -549,9 +595,14 @@ Item {
   function owlBuiltinInfo(type) {
     if (owlBuiltinCache[type]) return owlBuiltinCache[type]
     const storeId = HomeModel.owlStoreId(type)
-    const view = builtinFile.createObject(root, { path: owlStoreDir + "/widgets/" + storeId + "/widget.owl" })
-    const text = view.text()
+    let view = builtinFile.createObject(root, { path: owlStoreDir + "/widgets/" + storeId + "/widget.owl" })
+    let text = view.text()
     view.destroy()
+    if (!text) {
+      view = builtinFile.createObject(root, { path: owlStoreCache + "/widgets/" + storeId + "/widget.owl" })
+      text = view.text()
+      view.destroy()
+    }
     const info = text ? OwlCatalog.describe(type, text, layout.grid, owlCellHeight, owlDp)
       : { ok: false, error: "The widget store package (omamobile-owl-widgets) doesn't have " + storeId, program: null, caps: null, refusals: [], name: storeId }
     // Named and sized as the built-in always was.
@@ -628,9 +679,11 @@ Item {
       }
     }
   }
-  // The app drawer covers it once fully open (its surface is always mapped,
-  // so it has no openlayer event to go by; drawerProgress below).
+  // The app drawer covers it once fully open (on GPU backends its surface
+  // stays mapped, while under software rendering it maps on warm/gesture;
+  // either way it has no openlayer event to go by; drawerProgress below).
   readonly property bool homeShown: HomeModel.homeShown(owlPanelOff, appOnScreen, coveringLayers) && drawerProgress < 1
+  onHomeShownChanged: if (softwareRender && homeShown) refreshWallpaper()
   readonly property bool owlPaused: !homeShown
   // The app drawer (omamobile.launcher's root, through its DrawerLink.js,
   // which DrawerLinkClient.qml beside it imports), for the swipe up and for
@@ -692,6 +745,23 @@ Item {
     return !!found && pageShown(found.page)
   }
 
+  readonly property bool softwareRender: Quickshell.env("QT_QUICK_BACKEND") === "software"
+  property string wallpaperPath: wallpaperLink
+  readonly property string wallpaperLink: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/current/background"
+  function refreshWallpaper() { if (softwareRender && !wallpaperProc.running) wallpaperProc.running = true }
+  Process {
+    id: wallpaperProc
+    command: ["readlink", "-f", root.wallpaperLink]
+    running: root.softwareRender
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var resolved = String(text || "").trim()
+        root.wallpaperPath = /\.(mp4|webm|mkv|mov|avi|m4v|gif)$/i.test(resolved) ? "" : resolved
+      }
+    }
+  }
+
   // The palette OWL names resolve to: the Omarchy theme, with the names that
   // must read on our card taken from the shell (plan §4.1).
   property var owlThemeColors: ({})
@@ -700,7 +770,10 @@ Item {
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: root.owlThemeColors = OwlPhone.parseColorsToml(text())
+    onLoaded: {
+      root.owlThemeColors = OwlPhone.parseColorsToml(text())
+      if (root.softwareRender) root.refreshWallpaper()
+    }
   }
   function argbOf(c) {
     return ((Math.round(c.a * 255) << 24) | (Math.round(c.r * 255) << 16) | (Math.round(c.g * 255) << 8) | Math.round(c.b * 255)) >>> 0
@@ -722,13 +795,17 @@ Item {
   // Not readonly: the offscreen renders (test/home-render.qml) put a host
   // that answers from fixtures in its place, so no widget runs a command.
   property var owlHost: owlHostObject
-  Owl.OwlScheduler { id: owlSchedulerObject; paused: root.owlPaused }
+  // Under software rendering, off panel -> no clock at all (OwlScheduler.stopped);
+  // GPU backends keep main's paused-only behavior.
+  Owl.OwlScheduler { id: owlSchedulerObject; paused: root.owlPaused; stopped: root.softwareRender && root.owlPanelOff }
   readonly property var owlScheduler: owlSchedulerObject
 
   // ---------- the Store tab (omamobile-owl-widgets, plan §5.1)
 
   // The package's index, and what "Check the store now" downloaded, if anything.
-  readonly property string owlStoreDir: Quickshell.env("OMAMOBILE_OWL_STORE") || "/usr/share/omamobile/owl-widgets"
+  // Bundled overlay OWL store reaches fresh and existing Omdroid installs alike.
+  readonly property string owlStoreDir: Quickshell.env("OMAMOBILE_OWL_STORE")
+    || (android.hosted ? "/etc/phoshdroid/omamobile/owl-widgets" : "/usr/share/omamobile/owl-widgets")
   readonly property string owlStoreCache: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/omamobile/owl-store"
   property var owlStoreIndex: ({ widgets: [] })
   property var owlStoreFetched: ({ widgets: [] })
@@ -973,13 +1050,12 @@ Item {
   }
 
   function setEditing(on) {
-    editing = !!on && !landscape
+    editing = !!on
     if (!editing) { sheet = ""; settingsId = "" }
   }
 
   function requestEdit() {
     if (!longPressAllowed()) return "busy"
-    if (landscape) { flash("Turn the phone upright to edit"); return "landscape" }
     sawTouch()
     setEditing(true)
     return "editing"
@@ -993,7 +1069,7 @@ Item {
     if (!entry || !entry.id) return false
     if (appLibrary && typeof appLibrary.beginLaunchFeedback === "function" && !HomeModel.opensShellSurface(entry))
       appLibrary.beginLaunchFeedback(appLibrary.entryName(entry))
-    Quickshell.execDetached(HomeModel.appLaunchArgv(entry.id))
+    spawnCommand(HomeModel.appLaunchArgv(entry.id))
     return true
   }
 
@@ -1076,7 +1152,7 @@ Item {
   function openStyleMenu() {
     // The desktop's long-press menu before the home screen covered it
     // (patches/omarchy/0005): Omarchy's Style menu, wallpaper and theme.
-    Quickshell.execDetached(["omarchy-menu", "summon", "style"])
+    spawnCommand(["omarchy-menu", "summon", "style"])
     setEditing(false)
   }
 
@@ -1171,7 +1247,11 @@ Item {
     anchors { top: true; bottom: true; left: true; right: true }
     // Normal: between the bar and the dock, which reserve their space.
     exclusionMode: ExclusionMode.Normal
-    color: "transparent"
+    // Under QT_QUICK_BACKEND=software, a full-output PanelWindow created with
+    // alpha < 1 allocates an ARGB32 Wayland SHM buffer and triggers a ~4.5 Hz
+    // repaint loop; keep the surface opaque from creation and draw the still
+    // wallpaper directly behind the home items. GPU backends keep transparent.
+    color: root.softwareRender ? Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 1) : "transparent"
     WlrLayershell.namespace: "omamobile-home"
     // Bottom: above the wallpaper, below every window.
     WlrLayershell.layer: WlrLayer.Bottom
@@ -1184,6 +1264,22 @@ Item {
     // the Pixel 7 Pro); coming back from an app re-mapped the dock and hid
     // it. Nothing here draws or takes touches below dockInset anyway.
     mask: Region { item: touchArea }
+
+    Image {
+      id: homeWallpaper
+      visible: root.softwareRender
+      x: 0
+      y: surface.screen && surface.screen.height ? -(surface.screen.height - surface.height) : 0
+      width: parent.width
+      height: surface.screen && surface.screen.height ? surface.screen.height : parent.height
+      fillMode: Image.PreserveAspectCrop
+      asynchronous: true
+      cache: false
+      sourceSize.width: width > 0 && surface.screen && surface.screen.devicePixelRatio ? Math.ceil(width * surface.screen.devicePixelRatio) : 0
+      sourceSize.height: height > 0 && surface.screen && surface.screen.devicePixelRatio ? Math.ceil(height * surface.screen.devicePixelRatio) : 0
+      source: root.softwareRender && root.wallpaperPath ? ("file://" + root.wallpaperPath) : ""
+      z: -1
+    }
 
     Item {
       id: touchArea
@@ -1342,7 +1438,7 @@ Item {
         active: HomeModel.drawerSwipeAllowed(root.appOnScreen, root.editing, root.sheet)
         // The drawer out of reach (DrawerLink.js): open it through the
         // host, without the keyboard, as a swipe opens it.
-        onFallbackOpen: Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.launcher", "{\"gesture\":true}"])
+        onFallbackOpen: root.spawnCommand(["omarchy-shell", "shell", "summon", "omamobile.launcher", "{\"gesture\":true}"])
       }
 
       // ---------- a short notice, with Undo after a remove
@@ -1531,7 +1627,10 @@ Item {
     // the card's shape and costs nothing; with rounding set, a mask of the
     // card's shape keeps pictures out of the corners (a layer per widget,
     // only then).
+    // Skip offscreen MultiEffect layers under software rendering or low-memory
+    // devices to avoid allocating a full-size texture per widget card.
     readonly property bool roundClip: cell.isWidget && Style.cornerRadius > 0
+      && !root.softwareRender && Quickshell.env("OMDROID_LOW_MEM") !== "1"
     Rectangle {
       id: cornerMask
       anchors.fill: card
@@ -1602,7 +1701,7 @@ Item {
           cell.owner.preview = null
           cell.dragging = false
           cell.dragX = 0; cell.dragY = 0
-          root.moveItem(cell.modelData.id, t.page, t.x, t.y)
+          root.moveItem(cell.modelData.id, t.page, root.landscape ? t.y : t.x, root.landscape ? t.x : t.y)
         } else if (cell.isWidget) {
           root.openSettings(cell.modelData.id)
         }
@@ -1688,7 +1787,7 @@ Item {
           var h = Math.round(cell.height / cell.owner.cellH)
           cell.growX = 0; cell.growY = 0; cell.resizing = false
           cell.owner.preview = null
-          root.resizeItem(cell.modelData.id, w, h)
+          root.resizeItem(cell.modelData.id, root.landscape ? h : w, root.landscape ? w : h)
         }
         onCanceled: { cell.growX = 0; cell.growY = 0; cell.resizing = false; cell.owner.preview = null }
       }

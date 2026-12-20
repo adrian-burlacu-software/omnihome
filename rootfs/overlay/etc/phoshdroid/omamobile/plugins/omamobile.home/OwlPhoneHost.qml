@@ -159,6 +159,30 @@ QtObject {
   // volume from wpctl, media from playerctl (MPRIS), modes from the torch LED
   // and mako's modes, system from /proc and df.
   function android(widget, kind, done) {
+    const a = host.home && host.home.android && host.home.android.hosted ? host.home.android : null
+    if (a) {
+      if (kind === "battery") {
+        const pct = a.value("batteryPercent")
+        const chg = a.value("charging") === true
+        const fl = a.value("full") === true
+        done({ value: pct === undefined ? null : { level: Number(pct), charging: chg, plugged: chg || fl, full: fl } })
+        return
+      }
+      if (kind === "volume") {
+        const vol = a.value("mediaVolume")
+        done({ value: vol === undefined ? null : { media: Number(vol), muted: a.value("mediaMuted") === true } })
+        return
+      }
+      if (kind === "modes") {
+        done({ value: {
+          torch: a.value("torchEnabled") === true,
+          powerSave: a.value("powerSave") === true,
+          airplane: a.value("airplaneMode") === true,
+          dnd: false
+        } })
+        return
+      }
+    }
     const fromCommand = function(text, parse) {
       return host.command(widget, text, 5, function(r) { done({ value: parse(String(r.out || "")) }) })
     }
@@ -200,14 +224,14 @@ QtObject {
     const s = function(i) { return a[i] === undefined || a[i] === null ? "" : String(a[i]) }
     switch (name) {
     case "url":
-      if (/^https?:\/\//i.test(s(0))) Quickshell.execDetached(HomeModel.urlLaunchArgv(s(0)))
+      if (/^https?:\/\//i.test(s(0))) host.execute(HomeModel.urlLaunchArgv(s(0)))
       else if (widget) widget.report("url: only web links open here for now")
       return
     case "terminal":
-      Quickshell.execDetached(HomeModel.commandLaunchArgv(["xdg-terminal-exec", "bash", "-c", s(0)]))
+      host.execute(HomeModel.commandLaunchArgv(["xdg-terminal-exec", "--", "bash", "-c", s(0)]))
       return
     case "app":
-      Quickshell.execDetached(HomeModel.commandLaunchArgv(["bash", "-c", s(0)]))
+      host.execute(HomeModel.commandLaunchArgv(["bash", "-c", s(0)]))
       return
     case "run":
       if (host.usesNetwork(s(0)) && !host.networkAllowed(widget)) { if (widget) widget.report("run: the internet is off for this widget"); return }
@@ -219,18 +243,33 @@ QtObject {
         if (widget) widget.report(name + ": not allowed for this widget")
         return
       }
+      if (name === "torch" && host.home && host.home.android && host.home.android.hosted) {
+        const want = s(0).toLowerCase()
+        const on = want === "on" || want === "true" || want === "1"
+          || (want !== "off" && want !== "false" && want !== "0" && host.home.android.value("torchEnabled") !== true)
+        host.home.android.open(on ? "torch-on" : "torch-off")
+        return
+      }
       host.execute(Phone.actionArgv(name, a))
       return
-    case "notify": case "copy": case "volume": case "media":
+    case "volume":
+      if (host.home && host.home.android && host.home.android.hosted) {
+        if (s(0) === "mute" || s(0) === "toggle") host.execute(["omarchy-proot-audio", "mute-toggle"])
+        else if (s(0) !== "") host.execute(["omarchy-proot-audio", "volume", s(0)])
+        return
+      }
+      host.execute(Phone.actionArgv(name, a))
+      return
+    case "notify": case "copy": case "media":
       host.execute(Phone.actionArgv(name, a))
       return
     case "share":
-      Quickshell.execDetached(["wl-copy", "--", s(0)])
-      Quickshell.execDetached(["notify-send", "Copied", "Sharing isn't here yet, so it's on the clipboard"])
+      host.execute(["wl-copy", "--", s(0)])
+      host.execute(["notify-send", "Copied", "Sharing isn't here yet, so it's on the clipboard"])
       return
     case "launcher":
       if (host.home && (s(0) === "store" || s(0) === "drawer")) host.home.showSheet("widgets")
-      else if (s(0) === "style" || s(0) === "themes") Quickshell.execDetached(["omarchy-menu", "summon", "style"])
+      else if (s(0) === "style" || s(0) === "themes") host.execute(["omarchy-menu", "summon", "style"])
       return
     default:
       // androidApp, notification: no Android here (Waydroid later).
@@ -244,7 +283,11 @@ QtObject {
   }
 
   // Every phone action starts here: tests replace it to see the argv.
-  property var execute: function(argv) { if (argv) Quickshell.execDetached(argv) }
+  property var execute: function(argv) {
+    if (!argv) return
+    if (host.home && typeof host.home.spawnCommand === "function") host.home.spawnCommand(argv)
+    else Quickshell.execDetached(argv)
+  }
 
   // ---------------------------------------------------------------- state and errors
 

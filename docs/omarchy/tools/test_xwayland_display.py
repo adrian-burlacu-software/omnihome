@@ -172,17 +172,19 @@ print(env.DISPLAY .. "|" .. env.PHOSHDROID_XDISPLAY)
 
     def test_startup_runs_migration_before_ui_and_keeps_outer_display_for_helpers(self):
         start = (OVERLAY / "start.sh").read_text()
-        migration = start.index('python3 /etc/phoshdroid/bin/omdroid-migrate-xwayland.py')
+        preflight = OVERLAY / "bin/omdroid-preflight.py"
+        migration = start.index('python3 /etc/phoshdroid/bin/omdroid-preflight.py')
+        self.assertIn("omdroid-migrate-xwayland.py", preflight.read_text())
         self.assertLess(migration, start.index("bash /etc/phoshdroid/omdroid-ui.sh"))
         self.assertLess(migration, start.index("exec dbus-run-session"))
         # Execute the actual startup stanza with a synthetic home and helper
         # path. Its process must not change the outer X display in the caller.
-        stanza = start[migration:start.index("\n\n", migration)]
-        stanza = stanza.replace("/etc/phoshdroid/bin/omdroid-migrate-xwayland.py", str(SCRIPT))
+        stanza = start[migration:start.index("\n", start.index("continuing", migration))]
+        stanza = stanza.replace("/etc/phoshdroid/bin/omdroid-preflight.py", str(preflight))
         stanza = stanza.replace('$HOME/.config/hypr/looknfeel.lua', str(self.config))
         self.config.write_bytes(CONFIG)
         result = subprocess.check_output(["bash", "-c", stanza + '\nprintf "display=%s\\n" "$DISPLAY"'],
-                                         env=os.environ | {"DISPLAY": ":0"}, text=True)
+                                         env=os.environ | {"DISPLAY": ":0", "HOME": str(self.root)}, text=True)
         self.assertIn("display=:0", result)
         self.assertEqual(CONFIG.replace(STOCK, b""), self.config.read_bytes())
         self.assertIn('export DISPLAY=:0', start)

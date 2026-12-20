@@ -24,10 +24,18 @@ Item {
   readonly property color fg: home ? home.foreground : "white"
   property bool dnd: false
 
+  readonly property var android: home && home.android ? home.android : null
+  readonly property bool androidHosted: !!android && android.hosted
+  readonly property bool wifiOn: androidHosted
+    ? android.value("wifiEnabled") === true
+    : Networking.wifiEnabled === true
+  readonly property bool btOn: androidHosted
+    ? android.value("bluetoothEnabled") === true
+    : !!Bluetooth.defaultAdapter && Bluetooth.defaultAdapter.enabled === true
+
   readonly property var tiles: [
-    { name: "wifi", label: "Wi-Fi", glyph: Networking.wifiEnabled ? "󰖩" : "󰖪", on: Networking.wifiEnabled === true },
-    { name: "bluetooth", label: "Bluetooth", glyph: "󰂯",
-      on: !!Bluetooth.defaultAdapter && Bluetooth.defaultAdapter.enabled === true },
+    { name: "wifi", label: "Wi-Fi", glyph: wifiOn ? "󰖩" : "󰖪", on: wifiOn },
+    { name: "bluetooth", label: "Bluetooth", glyph: "󰂯", on: btOn },
     { name: "dnd", label: "Silence", glyph: widget.dnd ? "󰂛" : "󰂚", on: widget.dnd },
     { name: "more", label: "More", glyph: "󰒓", on: false }
   ]
@@ -38,7 +46,9 @@ Item {
 
   function tap(name) {
     if (name === "more") {
-      Quickshell.execDetached(ipc(["shell", "summon", "omamobile.quicksettings", "{}"]))
+      var argv = ipc(["shell", "summon", "omamobile.quicksettings", "{}"])
+      if (home && typeof home.spawnCommand === "function") home.spawnCommand(argv)
+      else Quickshell.execDetached(argv)
       return
     }
     toggleProc.command = ipc(["shell", "call", "omamobile.quicksettings", "toggleTile", name])

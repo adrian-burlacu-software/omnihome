@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "omdroid.store",
+  "name": "App Store",
+  "version": "1.0.0",
+  "author": "Omdroid",
+  "license": "MIT",
+  "description": "Touch-friendly Omdroid App Store: browse and install ARM64 Arch/Omarchy apps, AUR packages, and Web Apps without systemd or Flatpak.",
+  "kinds": ["panel"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "panel": "Store.qml"
+  }
+}

@@ -9,21 +9,22 @@ import org.junit.jupiter.api.Test
 class RootBrokerPolicyTest {
 
     @Test
-    fun `low-memory desktop sessions defer root broker start until sudo wakes it`() {
-        assertFalse(RootBrokerPolicy.startEagerly(SessionKind.DESKTOP, lowMemory = true))
-        assertEquals(
-            RootBrokerPolicy.LOW_MEM_IDLE_TIMEOUT_S,
-            RootBrokerPolicy.idleTimeoutSeconds(SessionKind.DESKTOP, lowMemory = true),
-        )
+    fun `desktop sessions defer root broker start until sudo wakes it`() {
+        for (lowMemory in listOf(true, false)) {
+            assertFalse(RootBrokerPolicy.startEagerly(SessionKind.DESKTOP, lowMemory = lowMemory))
+            assertEquals(
+                RootBrokerPolicy.DESKTOP_IDLE_TIMEOUT_S,
+                RootBrokerPolicy.idleTimeoutSeconds(SessionKind.DESKTOP, lowMemory = lowMemory),
+            )
+        }
     }
 
     @Test
-    fun `normal-memory desktop sessions and AI sessions keep eager start`() {
-        assertTrue(RootBrokerPolicy.startEagerly(SessionKind.DESKTOP, lowMemory = false))
+    fun `AI sessions keep eager start without idle timeout`() {
         assertTrue(RootBrokerPolicy.startEagerly(SessionKind.AI, lowMemory = true))
         assertTrue(RootBrokerPolicy.startEagerly(SessionKind.AI, lowMemory = false))
-        assertEquals(0, RootBrokerPolicy.idleTimeoutSeconds(SessionKind.DESKTOP, lowMemory = false))
         assertEquals(0, RootBrokerPolicy.idleTimeoutSeconds(SessionKind.AI, lowMemory = true))
+        assertEquals(0, RootBrokerPolicy.idleTimeoutSeconds(SessionKind.AI, lowMemory = false))
     }
 
     @Test

@@ -88,12 +88,20 @@ function scenario(proot = true, custom = false) {
   const custom=scenario();custom.s.syncPluginWidgets();custom.s.selectedBarId='custom.bar';
   custom.s.syncPluginWidgets();assert.equal(custom.loads.length,2);
 }
-// Current Omarchy also defers unplaced widgets natively; custom bars keep their catalogue.
+// Current Omarchy also defers unplaced widgets natively; custom bars keep their catalogue
+// unless they opt out with usesBarWidgetRegistry: false (omamobile.bar).
 for (const proot of [false,true]) {
   const native=scenario(proot,false);native.s.syncPluginWidgets();assert.equal(native.loads.length,1);
   const custom=scenario(proot,true);custom.s.syncPluginWidgets();assert.equal(custom.loads.length,2);
+  const mobile=scenario(proot,false);
+  mobile.manifests['omamobile.bar']={id:'omamobile.bar',kinds:['bar'],usesBarWidgetRegistry:false};
+  mobile.s.selectedBarId='omamobile.bar';
+  mobile.s.syncPluginWidgets();
+  assert.equal(mobile.loads.length,0,'mobile bar skips unused desktop bar widgets');
+  assert.equal(mobile.widgets.visible.component,null,'metadata preserved for bar editor');
+  assert.equal(mobile.widgets.unused.component,null);
 }
-console.log('PASS: placed widgets, config changes, pending loads, removal, native and custom bars');
+console.log('PASS: placed widgets, config changes, pending loads, removal, native, mobile and custom bars');
 '''.replace("INPUT", json.dumps(dict(functions=functions)))
         result = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, timeout=15)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)

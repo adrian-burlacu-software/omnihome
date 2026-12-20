@@ -37,6 +37,8 @@ import com.phoshdroid.app.launch.FailedLaunchScreen
 import com.phoshdroid.app.launch.GpuModeRule
 import com.phoshdroid.app.launch.OverlayOta
 import com.phoshdroid.app.launch.DesktopUpdate
+import com.phoshdroid.app.launch.DesktopUpdateError
+import com.phoshdroid.app.launch.DesktopUpdateFailure
 import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.launch.GuestUpdateService
 import com.phoshdroid.app.launch.guestUpdateProgressText
@@ -544,13 +546,14 @@ class LauncherActivity : AppCompatActivity() {
         // Never mix a new native overlay with the old guest's libraries. A
         // complete dependency migration must finish before either is updated.
         var desktopUpdate: DesktopUpdate? = null
-        if (!GuestRuntimeAccess.matchesTarget(this)) {
+        val matchesTarget = withContext(Dispatchers.IO) { GuestRuntimeAccess.matchesTarget(applicationContext) }
+        if (!matchesTarget) {
             if (!GuestRuntimeAccess.bootReady(this)) {
                 showError(getString(R.string.guest_update_restart))
                 return false
             }
             if (GuestRuntimeAccess.rejected(this)) {
-                showSessionProblem(getString(R.string.guest_update_retry))
+                showGuestUpdateProblem(getString(R.string.guest_update_retry))
                 return false
             }
             showProgress(getString(R.string.updating_desktop))
@@ -575,7 +578,7 @@ class LauncherActivity : AppCompatActivity() {
                 throw error
             } catch (error: Exception) {
                 android.util.Log.e("Phoshdroid", "Guest package update failed", error)
-                showSessionProblem(getString(R.string.guest_update_retry))
+                showGuestUpdateProblem(getString(R.string.guest_update_retry), error)
                 return false
             } finally {
                 progressUpdates.cancel()
@@ -587,9 +590,29 @@ class LauncherActivity : AppCompatActivity() {
                 GuestRuntimeAccess.prepareImageOverlays(applicationContext, rootfsDir)
                 installGuestPayload(rootfsDir).also { OverlayOta.maybeAutoCheck(applicationContext) }
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             android.util.Log.e("Phoshdroid", "Desktop update failed", error)
-            showError(getString(R.string.error_desktop_update))
+            when (val failure = DesktopUpdateFailure.classify(error)) {
+                is DesktopUpdateError.InsufficientSpace ->
+                    showError(
+                        getString(
+                            R.string.error_no_space,
+                            formatSize(failure.requiredBytes),
+                            formatSize(failure.availableBytes),
+                        ),
+                        copyable = true,
+                    )
+                is DesktopUpdateError.Failed ->
+                    showError(
+                        getString(R.string.error_desktop_update) +
+                            "\n\n" +
+                            getString(R.string.error_desktop_update_reason, failure.detail),
+                        copyable = true,
+                    )
+            }
+            startAgainButton.visibility = View.VISIBLE
             return false
         }
         val installedDesktop = checkNotNull(desktopUpdate)
@@ -749,34 +772,18 @@ class LauncherActivity : AppCompatActivity() {
         // Phase 5: Start X11 server, then proot, then launch display activity
         statusText.text = getString(R.string.starting_desktop)
 
-        // Termux:X11's KeyInterceptor accessibility service is the only component in front of
-        // Android 16's own Meta handling (r4-input K2): without it a Meta press opens the app
-        // drawer and Meta+Tab / Meta+Esc become recents and back before the X server ever sees
-        // them, so SUPER never reaches Hyprland. Our code enables it — not the submodule's
-        // LoriePreferences switch — so the shared accessibility list is merged instead of
-        // overwritten. No grant, or a refused write, is a log line: the desktop then runs with
-        // Android's key handling exactly as before.
-        val keyCapture = withContext(Dispatchers.IO) { KeyCapture.enable(this@LauncherActivity) }
-        logLaunch("key-capture ${keyCapture.detail}")
-
-        // Start the Termux:X11 server
+        // Prepare /tmp off the main thread and launch X11 right away so the X11
+        // server thread spins up in parallel with KeyCapture and UI mode/scale writes.
         val tmpDir = File(prefixDir, "tmp")
-        tmpDir.mkdirs()
-        File(tmpDir, ".X11-unix").mkdirs()
-        // One wipe for the whole session, before the X server and the service
-        // start so nothing can recreate the paths behind our back: the guest's
-        // XDG_RUNTIME_DIR (nothing in it survives a session), stale proot
-        // sockets from killed sessions, and the previous run's X/Wayland
-        // sockets. Logs stay — they are the only evidence after a failed
-        // start. ProotService no longer wipes anything itself.
-        // A second bootstrap in this process keeps the live server's socket and
-        // lock (xServerStarted): they are not stale, they are in use.
-        SessionPrep(tmpDir).prepare(keepXServer = xServerStarted).forEach {
+        val removedStale =
+            withContext(Dispatchers.IO) {
+                tmpDir.mkdirs()
+                File(tmpDir, ".X11-unix").mkdirs()
+                SessionPrep(tmpDir).prepare(keepXServer = xServerStarted)
+            }
+        removedStale.forEach {
             android.util.Log.i("Phoshdroid", "launch: removed stale $it")
         }
-        // The predicted X root size, decided above with the Termux:X11 preferences (halved on
-        // the software half-resolution path). ProotService needs the same numbers for the
-        // guest's OMARCHY_OUTPUT_* env.
         val launchWidth = geometry.width
         val launchHeight = geometry.height
 
@@ -785,6 +792,33 @@ class LauncherActivity : AppCompatActivity() {
         } else {
             startXServer(rootfsDir, prefixDir, tmpDir)
         }
+
+        // Termux:X11's KeyInterceptor accessibility service is the only component in front of
+        // Android 16's own Meta handling (r4-input K2): without it a Meta press opens the app
+        // drawer and Meta+Tab / Meta+Esc become recents and back before the X server ever sees
+        // them, so SUPER never reaches Hyprland. Our code enables it — not the submodule's
+        // LoriePreferences switch — so the shared accessibility list is merged instead of
+        // overwritten. No grant, or a refused write, is a log line: the desktop then runs with
+        // Android's key handling exactly as before.
+        val sessionScale = sessionDisplay.guestScale
+        val (keyCapture, ui, scaleOutcome) =
+            withContext(Dispatchers.IO) {
+                val kc = KeyCapture.enable(this@LauncherActivity)
+                val uiResult =
+                    UiModeFile(rootfsDir).apply(
+                        keyboard = dock.keyboard,
+                        diagonalInches = dock.builtinDiagonalInches,
+                        thresholdInches = sessionPrefs.uiModeThreshold,
+                    )
+                val scaleResult =
+                    try {
+                        UiScaleFile(rootfsDir).apply(sessionScale)
+                    } catch (e: Exception) {
+                        null
+                    }
+                Triple(kc, uiResult, scaleResult)
+            }
+        logLaunch("key-capture ${keyCapture.detail}")
 
         // Wait for the socket on both paths: after a restart the live server's
         // socket must still be there, and this line is the evidence.
@@ -804,18 +838,6 @@ class LauncherActivity : AppCompatActivity() {
         // Start the guest while the user still sees this loading screen
         // (logo + "Starting desktop…").
         android.util.Log.e("Phoshdroid", "Starting ProotService...")
-        // a2/r13: the guest UI mode for this session, written before start.sh reads it
-        // (omdroid-ui.sh runs once per session). The rule is keyboard + panel size
-        // (UiModePolicy): a docked monitor alone no longer writes desktop, so a
-        // foldable's cover screen cannot land in desktop layout. Display selection
-        // and scaling stay display-only. The pin rule lives in UiMode: a pinned
-        // mode is never overwritten.
-        val ui =
-            UiModeFile(rootfsDir).apply(
-                keyboard = dock.keyboard,
-                diagonalInches = dock.builtinDiagonalInches,
-                thresholdInches = sessionPrefs.uiModeThreshold,
-            )
         logLaunch(
             "ui ${ui.effective} ${if (ui.written != null) "written" else "kept"} (${ui.reason}) " +
                 "kb=${if (dock.keyboard) 1 else 0} " +
@@ -823,19 +845,6 @@ class LauncherActivity : AppCompatActivity() {
                 "thr=${UiModePolicy.formatInches(sessionPrefs.uiModeThreshold)} " +
                 "mouse=${if (dock.mouse) 1 else 0}",
         )
-        // The scale of the display the desktop will be on (a3) unless the user chose one
-        // (contract section 4). Software half resolution keeps the same desktop and runs the
-        // guest at scale 1 (SoftwareResolution), so OMARCHY_SCALE, this file and the Xlorie
-        // preferences all carry the decision taken above.
-        val sessionScale = sessionDisplay.guestScale
-        // F6: the same number goes into the guest's live scale file, so the watcher's
-        // baseline is what monitors.lua uses at start and only a later dock change moves it.
-        val scaleOutcome =
-            try {
-                UiScaleFile(rootfsDir).apply(sessionScale)
-            } catch (e: Exception) {
-                null
-            }
         logLaunch(
             "ui-scale $sessionScale half=${sessionDisplay.halfResolution} " +
                 "${if (scaleOutcome?.written == true) "written" else "kept"}",
@@ -1169,9 +1178,11 @@ class LauncherActivity : AppCompatActivity() {
             var instanceFirstSeen: Long? = null
             var decision: ReadyDecision = ReadyDecision.Waiting
             while (decision is ReadyDecision.Waiting) {
-                val instance = hyprDir.listFiles()?.firstOrNull { it.isDirectory }
-                if (instance != null && instanceFirstSeen == null) {
-                    instanceFirstSeen = SystemClock.elapsedRealtime()
+                if (!requireMarker && instanceFirstSeen == null) {
+                    val instance = hyprDir.listFiles()?.firstOrNull { it.isDirectory }
+                    if (instance != null) {
+                        instanceFirstSeen = SystemClock.elapsedRealtime()
+                    }
                 }
                 val now = SystemClock.elapsedRealtime()
                 decision =
@@ -1236,6 +1247,12 @@ class LauncherActivity : AppCompatActivity() {
         startAgainButton.visibility = View.VISIBLE
     }
 
+    /** Error view for a failed staged guest migration: never shows an unrelated session log. */
+    private fun showGuestUpdateProblem(headline: String, error: Throwable? = null) {
+        showError(GuestRuntimeAccess.formatFailure(applicationContext, headline, error), copyable = true)
+        startAgainButton.visibility = View.VISIBLE
+    }
+
     /**
      * The last [lines] lines of the guest session log. Read streaming so a
      * long-running session's log does not have to fit in memory; missing or
@@ -1283,6 +1300,8 @@ class LauncherActivity : AppCompatActivity() {
                 clipboard.setPrimaryClip(ClipData.newPlainText("Omdroid Error", message))
                 Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show()
             }
+        } else {
+            errorText.setOnClickListener(null)
         }
     }
 

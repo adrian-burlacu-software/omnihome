@@ -85,7 +85,9 @@ QtObject {
     }
     lastLaunch = Date.now()
     // Through omamobile-launch: what it opens gets a screen of its own.
-    Quickshell.execDetached(HomeModel.commandLaunchArgv(argv))
+    var launchArgv = HomeModel.commandLaunchArgv(argv)
+    if (host.home && typeof host.home.spawnCommand === "function") host.home.spawnCommand(launchArgv)
+    else Quickshell.execDetached(launchArgv)
     return true
   }
 
@@ -97,7 +99,9 @@ QtObject {
     var text = String(url || "").trim()
     if (!/^https?:\/\/\S+$/i.test(text) || Date.now() - lastOpen < 1000) return false
     lastOpen = Date.now()
-    Quickshell.execDetached(HomeModel.urlLaunchArgv(text))
+    var urlArgv = HomeModel.urlLaunchArgv(text)
+    if (host.home && typeof host.home.spawnCommand === "function") host.home.spawnCommand(urlArgv)
+    else Quickshell.execDetached(urlArgv)
     return true
   }
 

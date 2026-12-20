@@ -57,6 +57,7 @@ internal class AndroidBluetooth(private val context: Context, private val direct
     private var resultDevice = ""
     private var resultStamp = 0L
     private var lastResultKey = ""
+    private var lastSemanticSnapshot: String? = null
     private var pairingAddress: String? = null
     private var pairingUntil = 0L
     private var lastActionAt = -1000L
@@ -151,6 +152,7 @@ internal class AndroidBluetooth(private val context: Context, private val direct
         observer = null
         runCatching { context.unregisterReceiver(receiver) }
         clearDevices()
+        lastSemanticSnapshot = null
         requests.listFiles()?.forEach { it.delete() }
         File(directory, "bluetooth.json").delete()
     }
@@ -336,11 +338,21 @@ internal class AndroidBluetooth(private val context: Context, private val direct
                     .put("connected", address in connected && bond != BluetoothDevice.BOND_BONDING).put("seenAt", entry.seenAt))
             }
         }
-        writeSnapshot(directory, "bluetooth.json", JSONObject().put("schema", 1).put("timestamp", now)
+        val scanning = access && enabled && (ownsClassicScan || ownsLeScan) && SystemClock.elapsedRealtime() < scanUntil
+        val effectiveStatus = if (!access) "permission" else status
+        val effectiveResult = if (access) result else ""
+        val effectiveResultDevice = if (access) resultDevice else ""
+        val payload = JSONObject().put("schema", 1)
             .put("available", adapter != null).put("permitted", access).put("enabled", enabled)
-            .put("scanning", access && enabled && (ownsClassicScan || ownsLeScan) && SystemClock.elapsedRealtime() < scanUntil)
-            .put("status", if (!access) "permission" else status).put("devices", rows)
-            .put("result", if (access) result else "").put("resultDevice", if (access) resultDevice else "")
-            .put("resultAt", resultStamp).toString())
+            .put("scanning", scanning)
+            .put("status", effectiveStatus).put("devices", rows)
+            .put("result", effectiveResult).put("resultDevice", effectiveResultDevice)
+            .put("resultAt", resultStamp)
+        val semantic = payload.toString()
+        val hasActiveLease = SystemClock.elapsedRealtime() < leaseUntil
+        if (!hasActiveLease && !scanning && semantic == lastSemanticSnapshot) return
+        lastSemanticSnapshot = semantic
+        payload.put("timestamp", now)
+        writeSnapshot(directory, "bluetooth.json", payload.toString())
     }
 }

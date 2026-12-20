@@ -13,13 +13,25 @@ Item {
   property var entry: null
   property bool editing: false
 
-  readonly property var battery: UPower.displayDevice
-  readonly property bool present: !!battery && battery.isPresent === true
-  readonly property int percent: present ? Math.round(battery.percentage * 100) : -1
-  readonly property bool charging: present && battery.state === UPowerDeviceState.Charging
-  readonly property bool discharging: present && battery.state === UPowerDeviceState.Discharging
-  readonly property bool full: present && battery.state === UPowerDeviceState.FullyCharged
-  readonly property real seconds: charging ? battery.timeToFull : discharging ? battery.timeToEmpty : 0
+  readonly property var android: home && home.android ? home.android : null
+  readonly property bool androidHosted: !!android && android.hosted
+  readonly property var battery: androidHosted ? null : UPower.displayDevice
+  readonly property bool present: androidHosted
+    ? android.value("batteryPercent") !== undefined
+    : !!battery && battery.isPresent === true
+  readonly property int percent: androidHosted
+    ? (present ? Number(android.value("batteryPercent")) : -1)
+    : present ? Math.round(battery.percentage * 100) : -1
+  readonly property bool charging: androidHosted
+    ? android.value("charging") === true
+    : present && battery.state === UPowerDeviceState.Charging
+  readonly property bool discharging: androidHosted
+    ? present && !charging && !full
+    : present && battery.state === UPowerDeviceState.Discharging
+  readonly property bool full: androidHosted
+    ? android.value("full") === true
+    : present && battery.state === UPowerDeviceState.FullyCharged
+  readonly property real seconds: androidHosted ? 0 : charging ? battery.timeToFull : discharging ? battery.timeToEmpty : 0
 
   function duration(s) {
     if (!s || s <= 0) return ""

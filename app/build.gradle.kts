@@ -65,8 +65,8 @@ android {
         applicationId = "io.github.adrianburlacusoftware.omnihome"
         minSdk = 31
         targetSdk = 35
-        versionCode = 37
-        versionName = "0.0.37-alpha"
+        versionCode = 39
+        versionName = "0.0.39-alpha"
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
         // Self-update (update/AppUpdater.kt): releases of this repository, APKs named
         // <UPDATE_FLAVOR>-<versionName>-<versionCode>.apk with a .sha256 file next to each.

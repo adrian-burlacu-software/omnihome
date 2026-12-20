@@ -22,7 +22,8 @@ Item {
   property bool shown: true
   readonly property var config: entry && entry.config ? entry.config : ({})
   readonly property bool hasPlace: typeof config.latitude === "number" && typeof config.longitude === "number"
-  readonly property bool useLocation: config.useLocation !== false
+  readonly property bool proot: Quickshell.env("OMARCHY_PROOT") === "1"
+  readonly property bool useLocation: proot ? config.useLocation === true : config.useLocation !== false
   readonly property bool configured: config.enabled === true && (useLocation || hasPlace)
 
   GeoLocation { id: geo; active: widget.shown && widget.configured && widget.useLocation }

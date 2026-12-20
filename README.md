@@ -107,7 +107,7 @@ desktop APK is about 1.1 GB, which is outside Play's reach.
 
 | Package | Release | File | Size | sha256 |
 | --- | --- | --- | --- | --- |
-| **Omdroid** (desktop) | [`v0.0.37-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.37-alpha) | `omdroid-0.0.37-alpha.apk` | 1,144,934,995 bytes (1,092 MiB) | `61d5f541c884e7579ed8a1c3ecd5a269d20583d76ed0cee48b959976a6983d68` |
+| **Omdroid** (desktop) | [`v0.0.39-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.39-alpha) | `omdroid-0.0.39-alpha.apk` | 1,254,951,436 bytes (1,197 MiB) | `5bea8f75470667610c7b53918699bc1c34fbb6b54ced0de3cc0c83ed4f272ced` |
 | **Omdroid Agent** (local AI) | [`v0.1.12-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.1.12-alpha) | `omdroid-agent-0.1.12-alpha.apk` | 349,571,140 bytes (333 MiB) | `c391366277635597c53aa68bbc955835ea248ad242bd880bf9d844057e01cd89` |
 
 Install with `adb install <file>.apk`, or open the file from a file manager on

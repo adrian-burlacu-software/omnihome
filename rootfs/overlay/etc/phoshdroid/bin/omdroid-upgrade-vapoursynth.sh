@@ -15,11 +15,11 @@ installed=$(pacman --root "$root" --arch aarch64 -Q vapoursynth 2>/dev/null) || 
 [[ $(vercmp "${installed#vapoursynth }" "$version") -lt 0 ]] || exit 0
 printf '%s  %s\n' "$sha256" "$package" | sha256sum --check --status
 
-# The host starts the fake-root broker alongside this guest. Only an upgrade
-# needs it; give its Python process a bounded opportunity to open its socket.
+# The host starts the fake-root broker either eagerly or lazily on first sudo
+# (when the watcher file is present). Only wait if no watcher is advertising.
 for ((attempt=0; attempt<50; attempt++)); do
-    [[ -S "$root/tmp/omdroid-root/sock" ]] && break
+    [[ -S "$root/tmp/omdroid-root/sock" || -f "$root/tmp/omdroid-root/watcher" ]] && break
     sleep 0.1
 done
-[[ -S "$root/tmp/omdroid-root/sock" ]] || { echo "vapoursynth: root broker unavailable" >&2; exit 1; }
+[[ -S "$root/tmp/omdroid-root/sock" || -f "$root/tmp/omdroid-root/watcher" ]] || { echo "vapoursynth: root broker unavailable" >&2; exit 1; }
 "$root/etc/phoshdroid/sudo" pacman --root "$root" --arch aarch64 -U --needed --noconfirm "$package"

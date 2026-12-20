@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=App Store
+GenericName=Omdroid App Store
+Comment=Browse and install Linux apps, Arch ARM packages, and Web Apps
+Exec=omarchy-shell shell summon omdroid.store '{}'
+Icon=omdroid-store
+Terminal=false
+Categories=System;PackageManager;
+Keywords=store;apps;software;install;packages;pacman;aur;webapp;
+StartupNotify=false

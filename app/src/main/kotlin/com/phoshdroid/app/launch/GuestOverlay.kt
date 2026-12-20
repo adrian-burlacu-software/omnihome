@@ -7,6 +7,8 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFileAttributes
+import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 
@@ -30,7 +32,12 @@ object GuestOverlay {
 
     data class Entry(val path: String, val size: Long, val sha256: String)
 
-    private data class FileStamp(val size: Long, val mtimeSec: Long, val mtimeNano: Int)
+    private data class FileStamp(
+        val size: Long,
+        val mtimeSec: Long,
+        val mtimeNano: Int,
+        val executable: Boolean,
+    )
 
     private data class RecordedEntry(
         val path: String,
@@ -90,12 +97,30 @@ object GuestOverlay {
 
     private fun statRegularFile(file: File): FileStamp? =
         try {
-            val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            if (!attrs.isRegularFile) {
+            val path = file.toPath()
+            // One lstat via PosixFileAttributes returns regular-file check, size, mtime,
+            // and execute bits together, avoiding a separate access(X_OK) syscall per script.
+            val posix = Files.readAttributes(path, PosixFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            if (!posix.isRegularFile) {
                 null
             } else {
-                val instant = attrs.lastModifiedTime().toInstant()
-                FileStamp(attrs.size(), instant.epochSecond, instant.nano)
+                val instant = posix.lastModifiedTime().toInstant()
+                val perms = posix.permissions()
+                // Match File.canExecute() semantics (owner execute bit) in the same lstat call.
+                val exec = PosixFilePermission.OWNER_EXECUTE in perms
+                FileStamp(posix.size(), instant.epochSecond, instant.nano, exec)
+            }
+        } catch (_: UnsupportedOperationException) {
+            try {
+                val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                if (!attrs.isRegularFile) {
+                    null
+                } else {
+                    val instant = attrs.lastModifiedTime().toInstant()
+                    FileStamp(attrs.size(), instant.epochSecond, instant.nano, file.canExecute())
+                }
+            } catch (_: Exception) {
+                null
             }
         } catch (_: Exception) {
             null
@@ -234,7 +259,7 @@ object GuestOverlay {
             }
             // A mode-only change does not invalidate the size/mtime cache.
             // Preserve executable repair even when content hashing is skipped.
-            if (stamp != null && isExecutable(path) && !target.canExecute()) {
+            if (stamp != null && isExecutable(path) && !stamp.executable) {
                 setExecutable(target)
                 check(target.canExecute()) { "Cannot make guest overlay executable: $path" }
                 changed.add(path)

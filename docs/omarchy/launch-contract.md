@@ -126,7 +126,13 @@ not work under proot) and `su`/`run0`/`pkexec` cannot help, but 70 of Omarchy's 
   before its guest: its command differs from the headless command by the same three things, its
   environment is the headless session's, and it stops when that session stops, is replaced or
   ends on its own.
-  Logs: `session: root-broker started` and `session: root-broker exited <code>` under logcat tag
+- **Start**: Desktop sessions defer starting the fake-root broker until the first
+  `sudo` / `fakeroot` request touches `<prefix>/tmp/omdroid-root/wake` (watched while
+  `<prefix>/tmp/omdroid-root/watcher` is present), pass `--idle-timeout 300`, and
+  reclaim an idle broker on `onTrimMemory` / `onLowMemory`; headless Agent sessions
+  continue to start the broker eagerly before the guest.
+  Logs: `session: root-broker started`, `session: root-broker deferred (starts on demand)`,
+  and `session: root-broker exited <code>` under logcat tag
   `ProotService`; the broker's own output is mirrored to `<prefix>/tmp/root-broker.log`.
   A broker that is missing or dies changes nothing else: the desktop and the session lifecycle
   never depend on it.
@@ -525,6 +531,8 @@ the write at another file. Schema version 2:
 | `bluetoothEnabled` | boolean | - | `Settings.Global.BLUETOOTH_ON`: the OS radio state, not the paired-device list |
 | `airplaneMode` | boolean | - | `Settings.Global.AIRPLANE_MODE_ON` |
 | `rotationLocked` | boolean | - | the auto-rotate switch (`Settings.System.ACCELEROMETER_ROTATION`) is off, or the embedded activity holds a fixed `forceOrientation` preference; both false is false, an unreadable switch or unavailable activity is null |
+| `torchAvailable` | boolean | - | a camera flash LED is available through `CameraManager.TorchCallback` (false when absent or occupied by another app, null before first callback) |
+| `torchEnabled` | boolean | - | Android's torch LED is on (observed through `CameraManager.TorchCallback`, null while unavailable or unknown) |
 | `powerSave` | boolean | - | `PowerManager.isPowerSaveMode` |
 | `batteryPercent` | integer | percent, 0-100 | `level / scale` of the battery broadcast |
 | `charging` | boolean | - | the battery is plugged in |
@@ -554,7 +562,7 @@ file's own watch does the reloading.
 **Requests.** A tap runs `android-control.py`, which renames a unique request into
 `/tmp/omdroid-android/requests/<uuid>.request`. The host watches that directory (`FileObserver`,
 no polling) and accepts only `wifi`, `wifi-name`, `bluetooth`, `display`, `rotation`, `rotation-lock`,
-`rotation-auto`, `volume`, `airplane`, `battery` and `settings`: at most one per event,
+`rotation-auto`, `torch-on`, `torch-off`, `keyboard`, `volume`, `airplane`, `battery` and `settings`: at most one per event,
 never the same action twice inside 500 ms, and any
 other file in the directory is deleted unread. Requests are limited to 32 bytes, expire after 30
 s, are consumed once, are cleared at session start, and are opened without following a link. The
@@ -565,7 +573,18 @@ interface accepts no arbitrary intent, command, argument or URL. It also accepts
 `media-unmute`. These operate only on STREAM_MUSIC using AudioManager. The host
 reads back the actual platform step and publishes it; a refused write does not
 claim success. Volume/mute/device broadcasts trigger reads, with a Settings
-observer and the normal eight-second refresh as fallbacks.
+observer and the normal eight-second refresh as fallbacks. Both the desktop audio
+panel and the mobile quick-settings sheet drive Android's media volume slider
+through `omarchy-proot-audio`, with the mobile sheet falling back to the native
+`volume` button when fixed-volume policy or unavailable state applies.
+
+**Torch and soft keyboard.** `torch-on` and `torch-off` call `CameraManager.setTorchMode`
+on the preferred flash camera (rear camera with flash first, else any camera with flash;
+requires no camera permission on Android 12+). State is observed only through
+`CameraManager.TorchCallback`; a busy camera or refusal leaves the tile on the observed
+state after its two-second confirmation window. `keyboard` calls `MainActivity.showKeyboard()`
+after the quick-settings sheet dismisses itself, honouring the existing hardware-keyboard
+suppression rule.
 
 **Audio output.** ProotService owns one native PulseAudio child, started through
 Android's linker with the bundled AAudio sink and a native protocol listener on
@@ -701,19 +720,32 @@ service. The optional desktop Bluetooth widget requests Nearby devices access on
 An Android/OEM restriction on a read leaves that field unknown; a missing settings activity reports
 an error. Stopping the session unregisters the listeners and removes the snapshot.
 
-## 14. Guest time zone (host -> guest)
+## 14. Guest DNS and time zone (host -> guest)
 
-Before starting the broker or desktop, `ProotService` synchronizes the guest's
-`/etc/localtime` with Android's named time zone through `GuestTimezone`. The relative
-symlink points to `../usr/share/zoneinfo/<zoneId>` inside the guest's installed tzdata,
-so the clock, calendar and applications share local time and daylight-saving rules.
-The host replaces the link atomically without writing through an existing link.
-An already-correct link is left unchanged; missing or invalid zone data preserves
-the previous configuration. An I/O failure is logged and does not prevent startup.
+Before starting the broker or guest (desktop or headless agent), `ProotService`
+starts `GuestEnvironmentSync`, which synchronizes both `/etc/resolv.conf` (via
+`GuestResolver.syncFile`) and `/etc/localtime` (via `GuestTimezone.sync`) and
+keeps them updated while the session runs:
 
-A host time-zone change takes effect when the next guest session starts. The guest
-uses its own installed tzdata rules; this does not update that database, change the
-system clock, or start a time daemon. No additional Android permission is needed.
+- **Live DNS.** A default-network callback (`ConnectivityManager.registerDefaultNetworkCallback`,
+  debounced 500 ms on a background thread) rewrites `/etc/resolv.conf` atomically
+  whenever Android's active default network or its `LinkProperties` DNS servers
+  change (Wi-Fi/cellular handoffs, VPN toggles). Unchanged server lists write
+  nothing; glibc detects the replaced file on the next lookup with no session
+  restart. An `etc` symlink escaping the guest root is refused, and a symlink at
+  `etc/resolv.conf` is replaced atomically without touching its target.
+- **Live time zone.** The relative `/etc/localtime` symlink points to
+  `../usr/share/zoneinfo/<zoneId>` inside the guest's installed tzdata, so the
+  clock, calendar and applications share local time and daylight-saving rules.
+  A non-exported `ACTION_TIMEZONE_CHANGED` receiver updates the link atomically
+  when Android's time zone changes mid-session. An already-correct link is left
+  unchanged; missing or invalid zone data preserves the previous configuration.
+  An I/O failure is logged and does not prevent startup.
+
+The guest uses its own installed tzdata rules; this does not update that
+database, change the system clock, or start a time daemon. Both observers are
+unregistered when the session ends or switches. No additional Android permission
+is needed beyond `ACCESS_NETWORK_STATE`.
 
 ### Image-delta updates and root selection
 
@@ -860,10 +892,15 @@ UTF-16-unit deletion; committing unchanged preedit does not type it twice.
 ## 16. Versioned desktop payload
 
 Before syncing guest-overlay or starting any guest process, the launcher reads
-`desktop.properties`, verifies `desktop.bin`, and uses `DesktopUpdate` to install
-the pinned `/usr/share/omarchy` tree. The payload SHA is its identity, recorded in
-`.omdroid-desktop-id`; unchanged payloads are skipped. Home directories, Android
-preferences and the guest package database are not part of the replacement.
+`desktop.properties`, checks free storage against `bytes` + `expanded_bytes` +
+32 MiB (or a 128 MiB floor when those optional size fields are absent) whenever
+an update will actually unpack, verifies `desktop.bin`, and uses `DesktopUpdate`
+to install the pinned `/usr/share/omarchy` tree. The payload SHA is its
+identity, recorded in `.omdroid-desktop-id`; unchanged payloads are skipped.
+Home directories, Android preferences and the guest package database are not
+part of the replacement. Pre-swap failures leave the previous desktop intact
+and show either the exact storage shortfall or a copyable reason with an
+explicit retry control.
 
 A sibling staging directory, previous directory and transaction marker protect
 the directory swap. Until `omarchy-ready` confirms the desktop has drawn, a cold

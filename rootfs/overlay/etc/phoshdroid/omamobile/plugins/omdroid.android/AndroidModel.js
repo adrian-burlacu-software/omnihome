@@ -2,8 +2,8 @@
 .pragma library
 
 var FLAGS = ["wifiEnabled", "wifiConnected", "bluetoothEnabled", "airplaneMode",
-             "rotationLocked", "powerSave", "charging", "full", "wifiNamePermission", "wifiLocationEnabled",
-             "mediaMuted", "mediaVolumeFixed"]
+             "rotationLocked", "torchAvailable", "torchEnabled", "powerSave", "charging", "full",
+             "wifiNamePermission", "wifiLocationEnabled", "mediaMuted", "mediaVolumeFixed"]
 
 // The snapshot the host publishes (contract section 13): every field's value, and the time the
 // host observed it. A field without a finite observation time is dropped, so a malformed file can
@@ -69,6 +69,21 @@ function fresh(state, key, now) {
   if (!state || state.schema !== 2 || !state.observed) return false
   var at = state.observed[key]
   return typeof at === "number" && isFinite(at) && now >= at && now - at < TTL_MS
+}
+
+// Milliseconds until the earliest currently-fresh observation ages past TTL_MS,
+// or 0 when no field is fresh. Lets AndroidState arm a single-shot expiry timer
+// instead of waking every 3 s forever while the host keeps refreshing at 8 s.
+function nextExpiryMs(state, now) {
+  if (!state || state.schema !== 2 || !state.observed) return 0
+  var soonest = Infinity
+  Object.keys(state.observed).forEach(function(key) {
+    var at = state.observed[key]
+    if (typeof at !== "number" || !isFinite(at) || now < at) return
+    var remaining = (at + TTL_MS) - now
+    if (remaining > 0 && remaining < soonest) soonest = remaining
+  })
+  return soonest === Infinity ? 0 : Math.ceil(soonest)
 }
 
 // Connection state is independent of optional link metrics. Missing observations

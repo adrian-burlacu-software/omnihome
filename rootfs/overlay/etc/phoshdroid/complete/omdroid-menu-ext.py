@@ -26,6 +26,7 @@ END = "  // omdroid:end"
 # fills the rest with empty strings), so a visible row repeats its icon and action; a hidden
 # row carries a label only (no action: Menu hides an empty menu).
 ENTRIES = [
+    ('install.store', '{"icon":"\U000f03d6","label":"App Store","aliases":["store","software"],"action":"omarchy-shell shell summon omdroid.store \'{}\'","description":"Browse and install ARM64 Linux apps, packages, and web apps"}'),
     ('system.screensaver', '{"label":"Screensaver"}'),
     ('system.lock', '{"label":"Lock"}'),
     ('system.suspend', '{"icon":"\U000f04b2","label":"Back to Android","action":"omdroid-session home","description":"Hands the screen back to Android; the desktop keeps running"}'),

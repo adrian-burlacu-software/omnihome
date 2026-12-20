@@ -342,7 +342,7 @@ else
     chmod 755 "$WORK/stage/etc/phoshdroid/omamobile/bin"/*
     python3 "$SCRIPT_DIR/package-desktop.py" --prepare-overlay "$WORK/stage"
     mkdir -p "$WORK/stage/usr/local/bin"
-    for helper in omamobile-launch omamobile-home omamobile-browser-setup \
+    for helper in omamobile-launch omamobile-home omamobile-widget omamobile-browser-setup \
         omamobile-cell-watch omamobile-call-watch; do
         ln -sfn "/etc/phoshdroid/omamobile/bin/$helper" "$WORK/stage/usr/local/bin/$helper"
     done
