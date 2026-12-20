@@ -572,31 +572,75 @@ Item {
   // has gone up (px), end with its speed (px/s, negative up). The drawer
   // decides there whether it opens (LauncherModel.drawerEndsOpen: a fling,
   // or a quarter of the way) and then opens through the host, as a tap does.
+  //
+  // Omnihome: the swipe up reveals the dock (its apps, menu and switcher buttons) instead of the
+  // drawer, and a swipe down hides it again, both following the finger (dockReveal). The drawer
+  // opens from the dock's apps button. A swipe up with the dock already up does nothing.
   function gestureBegin() {
     if (opened) return false
-    settle.stop()
-    pulling = false
-    homeSwipe = true
-    return true
+    return dockGestureBegin(true)
   }
 
   function gestureMove(px) {
-    if (!homeSwipe) return
-    progress = Math.max(0, Math.min(1, (Number(px) || 0) / travel))
+    dockGestureMove(-(Number(px) || 0))
   }
 
   function gestureEnd(speed) {
-    if (!homeSwipe) return false
-    homeSwipe = false
-    var v = Number(speed) || 0
-    if (!LauncherModel.drawerEndsOpen(progress, v, false)) {
-      settleTo(false, v)
-      return false
-    }
-    gestureSpeed = v
-    if (shell && typeof shell.summon === "function") shell.summon(pluginId, JSON.stringify({ gesture: true }))
-    else open(JSON.stringify({ gesture: true }))
+    return dockGestureEnd(speed)
+  }
+
+  // The home screen's swipe down (omamobile.home's DrawerSwipe): the dock goes, with the finger.
+  function gestureDownBegin() {
+    if (opened) return false
+    return dockGestureBegin(false)
+  }
+  function gestureDownMove(px) { dockGestureMove(Number(px) || 0) }
+  function gestureDownEnd(speed) { return dockGestureEnd(speed) }
+
+  // ---------------------------------------------------------------- dock reveal
+
+  // Omnihome: the dock is hidden until a swipe up brings it (dockOpen), and a swipe down sends it
+  // away. dockReveal is where it is, 0 hidden to 1 up: a finger moves it directly, and letting go
+  // settles it (a fling, or past half way, decides which way).
+  property bool dockOpen: false
+  property real dockReveal: 0
+  property bool dockDragging: false
+  property real dockDragStart: 0
+  Behavior on dockReveal {
+    enabled: !root.dockDragging
+    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+  }
+
+  // up: a swipe up (reveal) or down (hide). True when the dock takes the swipe; a swipe up with
+  // the dock already up is taken and does nothing, so it never falls back to the drawer.
+  function dockGestureBegin(up) {
+    if (!dockShown) return false
+    if (up === dockOpen) return true
+    dockDragStart = dockReveal
+    dockDragging = true
     return true
+  }
+
+  // px: how far the finger went, down positive.
+  function dockGestureMove(px) {
+    if (!dockDragging) return
+    dockReveal = Math.max(0, Math.min(1, dockDragStart - px / Math.max(1, dockHeight)))
+  }
+
+  // speed: px/s, negative up.
+  function dockGestureEnd(speed) {
+    if (!dockDragging) return dockOpen
+    dockDragging = false
+    var v = Number(speed) || 0
+    var open = v < -300 ? true : v > 300 ? false : dockReveal > 0.5
+    setDockOpen(open)
+    return open
+  }
+
+  function setDockOpen(open) {
+    dockDragging = false
+    dockOpen = open
+    dockReveal = open ? 1 : 0
   }
 
   Component.onCompleted: DrawerLink.publish(root)
@@ -620,7 +664,10 @@ Item {
       visible: root.dockShown
       anchors { bottom: true; left: true; right: true }
       implicitHeight: root.dockHeight
-      exclusionMode: ExclusionMode.Ignore
+      // Normal, not Ignore: still reserves nothing, but sits inside the monitor's reserved area,
+      // so with the desktop under Android's bars (omarchy-watch.py) it stays above the
+      // navigation bar instead of under it.
+      exclusionMode: ExclusionMode.Normal
 
       // Omnihome: this Hyprland re-lays out a monitor's shell surfaces only when one of them
       // commits a layer-shell change, not when the monitor's size changes (the keyboard
@@ -642,29 +689,59 @@ Item {
           if (dockWindow.relayoutNudge) restart()
         }
       }
-      color: Commons.Color.bar.background
+      // Omnihome: the window stays mapped and only its bar slides (dockBar); the window is
+      // clear and takes touches only where the bar is.
+      color: "transparent"
+      mask: Region { item: dockUncovered }
       WlrLayershell.namespace: "omamobile-dock"
       // Bottom, not Top: fullscreen windows (the screensaver, video) cover
       // it. On Top it was drawn over a fullscreen window when it re-mapped
       // after the drawer.
       WlrLayershell.layer: WlrLayer.Bottom
 
-      // Swipe up on the dock for recent apps (omamobile.switcher), as on
-      // Android; a tap still opens the drawer.
+      // Omnihome: the dock does not move. The home screen slides up by dockReveal's share of its
+      // height (omamobile.home, dockLift) and uncovers it from the bottom up, so nothing overlaps:
+      // this clip is the uncovered part. A swipe down on the dock sends the home screen back
+      // down over it, with the finger; the buttons keep their taps.
       Item {
-        anchors.fill: parent
+        id: dockUncovered
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: Math.round(parent.height * root.dockReveal)
+        clip: true
+        visible: height > 0
+
+      Rectangle {
+        id: dockBar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: dockWindow.height
+        color: Commons.Color.bar.background
 
         DragHandler {
+          id: dockDrag
           target: null
           xAxis.enabled: false
-          property real swipeY: 0
-          onActiveTranslationChanged: swipeY = activeTranslation.y
+          property var samples: []
           onActiveChanged: {
-            if (active) swipeY = 0
-            // Through the CLI, like Omarchy's background does: a plugin may
-            // only summon panels it owns, and the switcher is its own plugin.
-            else if (swipeY < -24)
-              Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.switcher", "{}"])
+            if (active) {
+              samples = [{ t: Date.now(), y: centroid.scenePosition.y }]
+              root.dockGestureBegin(false)
+              return
+            }
+            var first = samples[0], last = samples[samples.length - 1]
+            var dt = last && first ? (last.t - first.t) / 1000 : 0
+            root.dockGestureEnd(dt > 0 ? (last.y - first.y) / dt : 0)
+          }
+          onCentroidChanged: {
+            if (!active) return
+            var now = Date.now()
+            var kept = samples.filter(function(s) { return now - s.t < 100 })
+            kept.push({ t: now, y: centroid.scenePosition.y })
+            samples = kept
+            root.dockGestureMove(Math.max(0, centroid.scenePosition.y - centroid.scenePressPosition.y))
           }
         }
 
@@ -673,6 +750,7 @@ Item {
         // with nothing focused, so no keyboard comes up; the drawer's own
         // search field waits for a tap. The swipe up (recent apps) is unchanged.
         AppsButton {
+          id: dockAppsButton
           anchors.centerIn: parent
           height: parent.height - Style.spacing.xxl * 2
           width: height
@@ -683,6 +761,30 @@ Item {
           // Hold: the voice bar, as a hold on the pill over an app.
           onHeld: root.voiceHold()
         }
+
+        // Omnihome: the Omarchy menu (Style, Setup, Install, System, ...), left of
+        // the apps button. On a phone there is no SUPER + ALT + SPACE to open it.
+        AppsButton {
+          anchors.verticalCenter: dockAppsButton.verticalCenter
+          anchors.right: dockAppsButton.left
+          anchors.rightMargin: Style.spacing.xxl
+          height: dockAppsButton.height * 0.8
+          width: height
+          icon: "󰍜"
+          onTapped: Quickshell.execDetached(["omarchy-menu"])
+        }
+
+        // Omnihome: recent apps (omamobile.switcher), right of the apps button.
+        AppsButton {
+          anchors.verticalCenter: dockAppsButton.verticalCenter
+          anchors.left: dockAppsButton.right
+          anchors.leftMargin: Style.spacing.xxl
+          height: dockAppsButton.height * 0.8
+          width: height
+          icon: "\uf24d"
+          onTapped: root.showRecents()
+        }
+      }
       }
     }
   }
@@ -1877,6 +1979,7 @@ Item {
     id: appsButton
     signal tapped()
     signal held()
+    property string icon: "󰀻"
 
     radius: height / 2
     color: appsTouch.pressed ? Style.pressedFillFor(root.foreground, Commons.Color.accent) : Style.normalFill
@@ -1885,7 +1988,7 @@ Item {
     Text {
       anchors.centerIn: parent
       textFormat: Text.PlainText
-      text: "󰀻"
+      text: appsButton.icon
       color: root.foreground
       font.family: Style.font.family
       font.pixelSize: Style.font.iconLarge
@@ -2008,10 +2111,10 @@ Item {
           root.keyboardCall("hideKeyboard")
           root.dismiss(0)
         } else if (!recents && swipeY < -24 && !root.appOnScreen) {
-          // On the home screen (the keyboard's strip, no app): the drawer
-          // opens, as the dock's swipe does, and the keyboard goes.
+          // On the home screen (the keyboard's strip, no app): the keyboard
+          // goes and the dock comes up, as the home screen's swipe up does.
           root.keyboardCall("hideKeyboard")
-          root.expand()
+          root.setDockOpen(true)
         } else if (!recents && swipeY < -24) root.goHome()
       }
     }
@@ -2161,6 +2264,20 @@ Item {
       sourceSize.width: width * Screen.devicePixelRatio
       sourceSize.height: height * Screen.devicePixelRatio
       source: root.appLibrary && cell.entry ? root.appLibrary.iconSource(cell.entry.icon) : ""
+    }
+
+    // Omnihome: a Linux (Omarchy) app carries a dot in the theme's accent colour, bottom right;
+    // Android apps have none.
+    Rectangle {
+      visible: !!cell.entry && !FolderModel.isAndroid(cell.entry.id)
+      width: Math.round(icon.width * 0.3)
+      height: width
+      radius: width / 2
+      x: icon.x + icon.width - width * 0.85
+      y: icon.y + icon.height - height * 0.85
+      color: Commons.Color.accent
+      border.width: Math.max(1, Math.round(width * 0.14))
+      border.color: Commons.Color.menu.background
     }
 
     Text {

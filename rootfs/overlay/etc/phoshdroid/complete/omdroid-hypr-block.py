@@ -27,6 +27,19 @@ BODY = [
     "hl.config({ misc = { disable_hyprland_guiutils_check = true, disable_watchdog_warning = true } })",
 ]
 
+# Omnihome issue #10: the image's looknfeel.lua sets `debug.vfr = false`, so Hyprland scheduled a
+# new frame after every render, forever: on an idle phone about 30 % of a core for Hyprland, its
+# share of proot's tracer and the X server, all night with the screen off (measured on the
+# device: about 65 % of a core idle with vfr off, about 13 % with it on). It was off because the
+# nested backend once lost the last frame of a toast fade; the device showed no stale pixels with
+# it on (toasts, the drawer, a terminal; issue #10). This block comes after the image's line, so
+# it wins. OMNIHOME_VFR=0 in the environment leaves the image's setting.
+VFR = [
+    "-- Hyprland draws only when something changed (debug.vfr), not 120 frames a second while idle:",
+    "-- the battery fix of Omnihome issue #10. OMNIHOME_VFR=0 leaves the image's vfr = false.",
+    "hl.config({ debug = { vfr = true } })",
+]
+
 
 def strip(lines):
     out, skip = [], False
@@ -77,7 +90,8 @@ def main():
     had_nl = lines and lines[-1] == ""
     if had_nl:
         lines = lines[:-1]
-    new = replace_in_place(lines, [BEGIN] + BODY + [END]) if a.verb == "apply" else strip(lines)
+    body = BODY + ([] if os.environ.get("OMNIHOME_VFR") == "0" else VFR)
+    new = replace_in_place(lines, [BEGIN] + body + [END]) if a.verb == "apply" else strip(lines)
     out = "\n".join(new) + ("\n" if had_nl or a.verb == "apply" else "")
     if out == text:
         print("complete: banners: block already %s" % ("current" if a.verb == "apply" else "absent"))

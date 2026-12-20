@@ -1,0 +1,184 @@
+name: Release
+
+# Builds the signed Omnihome APK and publishes it as a GitHub pre-release, which is what the
+# in-app updater (update/AppUpdater.kt) and `omarchy update` install from.
+#
+# The 0.1.x line runs on Omdroid 0.0.37's guest image: its rootfs.bin, bootstrap.bin and
+# desktop.bin are taken from that release's APK (pinned by SHA-256 below), and everything
+# Omnihome adds -- the launcher, the updater, the per-vendor Vulkan drivers -- is app code or
+# guest overlay that this build packages around them.
+#
+# Publish: push a tag omnihome-v<versionName> (e.g. omnihome-v0.2.0-alpha) on the release-0.1
+# branch. Omnihome's own prefix: the fork carries upstream Omdroid's v<version> tags, which used
+# the same numbers (v0.1.12 to v0.1.16 collided), so a plain v tag no longer starts a release.
+
+on:
+  push:
+    tags: ['omnihome-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to publish, omnihome-v<versionName> (it must match app/build.gradle.kts)
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  BASE_APK_URL: https://github.com/zweck/omdroid/releases/download/v0.0.37-alpha/omdroid-0.0.37-alpha.apk
+  BASE_APK_SHA256: 61d5f541c884e7579ed8a1c3ecd5a269d20583d76ed0cee48b959976a6983d68
+  # The Omnihome signing certificate (README: Releasing). An APK with any other signer is refused.
+  SIGNING_CERT_SHA256: f316e2b2dbedf4df921238ec2d66df01f53aced8206f80b7b31e0b73b19abb6d
+
+jobs:
+  guest-check:
+    name: Drivers load in the shipped guest
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack the base guest image
+        run: |
+          curl -fsSL --retry 3 -o base.apk "$BASE_APK_URL"
+          echo "$BASE_APK_SHA256  base.apk" | sha256sum -c -
+          unzip -p base.apk assets/rootfs.bin > rootfs.bin && rm base.apk
+          sudo mkdir guest
+          zstd -dc --long=31 rootfs.bin | sudo tar -xpf - -C guest --numeric-owner
+          rm rootfs.bin
+
+      - name: Every ICD loads with all symbols bound, as the session loads it
+        run: |
+          sudo mkdir -p guest/etc/phoshdroid
+          sudo cp -r rootfs/overlay/etc/phoshdroid/vulkan guest/etc/phoshdroid/
+          test -e guest/opt/omarchy-android/mesa/root/usr/lib/dri/zink_dri.so
+          n=0
+          for icd in guest/etc/phoshdroid/vulkan/*/*_icd.json; do
+            lib=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["ICD"]["library_path"])' "$icd")
+            test -f "guest$lib"
+            sudo chroot guest /usr/bin/env -i PATH=/usr/bin \
+              LD_LIBRARY_PATH=/etc/phoshdroid/lib:/opt/omarchy-android/mesa/root/usr/lib:/opt/omarchy-android/aquamarine/lib \
+              python3 -c 'import ctypes,os,sys; ctypes.CDLL(sys.argv[1], os.RTLD_NOW | os.RTLD_GLOBAL); print("loaded", sys.argv[1])' "$lib"
+            n=$((n + 1))
+          done
+          test "$n" -ge 2
+
+  apk:
+    name: Signed APK
+    needs: guest-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - name: Make room (the guest image is ~1 GB, twice over while packaging)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Apply Omnihome's submodule patches
+        # Fixes carried on top of the pinned submodules (patches/README.md). A patch that no longer
+        # applies fails the release instead of shipping without the fix.
+        run: |
+          for p in patches/termux-x11/*.patch; do
+            echo "applying $p"
+            git -C termux-x11 apply --verbose "../$p"
+          done
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Guest assets from the base release
+        run: |
+          curl -fsSL --retry 3 -o base.apk "$BASE_APK_URL"
+          echo "$BASE_APK_SHA256  base.apk" | sha256sum -c -
+          unzip -o base.apk assets/rootfs.bin assets/bootstrap.bin assets/desktop.bin assets/desktop.properties -d base
+          mv base/assets/* app/src/main/assets/
+          rm -rf base base.apk
+
+      - name: Desktop-image overlays (rootfs/omnihome-image/overlays.lock.json)
+        # Each overlay was built on exactly this base (desktop-image.yml), so the lock must name it.
+        # The app applies them in versionCode order, on new installs and on existing desktops alike.
+        run: |
+          lock=rootfs/omnihome-image/overlays.lock.json
+          [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["base"]["apk_sha256"])' "$lock")" = "$BASE_APK_SHA256" ] \
+            || { echo "$lock was built on another base than BASE_APK_SHA256" >&2; exit 1; }
+          mkdir -p rootfs/overlays
+          python3 -I -c 'import json,sys; [print(o["version_code"], o["url"], o["sha256"]) for o in json.load(open(sys.argv[1]))["overlays"]]' "$lock" |
+          while read -r vc url sha; do
+            curl -fsSL --retry 3 -o "rootfs/overlays/rootfs-$vc.tar.zst" "$url"
+            echo "$sha  rootfs/overlays/rootfs-$vc.tar.zst" | sha256sum -c -
+          done
+          ls -l rootfs/overlays
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.OMNIHOME_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::The OMNIHOME_KEYSTORE_B64 secret is not set (README: Releasing)."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/omnihome.jks"
+
+      - name: Build
+        env:
+          OMNIHOME_KEYSTORE: ${{ runner.temp }}/omnihome.jks
+          OMNIHOME_KEYSTORE_PASSWORD: ${{ secrets.OMNIHOME_KEYSTORE_PASSWORD }}
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx10g -Dfile.encoding=UTF-8" :app:assembleOmdroidRelease
+
+      - name: Check, name and checksum
+        id: out
+        run: |
+          rm -f "$RUNNER_TEMP/omnihome.jks"
+          apk=$(ls app/build/outputs/apk/omdroid/release/*.apk)
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$bt/apksigner" verify --print-certs "$apk" | tee certs.txt
+          grep -q 'CN=adrian-burlacu-software' certs.txt
+          grep -q "certificate SHA-256 digest: $SIGNING_CERT_SHA256" certs.txt \
+            || { echo "::error::APK is not signed with the Omnihome release key"; exit 1; }
+          badging=$("$bt/aapt2" dump badging "$apk" | head -1)
+          echo "$badging"
+          echo "$badging" | grep -q "name='io.github.adrianburlacusoftware.omnihome'"
+          vc=$(echo "$badging" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+          vn=$(echo "$badging" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          [ "$tag" = "omnihome-v$vn" ] || { echo "::error::tag $tag does not match versionName $vn (omnihome-v$vn)"; exit 1; }
+          unzip -l "$apk" | grep -qE 'assets/guest-overlay/(etc/phoshdroid/)?vulkan/radv-xclipse/libvulkan_radeon.so'
+          unzip -l "$apk" | grep -qE 'assets/guest-overlay/(etc/phoshdroid/)?vulkan/panvk/libvulkan_panfrost.so'
+          name="omnihome-$vn-$vc.apk"
+          mkdir dist && mv "$apk" "dist/$name"
+          (cd dist && sha256sum "$name" > "$name.sha256")
+          cert=$(sed -n 's/.*certificate SHA-256 digest: //p' certs.txt | head -1)
+          {
+            echo "tag=$tag"; echo "vn=$vn"; echo "name=$name"; echo "cert=$cert"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          Omnihome ${{ steps.out.outputs.vn }}: an Android home screen for Android and Omarchy apps,
+          with open Mesa GPU drivers picked per phone (Adreno: Turnip/freedreno, Mali: PanVK,
+          Samsung Xclipse: RADV), falling back to software only when needed.
+
+          Alpha. Built on Omdroid 0.0.37's guest image. Installs next to Omdroid (its own package id).
+
+          **Verify:** \`sha256sum -c ${{ steps.out.outputs.name }}.sha256\`. Signing certificate SHA-256:
+          \`${{ steps.out.outputs.cert }}\`. Later updates arrive through \`omarchy update\`
+          and must carry this same certificate.
+          EOF
+          tag="${{ steps.out.outputs.tag }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --prerelease --verify-tag \
+              --title "Omnihome ${{ steps.out.outputs.vn }}" --notes-file notes.md
+          fi

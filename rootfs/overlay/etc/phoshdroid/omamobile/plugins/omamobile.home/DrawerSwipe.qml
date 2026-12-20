@@ -82,11 +82,8 @@ Item {
       onActiveChanged: {
         if (!active) return
         swipe.blocked = swipe.innerGestureAt(point.scenePressPosition)
-        // Wake the drawer's window now, while the finger hasn't moved, so
-        // its first frame of the swipe isn't a wake-up from idle.
-        if (!swipe.blocked && swipe.drawer && typeof swipe.drawer.gesturePrepare === "function") {
-          try { swipe.drawer.gesturePrepare() } catch (e) { }
-        }
+        // Omnihome: the swipe moves the dock now, not the drawer, so the drawer's window is not
+        // woken here (the dock's apps button wakes it before it opens).
       }
     }
   }
@@ -105,6 +102,8 @@ Item {
       // the finger's recent positions (scene y), for its speed.
       property bool up: false
       property bool linked: false
+      // Omnihome: going down, the drawer's dock took the swipe (gestureDownBegin).
+      property bool downLinked: false
       property var samples: []
 
       onActiveChanged: {
@@ -113,12 +112,22 @@ Item {
           samples = HomeModel.addSample([], swipe.clock(), centroid.scenePosition.y)
           swipe.travel = 0
           linked = false
-          if (!up) return
+          downLinked = false
+          if (!up) {
+            try { downLinked = !!swipe.drawer && typeof swipe.drawer.gestureDownBegin === "function" && swipe.drawer.gestureDownBegin() === true } catch (e) { downLinked = false }
+            return
+          }
           if (swipe.home && typeof swipe.home.sawTouch === "function") swipe.home.sawTouch()
           try { linked = !!swipe.drawer && swipe.drawer.gestureBegin() === true } catch (e) { linked = false }
           return
         }
-        if (!up) return
+        if (!up) {
+          if (downLinked) {
+            downLinked = false
+            try { swipe.drawer.gestureDownEnd(HomeModel.speedOf(samples, swipe.clock())) } catch (e) { }
+          }
+          return
+        }
         up = false
         var speed = HomeModel.speedOf(samples, swipe.clock())
         var travel = swipe.travel
@@ -132,6 +141,11 @@ Item {
       }
 
       onCentroidChanged: {
+        if (active && !up && downLinked) {
+          samples = HomeModel.addSample(samples, swipe.clock(), centroid.scenePosition.y)
+          try { swipe.drawer.gestureDownMove(Math.max(0, centroid.scenePosition.y - centroid.scenePressPosition.y)) } catch (e) { downLinked = false }
+          return
+        }
         if (!active || !up) return
         swipe.travel = Math.max(0, centroid.scenePressPosition.y - centroid.scenePosition.y)
         samples = HomeModel.addSample(samples, swipe.clock(), centroid.scenePosition.y)

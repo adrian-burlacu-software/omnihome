@@ -386,6 +386,7 @@ class ProotService : Service() {
     private var appUpdates: com.phoshdroid.app.update.AppUpdateWatcher? = null
     private var androidApps: com.phoshdroid.app.androidapps.AndroidAppsBridge? = null
     private var guestEnvironmentSync: GuestEnvironmentSync? = null
+    private var guestTyping: com.phoshdroid.app.input.GuestTyping? = null
 
     @Volatile private var stopping = false
     @Volatile private var lastMemoryReleaseAtMs: Long? = null
@@ -715,6 +716,7 @@ class ProotService : Service() {
         startRequestWatcher()
         startTextFocusWatcher()
         imeBridge = ImeBridge(File(commandBuilder!!.runtimeDir)).also { it.start() }
+        startReservedPublisher()
         androidControls =
             AndroidControls(applicationContext, File(prefixDir), sessionDisplayId).also { it.start() }
         appUpdates =
@@ -727,6 +729,9 @@ class ProotService : Service() {
                 File(prefixDir, "var/lib/proot-distro/installed-rootfs/$DISTRO_NAME"),
                 sessionDisplayId,
             ).also { it.start() }
+        // On-screen typing through the guest's typing helper (input/GuestTyping.kt).
+        com.phoshdroid.app.input.GuestTyping.uninstall(guestTyping)
+        guestTyping = com.phoshdroid.app.input.GuestTyping.install(File(prefixDir))
 
         startBrokerWakeWatcher()
         if (RootBrokerPolicy.startEagerly(sessionKind, lowMemory)) {
@@ -808,7 +813,30 @@ class ProotService : Service() {
             ).also { it.start() }
     }
 
+    /**
+     * Omnihome: with the desktop under Android's bars (FullscreenWorkaround.barsOverDesktop), the
+     * space the bars and a cutout cover goes to the guest as `omnihome-reserved` in its runtime
+     * dir (`top right bottom left surfaceWidth surfaceHeight`, surface pixels), where
+     * omarchy-watch.py reserves it on Hyprland's monitor. Written when it changes (rotation, the
+     * keyboard, the navigation mode), by temp name and rename.
+     */
+    private fun startReservedPublisher() {
+        val builder = commandBuilder ?: return
+        val dir = File(builder.runtimeDir)
+        com.termux.x11.utils.FullscreenWorkaround.reservedListener =
+            com.termux.x11.utils.FullscreenWorkaround.ReservedListener { top, right, bottom, left, w, h ->
+                try {
+                    val tmp = File(dir, ".omnihome-reserved.tmp")
+                    tmp.writeText("$top $right $bottom $left $w $h\n")
+                    if (!tmp.renameTo(File(dir, "omnihome-reserved"))) tmp.delete()
+                } catch (e: Exception) {
+                    android.util.Log.w("Phoshdroid", "reserved: could not publish", e)
+                }
+            }
+    }
+
     private fun stopTextFocusWatcher() {
+        com.termux.x11.utils.FullscreenWorkaround.reservedListener = null
         textFocusWatcher?.stop()
         textFocusWatcher = null
         pendingTextFocus?.let { textFocusHandler.removeCallbacks(it) }
@@ -816,6 +844,9 @@ class ProotService : Service() {
     }
 
     private val textFocusHandler = Handler(Looper.getMainLooper())
+
+    /** True while the keyboard on screen is one the text-focus rule put up (see applyTextFocus). */
+    private var focusRaisedKeyboard = false
     private var pendingTextFocus: Runnable? = null
 
     /**
@@ -870,19 +901,27 @@ class ProotService : Service() {
                 docked = dock.docked,
                 keyboardWithHardwareKeyboard = MainActivity.showImeWhileExternalConnected(),
             )
+        // Omnihome: focus takes down only a keyboard focus put up. One the user raised (the
+        // keyboard button) stays while they type, even when the field under it lets go of focus
+        // on a key, as Omarchy's menu does; they close it themselves.
+        val visibleBefore = MainActivity.keyboardVisible()
+        if (!visibleBefore) focusRaisedKeyboard = false
+        val ownedHide = action == ImeAction.HIDE && !focusRaisedKeyboard && visibleBefore
         // For HIDE this is whether the keyboard ended up down; for SHOW it is whether the show was
         // requested at all (the toggle reports nothing synchronously, see MainActivity).
         val accepted =
-            when (action) {
-                ImeAction.SHOW -> MainActivity.showKeyboard()
-                ImeAction.HIDE -> MainActivity.hideKeyboard()
-                ImeAction.LEAVE -> null
+            when {
+                ownedHide -> null
+                action == ImeAction.SHOW ->
+                    MainActivity.showKeyboard().also { if (it && !visibleBefore) focusRaisedKeyboard = true }
+                action == ImeAction.HIDE -> MainActivity.hideKeyboard().also { focusRaisedKeyboard = false }
+                else -> null
             }
         android.util.Log.i(
             "Phoshdroid",
             "ime: focus=${if (state.field) 1 else 0} src=${state.source.label}" +
                 " hint=${focus.hint} purpose=${focus.purpose}" +
-                " action=$action kbd=${if (hardwareKeyboard) 1 else 0}" +
+                " action=$action${if (ownedHide) "(user's keyboard, left up)" else ""} kbd=${if (hardwareKeyboard) 1 else 0}" +
                 " typed=${if (lastKeyDown > 0) (now - lastKeyDown) / 1000 else -1}s" +
                 " docked=${if (dock.docked) 1 else 0}" +
                 (accepted?.let { " ok=$it" } ?: ""),
@@ -1561,6 +1600,8 @@ class ProotService : Service() {
         androidApps = null
         guestEnvironmentSync?.stop()
         guestEnvironmentSync = null
+        com.phoshdroid.app.input.GuestTyping.uninstall(guestTyping)
+        guestTyping = null
         nativeAudio?.stop()
         nativeAudio = null
         val processes = mutableListOf<NamedStoppable>()
@@ -1707,6 +1748,9 @@ class ProotService : Service() {
         // guest (finishSession).
         @Volatile
         private var active = false
+
+        /** Whether a desktop or headless session is running (Omnihome's home screen status line). */
+        fun hasLiveProcesses(): Boolean = active
 
         @Volatile
         private var currentKind: SessionKind? = null

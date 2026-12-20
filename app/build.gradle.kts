@@ -65,8 +65,9 @@ android {
         applicationId = "io.github.adrianburlacusoftware.omnihome"
         minSdk = 31
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.0.39-alpha"
+        // Omnihome 0.3.x is built on Omdroid 0.0.39's guest image (release-0.3 branch).
+        versionCode = 57
+        versionName = "0.3.0-alpha"
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
         // Self-update (update/AppUpdater.kt): releases of this repository, APKs named
         // <UPDATE_FLAVOR>-<versionName>-<versionCode>.apk with a .sha256 file next to each.
@@ -132,16 +133,27 @@ android {
         noCompress += listOf("zst", "gz", "tar", "bin")
     }
 
+    // Omnihome releases are signed with the project key, which only CI holds
+    // (.github/workflows/release.yml decodes it from repository secrets). Without it,
+    // release builds fall back to the debug keystore so `assembleRelease` still works locally.
+    signingConfigs {
+        System.getenv("OMNIHOME_KEYSTORE")?.let { keystore ->
+            create("omnihome") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("OMNIHOME_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("OMNIHOME_KEY_ALIAS") ?: "omnihome"
+                keyPassword = System.getenv("OMNIHOME_KEY_PASSWORD") ?: storePassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             buildConfigField("String", "GUEST_DISTRO", "\"$candidateDistro\"")
         }
         release {
             isMinifyEnabled = false
-            // Sign release with the debug keystore so `gradlew assembleRelease`
-            // produces an installable APK out of the box. Replace with a real
-            // signing config before publishing to a store.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("omnihome") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -149,6 +161,9 @@ android {
         // Current lint supports the compiler metadata. A successful task must
         // mean the host report contains no errors.
         abortOnError = true
+        // A release build's lintVital would scan the Termux submodule sources too; CI runs lint
+        // separately on every push.
+        checkReleaseBuilds = false
         checkReleaseBuilds = false
         // Only lint our own sources, not the transitive submodule outputs.
         checkDependencies = false

@@ -15,6 +15,9 @@ import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.launch.OverlayOta
 import com.phoshdroid.app.launch.UiMode
 import com.phoshdroid.app.launch.UiModeFile
+import com.phoshdroid.app.proot.ProotService
+import com.phoshdroid.app.settings.KeepScreenOn
+import com.phoshdroid.app.settings.PhoshdroidPreferences
 import com.phoshdroid.app.storage.ShareRule
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +32,12 @@ class SettingsFragment : PreferenceFragmentCompat() {
         preferenceManager.sharedPreferencesName = "phoshdroid_prefs"
         setPreferencesFromResource(R.xml.omdroid_preferences, rootKey)
 
+        // Applies at once to a running desktop (KeepScreenOn), not only at the next start.
+        findPreference<androidx.preference.SwitchPreferenceCompat>(PhoshdroidPreferences.KEY_KEEP_SCREEN_ON)
+            ?.setOnPreferenceChangeListener { _, value ->
+                KeepScreenOn.set(requireContext(), value == true)
+                true
+            }
         findPreference<Preference>("reset_factory")?.setOnPreferenceClickListener {
             showResetConfirmation()
             true

@@ -1,0 +1,22 @@
+#
+# Omnihome: Arch Linux ARM's mirrorlist (pacman-mirrorlist 20261124-2), with every
+# mirror enabled. start.sh installs it as /etc/pacman.d/mirrorlist each session (the
+# image's own list is older and names mirrors that no longer exist, so a failed
+# download ended on a DNS error). The first one redirects to a nearby mirror; when
+# that one is missing a file (404), pacman tries the next server in this list.
+# All 14 resolved and served aarch64/core/core.db when this list was taken.
+#
+Server = http://mirror.archlinuxarm.org/$arch/$repo
+Server = http://dk.mirror.archlinuxarm.org/$arch/$repo
+Server = http://fr.mirror.archlinuxarm.org/$arch/$repo
+Server = http://de3.mirror.archlinuxarm.org/$arch/$repo
+Server = http://de.mirror.archlinuxarm.org/$arch/$repo
+Server = http://de4.mirror.archlinuxarm.org/$arch/$repo
+Server = http://gr.mirror.archlinuxarm.org/$arch/$repo
+Server = http://hu.mirror.archlinuxarm.org/$arch/$repo
+Server = http://tw2.mirror.archlinuxarm.org/$arch/$repo
+Server = http://tw.mirror.archlinuxarm.org/$arch/$repo
+Server = http://ca.us.mirror.archlinuxarm.org/$arch/$repo
+Server = http://fl.us.mirror.archlinuxarm.org/$arch/$repo
+Server = http://mi.us.mirror.archlinuxarm.org/$arch/$repo
+Server = http://va.us.mirror.archlinuxarm.org/$arch/$repo

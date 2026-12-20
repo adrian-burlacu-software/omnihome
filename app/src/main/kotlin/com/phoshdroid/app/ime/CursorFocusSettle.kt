@@ -9,11 +9,20 @@ package com.phoshdroid.app.ime
  * for a moment and the keyboard came up and went again. An answer that only the cursor holds is
  * therefore acted on once it has held for [CURSOR_ONLY_MS]; every other answer, and any change,
  * acts at once and cancels a pending one. A field the cursor really sits on still gets the
- * keyboard, a moment later; the text-input and accessibility sources are never delayed.
+ * keyboard, a moment later.
+ *
+ * Every other field answer waits [FIELD_MS]: Omarchy's menu reports its search field focused for
+ * about 0.2 s as it opens and then lets go, which flashed the keyboard up and down. A field that
+ * really has focus keeps it, and gets the keyboard that much later. "No field" acts at once.
  */
 object CursorFocusSettle {
     const val CURSOR_ONLY_MS = 600L
+    const val FIELD_MS = 400L
 
     fun delayMs(state: TextFocusState): Long =
-        if (state.field && state.source == TextFocusSource.CURSOR) CURSOR_ONLY_MS else 0L
+        when {
+            !state.field -> 0L
+            state.source == TextFocusSource.CURSOR -> CURSOR_ONLY_MS
+            else -> FIELD_MS
+        }
 }

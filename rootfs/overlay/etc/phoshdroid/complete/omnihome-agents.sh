@@ -17,6 +17,21 @@
 #   4. ~/.agents/AGENTS.md, the instructions every agent reads (Omarchy creates it when an agent
 #      is chosen), gets the phone's facts (agents-phone.md) between two marker lines, kept up to
 #      date with the app; the rest of the file is the user's.
+#   5. Backgrounds of your own: Omarchy's background picker also lists
+#      ~/.config/omarchy/backgrounds/<theme>/, which nothing created; make it for the current theme
+#      and, through a theme-set hook, for each theme chosen later. Style > Install > Background opens
+#      that folder with `folio`, which is not installed here: link omnihome-folio.sh (Nautilus) as
+#      folio, and bookmark the phone's Camera, Pictures and Download folders in Nautilus's sidebar.
+#   6. Omarchy's image picker (Style > Background and Theme) fitted to the phone's screen
+#      (omnihome-picker-fit.py).
+#   7. A tap on the search field of Omarchy's menus brings up Android's keyboard
+#      (omnihome-menu-keyboard.py, issue #12).
+#   8. Basecamp, Discord, Docker and HEY taken out of the app list, and Docker uninstalled, once
+#      (omnihome-remove-apps.py).
+#   9. The lists of Omarchy's menu (its app list among them) stay where a finger scrolled them
+#      (omnihome-menu-scroll.py, issue #13).
+#  10. The Apps page (the dock's app grid) scrolls by touch, and a tap on its search bar brings
+#      up the keyboard (omnihome-appgrid.py, issue #13).
 set -u
 D=${OMNIHOME_COMPLETE_DIR:-/etc/phoshdroid/complete}
 BIN=${OMNIHOME_LOCAL_BIN:-/usr/local/bin}
@@ -24,6 +39,8 @@ OMARCHY=${OMARCHY_PATH:-/usr/share/omarchy}
 APPS=$HOME/.local/share/applications
 STATE=$HOME/.local/state/omnihome
 mkdir -p "$APPS" "$STATE" "${XDG_CONFIG_HOME:-$HOME/.config}"
+# The guest has no cmp (diffutils is not in the image).
+same() { [ -f "$2" ] && [ "$(cat "$1")" = "$(cat "$2")" ]; }
 
 # ---- 1. links in Android's browser
 browser=omnihome-android-browser.desktop
@@ -41,7 +58,7 @@ MimeType=x-scheme-handler/http;x-scheme-handler/https;
 NoDisplay=true
 Terminal=false
 ENTRY
-    if cmp -s "$APPS/.$browser.tmp" "$APPS/$browser"; then rm -f "$APPS/.$browser.tmp"; else mv "$APPS/.$browser.tmp" "$APPS/$browser"; fi
+    if same "$APPS/.$browser.tmp" "$APPS/$browser"; then rm -f "$APPS/.$browser.tmp"; else mv "$APPS/.$browser.tmp" "$APPS/$browser"; fi
     if [ "$current" != "$browser" ]; then
       [ -n "$current" ] && printf '%s\n' "$current" > "$STATE/browser-before-android"
       xdg-mime default "$browser" "${schemes[@]}"
@@ -120,4 +137,44 @@ if new != text:
     print("agents: phone notes in ~/.agents/AGENTS.md updated")
 PY
 fi
+# ---- 5. backgrounds of your own
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+theme=$(cat "$HOME/.local/state/omarchy/current/theme.name" 2>/dev/null)
+[ -n "$theme" ] && [[ $theme != */* ]] && mkdir -p "$config/omarchy/backgrounds/$theme"
+hooks=$config/omarchy/hooks/theme-set.d
+hook=$hooks/omnihome-user-backgrounds
+mkdir -p "$hooks"
+cat > "$hook.tmp" <<'HOOK'
+# Omnihome (omnihome-agents.sh, rewritten each session): the new theme's folder for your own
+# backgrounds, which Omarchy's background picker lists.
+[[ -n ${1:-} && $1 != */* ]] && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/backgrounds/$1"
+HOOK
+if same "$hook.tmp" "$hook"; then rm -f "$hook.tmp"; else mv "$hook.tmp" "$hook"; fi
+if [ -x /usr/bin/folio ] || [ -x /opt/folio/folio ]; then
+  [ "$(readlink "$BIN/folio" 2>/dev/null)" = "$D/omnihome-folio.sh" ] && rm -f "$BIN/folio"
+elif [ "$(readlink "$BIN/folio" 2>/dev/null)" != "$D/omnihome-folio.sh" ] && [ ! -e "$BIN/folio" ]; then
+  chmod 755 "$D/omnihome-folio.sh" 2>/dev/null
+  ln -sfn "$D/omnihome-folio.sh" "$BIN/folio"
+fi
+phone=$HOME/Phone
+bookmarks=$config/gtk-3.0/bookmarks
+if [ -d "$phone" ]; then
+  mkdir -p "${bookmarks%/*}"
+  for pair in "DCIM/Camera Camera" "Pictures Pictures" "Download Download"; do
+    dir=$phone/${pair%% *}
+    [ -d "$dir" ] || continue
+    uri="file://$dir"
+    grep -qsF "$uri " "$bookmarks" || grep -qsxF "$uri" "$bookmarks" || printf '%s Phone %s\n' "$uri" "${pair#* }" >> "$bookmarks"
+  done
+fi
+# ---- 6. the image picker on a phone screen
+python3 "$D/omnihome-picker-fit.py" "$OMARCHY/shell/plugins/image-picker/ImagePicker.qml"
+# ---- 7. a tap on a menu's search field brings up Android's keyboard (issue #12)
+python3 "$D/omnihome-menu-keyboard.py" "$OMARCHY/shell/Ui/FilterInput.qml"
+# ---- 8. Omarchy's default apps that have no use on the phone
+python3 "$D/omnihome-remove-apps.py"
+# ---- 9. the menu's lists scroll by touch
+python3 "$D/omnihome-menu-scroll.py" "$OMARCHY/shell/plugins/menu/Menu.qml"
+# ---- 10. the Apps page: touch scrolling and the keyboard
+python3 "$D/omnihome-appgrid.py" "$OMARCHY/shell/plugins/dock/AppGrid.qml"
 exit 0

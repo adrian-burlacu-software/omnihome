@@ -12,10 +12,10 @@ class CursorFocusSettleTest {
     }
 
     @Test
-    fun `text-input, accessibility and combined answers act at once`() {
-        assertEquals(0L, CursorFocusSettle.delayMs(TextFocusState(inputMethod = field)))
-        assertEquals(0L, CursorFocusSettle.delayMs(TextFocusState(accessibility = field)))
-        assertEquals(0L, CursorFocusSettle.delayMs(TextFocusState(inputMethod = field, cursor = field)))
+    fun `text-input, accessibility and combined answers wait out a blip`() {
+        assertEquals(CursorFocusSettle.FIELD_MS, CursorFocusSettle.delayMs(TextFocusState(inputMethod = field)))
+        assertEquals(CursorFocusSettle.FIELD_MS, CursorFocusSettle.delayMs(TextFocusState(accessibility = field)))
+        assertEquals(CursorFocusSettle.FIELD_MS, CursorFocusSettle.delayMs(TextFocusState(inputMethod = field, cursor = field)))
     }
 
     @Test

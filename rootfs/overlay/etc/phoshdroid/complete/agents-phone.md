@@ -5,12 +5,13 @@ You are running on a phone, inside Omnihome: Arch Linux ARM (aarch64) in a proot
 Limits that are not bugs to fix:
 - No systemd: `systemctl`, user units, NetworkManager and polkit do not work. Start programs directly, in the background if they must keep running.
 - `sudo` never asks for a password but is fake root (proot). Anything needing real root, kernel modules or namespaces (Docker, Flatpak, VPN daemons) fails.
-- NEVER run `pacman -Syu`, `yay -Syu` or a bare `yay`: Hyprland, aquamarine and Mesa in /opt are custom builds pinned to the image's libraries, and a full upgrade breaks the desktop (the only repair is a fresh guest). Installing single packages with `sudo pacman -S <pkg>` or `yay -S <pkg>` is fine.
+- NEVER run `pacman -Syu`, `yay -Syu` or a bare `yay`: Hyprland, aquamarine and Mesa in /opt are custom builds pinned to the image's libraries, and a full upgrade breaks the desktop (the only repair is a fresh guest). Installing single packages with `sudo pacman -S <pkg>` or `yay -S <pkg>` is fine: the guest's `pacman` (/usr/local/bin/pacman, Omnihome's guard) refreshes stale package lists first, refuses `-Syu`, and refuses any install that would upgrade an installed package. When it refuses, do not override it (`OMDROID_ALLOW_UPGRADE=1`) without the user's explicit OK; prefer a static build or AppImage in `~/.local/bin`, which is on the desktop's PATH.
 - `/proc/stat`, `meminfo`, `loadavg`, `uptime` and `cpuinfo` are static stand-ins and `/sys/devices` is unreadable: don't trust load or memory figures, and don't "fix" them.
 - Chromium-family browsers and Electron apps need `--no-sandbox`. GTK apps draw with `GSK_RENDERER=cairo`.
 - Don't start local LLMs or other large services: the phone has little RAM to spare.
 
 The phone's browser:
+- The phone's storage is `~/Phone` (the same as `/sdcard`). If its photo or download folders list as empty, Omnihome lacks Android's All files access (scoped storage hides other apps' files): run `/etc/phoshdroid/complete/omnihome-android-ask.sh files-access`, which opens the switch on the phone (the drawer's "Allow access to phone files" does the same), and ask the user to turn it on. It works at once, no restart.
 - Links opened from the desktop (`xdg-open`, the default browser) open in Android's browser, where the user can type. The guest shares the phone's network, so a web app served here on `http://localhost:<port>` opens there: prefer a local web UI to a desktop window when the user needs to type a lot. `/etc/phoshdroid/complete/omnihome-open-url.sh <url>` opens one directly.
 
 Where things live:

@@ -411,13 +411,18 @@ class LauncherActivity : AppCompatActivity() {
             // X view is laid out between them, so they come off the prediction too; a root
             // predicted for the full window put the desktop's bottom under the navigation bar
             // and left Hyprland's output pinned to a mode the X root never had.
+            // Under the bars (wallpaper behind them), the X view is the whole window, cutout
+            // included: nothing comes off.
+            val barPrefs = PhoshdroidPreferences(this)
             val insetTypes =
-                if (PhoshdroidPreferences(this).androidSystemBars) {
-                    WindowInsets.Type.displayCutout() or WindowInsets.Type.systemBars()
-                } else {
-                    WindowInsets.Type.displayCutout()
+                when {
+                    barPrefs.androidSystemBars && barPrefs.wallpaperBehindBars -> 0
+                    barPrefs.androidSystemBars -> WindowInsets.Type.displayCutout() or WindowInsets.Type.systemBars()
+                    else -> WindowInsets.Type.displayCutout()
                 }
-            val cutout = metrics.windowInsets.getInsetsIgnoringVisibility(insetTypes)
+            val cutout =
+                if (insetTypes == 0) android.graphics.Insets.NONE
+                else metrics.windowInsets.getInsetsIgnoringVisibility(insetTypes)
             insetLeft = cutout.left
             insetTop = cutout.top
             insetRight = cutout.right
@@ -453,6 +458,12 @@ class LauncherActivity : AppCompatActivity() {
         // so the margins match the running X root.
         if (geometry.width <= 0) geometry = computeGeometry()
         val dock = dockStatus()
+        // The desktop activity starts only after this hand-over in this process (issue #11):
+        // started any other way it comes back here first.
+        com.termux.x11.MainActivity.handedOver = true
+        // Omnihome: the desktop under Android's bars, its wallpaper showing through them.
+        val bars = PhoshdroidPreferences(this)
+        com.termux.x11.utils.FullscreenWorkaround.barsOverDesktop = bars.androidSystemBars && bars.wallpaperBehindBars
         try {
             val waylandIntent =
                 Intent(this, Class.forName("com.termux.x11.MainActivity"))
@@ -761,12 +772,18 @@ class LauncherActivity : AppCompatActivity() {
             // default, so the clock, notifications and the phone's own gestures are Android's.
             // Off is immersive sticky fullscreen, the desktop edge to edge.
             .putBoolean("fullscreen", !sessionPrefs.androidSystemBars)
+            // Omnihome Settings > Display (issue #8): Termux:X11's default kept the screen on, so
+            // the phone never slept. Off by default; the Stay awake tile switches it too.
+            .putBoolean("keepScreenOn", sessionPrefs.keepScreenOn)
             // hideCutout=false keeps the window clear of a display cutout in every
-            // rotation, so the host needs no top gap. adjustHeightForEK stays
-            // false: it changes the layout only after the X client connects,
-            // which would resize the root on every launch.
+            // rotation, so the host needs no top gap.
             .putBoolean("hideCutout", false)
-            .putBoolean("adjustHeightForEK", false)
+            // adjustHeightForEK=true: the special-keys bar takes its height from the desktop
+            // instead of covering its bottom edge, where it hid the drawer's search field
+            // (issue #9). It was off because it resized the root once the X client connected
+            // on every launch; the bar now starts hidden in every session (r12), so it resizes
+            // only when the bar is summoned or dismissed.
+            .putBoolean("adjustHeightForEK", true)
             .apply()
 
         // Phase 5: Start X11 server, then proot, then launch display activity
@@ -1313,10 +1330,13 @@ class LauncherActivity : AppCompatActivity() {
     companion object {
         const val ACTION_SETTINGS = "com.phoshdroid.app.SETTINGS"
 
-        /** The special-keys bar (Termux extra-keys JSON): two rows, SUPER beside ALT. */
+        /**
+         * The special-keys bar (Termux extra-keys JSON): two rows, SUPER beside ALT. No KEYBOARD
+         * key: the keyboard button brings up the Android keyboard with the bar.
+         */
         const val OMNIHOME_EXTRA_KEYS =
             "[['ESC','/',{key: '-', popup: '|'},'HOME','UP','END','PGUP','PGDN']," +
-                " ['TAB','CTRL','ALT',{key: 'META', display: 'SUPER'},'LEFT','DOWN','RIGHT','KEYBOARD']]"
+                " ['TAB','CTRL','ALT',{key: 'META', display: 'SUPER'},'LEFT','DOWN','RIGHT']]"
 
         // One switch shared by LauncherActivity and DisplayShiftMonitor: by
         // default a display size change is only recorded, because the guest

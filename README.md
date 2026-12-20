@@ -55,6 +55,27 @@ the APK and install into the guest on start, so no guest image rebuild is needed
 They haven't been through a device round in this repository yet. The automatic
 software fallback stays in place until they have.
 
+## Releasing
+
+Releases are signed APKs on this repository's GitHub Releases, built by
+[`release.yml`](.github/workflows/release.yml). Installed apps update from them
+when you run `omarchy update`, and accept only APKs signed with the same key.
+
+- The 0.3.x line (branch `release-0.3`) runs on Omdroid 0.0.39's guest image,
+  pinned by SHA-256 in the workflow (the older 0.1.x and 0.2.x line, branch
+  `release-0.1`, ran on 0.0.37's). Before packaging, CI loads both Vulkan
+  drivers inside that exact guest.
+- Every release is signed with this certificate (SHA-256):
+  `F3:16:E2:B2:DB:ED:F4:DF:92:12:38:EC:2D:66:DF:01:F5:3A:CE:D8:20:6F:80:B7:B3:1E:0B:73:B1:9A:BB:6D`.
+  Check a download with `apksigner verify --print-certs omnihome-*.apk`.
+- To publish, bump `versionName` and `versionCode` in `app/build.gradle.kts` on
+  the release branch, then push the tag `omnihome-v<versionName>` (Omnihome's own prefix: upstream
+  Omdroid's `v<version>` tags came with the fork and used the same numbers).
+- The signing key lives only in the repository secrets `OMNIHOME_KEYSTORE_B64`
+  (the base64 of the PKCS12 keystore, alias `omnihome`) and
+  `OMNIHOME_KEYSTORE_PASSWORD`. Without it, `assembleRelease` falls back to the
+  debug key, which is only usable locally.
+
 ## License
 
 MIT, like upstream. See [LICENSE](LICENSE). Bundled components keep their own

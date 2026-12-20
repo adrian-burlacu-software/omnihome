@@ -356,7 +356,9 @@ Item {
 
     visible: root.opened
     anchors { top: true; bottom: true; left: true; right: true }
-    exclusionMode: ExclusionMode.Ignore
+    // Omnihome: Normal, inside the monitor's reserved area, so the cards and controls stay clear
+    // of Android's bars when the desktop runs under them.
+    exclusionMode: ExclusionMode.Normal
     color: "transparent"
     WlrLayershell.namespace: "omamobile-switcher"
     WlrLayershell.layer: WlrLayer.Overlay

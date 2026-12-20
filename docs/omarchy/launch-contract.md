@@ -17,8 +17,9 @@ only number that is always right is the root size at that moment.
 - The host makes its prediction exact for the normal full-screen case, so that no resize happens
   at hand-over: X width = window width minus the left and right display-cutout insets; X height
   = window height minus the top and bottom display-cutout insets. The host reserves no bottom
-  gap (r12): the Termux:X11 extra-key bar starts hidden in every session and, with
-  `adjustHeightForEK` off, it is drawn over the X view when summoned instead of shrinking it.
+  gap (r12): the Termux:X11 extra-key bar starts hidden in every session. When summoned it
+  shrinks the X view by its height (`adjustHeightForEK` on since 0.1.10, issue #9: drawn over
+  the view, it hid the app drawer's search field), so the root resizes only then.
   There is no top gap either: Termux:X11 runs with `hideCutout=false`, so Android itself keeps
   the window clear of a cutout in every rotation.
 

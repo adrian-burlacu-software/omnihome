@@ -33,6 +33,17 @@ object ShareRule {
             else -> ON
         }
 
+    /**
+     * Whether the desktop should offer the way to Android's All files access page (a drawer
+     * entry, AndroidAppsBridge): the grant is missing and the user has not turned sharing off.
+     * Without it `~/Phone` shows the media folders as empty (scoped storage), and Android keeps
+     * the switch under Special access, not on the app's permission list, where nobody finds it.
+     */
+    fun offerAllFilesAccess(
+        mode: String?,
+        allFilesGranted: Boolean,
+    ): Boolean = !allFilesGranted && normalise(mode) != OFF
+
     /** The effective answer for one session: does the guest get `/sdcard` at `~/Phone`? */
     fun resolve(
         mode: String?,

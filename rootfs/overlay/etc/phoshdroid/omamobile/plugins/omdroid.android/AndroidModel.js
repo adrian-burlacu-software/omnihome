@@ -3,7 +3,8 @@
 
 var FLAGS = ["wifiEnabled", "wifiConnected", "bluetoothEnabled", "airplaneMode",
              "rotationLocked", "torchAvailable", "torchEnabled", "powerSave", "charging", "full",
-             "wifiNamePermission", "wifiLocationEnabled", "mediaMuted", "mediaVolumeFixed"]
+             "wifiNamePermission", "wifiLocationEnabled", "mediaMuted", "mediaVolumeFixed",
+             "keepScreenOn"]
 
 // The snapshot the host publishes (contract section 13): every field's value, and the time the
 // host observed it. A field without a finite observation time is dropped, so a malformed file can

@@ -1,0 +1,34 @@
+diff --git i/app/src/main/java/com/termux/x11/MainActivity.java w/app/src/main/java/com/termux/x11/MainActivity.java
+--- i/app/src/main/java/com/termux/x11/MainActivity.java
++++ w/app/src/main/java/com/termux/x11/MainActivity.java
+@@ -974,10 +974,15 @@
+                     showKeyboard();
+                 return;
+             }
+-            boolean dismiss = getTerminalToolbarViewPager().getVisibility() == View.VISIBLE || imeVisible;
+-            if (dismiss)
++            // Omnihome: with both down, the button brings up the special keys and the Android
++            // keyboard together; with only the keyboard up, it adds the keys and leaves the
++            // keyboard alone. With the keys up it dismisses both.
++            boolean dismiss = getTerminalToolbarViewPager().getVisibility() == View.VISIBLE;
++            if (dismiss && imeVisible)
+                 inputMethodManager.hideSoftInputFromWindow(decor.getWindowToken(), 0);
+             toggleExtraKeys(!dismiss, true);
++            if (!dismiss && !imeVisible)
++                showKeyboard();
+         });
+         layoutExtraKeysButton();
+     }
+@@ -1310,6 +1315,12 @@
+     }
+ 
+     /** Whether the soft keyboard is up, from the window's IME insets. */
++    /** Omnihome: whether the Android keyboard is up now (false with no activity). */
++    public static boolean keyboardVisible() {
++        MainActivity activity = getInstance();
++        return activity != null && isImeVisible(activity);
++    }
++
+     private static boolean isImeVisible(MainActivity activity) {
+         View decor = activity.getWindow().getDecorView();
+         WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decor);

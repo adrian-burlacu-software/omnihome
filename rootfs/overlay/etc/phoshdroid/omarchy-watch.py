@@ -57,18 +57,27 @@ OMDROID_WATCH_XEVENTS=0 disables X11 event wakeup.
 import ctypes
 import glob
 import json
+import math
 import os
 import re
 import select
 import shutil
 import socket
 import subprocess
+import sys
 import time
 
 _REAL_TIME = time
 
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")
 MARKER = os.path.join(RUNTIME, "omarchy-ready")
+# Omnihome: the space Android's bars and a display cutout cover, written by the host when the
+# desktop runs under the bars (`top right bottom left surfaceWidth surfaceHeight`, Android surface
+# pixels). Reserved on the monitor, so windows and panels stay clear of the bars while the
+# wallpaper (an exclusive-ignoring layer) shows through them.
+RESERVED_FILE = os.path.join(RUNTIME, "omnihome-reserved")
+RESERVED_CACHE = {"mtime": None, "raw": None}
+RESERVED_APPLIED = [None]
 LOG_PATH = os.environ.get("OMARCHY_WATCH_LOG", "/tmp/omarchy-watch.log")
 # A restart that kills the shell instead of bringing it back leaves this behind, so the
 # failure outlives the log and the next session can report it.
@@ -99,6 +108,8 @@ def _env_positive(name, default):
 
 
 HEARTBEAT = _env_positive("OMDROID_WATCH_HEARTBEAT", 2.0)  # steady-state query interval
+# Omnihome: the wait of a settled desktop whose changes arrive as events (a safety net only).
+IDLE_POLL = _env_positive("OMDROID_WATCH_IDLE", 30.0)
 HOT_S = 10.0         # query every tick this long after a size, mode or shell change
 LEGACY = os.environ.get("OMDROID_WATCH_LEGACY") == "1"  # old hyprctl-every-tick path
 XEVENTS = os.environ.get("OMDROID_WATCH_XEVENTS", "1") != "0"  # wake early on X root events
@@ -184,6 +195,68 @@ _DPY = None
 _XFD = None
 _X_EVENTS = False
 
+# Omnihome: besides X root events, the watcher wakes on Hyprland's event socket (monitors and
+# layers) and on inotify for the files it reads (the UI mode and scale, the monitor config,
+# Android's bar sizes, a new Hyprland instance). With those, a settled desktop waits on events
+# and IDLE_POLL is only a safety net (it was a 250 ms poll: about 7% of a core on the phone,
+# plus what proot and the X server spent answering it, issue #10).
+try:
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import omnihome_events
+except ImportError:
+    omnihome_events = None
+_INOTIFY = []
+_HEV = []
+FORCE_QUERY = [False]
+WATCHED_NAMES = {"ui", "ui-pin", "ui-scale", "monitors.lua", "omnihome-reserved"}
+
+
+def _ensure_events(sig):
+    """Set up (once) and follow the event sources; cheap when already in place."""
+    if omnihome_events is None or not XEVENTS:
+        return
+    if not _INOTIFY:
+        ino = omnihome_events.Inotify.create()
+        _INOTIFY.append(ino)
+        _HEV.append(omnihome_events.HyprEvents(RUNTIME))
+    ino = _INOTIFY[0]
+    if ino is not None:
+        for d in {os.path.dirname(UI_FILE), os.path.dirname(UI_SCALE), os.path.dirname(MONITOR_CONFIG),
+                  RUNTIME, os.path.join(RUNTIME, "hypr")}:
+            ino.watch(d)
+    _HEV[0].connect(sig)
+
+
+def events_live():
+    """True when the watcher hears every change it acts on without polling."""
+    return (bool(_INOTIFY) and _INOTIFY[0] is not None and _HEV[0].sock is not None
+            and _DPY is not None and _XFD is not None and _X_EVENTS)
+
+
+def _extra_fds():
+    fds = []
+    if _INOTIFY and _INOTIFY[0] is not None:
+        fds.append(_INOTIFY[0].fileno())
+    if _HEV and _HEV[0].fileno() is not None:
+        fds.append(_HEV[0].fileno())
+    return fds
+
+
+def _note_extra(ready):
+    """Read the event sources that are ready. True when one reported a relevant change."""
+    woke = False
+    if _INOTIFY and _INOTIFY[0] is not None and _INOTIFY[0].fileno() in ready:
+        hypr_dir = os.path.join(RUNTIME, "hypr")
+        for directory, name in _INOTIFY[0].read():
+            if directory == hypr_dir or name in WATCHED_NAMES:
+                woke = True
+    if _HEV and _HEV[0].fileno() is not None and _HEV[0].fileno() in ready:
+        if _HEV[0].read():
+            woke = True
+    if woke:
+        FORCE_QUERY[0] = True
+    return woke
+
 
 def _subscribe_root_events(dpy, root):
     """Select root-only resize events on the existing X11 connection.
@@ -221,7 +294,7 @@ def _drain_x_events(dpy, limit=256):
     return count
 
 
-def poll_interval(now, fast_until, hot_until=0.0, st=None):
+def poll_interval(now, fast_until, hot_until=0.0, st=None, settled=False):
     """Seconds to wait before the next evaluation.
 
     Steady state uses POLL (250 ms) so an idle session stays cheap. After a
@@ -236,6 +309,9 @@ def poll_interval(now, fast_until, hot_until=0.0, st=None):
     if (now < hot_until and st and not st.get("missing")
             and not st.get("mon_is_root")):
         return HOT_POLL
+    # Omnihome: a settled desktop whose changes all arrive as events waits for them.
+    if settled and now >= hot_until and events_live():
+        return IDLE_POLL
     return POLL
 
 
@@ -250,24 +326,37 @@ def wait_for_tick(delay):
     """
     if delay <= 0:
         return False
-    if (_DPY is None or _XFD is None or not _X_EVENTS
-            or not XEVENTS or time is not _REAL_TIME):
+    x_ok = not (_DPY is None or _XFD is None or not _X_EVENTS or not XEVENTS)
+    if time is not _REAL_TIME or (not x_ok and not _extra_fds()):
         time.sleep(delay)
         return False
-    if _drain_x_events(_DPY) > 0:
+    if x_ok and _drain_x_events(_DPY) > 0:
         return True
-    try:
-        ready_fds, _, _ = select.select([_XFD], [], [], delay)
-    except (OSError, ValueError):
-        time.sleep(delay)
-        return False
-    if not ready_fds:
-        return False
-    if _drain_x_events(_DPY) > 0:
-        return True
-    # Readable fd with no complete X event yet: bound any spurious wakeup.
-    time.sleep(min(delay, HOT_POLL))
-    return False
+    deadline = time.monotonic() + delay
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        fds = ([_XFD] if x_ok else []) + _extra_fds()
+        try:
+            ready_fds, _, _ = select.select(fds, [], [], left)
+        except (OSError, ValueError):
+            time.sleep(left)
+            return False
+        if not ready_fds:
+            return False
+        woke = _note_extra(ready_fds)
+        if x_ok and _XFD in ready_fds:
+            if _drain_x_events(_DPY) > 0:
+                return True
+            if not woke:
+                # Readable fd with no complete X event yet: bound any spurious wakeup.
+                time.sleep(min(left, HOT_POLL))
+                return False
+        if woke:
+            return True
+        # Only events this watcher does not act on (another window focused, another file in
+        # the runtime dir): keep waiting out the rest of the delay.
 
 
 def xroot():
@@ -482,7 +571,7 @@ def bar_expected(mode=None):
     return (mode or ui_mode()) != "mobile"
 
 
-def layers_exact(bg, bar, surf, lw, lh):
+def layers_exact(bg, bar, surf, lw, lh, reserved=None):
     """True when present shell layers match the monitor's exact logical size.
 
     Unlike `layers_ok` (which allows an oversized wallpaper so the destructive
@@ -491,6 +580,11 @@ def layers_exact(bg, bar, surf, lw, lh):
     the old monitor height — so the non-destructive soft relayout can update
     them without restarting Quickshell. Returns True when neither background
     nor bar exists (a missing shell belongs to the restart path, not relayout).
+
+    Omnihome: `reserved` is the space kept for Android's bars, (top, right, bottom, left) in
+    logical pixels (wanted_reserved). The bottom layers sit inside it (ExclusionMode.Normal),
+    so one that ends at the reserved edge, as wide as the space between the side reservations,
+    fits too; without this every session saw them as stale for good (issue #10).
     """
     if not bg and not bar:
         return True
@@ -498,11 +592,80 @@ def layers_exact(bg, bar, surf, lw, lh):
         return False
     if bar and abs(bar["w"] - lw) > 1:
         return False
+    fits = [(lw, lh)]
+    if reserved:
+        top, right, bottom, left = reserved
+        fits.append((lw - left - right, lh - bottom))
     for name in BOTTOM_NAMES:
         it = (surf or {}).get(name)
-        if it and "y" in it and (abs(it["w"] - lw) > 1 or abs((it["y"] + it["h"]) - lh) > 1):
+        if it and "y" in it and not any(abs(it["w"] - w) <= 1 and abs((it["y"] + it["h"]) - h) <= 1
+                                        for w, h in fits):
             return False
     return True
+
+
+def reserved_raw():
+    """The host's last reserved record as six ints, or None (no file, or a bad one)."""
+    try:
+        mtime = os.stat(RESERVED_FILE).st_mtime_ns
+    except OSError:
+        RESERVED_CACHE.update(mtime=None, raw=None)
+        return None
+    if mtime != RESERVED_CACHE["mtime"]:
+        raw = None
+        try:
+            with open(RESERVED_FILE) as fh:
+                vals = [int(v) for v in fh.read().split()]
+            if len(vals) == 6 and min(vals) >= 0 and vals[4] > 0 and vals[5] > 0:
+                raw = tuple(vals)
+        except (OSError, ValueError):
+            raw = None
+        RESERVED_CACHE.update(mtime=mtime, raw=raw)
+    return RESERVED_CACHE["raw"]
+
+
+def wanted_reserved(st):
+    """(top, right, bottom, left) in Hyprland logical pixels, or None when nothing is reserved.
+
+    The host measures in Android surface pixels; the X root may be scaled from the surface, and
+    Hyprland's reserved area is logical, so each side goes through root/surface, then the scale.
+    """
+    raw = reserved_raw()
+    root = st.get("root") if st else None
+    if not raw or not root:
+        return None
+    top, right, bottom, left, sw, sh = raw
+    scale = st.get("scale") or 1
+    fx, fy = root[0] / sw, root[1] / sh
+    side = lambda px, f: int(math.ceil(px * f / scale)) if px > 0 else 0
+    want = (side(top, fy), side(right, fx), side(bottom, fy), side(left, fx))
+    return want if any(want) else None
+
+
+def reserved_lua(st):
+    want = wanted_reserved(st)
+    if not want:
+        return ""
+    return ", reserved = { top = %d, right = %d, bottom = %d, left = %d }" % want
+
+
+def reserved_needed(st):
+    """True when the monitor lacks the bars' space: a new record, or a config reload dropped it.
+
+    Hyprland reports the total reserved area (this rule's plus the panels' exclusive zones), as
+    [left, top, right, bottom]; a side below what the bars need means the rule's part is gone.
+    """
+    want = wanted_reserved(st)
+    if want != RESERVED_APPLIED[0]:
+        return True
+    if not want:
+        return False
+    have = st.get("reserved") or [0, 0, 0, 0]
+    try:
+        left, top, right, bottom = (int(v) for v in have)
+    except (TypeError, ValueError):
+        return True
+    return top < want[0] or right < want[1] or bottom < want[2] or left < want[3]
 
 
 def evaluate(root=None, hypr_data=None):
@@ -548,7 +711,7 @@ def evaluate(root=None, hypr_data=None):
     # the fit test failed, and every keyboard toggle restarted the shell.
     bg_ok = bool(bg) and bg["w"] >= lw - 1 and bg["h"] >= lh - 1
     bar_ok = (bool(bar) and abs(bar["w"] - lw) <= 1) or (not bar and not bar_expected())
-    exact = layers_exact(bg, bar, surf, lw, lh)
+    exact = layers_exact(bg, bar, surf, lw, lh, wanted_reserved({"root": (rw, rh), "scale": scale}))
     return {
         "missing": None,
         "root": (rw, rh),
@@ -557,6 +720,7 @@ def evaluate(root=None, hypr_data=None):
         "scale": scale,
         "hz": m.get("refreshRate"),
         "transform": int(m.get("transform") or 0),
+        "reserved": m.get("reserved"),
         "logical": (lw, lh),
         "workspace": (m.get("activeWorkspace") or {}).get("name"),
         "surf": surf,
@@ -718,7 +882,7 @@ def fit_monitor(st, timeout=10, scale=None):
     hz = st.get("hz") or 120.0
     new_scale = st["scale"] if scale is None else scale
     lua = ('hl.monitor({ output = "", mode = "%dx%d@%.3f", position = "auto", '
-           'scale = %g, transform = 0 })' % (tw, th, hz, new_scale))
+           'scale = %g, transform = 0%s })' % (tw, th, hz, new_scale, reserved_lua(st)))
     env = dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE=sig)
     try:
         r = subprocess.run([exe, "eval", lua], capture_output=True, text=True,
@@ -727,6 +891,7 @@ def fit_monitor(st, timeout=10, scale=None):
         return f"monitor fit failed: {e}"
     if r.returncode == 0:
         LAST_POS[0] = "auto"
+        RESERVED_APPLIED[0] = wanted_reserved(st)
     line = f"monitor fit {tw}x{th} scale {new_scale:g} rc={r.returncode}"
     if scale is not None and abs(scale - st["scale"]) >= 0.01 and configured_scale() is None:
         try:
@@ -760,7 +925,8 @@ def relayout_layers(st, sig=None):
     pos = "0x0" if LAST_POS[0] == "auto" else "auto"
     LAST_POS[0] = pos
     lua = ('hl.monitor({ output = "", mode = "%dx%d@%.3f", position = "%s", '
-           'scale = %g, transform = %d })' % (mw, mh, hz, pos, scale, transform))
+           'scale = %g, transform = %d%s })' % (mw, mh, hz, pos, scale, transform, reserved_lua(st)))
+    RESERVED_APPLIED[0] = wanted_reserved(st)
     reply = socket_eval(lua, sig)
     if reply is None:
         return f"relayout {mw}x{mh} pos={pos} skipped: no socket"
@@ -1058,12 +1224,14 @@ def main():
             if last_sig is not None:
                 hot_until = now + HOT_S
             last_sig = sig
+        _ensure_events(sig)
         # Ask Hyprland while the session is not ready yet, for HOT_S after any
         # change that can move the monitor or the layers, on the steady
         # heartbeat, or until a first answer arrived. Other ticks read only the
         # X root, which forks nothing.
         if (LEGACY or not ready or hypr_data is None or now < hot_until
-                or now - last_query >= HEARTBEAT):
+                or now - last_query >= HEARTBEAT or FORCE_QUERY[0]):
+            FORCE_QUERY[0] = False
             hypr_data = (hypr("monitors", sig) if sig else None,
                          hypr("layers", sig) if sig else None)
             last_query = now
@@ -1288,15 +1456,15 @@ def main():
             log("layers fit %dx%d after relayout (background=%s bar=%s)" %
                 (key[0], key[1], surface(st["bg"]), surface(st["bar"])))
             relayout_pending = False
-        tick_now = time.monotonic()
-        delay = poll_interval(tick_now, fast_until, hot_until, st)
-        # When settled and real X11 root-resize events are subscribed, sleep up
-        # to HEARTBEAT instead of waking 4x/s; X11 events still wake immediately.
-        if (ready and st["mon_is_root"] and st["layers_exact"] and fault is None
-                and not PENDING_RESTART and _X_EVENTS and XEVENTS
-                and time is _REAL_TIME and tick_now >= hot_until and tick_now >= fast_until):
-            delay = max(delay, HEARTBEAT)
-        wait_for_tick(delay)
+        reserve = st.get("mon_is_root") and reserved_needed(st)
+        if reserve:
+            log("reserved for Android's bars %s: %s" % (wanted_reserved(st), relayout_layers(st, sig)))
+            hypr_data = None
+        # Omnihome: nothing left to do or to confirm, so the next tick can wait for an event.
+        settled = (ready and problem is None and not reserve and not attempts and not relayout_pending
+                   and not PENDING_RESTART and st["mon_is_root"] and st["layers_exact"]
+                   and scale_matches(st, want))
+        wait_for_tick(poll_interval(time.monotonic(), fast_until, hot_until, st, settled=settled))
 
 
 if __name__ == "__main__":

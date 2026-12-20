@@ -427,6 +427,7 @@ class AndroidControls(
             "rotationLocked" to field { rotationLocked() },
             "torchAvailable" to torch.available,
             "torchEnabled" to torch.enabled,
+            "keepScreenOn" to field { PhoshdroidPreferences(context).keepScreenOn },
             "powerSave" to field { power?.isPowerSaveMode },
             "batteryPercent" to
                 field {
@@ -454,6 +455,8 @@ class AndroidControls(
     }
 
     private fun open(action: String) {
+        // One line per request from the guest, so a device pass can see which arrived.
+        android.util.Log.i("Phoshdroid", "control: $action")
         if (action == "wifi-name") {
             requestWifiName()
             return
@@ -479,6 +482,22 @@ class AndroidControls(
             } finally {
                 // Read back the actual step, including policy clamps and refused writes.
                 schedule()
+            }
+            return
+        }
+        if (action == "screen-on" || action == "screen-auto") {
+            // The Stay awake tile: Omnihome's Keep screen on, applied to the window at once.
+            KeepScreenOn.set(context, action == "screen-on")
+            schedule()
+            return
+        }
+        if (action == "keyboard-show" || action == "keyboard-hide") {
+            // A tap on a shell search field (omnihome-menu-keyboard.py), which tells the host
+            // nothing through text input. Raised this way, the keyboard is the user's: the
+            // text-focus rule does not take it down while they type.
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (action == "keyboard-show") com.termux.x11.MainActivity.showKeyboard()
+                else com.termux.x11.MainActivity.hideKeyboard()
             }
             return
         }
