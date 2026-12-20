@@ -75,6 +75,39 @@ class LayerGraceTest(unittest.TestCase):
         self.assertGreaterEqual(len(result['acts']), 1)
         self.assertLessEqual(len(result['acts']), 3)
 
+    def dock_case(self, launcher_pid, dock_at=None, duration=300):
+        # A fresh shell (pid 42) on an empty workspace whose dock appears at dock_at (never if None).
+        def state(t):
+            st = {'root': (2800, 1752), 'monitors': sim.monitor(2800, 1752),
+                  'layers': sim.layers(1400, 876, 1400, dock=dock_at is not None and t >= dock_at),
+                  'clients': [], 'shell_pids': [42]}
+            if launcher_pid is not None:
+                st['launcher_pid'] = launcher_pid
+            return st
+        return sim.run_sim(sim.DEFAULT_WATCH, duration, state, act_hook=lambda t: None)
+
+    def test_a_dock_that_takes_long_to_load_is_waited_for(self):
+        # The S25 FE: the dock maps ~8 s after the shell's background; a slower load is waited
+        # for while the launcher has not reported in, never restarted.
+        result = self.dock_case(launcher_pid=None, dock_at=1060)
+        self.assertEqual([], result['acts'])
+
+    def test_a_launcher_that_never_loads_gets_the_capped_retries(self):
+        result = self.dock_case(launcher_pid=None, dock_at=None)
+        self.assertGreaterEqual(len(result['acts']), 1)
+        self.assertLessEqual(len(result['acts']), 3)
+        self.assertGreaterEqual(result['acts'][0], 1000 + 90)
+
+    def test_a_loaded_launcher_without_its_dock_is_a_fault_at_once(self):
+        result = self.dock_case(launcher_pid=42, dock_at=None)
+        self.assertGreaterEqual(len(result['acts']), 1)
+        self.assertLess(result['acts'][0], 1000 + 30)
+        self.assertLessEqual(len(result['acts']), 3)
+
+    def test_a_marker_from_an_older_shell_does_not_count(self):
+        result = self.dock_case(launcher_pid=7, dock_at=1060)
+        self.assertEqual([], result['acts'])
+
 
 class BarRecognitionTest(unittest.TestCase):
     """Readiness must accept the bar the mobile UI actually draws."""

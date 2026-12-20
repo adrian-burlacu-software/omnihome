@@ -119,6 +119,12 @@ RELAYOUT_RETRY_S = 0.25  # wait between soft relayout attempts
 LAST_POS = ["auto"]  # last hl.monitor position applied; alternating forces a soft mismatch
 
 RETRY_CAP = 3        # actions per monitor size, then give up loudly
+# Omnihome: the mobile launcher (the dock's owner) writes this once it has loaded, with the shell's
+# pid when Quickshell gives one. Until then a missing dock is a shell still loading, not a lost
+# one, for up to LAUNCHER_LOAD_DEADLINE seconds of that shell's life; past it, a launcher that
+# never loads is a fault like any other and goes through the same RETRY_CAP.
+LAUNCHER_MARKER = os.path.join(RUNTIME, "omamobile-launcher.loaded")
+LAUNCHER_LOAD_DEADLINE = 90.0
 OMARCHY = os.environ.get("OMARCHY_PATH", "/usr/share/omarchy")
 ACT = os.environ.get("OMARCHY_WATCH_ACT", "1") == "1"
 HOME = os.environ.get("HOME", "/home/omarchy")
@@ -525,6 +531,62 @@ def fullscreen_here(st, clients):
     return False
 
 
+# Omnihome: when this watcher last restarted the shell (wall clock), and when each shell pid was
+# first seen (monotonic), for launcher_loading().
+LAST_RESTART = [0.0]
+SHELL_FIRST_SEEN = {}
+
+
+def shell_pids():
+    """The running Omarchy shell's Quickshell pids (not the startup or restart covers)."""
+    exe = shutil.which("pgrep")
+    if not exe:
+        return None
+    try:
+        r = subprocess.run([exe, "-f", r"quickshell .*-p [^ ]*/shell$"],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode not in (0, 1):
+        return None
+    return [int(x) for x in (r.stdout or "").split() if x.isdigit()]
+
+
+def launcher_loading(now=None):
+    """Omnihome: `(loading, detail)`: is the running shell's launcher still on its way up?
+
+    Loaded when the marker names a running shell pid, or (no pid from Quickshell) was written
+    after this watcher's last restart. Not loaded and the shell younger than
+    LAUNCHER_LOAD_DEADLINE: still loading. Older, or no shell to time: not loading (a fault).
+    """
+    now = time.monotonic() if now is None else now
+    pids = shell_pids()
+    try:
+        with open(LAUNCHER_MARKER) as fh:
+            mark = fh.read().strip()
+        mtime = os.path.getmtime(LAUNCHER_MARKER)
+    except OSError:
+        mark, mtime = None, 0.0
+    if mark is not None:
+        pid = int(mark) if mark.isdigit() else 0
+        if pid and pids is not None and pid in pids:
+            return False, "launcher loaded"
+        if not pid and mtime >= LAST_RESTART[0]:
+            return False, "launcher loaded"
+    if not pids:
+        return False, "no shell to time"
+    for pid in list(SHELL_FIRST_SEEN):
+        if pid not in pids:
+            del SHELL_FIRST_SEEN[pid]
+    first = min(SHELL_FIRST_SEEN.setdefault(pid, now) for pid in pids)
+    age = now - first
+    if age < LAUNCHER_LOAD_DEADLINE:
+        return True, "shell still loading (%.0f s)" % age
+    # No seconds in this one: it is part of the fault's text, and a text that changes every tick
+    # is a new fault every tick, which never ages into an action.
+    return False, "launcher not loaded within %.0f s" % LAUNCHER_LOAD_DEADLINE
+
+
 def window_here(st, clients):
     """Omnihome: any mapped window on the monitor's active workspace (the special one excluded)."""
     ws = st.get("workspace")
@@ -576,7 +638,10 @@ def bottom_state(st, mode, clients=None):
     # comes back on an empty workspace, where the dock belongs.
     if window_here(st, clients):
         return "skip", "window on screen"
-    return "missing", "no dock and no home strip"
+    loading, why = launcher_loading()
+    if loading:
+        return "skip", why
+    return "missing", "no dock and no home strip (%s)" % why
 
 
 def bottom_whole(st, mode):
@@ -1041,6 +1106,7 @@ def act():
     env = dict(os.environ)
     env.setdefault("OMARCHY_PATH", OMARCHY)
     try:
+        LAST_RESTART[0] = time.time()
         r = subprocess.run([exe], capture_output=True, text=True, timeout=60, env=env)
         return f"omarchy-restart-shell rc={r.returncode}"
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -1162,6 +1228,7 @@ def restart_shell():
     env = dict(os.environ)
     env.setdefault("OMARCHY_PATH", OMARCHY)
     try:
+        LAST_RESTART[0] = time.time()
         r = subprocess.run([exe], capture_output=True, text=True, timeout=60, env=env)
         return "omarchy-restart-shell rc=%d" % r.returncode
     except (OSError, subprocess.TimeoutExpired) as e:

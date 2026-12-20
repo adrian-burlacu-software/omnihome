@@ -140,13 +140,29 @@ def run_sim(watch_path, duration, state_fn, fit_hook=None, act_hook=None,
         acts = []
         marker_at = []
 
+        # Omnihome: the shell's pids and the mobile launcher's loaded marker come from the state
+        # ('shell_pids', 'launcher_pid': the pid the marker names, 0 for none, absent for no
+        # marker). By default there is no shell to time, the behaviour before the marker.
+        launcher_marker = os.path.join(tmp, "omamobile-launcher.loaded")
+        if hasattr(w, "LAUNCHER_MARKER"):
+            w.LAUNCHER_MARKER = launcher_marker
+
         def on_tick(t):
             if not marker_at and os.path.exists(w.MARKER):
                 marker_at.append(t)
+            lp = state_fn(t).get("launcher_pid")
+            if lp is None:
+                if os.path.exists(launcher_marker):
+                    os.unlink(launcher_marker)
+            else:
+                with open(launcher_marker, "w") as fh:
+                    fh.write("%d\n" % lp)
 
         clock = Clock(start, start + duration, on_tick=on_tick)
         w.time = clock
         w.xroot = lambda: state_fn(clock.t)["root"]
+        if hasattr(w, "shell_pids"):
+            w.shell_pids = lambda: state_fn(clock.t).get("shell_pids", [])
 
         def fake_hypr(what, sig, timeout=2.0):
             queries.append((clock.t, what))

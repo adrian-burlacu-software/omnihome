@@ -658,7 +658,25 @@ Item {
   }
   Timer { id: dockRemap; interval: 1; onTriggered: root.dockRemapping = false }
 
-  Component.onCompleted: DrawerLink.publish(root)
+  // Omnihome: tells omarchy-watch that this shell's launcher (the dock's owner) has loaded. On
+  // the phone the mobile UI comes up 8 s or more after the shell's bar and background, and the
+  // watcher took that wait for a lost dock and restarted the shell, which started the wait over.
+  // It now judges the dock only once this file names the running shell (or, where Quickshell
+  // gives no pid, is newer than its last restart).
+  FileView {
+    id: loadedMarker
+    path: Quickshell.env("XDG_RUNTIME_DIR") ? Quickshell.env("XDG_RUNTIME_DIR") + "/omamobile-launcher.loaded" : ""
+    atomicWrites: true
+    printErrors: false
+  }
+
+  Component.onCompleted: {
+    DrawerLink.publish(root)
+    if (loadedMarker.path !== "") {
+      var pid = typeof Quickshell.processId === "number" ? Quickshell.processId : 0
+      loadedMarker.setText(pid + "\n")
+    }
+  }
   Component.onDestruction: DrawerLink.withdraw(root)
 
   // ---------------------------------------------------------------- dock

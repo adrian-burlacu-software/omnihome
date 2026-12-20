@@ -151,6 +151,7 @@ def main():
 
     # 6. bottom_state: no dock and no home strip
     st6 = {"surf": {}, "workspace": "1"}
+    w.shell_pids = lambda: []  # no shell to time: the launcher is not "still loading"
     foot = {"workspace": {"name": "1"}, "mapped": True, "fullscreen": 0}
     check(w.bottom_state(st6, "mobile", [foot]) == ("skip", "window on screen"), "6a. Foot open: skip, no restart")
     check(w.bottom_state(st6, "mobile", [])[0] == "missing", "6b. empty workspace: missing")
