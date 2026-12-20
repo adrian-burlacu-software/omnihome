@@ -616,6 +616,7 @@ Item {
   function dockGestureBegin(up) {
     if (!dockShown) return false
     if (up === dockOpen) return true
+    if (up) raiseDock()
     dockDragStart = dockReveal
     dockDragging = true
     return true
@@ -638,10 +639,24 @@ Item {
   }
 
   function setDockOpen(open) {
+    if (open && !dockOpen) raiseDock()
     dockDragging = false
     dockOpen = open
     dockReveal = open ? 1 : 0
   }
+
+  // Omnihome: the dock and the home screen share the Bottom layer, where the surface mapped last
+  // is drawn on top. When the home screen maps after the dock (a shell start, where it loads
+  // slower), its opaque software-rendered surface hides the dock, whose buttons still take taps
+  // (0.3.2 on the S25 FE, after the update). Each time the dock starts to come up it re-maps
+  // while still fully hidden, so it is always the later one.
+  property bool dockRemapping: false
+  function raiseDock() {
+    if (!dockShown || dockReveal > 0 || dockRemapping) return
+    dockRemapping = true
+    dockRemap.restart()
+  }
+  Timer { id: dockRemap; interval: 1; onTriggered: root.dockRemapping = false }
 
   Component.onCompleted: DrawerLink.publish(root)
   Component.onDestruction: DrawerLink.withdraw(root)
@@ -661,7 +676,7 @@ Item {
       // window changes size when the drawer opens or closes. The on-screen
       // keyboard covers it.
       id: dockWindow
-      visible: root.dockShown
+      visible: root.dockShown && !root.dockRemapping
       anchors { bottom: true; left: true; right: true }
       implicitHeight: root.dockHeight
       // Normal, not Ignore: still reserves nothing, but sits inside the monitor's reserved area,

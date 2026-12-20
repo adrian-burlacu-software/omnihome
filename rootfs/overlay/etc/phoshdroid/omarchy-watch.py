@@ -525,6 +525,21 @@ def fullscreen_here(st, clients):
     return False
 
 
+def window_here(st, clients):
+    """Omnihome: any mapped window on the monitor's active workspace (the special one excluded)."""
+    ws = st.get("workspace")
+    for c in clients or []:
+        if not isinstance(c, dict) or c.get("mapped") is False or c.get("hidden"):
+            continue
+        name = (c.get("workspace") or {}).get("name")
+        if name is not None and str(name).startswith("special"):
+            continue
+        if ws and name not in (None, ws):
+            continue
+        return True
+    return False
+
+
 def bottom_state(st, mode, clients=None):
     """Is the mobile UI's bottom layer there when it should be? `(verdict, detail)`.
 
@@ -554,6 +569,13 @@ def bottom_state(st, mode, clients=None):
         return "unknown", "needs the client list"
     if fullscreen_here(st, clients):
         return "skip", "fullscreen window"
+    # Omnihome: the dock stands down while an app is on screen, and a freshly started shell does
+    # not map the home strip until the home screen shows; with a window open nothing here is
+    # wrong. Judging it anyway restarted the shell every ~25 s, each fresh shell failing the
+    # same way, for as long as the window stayed open (Foot, 0.3.2 on the S25 FE). The check
+    # comes back on an empty workspace, where the dock belongs.
+    if window_here(st, clients):
+        return "skip", "window on screen"
     return "missing", "no dock and no home strip"
 
 

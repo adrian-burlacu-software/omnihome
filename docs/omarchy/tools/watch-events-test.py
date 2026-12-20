@@ -9,6 +9,7 @@ Hyprland event socket, no X display.
      file, sets FORCE_QUERY, and sleeps through irrelevant events and unwatched files.
   4. poll_interval waits IDLE_POLL only when settled and every source is live; otherwise POLL.
   5. layers_exact accepts the mobile bottom layers inside the space kept for Android's bars.
+  6. bottom_state does not call a missing dock a fault while a window is on screen.
 """
 import importlib.util
 import os
@@ -147,6 +148,16 @@ def main():
           "5c. without a reservation, a dock above the bottom is stale")
     check(not w.layers_exact(bg, None, dock(1170 - 30 - 80, 80), 540, 1170, res), "5d. a dock at another edge is stale")
     check(not w.layers_exact(bg, None, dock(1170 - 68 - 80, 80, 500), 540, 1170, res), "5e. a narrower dock is stale")
+
+    # 6. bottom_state: no dock and no home strip
+    st6 = {"surf": {}, "workspace": "1"}
+    foot = {"workspace": {"name": "1"}, "mapped": True, "fullscreen": 0}
+    check(w.bottom_state(st6, "mobile", [foot]) == ("skip", "window on screen"), "6a. Foot open: skip, no restart")
+    check(w.bottom_state(st6, "mobile", [])[0] == "missing", "6b. empty workspace: missing")
+    check(w.bottom_state(st6, "mobile", [dict(foot, workspace={"name": "2"})])[0] == "missing",
+          "6c. a window on another workspace: missing")
+    check(w.bottom_state(st6, "mobile", [dict(foot, workspace={"name": "special:scratch"})])[0] == "missing",
+          "6d. a special-workspace window: missing")
     conn.close()
     server.close()
 
