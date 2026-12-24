@@ -71,6 +71,8 @@ rm -f "$BIN/omarchy-pkg-add-curated"
 
 # --- default run
 hook OMDROID_X=1
+apps=$HOME/.local/share/applications
+check "workspace: desktop links reach both clients" "[ -f $apps/omdroid-phone-terminal.desktop ] && [ -f $apps/omdroid-follow-agent.desktop ]"
 for n in lock logout reboot shutdown; do
     check "default: omarchy-system-$n is our wrapper" "[ \"\$(readlink $BIN/omarchy-system-$n)\" = $D/bin/omarchy-system-$n ]"
 done
@@ -134,6 +136,11 @@ check "MENU=0: the block is removed and the file is as it was" "! grep -q 'omdro
 hook OMDROID_X=1
 hook OMDROID_COMPLETE=0
 check "COMPLETE=0: everything is undone" "[ ! -e $FLAG ] && [ ! -e $BIN/systemctl ] && ! grep -q 'omdroid:begin' $EXTF && [ \"\$(readlink $BIN/omarchy-system-reboot)\" = $T/omarchy-bin/omarchy-system-reboot ]"
+check "workspace: opt-out removes only managed shortcuts" "[ ! -L $apps/omdroid-phone-terminal.desktop ] && [ ! -L $apps/omdroid-follow-agent.desktop ]"
+printf 'personal\n' > "$apps/omdroid-phone-terminal.desktop"
+hook OMDROID_X=1
+hook OMDROID_COMPLETE=0
+check "workspace: preserve a personal shortcut" "grep -qx personal $apps/omdroid-phone-terminal.desktop"
 check "COMPLETE=0: agent launcher is removed" "[ ! -L $BIN/omdroid-codex ]"
 check "COMPLETE=0: terminal-query stub link is removed" "[ ! -e $BIN/omarchy-default-terminal ] && [ ! -L $BIN/omarchy-default-terminal ]"
 

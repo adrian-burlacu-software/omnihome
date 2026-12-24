@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Follow Agent
+Comment=Read the current Agent run and keep approvals on the phone
+Exec=foot -T "Follow Agent" python3 /etc/phoshdroid/complete/follow-agent.py
+Icon=utilities-terminal
+Categories=System;Utility;

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Phone Terminal
+Comment=Attach to the running Omdroid shell
+Exec=foot -T "Phone Terminal" python3 /etc/phoshdroid/complete/workspace-pty.py --attach
+Icon=utilities-terminal
+Categories=System;TerminalEmulator;
