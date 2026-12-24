@@ -18,7 +18,9 @@ import com.phoshdroid.app.launch.UiModeFile
 import com.phoshdroid.app.launch.UiModePolicy
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.launch.UiScaleFile
+import com.phoshdroid.app.launch.WorkspacePolicy
 import com.phoshdroid.app.settings.PhoshdroidPreferences
+import com.termux.x11.MainActivity
 import com.phoshdroid.app.proot.ProotService
 import java.io.File
 
@@ -152,14 +154,15 @@ class DockMonitor(
         relaunch: Boolean,
         displayChanged: Boolean,
     ) {
-        // F6: the scale first, then the mode, so a guest that reacts to the mode change
-        // already finds the scale of the same display and restarts its shell once.
-        if (displayChanged) {
-            applyUiScale(status)
+        if (WorkspaceRouting.phone(app)) {
+            // An offered, disabled or refused move must not rescale a phone desktop.
+            // The placement check reapplies both settings after a successful move.
+            val display = MainActivity.getInstance()?.display?.displayId ?: 0
+            applyLayout(WorkspacePolicy.onDisplay(status, display))
+            return
         }
-        applyUiMode(status)
-
-        if (WorkspaceRouting.phone(app) || !relaunch || !displayChanged) return
+        applyLayout(status, displayChanged)
+        if (!relaunch || !displayChanged) return
         if (!ProotService.isDesktopRunning()) return
         if (status.docked) {
             moveSession(status)
@@ -169,6 +172,12 @@ class DockMonitor(
             // whatever the user is doing on the phone.
             Log.i(TAG, "dock: monitor gone, the session follows to the default display")
         }
+    }
+
+    internal fun applyLayout(status: DockStatus, updateScale: Boolean = true) {
+        // Write scale first so the guest watcher sees a consistent pair.
+        if (updateScale) applyUiScale(status)
+        applyUiMode(status)
     }
 
     /** a2/b2/r13: the guest's `~/.config/omdroid/ui` for the current keyboard and panel, with the pin rule. */

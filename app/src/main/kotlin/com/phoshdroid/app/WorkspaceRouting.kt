@@ -6,8 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import androidx.core.app.NotificationCompat
 import com.phoshdroid.app.launch.DockActivation
-import com.phoshdroid.app.launch.UiModeFile
-import com.phoshdroid.app.launch.GuestRuntimeAccess
 import android.app.Application
 import android.app.KeyguardManager
 import android.content.Context
@@ -52,9 +50,8 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
     fun auto(context: Context) = prefs(context).getBoolean("auto", true)
     fun setAuto(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean("auto", value).apply()
-        activation.manual(null)
         context.getSystemService(NotificationManager::class.java)?.cancel(OFFER)
-        if (value) evaluate(context, DockStatusReader.read(context))
+        evaluate(context, DockStatusReader.read(context))
     }
 
     fun mode(context: Context, status: DockStatus): String? {
@@ -70,7 +67,7 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
     private var builtIn = false
     fun destination(context: Context): DockStatus {
         val status = DockStatusReader.read(context)
-        return if (!builtIn) status else status.copy(docked = false, displayId = 0, display = null, launchDisplayId = null)
+        return if (!builtIn) status else WorkspacePolicy.onDisplay(status, 0)
     }
 
     fun open(activity: Activity, touch: Boolean = false, here: Boolean = false) {
@@ -83,23 +80,16 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
 
     private fun launch(activity: Activity, status: DockStatus) {
         if (LauncherActivity.bootstrapInProgressForMonitor()) return
-        if (!ProotService.isDesktopRunning()) {
-            val info = ActivityManager.MemoryInfo()
-            activity.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
-            if (info.lowMemory || (ProotService.phoneRunning() && info.availMem in 1..info.threshold + 400_000_000L)) {
-                Toast.makeText(activity, "Low memory. Free some RAM before opening Desktop.", Toast.LENGTH_LONG).show()
-                return
-            }
-        }
         val live = ProotService.isDesktopRunning()
+        val info = ActivityManager.MemoryInfo()
+        if (!live) activity.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
+        if (WorkspacePolicy.deferDesktop(live, ProotService.phoneRunning(), info.lowMemory, info.availMem, info.threshold)) {
+            explicitDesktop(activity)
+            Toast.makeText(activity, "Low memory. Free some RAM before opening Desktop.", Toast.LENGTH_LONG).show()
+            return
+        }
         val intent = Intent(activity, if (live) MainActivity::class.java else LauncherActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (live) {
-            val requested = mode(activity, status)
-            GuestRuntimeAccess.availableRoot(activity)?.let { guest ->
-                runCatching { UiModeFile(guest).apply(status.keyboard, status.builtinDiagonalInches, 6.5, requested) }
-            }
-        }
         try {
             val display = status.launchDisplayId
             activity.startActivity(intent, DisplayLaunch.options(display ?: 0))
@@ -112,7 +102,8 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
     fun evaluate(context: Context, status: DockStatus) {
         if (!phone(context)) return
         val current = foreground.get()
-        if (current is TensorFoldActivity || current is WorkspaceTerminalActivity) {
+        if (current is TensorFoldActivity || current is WorkspaceTerminalActivity ||
+            (current is MainActivity && current.display?.displayId == 0)) {
             widthDp = current.resources.configuration.screenWidthDp
         }
         val target = WorkspacePolicy.target(status, fold, widthDp)
@@ -121,7 +112,8 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
         val unlocked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
         val notifications = context.getSystemService(NotificationManager::class.java)
         if (target == null || canOpen || !unlocked) notifications?.cancel(OFFER)
-        when (activation.decide(target, auto(context), canOpen, unlocked)) {
+        val visibleDesktop = (current as? MainActivity)?.display?.displayId
+        when (activation.decide(target, auto(context), canOpen, unlocked, visibleDesktop)) {
             DockActivation.Action.HIDE -> {
                 requestedMode = null
                 sequence++
@@ -149,7 +141,12 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
         }
     }
 
-    fun cancelled(context: Context): Boolean = phone(context) && activation.cancelled
+    fun allowHandover(context: Context, status: DockStatus): Boolean {
+        if (!phone(context)) return true
+        val target = WorkspacePolicy.target(status, fold, widthDp)
+        val unlocked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
+        return activation.allowHandover(target, auto(context), unlocked)
+    }
 
     fun refused(context: Context) {
         activation.manual(WorkspacePolicy.target(DockStatusReader.read(context), fold, widthDp))
@@ -167,6 +164,10 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
                 surface.height > 0 && surface.connected() && surface.hasLiveSurface()) {
                 Log.i("OmdroidDock", "Connected display=$target surface=${surface.width}x${surface.height}")
                 ProotService.displayChanged(target)
+                if (phone(app)) {
+                    val status = WorkspacePolicy.onDisplay(DockStatusReader.read(app), target)
+                    (app as PhoshdroidApp).dockMonitor.applyLayout(status)
+                }
             } else if (retries > 0) {
                 handler.postDelayed({ checkWindow(retries - 1) }, 200)
             } else {

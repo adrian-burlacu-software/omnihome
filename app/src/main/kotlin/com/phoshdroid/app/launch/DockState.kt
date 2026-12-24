@@ -21,6 +21,7 @@ data class DisplayInfo(
     val xdpi: Float = 0f,
     val ydpi: Float = 0f,
     val refreshHz: Float = 0f,
+    val isInternal: Boolean = false,
 )
 
 /** The input devices Android reports, for the dock log line and the UI mode rule. */

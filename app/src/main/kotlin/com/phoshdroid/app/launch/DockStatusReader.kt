@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
+import android.os.Build
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
@@ -82,6 +83,9 @@ object DockStatusReader {
                     xdpi = real.xdpi,
                     ydpi = real.ydpi,
                     refreshHz = display.refreshRate,
+                    // One UI also advertises the other built-in Fold panel for presentation.
+                    isInternal = Build.VERSION.SDK_INT >= 36 &&
+                        Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1 && display.isInternal,
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "dock: skipped display ${display.displayId}: ${e.message}")

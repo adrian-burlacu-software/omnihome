@@ -9,7 +9,7 @@ import java.io.File
 
 class WorkspacePolicyTest {
     private val cover = DisplayInfo(0, true, false, false, 1080, 2520, 450, 421.25f, 421.25f)
-    private val inner = cover.copy(width = 2112, height = 2184)
+    private val inner = cover.copy(width = 2256, height = 2504)
     private val monitor = DisplayInfo(2, false, false, true, 1920, 1080, 160)
     private fun status(panel: DisplayInfo, pointer: Boolean = true, keyboard: Boolean = true) =
         DockState.decide(listOf(panel), InputPresence(keyboard, pointer))
@@ -130,5 +130,94 @@ class WorkspacePolicyTest {
         RootBrokerAuth.clearToken(link)
         assertTrue(socket.exists())
         assertEquals(token, RootBrokerAuth.tokenFile(terminal).readText().trim())
+    }
+
+    @Test fun `an automatic desktop cannot migrate to the phone in the background when a monitor is replaced`() {
+        val trigger = DockActivation()
+        assertEquals(DockActivation.Action.OPEN, trigger.decide(2, true, true, true))
+        assertEquals(DockActivation.Action.HIDE, trigger.decide(3, true, false, true))
+        assertTrue(trigger.cancelled)
+        assertEquals(DockActivation.Action.OPEN, trigger.decide(3, true, true, true))
+    }
+
+    @Test fun `turning automation off does not uncancel an unplugged boot`() {
+        val trigger = DockActivation()
+        trigger.decide(2, true, true, true)
+        trigger.decide(null, true, false, true)
+        trigger.decide(null, false, true, true)
+        assertTrue(trigger.cancelled)
+        trigger.manual(null)
+        assertFalse(trigger.cancelled)
+    }
+
+    @Test fun `Samsung secondary internal panel is never a monitor even with the presentation flag`() {
+        for ((active, inactive) in listOf(cover to inner, inner to cover)) {
+            val second = inactive.copy(id = 1, isDefault = false, isPresentation = true, isInternal = true)
+            assertEquals(listOf(active), WorkspacePolicy.screens(listOf(active, second)) { true })
+            assertEquals(listOf(active, monitor), WorkspacePolicy.screens(listOf(active, second, monitor)) { true })
+        }
+    }
+
+    @Test fun `unplug lock and opt out before the listener fires suppress automatic handover`() {
+        for ((target, enabled, unlocked) in listOf(Triple(null, true, true), Triple(3, true, true),
+            Triple(2, false, true), Triple(2, true, false))) {
+            val trigger = DockActivation()
+            assertEquals(DockActivation.Action.OPEN, trigger.decide(2, true, true, true))
+            assertFalse(trigger.allowHandover(target, enabled, unlocked))
+            assertFalse(trigger.allowHandover(2, true, true))
+            trigger.manual(null)
+            assertTrue(trigger.allowHandover(null, false, true))
+        }
+    }
+
+    @Test fun `manual desktop on inner screen stays open after keyboard and pointer disconnect`() {
+        val trigger = DockActivation()
+        trigger.manual(null)
+        assertEquals(DockActivation.Action.KEEP, trigger.decide(0, true, true, true, visibleDesktop = 0))
+        assertFalse(trigger.isAutomatic)
+        assertEquals(DockActivation.Action.KEEP, trigger.decide(null, true, true, true, visibleDesktop = 0))
+    }
+
+    @Test fun `ten dock cycles suppress duplicates and keep the monitor when closing the Fold`() {
+        val trigger = DockActivation()
+        repeat(10) {
+            fun transition(panel: DisplayInfo, pointer: Boolean, external: Boolean): DockActivation.Action {
+                val displays = if (external) listOf(panel, monitor) else listOf(panel)
+                val status = DockState.decide(displays, InputPresence(true, pointer))
+                val target = WorkspacePolicy.target(status, true, if (panel == cover) 384 else 802)
+                return trigger.decide(target, true, true, true)
+            }
+            assertEquals(DockActivation.Action.KEEP, transition(cover, true, false))
+            assertEquals(DockActivation.Action.KEEP, transition(inner, false, false))
+            assertEquals(DockActivation.Action.OPEN, transition(inner, true, false))
+            assertTrue(trigger.allowHandover(0, true, true))
+            assertEquals(DockActivation.Action.KEEP, transition(inner, true, false))
+            assertEquals(DockActivation.Action.OPEN, transition(inner, true, true))
+            assertEquals(DockActivation.Action.KEEP, transition(cover, true, true))
+            assertTrue(trigger.allowHandover(2, true, true))
+            assertEquals(DockActivation.Action.HIDE, transition(cover, true, false))
+            assertFalse(trigger.allowHandover(null, true, true))
+        }
+    }
+
+    @Test fun `live scale follows the screen hosting X even when a monitor is attached`() {
+        val dock = DockState.decide(listOf(inner, monitor))
+        val here = WorkspacePolicy.onDisplay(dock, 0)
+        assertFalse(here.docked)
+        assertNull(here.launchDisplayId)
+        assertEquals(2, UiScale.forDisplay(null, here.builtin))
+        assertEquals(1, UiScale.forDisplay(null, WorkspacePolicy.onDisplay(dock, 2).display))
+        assertEquals(here, WorkspacePolicy.onDisplay(dock, 3))
+        assertEquals(dock, WorkspacePolicy.onDisplay(dock, 2))
+    }
+
+    @Test fun `memory pressure defers cold desktop and preserves access to a live one`() {
+        val threshold = 250_000_000L
+        val edge = threshold + 400_000_000L
+        assertTrue(WorkspacePolicy.deferDesktop(false, true, false, edge, threshold))
+        assertFalse(WorkspacePolicy.deferDesktop(false, true, false, edge + 1, threshold))
+        assertFalse(WorkspacePolicy.deferDesktop(false, false, false, edge, threshold))
+        assertTrue(WorkspacePolicy.deferDesktop(false, false, true, edge + 1, threshold))
+        assertFalse(WorkspacePolicy.deferDesktop(true, true, true, 1, threshold))
     }
 }

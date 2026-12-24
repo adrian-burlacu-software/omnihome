@@ -217,6 +217,7 @@ class LauncherActivity : AppCompatActivity() {
             showSettings()
             return
         }
+        if (intent.action == Intent.ACTION_MAIN) WorkspaceRouting.explicitDesktop(this)
         if (showingSettings) {
             showLauncher()
             if (checkForDisplayShift("settings return")) return
@@ -460,7 +461,8 @@ class LauncherActivity : AppCompatActivity() {
             // a4: docked, the X activity belongs on the monitor. A refusal (a
             // private display, or a device without secondary-display activities)
             // falls back to exactly the old launch.
-            if (WorkspaceRouting.cancelled(this)) {
+            if (!WorkspaceRouting.allowHandover(this, dock)) {
+                logLaunch("automatic handover cancelled")
                 finish()
                 return
             }

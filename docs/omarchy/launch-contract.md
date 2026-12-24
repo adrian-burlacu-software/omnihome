@@ -105,8 +105,17 @@ Each binds a different private directory under `<prefix>/tmp` at
 `TerminalService` owns a Termux emulator and a foreground PRoot shell.
 `complete/workspace-pty.py` keeps one interactive shell alive. The **Phone
 Terminal** entry in Omarchy opens a Foot client on `/tmp/omdroid-terminal/shell.sock`
-(mode 0600) with the latest 64 KiB of output and takes input. Ctrl+] or closing
-Foot returns input to the phone. **Take** on the phone also detaches Foot.
+(mode 0600) with the latest 64 KiB of output. Only one Foot window may take
+input. A second client is turned away immediately. Ctrl+], closing Foot or
+**Take** on the phone restores phone input and the latest phone dimensions.
+
+Both ends of this private socket come from the same guest overlay. They use
+Unix `SOCK_SEQPACKET` so each keystroke packet (prefix `I`) is distinct from a
+window resize (prefix `W`, then the eight bytes from `TIOCGWINSZ`). Foot waits
+for `OK` before forwarding input. On `BUSY` it exits without sending any.
+The server sends raw output in packets of at most 16 KiB after accepting.
+Resize events from the phone take effect on detach while Foot has control.
+
 Exit the shell to end the job. An ordinary Foot window belongs to Desktop.
 Android process death ends both kinds of shell and never replays commands.
 
@@ -202,16 +211,30 @@ session (section 3 keeps a live size change alive too), and neither is a reason 
 window.
 
 **Phone and Fold.** When automatic opening is enabled, a single public, launchable
-presentation display takes priority. Otherwise a Fold needs an inner panel at
+presentation display takes priority. On Android 16.1 and later, the host
+excludes secondary internal panels even when One UI advertises them for
+presentation. On older versions the launchability and presentation checks
+still apply. Otherwise a Fold needs an inner panel at
 least 600 dp across its shorter dimension, aspect ratio below 1.65, an app window
 at least 600 dp wide, an external alphabetic keyboard and an external mouse or
 touchpad. Internal One UI pointer sources do not count. Locked devices defer launch.
 A background process may offer a notification when permitted. A manually dismissed
 desktop stays dismissed until another attachment or a manual request. Losing the
-target hides an automatically opened desktop without closing its windows. A late
-boot must stay hidden. A visible X surface, matching display and connected client
-confirm placement before settings controls move. DeX and unknown Samsung desktop
-mode leave global pointer routing to Android. The explicit UI pin always wins.
+target hides an automatically opened desktop without closing its windows.
+The launcher rechecks the target, automatic opening preference and lock state
+before handing over. A cancelled boot stays hidden until a new attachment or
+manual request. Attaching a keyboard and pointer to a manually opened desktop
+on the same screen leaves it under manual control.
+
+For a running desktop, scale and mode follow the screen hosting X. A successful
+move requires the requested display, a visible X surface and a connected client.
+The host then updates settings controls and writes scale before mode. The
+explicit UI pin always wins. DeX and unknown Samsung desktop mode leave global
+pointer routing to Android.
+
+A new desktop waits when Android reports low memory. With Agent or Terminal
+running, the host also reserves 400 MB above the Android low-memory threshold.
+A user can resume an existing desktop under pressure without starting another.
 
 **Tablet policy.** The host: `app/src/main/kotlin/com/phoshdroid/app/launch/DockState.kt` is the
 pure dock rule — an external, non-default display docks the device, presentation displays first,
@@ -260,7 +283,8 @@ and their PIDs are untouched. An older guest image applies a mode change at the 
 instead — same file, one start later.
 
 **Where the desktop is drawn.** Docked, the host starts `com.termux.x11.MainActivity` with
-`ActivityOptions.setLaunchDisplayId(target)`. A private target display, a device without
+`ActivityOptions.setLaunchDisplayId(target)`. A refused phone move leaves the user
+with the option to open Desktop here. On tablets a private target display, a device without
 `FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS`, or any refusal falls back to the plain launch, and the
 user then opens Omdroid from the monitor itself — the activity runs on the display it is opened on,
 which is research route 1 and always works. If a monitor appears while a session is already
@@ -343,19 +367,7 @@ or `lorie: renderer path legacy (<reason>)`. The legacy path uploads the whole f
 `glTexSubImage2D` on every damaged frame and keeps a duplicate `LorieBuffer`, so a `legacy` line in
 logcat means a 24 MiB per-frame cost on a 3200x1970 panel.
 
-**Phone and Fold.** When automatic opening is enabled, a single public, launchable
-presentation display takes priority. Otherwise a Fold needs an inner panel at
-least 600 dp across its shorter dimension, aspect ratio below 1.65, an app window
-at least 600 dp wide, an external alphabetic keyboard and an external mouse or
-touchpad. Internal One UI pointer sources do not count. Locked devices defer launch.
-A background process may offer a notification when permitted. A manually dismissed
-desktop stays dismissed until another attachment or a manual request. Losing the
-target hides an automatically opened desktop without closing its windows. A late
-boot must stay hidden. A visible X surface, matching display and connected client
-confirm placement before settings controls move. DeX and unknown Samsung desktop
-mode leave global pointer routing to Android. The explicit UI pin always wins.
-
-**Tablet policy.** The host: `launch/GpuMode.kt`, `GpuModeRule.resolve(preference, kgslUsable)`. The
+**Host selection.** `GpuModeRule.resolve(preference, kgslUsable)` lives in `launch/GpuMode.kt`. The
 preference is Settings -> Graphics (`gpu_mode` in the `phoshdroid_prefs` store): `auto` (default and
 the value of anything unknown), `kgsl` or `software`. `auto` picks `kgsl` when `/dev/kgsl-3d0`
 exists and this app can read and write it, else `software`. An explicit `kgsl` or `software` is

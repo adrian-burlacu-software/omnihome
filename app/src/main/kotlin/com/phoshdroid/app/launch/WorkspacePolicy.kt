@@ -19,9 +19,19 @@ object WorkspacePolicy {
             status.keyboard && status.mouse) DockState.DEFAULT_DISPLAY else null
     }
 
+    /** A monitor being present does not mean X has moved to it. */
+    fun onDisplay(status: DockStatus, displayId: Int): DockStatus =
+        if (status.launchDisplayId == displayId || !status.docked) status
+        else status.copy(docked = false, displayId = DockState.DEFAULT_DISPLAY, display = null, launchDisplayId = null)
+
+    /** Reserve headroom for a new desktop alongside a live phone workload.
+     * A running desktop can always be resumed without another allocation. */
+    fun deferDesktop(live: Boolean, phoneRunning: Boolean, lowMemory: Boolean, available: Long, threshold: Long): Boolean =
+        !live && (lowMemory || (phoneRunning && available in 1..threshold + 400_000_000L))
+
     fun screens(displays: List<DisplayInfo>, allowed: (Int) -> Boolean): List<DisplayInfo> {
         val eligible = displays.filter {
-            !it.isDefault && it.isPresentation && !it.isPrivate &&
+            !it.isDefault && !it.isInternal && it.isPresentation && !it.isPrivate &&
                 it.width > 0 && it.height > 0 && allowed(it.id)
         }
         // Multiple ambiguous targets stay on the built-in screen until the user chooses.
@@ -47,18 +57,43 @@ class DockActivation {
         cancelled = false
     }
 
-    fun decide(target: Int?, enabled: Boolean, visible: Boolean, unlocked: Boolean): Action {
+    private fun cancelAutomatic() {
+        if (automatic != null) cancelled = true
+        automatic = null
+        handled = null
+        offered = null
+    }
+
+    /** Recheck on the handover path itself. A display can disappear during the
+     * listener debounce, while the launcher is still preparing Linux. */
+    fun allowHandover(target: Int?, enabled: Boolean, unlocked: Boolean): Boolean {
+        if (isAutomatic && (!enabled || !unlocked || automatic != target)) cancelAutomatic()
+        return !cancelled
+    }
+
+    fun decide(
+        target: Int?,
+        enabled: Boolean,
+        visible: Boolean,
+        unlocked: Boolean,
+        visibleDesktop: Int? = null,
+    ): Action {
         if (!enabled) {
-            manual(null)
+            cancelAutomatic()
             return Action.KEEP
         }
         if (offered != target) offered = null
         if (handled == target) return Action.KEEP
-        val leaving = automatic != null
-        if (leaving) cancelled = true
-        automatic = null
+        val leaving = isAutomatic
+        if (leaving) cancelAutomatic()
         handled = null
-        if (target == null || !unlocked) return if (leaving) Action.HIDE else Action.KEEP
+        if (leaving && (target == null || !unlocked || !visible)) return Action.HIDE
+        if (target == null || !unlocked) return Action.KEEP
+        if (!leaving && target == visibleDesktop) {
+            // Attaching input while manually using X must not transfer ownership.
+            handled = target
+            return Action.KEEP
+        }
         if (visible) {
             automatic = target
             handled = target

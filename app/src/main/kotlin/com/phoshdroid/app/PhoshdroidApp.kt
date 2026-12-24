@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import androidx.appcompat.app.AppCompatDelegate
 
 class PhoshdroidApp : com.termux.x11.LorieApp() {
+    internal val dockMonitor by lazy { DockMonitor(this) }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
@@ -19,7 +21,7 @@ class PhoshdroidApp : com.termux.x11.LorieApp() {
             // UI mode, hides the extra-key bar and re-launches the X activity on the
             // monitor when a session is already running.
             registerActivityLifecycleCallbacks(WorkspaceRouting)
-            DockMonitor(this).register()
+            dockMonitor.register()
         } else {
             AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         }
