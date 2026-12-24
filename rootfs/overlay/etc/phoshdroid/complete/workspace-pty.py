@@ -13,6 +13,12 @@ import tty
 
 PATH = "/tmp/omdroid-terminal/shell.sock"
 DETACH = b"\x1d"  # Ctrl+]
+# Local SOCK_SEQPACKET keeps window changes separate from arbitrary input bytes.
+ACCEPT = b"OK"
+BUSY = b"BUSY"
+WINDOW = b"W"
+INPUT = b"I"
+CHUNK = 16384
 
 
 def write(fd, data):
@@ -25,27 +31,43 @@ def size():
 
 
 def attach():
-    with socket.socket(socket.AF_UNIX) as client:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
         client.connect(PATH)
-        client.sendall(size())
+        if client.recv(8) != ACCEPT:
+            print("A desktop window is already attached. Use Take on the phone first.", flush=True)
+            return
         print("Attached to phone shell. Ctrl+] returns input to the phone.", flush=True)
         tty.setraw(0)
-        while True:
-            ready = select.select([client, 0], [], [])[0]
-            if client in ready:
-                data = client.recv(16384)
-                if not data:
-                    return
-                write(1, data)
-            if 0 in ready:
-                data = os.read(0, 4096)
-                if not data or DETACH in data:
-                    return
-                client.sendall(data)
+        # Wake select on SIGWINCH. Never write to the peer inside a signal handler.
+        with contextlib.ExitStack() as stack:
+            reader, writer = socket.socketpair()
+            stack.enter_context(reader)
+            stack.enter_context(writer)
+            writer.setblocking(False)
+            previous = signal.signal(signal.SIGWINCH, lambda *_: None)
+            stack.callback(signal.signal, signal.SIGWINCH, previous)
+            wakeup = signal.set_wakeup_fd(writer.fileno())
+            stack.callback(signal.set_wakeup_fd, wakeup)
+            client.sendall(WINDOW + size())
+            while True:
+                ready = select.select([client, 0, reader], [], [])[0]
+                if client in ready:
+                    data = client.recv(CHUNK)
+                    if not data:
+                        return
+                    write(1, data)
+                if reader in ready:
+                    reader.recv(4096)
+                    client.sendall(WINDOW + size())
+                if 0 in ready:
+                    data = os.read(0, 4096)
+                    if not data or DETACH in data:
+                        return
+                    client.sendall(INPUT + data)
 
 
 def serve():
-    listener = socket.socket(socket.AF_UNIX)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     listener.bind(PATH)
     os.chmod(PATH, 0o600)
     listener.listen(1)
@@ -71,22 +93,28 @@ def serve():
     resize()
     try:
         while True:
-            ready = select.select([master, 0, peer or listener], [], [])[0]
+            sources = [master, 0, listener]
+            if peer is not None:
+                sources.append(peer)
+            ready = select.select(sources, [], [])[0]
             if listener in ready:
-                peer, _ = listener.accept()
-                peer.settimeout(0.5)
-                try:
-                    geometry = peer.recv(8, socket.MSG_WAITALL)
-                    if len(geometry) != 8:
+                # A waiting second client must never inherit input after Take.
+                incoming, _ = listener.accept()
+                if peer is not None:
+                    with incoming, contextlib.suppress(OSError):
+                        incoming.sendall(BUSY)
+                else:
+                    peer = incoming
+                    peer.settimeout(0.5)
+                    try:
+                        peer.sendall(ACCEPT)
+                        for offset in range(0, len(history), CHUNK):
+                            peer.sendall(history[offset:offset + CHUNK])
+                    except OSError:
                         release()
-                    else:
-                        fcntl.ioctl(master, termios.TIOCSWINSZ, geometry)
-                        peer.sendall(history)
-                except OSError:
-                    release()
             if master in ready:
                 try:
-                    data = os.read(master, 16384)
+                    data = os.read(master, CHUNK)
                 except OSError:
                     return
                 if not data:
@@ -104,17 +132,20 @@ def serve():
                 if not data:
                     return
                 if peer is None:
-                    write(master, data)
+                    if data != DETACH:
+                        write(master, data)
                 elif DETACH in data:
                     release()
             if peer and peer in ready:
                 try:
-                    data = peer.recv(4096)
+                    packet = peer.recv(4097)
+                    if packet.startswith(WINDOW) and len(packet) == 9:
+                        fcntl.ioctl(master, termios.TIOCSWINSZ, packet[1:])
+                    elif packet.startswith(INPUT) and len(packet) > 1:
+                        write(master, packet[1:])
+                    else:
+                        release()
                 except OSError:
-                    data = None
-                if data:
-                    write(master, data)
-                else:
                     release()
     finally:
         os.close(master)
@@ -127,7 +158,10 @@ if __name__ == "__main__":
     original = termios.tcgetattr(0)
     try:
         if "--attach" in sys.argv:
-            attach()
+            try:
+                attach()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # The phone took control while this window was sending input.
         else:
             serve()
     except (ConnectionRefusedError, FileNotFoundError):
