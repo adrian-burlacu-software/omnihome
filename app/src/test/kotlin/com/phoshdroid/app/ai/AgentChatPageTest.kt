@@ -1,7 +1,7 @@
 package com.phoshdroid.app.ai
 
 import com.phoshdroid.app.AgentRunToken
-import com.phoshdroid.app.RootBrokerToken
+import com.phoshdroid.app.proot.RootBrokerAuth
 import com.phoshdroid.app.launch.GuestOverlay
 import com.phoshdroid.app.launch.GuestOverlaySource
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -28,7 +28,7 @@ class AgentChatPageTest {
             override fun open(path: String) = files.getValue(path).byteInputStream()
         })
         val key = AgentRunToken.writeFresh(runtime)
-        val broker = RootBrokerToken.writeFresh(runtime)
+        val broker = RootBrokerAuth.writeFreshToken(runtime)
         assertNotEquals(key, broker)
         assertEquals(key, File(runtime, "omdroid-run.token").readText().trim())
         AgentRunToken.clear(runtime)

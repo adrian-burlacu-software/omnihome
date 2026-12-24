@@ -84,10 +84,13 @@ class UiModeFile(
         keyboard: Boolean,
         diagonalInches: Double?,
         thresholdInches: Double,
+        requested: String? = null,
     ): UiModeOutcome {
         val pin = pin()
         val current = current()
-        val written = UiModePolicy.target(pin, current, keyboard, diagonalInches, thresholdInches)
+        val written = if (requested == null) {
+            UiModePolicy.target(pin, current, keyboard, diagonalInches, thresholdInches)
+        } else UiMode.normaliseMode(requested)?.takeIf { UiMode.normalisePin(pin) == UiMode.AUTO && it != current }
         if (written != null) write(UiMode.MODE_PATH, written)
         // The mode just written wins over the one it replaced: `current` was read
         // before the write (r7 device round: the log said `ui mobile written

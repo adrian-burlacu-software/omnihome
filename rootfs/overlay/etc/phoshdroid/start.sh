@@ -27,7 +27,9 @@ export LANG=C.UTF-8 LC_ALL=C.UTF-8
 # uv hardlinks its cache into a tool environment and proot refuses link(), so it must copy. Same for any
 # pip-style installer that tries to save space with hard links.
 export UV_LINK_MODE=copy
-bash /etc/phoshdroid/complete/omdroid-bwrap.sh
+if [ "${OMDROID_ATTACH:-0}" != 1 ]; then
+    bash /etc/phoshdroid/complete/omdroid-bwrap.sh
+fi
 
 # Geometry arrives from the host as OMARCHY_OUTPUT_*; the Xlorie variables are
 # the fallback for a manual launch from a shell.
@@ -47,7 +49,7 @@ python3 /etc/phoshdroid/bin/omdroid-preflight.py "$HOME/.config/hypr/looknfeel.l
     || echo "preflight: startup prep incomplete; continuing"
 # The newer official package avoids Python imports during login initialization.
 # Apply the bundled upgrade once, skipping the bash fork once already installed.
-if [ ! -f /var/lib/pacman/local/vapoursynth-81-1/desc ]; then
+if [ "${OMDROID_ATTACH:-0}" != 1 ] && [ ! -f /var/lib/pacman/local/vapoursynth-81-1/desc ]; then
     bash /etc/phoshdroid/bin/omdroid-upgrade-vapoursynth.sh || echo "vapoursynth: package upgrade failed; will retry next session"
 fi
 # /etc/phoshdroid/lib comes first: it holds the APK-synced aquamarine with touch
@@ -128,12 +130,13 @@ else
 fi
 echo "gpu: mode=$OMDROID_GPU source=$OMDROID_GPU_SOURCE from=$gpu_from"
 
-# Fake root: chmod once because APK overlay sync only marks .sh and .py files
-# executable, and sudo/fakeroot/yay have no suffix.
-chmod 755 /etc/phoshdroid/sudo /etc/phoshdroid/fakeroot /etc/phoshdroid/yay
-ln -sfn /etc/phoshdroid/sudo /usr/local/bin/sudo
-ln -sfn /etc/phoshdroid/fakeroot /usr/local/bin/fakeroot
-ln -sfn /etc/phoshdroid/yay /usr/local/bin/yay
+# Fake root: the first desktop may repair legacy links. Never replace a live client.
+if [ "${OMDROID_ATTACH:-0}" != 1 ]; then
+    chmod 755 /etc/phoshdroid/sudo /etc/phoshdroid/fakeroot /etc/phoshdroid/yay
+    ln -sfn /etc/phoshdroid/sudo /usr/local/bin/sudo
+    ln -sfn /etc/phoshdroid/fakeroot /usr/local/bin/fakeroot
+    ln -sfn /etc/phoshdroid/yay /usr/local/bin/yay
+fi
 
 mkdir -p /run/user/1000
 rm -f /run/user/1000/wayland-omarchy /run/user/1000/wayland-omarchy.lock
@@ -147,7 +150,9 @@ bash /etc/phoshdroid/omdroid-ui.sh
 
 # Hard-link members an older extractor dropped (gcc needs /usr/bin/ld). Copies
 # them from their targets once, then a marker skips the scan on later starts.
-bash /etc/phoshdroid/omdroid-repair-links.sh
+if [ "${OMDROID_ATTACH:-0}" != 1 ]; then
+    bash /etc/phoshdroid/omdroid-repair-links.sh
+fi
 
 # Seed fallback wallpapers when the active theme state has none and fix a
 # dangling current/background symlink before the shell reads it on boot.

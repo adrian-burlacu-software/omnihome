@@ -31,25 +31,23 @@ sealed class TensorFoldStartAction {
 
     data class ConfirmLowRam(
         val model: ModelEntry,
-        val stopDesktopFirst: Boolean,
         val check: RamCheckResult.ProceedWithWarning,
     ) : TensorFoldStartAction()
 
     data class Start(
         val model: ModelEntry,
-        val stopDesktopFirst: Boolean,
     ) : TensorFoldStartAction()
 }
 
 /** Progress stage while waiting for a headless TensorFold session to become ready. */
 enum class TensorFoldWaitPhase {
-    /** Proot/script started; neither the chat proxy (8081) nor the engine (8080) answers yet. */
+    /** Proot/script started; neither the chat proxy nor the engine answers yet. */
     STARTING_SESSION,
 
-    /** Chat proxy on 8081 is reachable, engine on 8080 is still uploading weights / booting. */
+    /** Chat proxy is reachable, engine is still uploading weights / booting. */
     WAITING_FOR_ENGINE,
 
-    /** Engine on 8080 answered `/v1/models`, waiting for the chat proxy on 8081. */
+    /** Engine answered `/v1/models`, waiting for the chat proxy. */
     WAITING_FOR_PROXY,
 }
 
@@ -95,7 +93,8 @@ object TensorFoldLaunchDecision {
 
     /**
      * Decides whether a Start tap may launch a headless session, enforcing model installation
-     * (when [installedPaths] is supplied) and the RAM gate first.
+     * (when [installedPaths] is supplied) and the RAM gate first. Desktop and Terminal
+     * have independent lifetimes. The Agent can only start or stop its own workload.
      *
      * When [installedPaths] is provided:
      * - If none of [catalogueModels] is installed, returns [TensorFoldStartAction.ModelNotInstalled].
@@ -107,7 +106,6 @@ object TensorFoldLaunchDecision {
         selectedModel: ModelEntry?,
         startInProgress: Boolean,
         headlessSessionRunning: Boolean,
-        desktopSessionRunning: Boolean,
         availMemBytes: Long,
         totalMemBytes: Long,
         confirmLowRam: Boolean = false,
@@ -147,19 +145,16 @@ object TensorFoldLaunchDecision {
                 if (confirmLowRam) {
                     TensorFoldStartAction.Start(
                         model = selectedModel,
-                        stopDesktopFirst = desktopSessionRunning,
                     )
                 } else {
                     TensorFoldStartAction.ConfirmLowRam(
                         model = selectedModel,
-                        stopDesktopFirst = desktopSessionRunning,
                         check = ram,
                     )
                 }
             is RamCheckResult.Proceed ->
                 TensorFoldStartAction.Start(
                     model = selectedModel,
-                    stopDesktopFirst = desktopSessionRunning,
                 )
         }
     }
@@ -187,9 +182,12 @@ object TensorFoldLaunchDecision {
 
 /** Local endpoints exposed by `/etc/phoshdroid/ai/omdroid-ai.sh` inside the guest. */
 object TensorFoldEndpoints {
-    const val CHAT_UI_URL = "http://127.0.0.1:8081"
-    const val CHAT_PROXY_STATUS_URL = "http://127.0.0.1:8081/api/status"
-    const val ENGINE_MODELS_URL = "http://127.0.0.1:8080/v1/models"
+    private const val PREVIEW = com.phoshdroid.app.BuildConfig.APPLICATION_ID == "com.phoshdroid.fold"
+    val proxyPort = if (PREVIEW) 18081 else 8081
+    val enginePort = if (PREVIEW) 18080 else 8080
+    val CHAT_UI_URL = "http://127.0.0.1:$proxyPort"
+    val CHAT_PROXY_STATUS_URL = "$CHAT_UI_URL/api/status"
+    val ENGINE_MODELS_URL = "http://127.0.0.1:$enginePort/v1/models"
 
     /** The voice bridge is available to the chat origin alone, including its exact port. */
     fun isAllowedChatUrl(rawUrl: String?): Boolean {
@@ -198,7 +196,7 @@ object TensorFoldEndpoints {
             val uri = URI(rawUrl)
             val scheme = uri.scheme?.lowercase()
             val host = uri.host?.lowercase()
-            scheme == "http" && host == "127.0.0.1" && uri.rawAuthority == "127.0.0.1:8081"
+            scheme == "http" && host == "127.0.0.1" && uri.rawAuthority == "127.0.0.1:$proxyPort"
         } catch (_: Exception) {
             false
         }

@@ -294,6 +294,14 @@ class PersistentRuns(unittest.TestCase):
         self.addCleanup(server.shutdown)
         page = self.request("/api/v1/follow", headers={}, conn=proxy._UnixHTTPConnection(path, 3))
         self.assertEqual(page["events"][-1], pending)
+        observer = load("follow", AI.parent / "complete/follow-agent.py")
+        view = observer.render(observer.snapshot(path))
+        self.assertIn(COMMAND, view)
+        self.assertIn("Approval requested on phone", view)
+        self.assertNotIn(KEY, view)
+        page["events"].append({"type": "delta", "content": "\033]52;c;secret\a"})
+        self.assertNotIn("\033", observer.render(page))
+        self.assertNotIn("\a", observer.render(page))
         # A denied request is rejected on headers alone. Send it in a single
         # write so the 403 cannot race a second send on the local socket.
         body = json.dumps({"id": pending["id"], "decision": "approve"})

@@ -162,8 +162,8 @@ check "lock is mapped to home" "[ \$(grep -c '^home ' $T/seen) = 2 ]"
 bash "$D/bin/omdroid-session" stop; bash "$D/bin/omdroid-session" restart; bash "$D/bin/omdroid-session" shutdown
 check "stop, restart and shutdown are written as such" "grep -q '^stop ' $T/seen && grep -q '^restart ' $T/seen && grep -q '^shutdown ' $T/seen"
 check "stop, restart and shutdown end the session through Hyprland's exit dispatcher (3 calls)" "[ \$(grep -c -F 'dispatch hl.dsp.exit()' $T/hyprctl.calls) = 3 ]"
-check "... and tell the root broker to end each time, never signal Hyprland while the dispatcher works" "[ \$(grep -c -F '[o]mdroid-rootd' $T/pkill.calls) = 3 ] && ! grep -q -- '-x Hyprland' $T/pkill.calls"
-check "home and lock never touch Hyprland or the broker" "[ \$(grep -c . $T/hyprctl.calls) = 3 ] && [ \$(grep -c . $T/pkill.calls) = 3 ]"
+check "the shared broker and Hyprland receive no signal when the dispatcher works" "[ ! -s $T/pkill.calls ]"
+check "home and lock never touch Hyprland or the broker" "[ \$(grep -c . $T/hyprctl.calls) = 3 ] && [ ! -s $T/pkill.calls ]"
 HYPRCTL_RC=1 bash "$D/bin/omdroid-session" stop
 check "when the exit dispatcher fails the guest falls back to SIGTERM on Hyprland" "grep -q -- '-TERM -x Hyprland' $T/pkill.calls"
 OMDROID_SESSION_END=term bash "$D/bin/omdroid-session" stop

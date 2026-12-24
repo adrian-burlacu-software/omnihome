@@ -34,6 +34,7 @@ tests=(
   "net-prep:bash $here/net-prep-test.sh"
   "ai-mode:bash $here/ai-mode-test.sh"
   "persistent-runs:python3 $here/test_persistent_runs.py"
+  "workspace-terminal:python3 $here/test_workspace_terminal.py"
   "prefix-state:python3 $here/prefix-state-test.py"
   "setup-cache:python3 $here/test_setup_cache.py"
   "complete-hook:bash $here/complete-hook-test.sh"

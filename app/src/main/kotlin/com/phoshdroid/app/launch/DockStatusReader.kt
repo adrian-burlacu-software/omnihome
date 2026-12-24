@@ -32,7 +32,14 @@ object DockStatusReader {
 
     fun read(context: Context): DockStatus =
         DockState.decide(
-            displays = readDisplays(context),
+            displays = if (!com.phoshdroid.app.WorkspaceRouting.phone(context)) readDisplays(context)
+            else WorkspacePolicy.screens(readDisplays(context)) { id ->
+                context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS) &&
+                    runCatching {
+                        checkNotNull(context.getSystemService(android.app.ActivityManager::class.java)).isActivityStartAllowedOnDisplay(context, id,
+                            android.content.Intent(context, com.termux.x11.MainActivity::class.java))
+                    }.getOrDefault(false)
+            },
             inputs = readInputs(context),
             deskMode = deskMode(context),
         )
@@ -96,7 +103,9 @@ object DockStatusReader {
                     } ?: continue
                 devices +=
                     InputDeviceInfo(
-                        isVirtual = device.isVirtual,
+                        // One UI exposes an internal mouse/touchpad even on the closed Fold.
+                        // A Mi Pad keyboard case, in contrast, can be marked internal.
+                        isVirtual = device.isVirtual || (WorkspacePolicy.fold(android.os.Build.MODEL) && !device.isExternal),
                         sources = device.sources,
                         keyboardType = device.keyboardType,
                     )

@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".WorkspaceEntryActivity" android:exported="true"
+            android:noHistory="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".WorkspaceTerminalActivity" android:exported="false"
+            android:taskAffinity="${applicationId}.terminal" android:launchMode="singleTask"
+            android:theme="@style/Theme.TensorFold" android:windowSoftInputMode="adjustResize"
+            android:configChanges="screenSize|screenLayout|smallestScreenSize|orientation|density|uiMode" />
+        <service android:name=".proot.TerminalService" android:exported="false"
+            android:foregroundServiceType="specialUse" />
+    </application>
+</manifest>

@@ -120,6 +120,7 @@ class DockMonitor(
         last = status
         signature = signatureOf(status)
         lastInputsDump = inputsDump
+        WorkspaceRouting.evaluate(app, status)
         if (!first && !changed) {
             if (inputsChanged) {
                 Log.i(TAG, "dock: inputs $inputsDump ($reason)")
@@ -158,7 +159,7 @@ class DockMonitor(
         }
         applyUiMode(status)
 
-        if (!relaunch || !displayChanged) return
+        if (WorkspaceRouting.phone(app) || !relaunch || !displayChanged) return
         if (!ProotService.isDesktopRunning()) return
         if (status.docked) {
             moveSession(status)
@@ -190,6 +191,7 @@ class DockMonitor(
                     keyboard = status.keyboard,
                     diagonalInches = diagonal,
                     thresholdInches = threshold,
+                    requested = WorkspaceRouting.mode(app, status),
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "dock: ui write failed: ${e.message}")
@@ -263,6 +265,7 @@ class DockMonitor(
                 .putExtra("phoshdroid_bottom_padding_px", 0)
         try {
             val onDisplay = DisplayLaunch.start(app, intent, displayId)
+            if (onDisplay) WorkspaceRouting.verify(app, displayId)
             Log.i(
                 TAG,
                 if (onDisplay) {

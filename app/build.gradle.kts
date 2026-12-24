@@ -60,7 +60,10 @@ android {
     buildFeatures.buildConfig = true
 
     defaultConfig {
-        applicationId = "com.phoshdroid.app"
+        // Xlorie also reads defaultConfig.applicationId when building its connection broadcast.
+        val preview = providers.gradleProperty("foldPreview").orNull == "true"
+        applicationId = if (preview) "com.phoshdroid.fold" else "com.phoshdroid.app"
+        manifestPlaceholders["workspaceLabel"] = if (preview) "Omdroid Fold" else "@string/app_name"
         minSdk = 31
         targetSdk = 35
         versionCode = 39
@@ -1186,6 +1189,7 @@ dependencies {
 
     // Termux modules
     implementation(project(":terminal-emulator"))
+    implementation(project(":terminal-view"))
     implementation(project(":termux-shared"))
     // termux-x11-app converted to library module so we can embed it in the same APK
     implementation(project(":termux-x11-app"))

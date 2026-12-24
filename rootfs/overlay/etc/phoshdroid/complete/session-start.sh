@@ -94,4 +94,29 @@ else
     say "clipboard: bridge off (switch)"
 fi
 
+
+# A normal Foot window still opens its own shell. This entry deliberately borrows
+# the service-owned terminal and detaches when its window closes.
+apps="$HOME/.local/share/applications"
+mkdir -p "$apps"
+cat > "$apps/omdroid-phone-terminal.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Phone Terminal
+Comment=Attach to the running Omdroid shell
+Exec=foot -T "Phone Terminal" python3 /etc/phoshdroid/complete/workspace-pty.py --attach
+Icon=utilities-terminal
+Categories=System;TerminalEmulator;
+DESKTOP
+
+cat > "$apps/omdroid-follow-agent.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Follow Agent
+Comment=Read the current Agent run and keep approvals on the phone
+Exec=foot -T "Follow Agent" python3 /etc/phoshdroid/complete/follow-agent.py
+Icon=utilities-terminal
+Categories=System;Utility;
+DESKTOP
+
 exit 0

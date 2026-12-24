@@ -37,7 +37,7 @@ fi
 # install only rewrites /etc/phoshdroid. chmod because the overlay sync only
 # marks .sh and .py files executable and the client has no suffix. Nothing is
 # linked when the client is absent, so a dangling sudo never appears on PATH.
-if [ -f /etc/phoshdroid/sudo ]; then
+if [ "${OMDROID_ATTACH:-0}" != 1 ] && [ -f /etc/phoshdroid/sudo ]; then
     chmod 755 /etc/phoshdroid/sudo 2>/dev/null
     mkdir -p /usr/local/bin 2>/dev/null
     ln -sfn /etc/phoshdroid/sudo /usr/local/bin/sudo 2>/dev/null ||
@@ -75,7 +75,7 @@ PROXY_SCRIPT="/etc/phoshdroid/ai/qwen-demo-server.py"
 # (nothing else is exported) and arg= (one llama-server argument per line, in order).
 ENGINE_CONF="$HOME/.config/omdroid/ai-engine"
 BACKEND="tensorfold"
-ENGINE_PORT=8080
+ENGINE_PORT=${OMDROID_ENGINE_PORT:-8080}
 LLAMA_ARGS=()
 LLAMA_ENV=()
 if [ -f "$ENGINE_CONF" ]; then
@@ -471,7 +471,7 @@ fi
 # The proxy also listens on a unix socket in the session runtime dir, the only transport a guest
 # client can use on the phone; the TCP listener on 8081 stays for the desktop guest and the app.
 PROXY_SOCKET="${XDG_RUNTIME_DIR:-/run/user/1000}/omdroid-proxy.sock"
-PROXY_ARGS=(--port 8081 --engine "$ENGINE_CLIENT" --unix-socket "$PROXY_SOCKET")
+PROXY_ARGS=(--port "${OMDROID_PROXY_PORT:-8081}" --engine "$ENGINE_CLIENT" --unix-socket "$PROXY_SOCKET")
 # A host predating reconnectable runs has no independent run credential.
 RUN_TOKEN="${XDG_RUNTIME_DIR:-/run/user/1000}/omdroid-run.token"
 if [ -f "$RUN_TOKEN" ]; then
@@ -625,7 +625,7 @@ while :; do
                 --no-pack \
                 --max-context 2048 \
                 --host 127.0.0.1 \
-                --port 8080
+                --port "$ENGINE_PORT"
         ) >&4 2>&1 &
     fi
     ENGINE_PID=$!

@@ -229,13 +229,20 @@ object GuestRuntimeAccess {
 
     /** Invoked only by the explicit factory-reset confirmation. */
     fun reset(context: Context) {
-        accessGate.beginMutation()
+        val preparation = com.phoshdroid.app.proot.WorkspaceResources.preparation
+        check(preparation.tryLock()) { "Wait for the workspace to finish starting" }
         try {
-            ProotService.stopAndAwait(context)
-            state(context).roots.reset()
-            retryRequested = false
+            check(!ProotService.phoneRunning()) { "Close Agent and Terminal before resetting the shared Linux home" }
+            accessGate.beginMutation()
+            try {
+                ProotService.stopAndAwait(context)
+                state(context).roots.reset()
+                retryRequested = false
+            } finally {
+                accessGate.endMutation()
+            }
         } finally {
-            accessGate.endMutation()
+            preparation.unlock()
         }
     }
 

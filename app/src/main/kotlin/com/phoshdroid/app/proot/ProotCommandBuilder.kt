@@ -21,13 +21,15 @@ class ProotCommandBuilder(
     private val prefixDir: String,
     private val distroName: String,
     private val filesDir: String? = null,
+    private val runtimeName: String = "omarchy-runtime",
+    private val joining: Boolean = false,
 ) {
     private val prootPath = "$nativeLibDir/libproot.so"
     private val rootfsDir get() = "$prefixDir/var/lib/proot-distro/installed-rootfs/$distroName"
     private val fakeProc get() = "$rootfsDir/etc/phoshdroid/fake-proc"
 
     /** The guest's XDG_RUNTIME_DIR, bound below; the Wayland socket lives here. */
-    val runtimeDir: String get() = "$prefixDir/tmp/omarchy-runtime"
+    val runtimeDir: String get() = "$prefixDir/tmp/$runtimeName"
 
     /** App-private agent storage outside the rootfs, bound only into headless agent sessions. */
     val agentStorage: AgentStorageLayout
@@ -248,6 +250,7 @@ class ProotCommandBuilder(
                 // proot's ELF loader — must be executable (in nativeLibDir)
                 "PROOT_LOADER" to "$nativeLibDir/libproot-loader.so",
             )
+        if (joining) env["OMDROID_ATTACH"] = "1"
         env.putAll(gpuEnvironment(gpu, mesa))
         env["OMDROID_GPU"] = gpu.value
         env["OMDROID_GPU_SOURCE"] = gpuSource
@@ -303,6 +306,11 @@ class ProotCommandBuilder(
                 "TMPDIR" to "/tmp",
                 "PROOT_LOADER" to "$nativeLibDir/libproot-loader.so",
             )
+        env["PROOT_L2S_DIR"] = ProotLinkStorage.directory(File(rootfsDir)).path
+        val endpoints = com.phoshdroid.app.ai.TensorFoldEndpoints
+        env["OMDROID_PROXY_PORT"] = endpoints.proxyPort.toString()
+        env["OMDROID_ENGINE_PORT"] = endpoints.enginePort.toString()
+        if (joining) env["OMDROID_ATTACH"] = "1"
         env.putAll(gpuEnvironment(gpu, mesa) - "HYPRLAND_ANDROID_DMABUF")
         env["OMDROID_GPU"] = gpu.value
         env["OMDROID_GPU_SOURCE"] = gpuSource

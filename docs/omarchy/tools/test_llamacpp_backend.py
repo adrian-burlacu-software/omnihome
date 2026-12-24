@@ -1308,8 +1308,7 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
                 .replace(GOLDEN_SOCKET, socket_path))
         (home / ".config/omdroid/ai-engine").write_text(text)
         script = stage / "omdroid-ai.sh"
-        script.write_text(script.read_text().replace("--port 8081", "--port %d" % proxy_port))
-        env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8",
+        env = {"OMDROID_PROXY_PORT": str(proxy_port), "HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8",
                "QEMU_LD_PREFIX": str(SYSROOT), "GGML_MOE_STATS": "1"}
         proc = subprocess.Popen(["bash", str(script)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 start_new_session=True)
@@ -1406,8 +1405,7 @@ class RealLlamaServerThroughTheRealScript(unittest.TestCase):
             .replace("port=" + GOLDEN_PORT, "port=%d" % port).replace(GOLDEN_SOCKET, socket_path).rstrip("\n")
             + "\narg=--override-kv\narg=qwen4exp.context_length=int:4096\n")
         script = stage / "omdroid-ai.sh"
-        script.write_text(script.read_text().replace("--port 8081", "--port %d" % proxy_port))
-        env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8",
+        env = {"OMDROID_PROXY_PORT": str(proxy_port), "HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8",
                "QEMU_LD_PREFIX": str(SYSROOT)}
         log = home / ".local/state/omdroid/ai.log"
         ui_log = home / ".local/state/omdroid/ai-ui.log"

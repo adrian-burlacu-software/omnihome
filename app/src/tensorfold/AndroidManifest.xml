@@ -9,6 +9,12 @@
     <application
         android:theme="@style/Theme.TensorFold"
         tools:replace="android:theme">
+        <activity android:name=".TensorFoldActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".LauncherActivity"
             tools:node="remove" />

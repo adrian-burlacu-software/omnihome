@@ -105,7 +105,6 @@ class TensorFoldLaunchDecisionTest {
                 selectedModel = null,
                 startInProgress = false,
                 headlessSessionRunning = false,
-                desktopSessionRunning = false,
                 availMemBytes = gib(10.0),
                 totalMemBytes = gib(12.0),
             )
@@ -120,7 +119,6 @@ class TensorFoldLaunchDecisionTest {
                 selectedModel = model9b,
                 startInProgress = true,
                 headlessSessionRunning = false,
-                desktopSessionRunning = false,
                 availMemBytes = gib(10.0),
                 totalMemBytes = gib(12.0),
             ),
@@ -131,7 +129,6 @@ class TensorFoldLaunchDecisionTest {
                 selectedModel = model9b,
                 startInProgress = false,
                 headlessSessionRunning = true,
-                desktopSessionRunning = false,
                 availMemBytes = gib(10.0),
                 totalMemBytes = gib(12.0),
             ),
@@ -145,14 +142,12 @@ class TensorFoldLaunchDecisionTest {
                 selectedModel = model9b,
                 startInProgress = false,
                 headlessSessionRunning = false,
-                desktopSessionRunning = false,
                 availMemBytes = gib(4.9),
                 totalMemBytes = gib(12.0),
                 confirmLowRam = false,
             )
         val confirm = assertInstanceOf(TensorFoldStartAction.ConfirmLowRam::class.java, action)
         assertEquals(model9b, confirm.model)
-        assertFalse(confirm.stopDesktopFirst)
         assertTrue(confirm.check.message.contains("Qwen3.5-9B"))
     }
 
@@ -163,12 +158,11 @@ class TensorFoldLaunchDecisionTest {
                 selectedModel = model9b,
                 startInProgress = false,
                 headlessSessionRunning = false,
-                desktopSessionRunning = false,
                 availMemBytes = gib(4.9),
                 totalMemBytes = gib(12.0),
                 confirmLowRam = true,
             )
-        assertEquals(TensorFoldStartAction.Start(model = model9b, stopDesktopFirst = false), action)
+        assertEquals(TensorFoldStartAction.Start(model = model9b), action)
     }
 
     @Test
@@ -178,7 +172,6 @@ class TensorFoldLaunchDecisionTest {
                 selectedModel = model27b,
                 startInProgress = false,
                 headlessSessionRunning = false,
-                desktopSessionRunning = false,
                 availMemBytes = gib(8.0),
                 totalMemBytes = gib(12.0),
                 confirmLowRam = true,
@@ -189,31 +182,27 @@ class TensorFoldLaunchDecisionTest {
     }
 
     @Test
-    fun `start launches directly when RAM passes and desktop is not running`() {
+    fun `start launches directly when RAM passes`() {
         val action =
             TensorFoldLaunchDecision.decideStart(
                 selectedModel = model9b,
                 startInProgress = false,
                 headlessSessionRunning = false,
-                desktopSessionRunning = false,
                 availMemBytes = gib(8.0),
                 totalMemBytes = gib(12.0),
             )
-        assertEquals(TensorFoldStartAction.Start(model = model9b, stopDesktopFirst = false), action)
+        assertEquals(TensorFoldStartAction.Start(model = model9b), action)
     }
 
     @Test
-    fun `start requests stopping desktop first when desktop session is running`() {
-        val action =
-            TensorFoldLaunchDecision.decideStart(
-                selectedModel = model9b,
-                startInProgress = false,
-                headlessSessionRunning = false,
-                desktopSessionRunning = true,
-                availMemBytes = gib(8.0),
-                totalMemBytes = gib(12.0),
-            )
-        assertEquals(TensorFoldStartAction.Start(model = model9b, stopDesktopFirst = true), action)
+    fun `chat bridge and engine stay on their own application ports`() {
+        val preview = com.phoshdroid.app.BuildConfig.APPLICATION_ID == "com.phoshdroid.fold"
+        val proxy = if (preview) 18081 else 8081
+        val engine = if (preview) 18080 else 8080
+        val otherProxy = if (preview) 8081 else 18081
+        assertEquals("http://127.0.0.1:$engine/v1/models", TensorFoldEndpoints.ENGINE_MODELS_URL)
+        assertEquals("http://127.0.0.1:$proxy/api/status", TensorFoldEndpoints.CHAT_PROXY_STATUS_URL)
+        assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:$otherProxy/"))
     }
 
     @Test
@@ -223,7 +212,6 @@ class TensorFoldLaunchDecisionTest {
                 selectedModel = model9b,
                 startInProgress = false,
                 headlessSessionRunning = false,
-                desktopSessionRunning = false,
                 availMemBytes = gib(10.0),
                 totalMemBytes = gib(12.0),
                 installedPaths = emptySet(),
@@ -241,7 +229,6 @@ class TensorFoldLaunchDecisionTest {
                 selectedModel = model2b,
                 startInProgress = false,
                 headlessSessionRunning = false,
-                desktopSessionRunning = false,
                 availMemBytes = gib(10.0),
                 totalMemBytes = gib(12.0),
                 installedPaths = setOf(model9b.path),
@@ -257,13 +244,12 @@ class TensorFoldLaunchDecisionTest {
                 selectedModel = model9b,
                 startInProgress = false,
                 headlessSessionRunning = false,
-                desktopSessionRunning = false,
                 availMemBytes = gib(8.0),
                 totalMemBytes = gib(12.0),
                 installedPaths = setOf(model9b.path),
                 catalogueModels = listOf(model2b, model9b),
             )
-        assertEquals(TensorFoldStartAction.Start(model = model9b, stopDesktopFirst = false), action)
+        assertEquals(TensorFoldStartAction.Start(model = model9b), action)
     }
 
     @Test
@@ -338,14 +324,14 @@ class TensorFoldLaunchDecisionTest {
 
     @Test
     fun `chat URL guard only allows the exact chat origin`() {
-        assertTrue(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:8081"))
-        assertTrue(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:8081/"))
-        assertTrue(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:8081/api/v1/runs"))
+        assertTrue(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:${TensorFoldEndpoints.proxyPort}"))
+        assertTrue(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:${TensorFoldEndpoints.proxyPort}/"))
+        assertTrue(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:${TensorFoldEndpoints.proxyPort}/api/v1/runs"))
         assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://localhost:8081/chat"))
         assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:8080"))
         assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1"))
-        assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://untrusted@127.0.0.1:8081/"))
-        assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:8081@evil.example/"))
+        assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://untrusted@127.0.0.1:${TensorFoldEndpoints.proxyPort}/"))
+        assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:${TensorFoldEndpoints.proxyPort}@evil.example/"))
         assertFalse(TensorFoldEndpoints.isAllowedChatUrl("https://example.com"))
         assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://192.168.1.10:8081"))
         assertFalse(TensorFoldEndpoints.isAllowedChatUrl("file:///etc/passwd"))

@@ -69,9 +69,7 @@ fi
 # logout does: Hyprland exits (its own exit dispatcher, the orderly path; SIGTERM only when that
 # fails. Hyprland also crashes at exit now and then on either path, see r11-completeness.md), cage and
 # dbus-run-session follow, the session script ends and proot exits by itself. The fake-root broker is
-# a second proot that the host cannot reliably stop by signal (it survived SIGKILL on the device), so
-# its python program is told to end too, and proot leaves with it. Signalling proot from the app did
-# not end the guest on the device (r11 phase 3), so the host does that only as a fallback.
+# owned by the workspace and survives a desktop logout.
 if [ "$action" != home ]; then
     how=exit
     if [ "${OMDROID_SESSION_END:-exit}" = exit ] && hyprctl dispatch 'hl.dsp.exit()' > /dev/null 2>&1; then
@@ -80,7 +78,6 @@ if [ "$action" != home ]; then
         how=SIGTERM
         pkill -TERM -x Hyprland 2> /dev/null
     fi
-    pkill -TERM -f '[o]mdroid-rootd.py' 2> /dev/null
-    echo "$(date +%T) $action ending the session: Hyprland $how, root broker told to end" >> "$log" 2> /dev/null
+    echo "$(date +%T) $action ending the session: Hyprland $how" >> "$log" 2> /dev/null
 fi
 exit 0

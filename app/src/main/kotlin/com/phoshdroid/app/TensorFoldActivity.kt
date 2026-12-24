@@ -1,5 +1,9 @@
 package com.phoshdroid.app
 
+import com.phoshdroid.app.launch.PhoneGuest
+import com.phoshdroid.app.launch.SessionKind
+import com.phoshdroid.app.proot.WorkspaceResources
+import kotlinx.coroutines.sync.withLock
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
@@ -138,7 +142,7 @@ import java.util.Locale
 /**
  * Headless TensorFold entry point: boots the guest via `/etc/phoshdroid/ai/omdroid-ai.sh` without
  * cage, Hyprland or Quickshell, enforces the free-RAM gate, shows a model picker from `models.json`,
- * displays startup progress states, and presents the local chat page (`http://127.0.0.1:8081`) in
+ * displays startup progress states, and presents the local chat page at the configured loopback origin in
  * a WebView once the engine is answering.
  */
 class TensorFoldActivity : AppCompatActivity() {
@@ -443,6 +447,7 @@ class TensorFoldActivity : AppCompatActivity() {
             },
         )
 
+        if (BuildConfig.FLAVOR == "omdroid") WorkspaceBar.install(this, rootContainer)
         observeHeadlessExits()
         observeDownloadState()
         syncEntryState()
@@ -1594,7 +1599,6 @@ class TensorFoldActivity : AppCompatActivity() {
                 selectedModel = selectedModel(),
                 startInProgress = startInProgress,
                 headlessSessionRunning = ProotService.isHeadlessRunning(),
-                desktopSessionRunning = ProotService.isDesktopRunning(),
                 availMemBytes = availBytes,
                 totalMemBytes = totalBytes,
                 confirmLowRam = confirmLowRam,
@@ -1645,7 +1649,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 showLowRamConfirmation(decision.check.message)
             }
             is TensorFoldStartAction.Start -> {
-                launchHeadlessSession(decision.model, decision.stopDesktopFirst)
+                launchHeadlessSession(decision.model)
             }
         }
     }
@@ -1673,7 +1677,6 @@ class TensorFoldActivity : AppCompatActivity() {
 
     private fun launchHeadlessSession(
         model: ModelEntry,
-        stopDesktopFirst: Boolean,
     ) {
         val pageCheck = PageSizeGuard.decide(model.backend, pageSizeBytes(), model.name)
         if (pageCheck is PageSizeDecision.Refused) {
@@ -1698,57 +1701,56 @@ class TensorFoldActivity : AppCompatActivity() {
         activeJob =
             lifecycleScope.launch {
                 try {
-                    if (stopDesktopFirst || ProotService.hasLiveProcesses()) {
-                        showProgress(
-                            detail = getString(R.string.tf_progress_stopping_desktop),
-                        )
-                        withContext(Dispatchers.IO) {
-                            ProotService.stopAndAwait(applicationContext, PREVIOUS_SESSION_STOP_TIMEOUT_MS)
+                    WorkspaceResources.preparation.withLock {
+                        val prepared = withContext(Dispatchers.IO) {
+                            ProotService.awaitVacant(SessionKind.AI, PREVIOUS_SESSION_STOP_TIMEOUT_MS)
+                            if (BuildConfig.FLAVOR == "omdroid") {
+                                PhoneGuest.prepare(applicationContext)
+                                chatPage = checkNotNull(PhoneGuest.page)
+                                true
+                            } else false
+                        } || prepareGuestEnvironment()
+                        if (!prepared) {
+                            startInProgress = false
+                            hideSplash()
+                            updateSessionBar(starting = false, headlessRunning = false)
+                            renderModelRows()
+                            return@launch
                         }
-                    }
 
-                    val prepared = prepareGuestEnvironment()
-                    if (!prepared) {
-                        startInProgress = false
-                        hideSplash()
-                        updateSessionBar(starting = false, headlessRunning = false)
-                        renderModelRows()
-                        return@launch
-                    }
-
-                    val tmpDir = File(prefixDir(), "tmp")
-                    withContext(Dispatchers.IO) {
-                        SessionPrep(tmpDir).prepare(keepXServer = true)
-                        RootBrokerToken.writeFresh(File(tmpDir, "omarchy-runtime"))
-                        chatSessionKey = AgentRunToken.writeFresh(File(tmpDir, "omarchy-runtime"))
-                        GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
-                            ensureAgentModelsMigrated(root)
-                            AiModelFile(root).write(model.path)
-                            // The backend travels as ai-engine: written for llama.cpp, deleted for TensorFold,
-                            // whose guest path is then exactly the one it had before the file existed.
-                            val engineFile = AiEngineFile(root)
-                            when (model.backend) {
-                                InferenceBackend.TENSORFOLD -> {
-                                    if (!engineFile.clear()) android.util.Log.w(TAG, "tensorfold: could not delete ai-engine")
-                                }
-                                InferenceBackend.LLAMACPP -> {
-                                    val launch = LlamaServerLaunch.build(model, pickLoopbackPort(), llamaThreadPlan())
-                                    engineFile.write(launch)
-                                    android.util.Log.i(TAG, "tensorfold: wrote ai-engine port=${launch.port} args=${launch.args}")
+                        val tmpDir = File(prefixDir(), "tmp")
+                        withContext(Dispatchers.IO) {
+                            SessionPrep(tmpDir, "omdroid-agent").prepare(keepXServer = true, sharedLive = ProotService.hasLiveProcesses())
+                            chatSessionKey = AgentRunToken.writeFresh(File(tmpDir, "omdroid-agent"))
+                            GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
+                                ensureAgentModelsMigrated(root)
+                                AiModelFile(root).write(model.path)
+                                // The backend travels as ai-engine: written for llama.cpp, deleted for TensorFold,
+                                // whose guest path is then exactly the one it had before the file existed.
+                                val engineFile = AiEngineFile(root)
+                                when (model.backend) {
+                                    InferenceBackend.TENSORFOLD -> {
+                                        if (!engineFile.clear()) android.util.Log.w(TAG, "tensorfold: could not delete ai-engine")
+                                    }
+                                    InferenceBackend.LLAMACPP -> {
+                                        val launch = LlamaServerLaunch.build(model, pickLoopbackPort(), llamaThreadPlan())
+                                        engineFile.write(launch)
+                                        android.util.Log.i(TAG, "tensorfold: wrote ai-engine port=${launch.port} args=${launch.args}")
+                                    }
                                 }
                             }
                         }
-                    }
-                    android.util.Log.i(TAG, "tensorfold: wrote ai-model=${model.path}, starting headless service")
+                        android.util.Log.i(TAG, "tensorfold: wrote ai-model=${model.path}, starting headless service")
 
-                    showProgress(
-                        detail = getString(R.string.tf_progress_starting_session),
-                    )
-                    ProotService.startHeadless(
-                        context = this@TensorFoldActivity,
-                        modelName = model.name,
-                        modelPath = model.path,
-                    )
+                        showProgress(
+                            detail = getString(R.string.tf_progress_starting_session),
+                        )
+                        ProotService.startHeadless(
+                            context = this@TensorFoldActivity,
+                            modelName = model.name,
+                            modelPath = model.path,
+                        )
+                    }
                     startInProgress = false
                     refreshMastheadModel()
                     updateSessionBar(starting = false, headlessRunning = true)
@@ -1760,7 +1762,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     android.util.Log.e(TAG, "tensorfold: start failed", e)
                     startInProgress = false
                     engineReady = false
-                    ProotService.stop(applicationContext)
+                    ProotService.stopAgent(applicationContext)
                     showFailure(
                         detail = "Startup failed: ${e.message ?: e.javaClass.simpleName}",
                         starting = false,
@@ -1838,7 +1840,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     engineReady = false
                     when (decision.reason) {
                         TensorFoldFailureReason.SESSION_EXITED -> {
-                            val code = ProotService.lastExitCode
+                            val code = ProotService.lastHeadlessExitCode
                             val headline =
                                 if (code != Int.MIN_VALUE) {
                                     getString(R.string.tf_error_exited, code)
@@ -1854,7 +1856,7 @@ class TensorFoldActivity : AppCompatActivity() {
                             )
                         }
                         TensorFoldFailureReason.TIMED_OUT -> {
-                            ProotService.stop(applicationContext)
+                            ProotService.stopAgent(applicationContext)
                             val tail = ProotService.lastHeadlessOutput.trim().ifEmpty { readAiLogTail() }
                             val base = getString(R.string.tf_error_timeout)
                             val detail = if (tail.isEmpty()) base else "$base\n\n$tail"
@@ -1911,11 +1913,10 @@ class TensorFoldActivity : AppCompatActivity() {
         startInProgress = false
         engineReady = false
         webViewLoadedForCurrentSession = false
-        ProotService.stop(applicationContext)
-        RootBrokerToken.clear(File(prefixDir(), "tmp/omarchy-runtime"))
+        ProotService.stopAgent(applicationContext)
         chatSessionKey = null
         chatPage = null
-        AgentRunToken.clear(File(prefixDir(), "tmp/omarchy-runtime"))
+        AgentRunToken.clear(File(prefixDir(), "tmp/omdroid-agent"))
         chatWebView.stopLoading()
         chatWebView.loadUrl("about:blank")
         chatWebView.visibility = View.GONE
@@ -3172,19 +3173,9 @@ internal object AgentRuntimeRecovery {
     }
 }
 
-/**
- * Generates and stores a fresh 256-bit per-session secret token for `omdroid-rootd.py` inside the
- * session's 0700 `XDG_RUNTIME_DIR` (`<prefix>/tmp/omarchy-runtime/omdroid-root.token`, mode 0600).
- *
- * Desktop launches wipe `omarchy-runtime` in `SessionPrep` without writing this file, so desktop
- * `sudo`/`fakeroot` keep their existing behaviour while headless Agent sessions require the token.
- */
-internal object RootBrokerToken : SessionToken("omdroid-root.token")
-
-/** Separate secret. A run subscriber never receives the broker credential. */
-internal object AgentRunToken : SessionToken("omdroid-run.token")
-
-internal open class SessionToken(val fileName: String) {
+/** A run subscriber never receives the separate workspace broker credential. */
+internal object AgentRunToken {
+    private const val fileName = "omdroid-run.token"
     private val secureRandom = SecureRandom()
 
     fun tokenFile(runtimeDir: File): File = File(runtimeDir, fileName)
@@ -3221,6 +3212,7 @@ internal open class SessionToken(val fileName: String) {
     }
 
     fun clear(runtimeDir: File) {
+        if (Files.isSymbolicLink(runtimeDir.toPath())) return
         val targetPath = tokenFile(runtimeDir).toPath()
         if (!Files.isSymbolicLink(targetPath)) {
             runCatching { Files.deleteIfExists(targetPath) }

@@ -74,10 +74,46 @@ this Hyprland build accepts.
 
 **The live scale (R11)** is a separate host-owned file; see section 12.
 
-## 5. Session start, in order
+## 5. Shared workspace and desktop startup
+
+The full app routes one launcher icon to Agent on phones and Samsung Fold panels,
+and to Desktop on tablets such as the Mi Pad 8 Pro. The standalone Agent retains
+its own launcher and headless image. The Fold preview is a separate installation
+(`-PfoldPreview=true`, `com.phoshdroid.fold`). It uses its own projects, models,
+document authority and guest. No files migrate across application IDs.
+
+Desktop, Agent and Phone Terminal have separate foreground service lifetimes.
+`WorkspaceResources.preparation` serializes first extraction and overlay selection
+through reservation of each workload. Only the first client syncs the scripts and
+pins the verified chat page. Later clients use the same confirmed root without
+recovery or managed payload swaps. A pending migration still needs an exclusive
+desktop boot with a fresh ready marker. An optional desktop update waits for a
+cold desktop start. Reset refuses active phone jobs. Surviving processes prevent
+reuse of their slot.
+
+All clients share the guest home and durable hard-link backing directory.
+Each binds a different private directory under `<prefix>/tmp` at
+`/run/user/1000`. Only the respective owner resets its directory.
+
+| Owner | Directory | Contents |
+| --- | --- | --- |
+| Desktop | `omarchy-runtime` | Wayland, shell readiness, plugins and IME |
+| Agent | `omdroid-agent` | Proxy, llama-server and one-time run credential |
+| Terminal | `omdroid-terminal` | Private PTY attachment socket |
+| Broker | `omdroid-work` | Workspace broker key |
+
+`TerminalService` owns a Termux emulator and a foreground PRoot shell.
+`complete/workspace-pty.py` keeps one interactive shell alive. The **Phone
+Terminal** entry in Omarchy opens a Foot client on `/tmp/omdroid-terminal/shell.sock`
+(mode 0600) with the latest 64 KiB of output and takes input. Ctrl+] or closing
+Foot returns input to the phone. **Take** on the phone also detaches Foot.
+Exit the shell to end the job. An ordinary Foot window belongs to Desktop.
+Android process death ends both kinds of shell and never replays commands.
+
+### Desktop start order
 
 1. Host: wipe `<prefix>/tmp/omarchy-runtime/` (it is `XDG_RUNTIME_DIR`: nothing in it is meant to
-   survive a session) and stale `<prefix>/tmp/proot-*` entries; keep the logs in `<prefix>/tmp`.
+   survive a desktop session). Clean stale PRoot and broker entries only on an idle root. Keep logs and a live X server.
 2. Host: start the X server, synchronize the guest time zone from Android (section 14), write
    `/etc/resolv.conf` from the default network's own IPv4 resolvers (the VPN's list while one is
    up, public fallbacks after them; `docs/omarchy/guest-dns.md`), then
@@ -118,28 +154,20 @@ not work under proot) and `su`/`run0`/`pkexec` cannot help, but 70 of Omarchy's 
 `/usr/share/omarchy/bin` call `sudo` — `omarchy-pkg-add`, `omarchy-pkg-remove`,
 `omarchy-refresh-pacman`, timezone, and the `sudo pacman|tee|sed|rm|cp|mkdir|env` uses inside them.
 
-- **Host**: `ProotService` starts a SECOND proot as part of the session: the login command with
-  exactly three differences — `-0` (fake root) instead of `-i 1000:1000`, `-w /root`, and
-  `/usr/bin/python3 /etc/phoshdroid/omdroid-rootd.py` as the program. Same rootfs, same binds,
-  same `--kill-on-exit`, so both proots see `<prefix>/tmp` as `/tmp`. It stops with the session.
-  The headless agent session (`ai/omdroid-ai.sh`) gets the same broker, started the same way
-  before its guest: its command differs from the headless command by the same three things, its
-  environment is the headless session's, and it stops when that session stops, is replaced or
-  ends on its own.
-- **Start**: Desktop sessions defer starting the fake-root broker until the first
-  `sudo` / `fakeroot` request touches `<prefix>/tmp/omdroid-root/wake` (watched while
-  `<prefix>/tmp/omdroid-root/watcher` is present), pass `--idle-timeout 300`, and
-  reclaim an idle broker on `onTrimMemory` / `onLowMemory`; headless Agent sessions
-  continue to start the broker eagerly before the guest.
-  Logs: `session: root-broker started`, `session: root-broker deferred (starts on demand)`,
-  and `session: root-broker exited <code>` under logcat tag
-  `ProotService`; the broker's own output is mirrored to `<prefix>/tmp/root-broker.log`.
-  A broker that is missing or dies changes nothing else: the desktop and the session lifecycle
-  never depend on it.
+- **Host**. All clients use one authenticated PRoot broker running
+  `/usr/bin/python3 /etc/phoshdroid/omdroid-rootd.py` under `-0` in `/root`.
+  `WorkspaceResources` writes one random token into the broker and client runtime
+  directories as `omdroid-root.token` (0600). The broker requires this token and
+  checks peer credentials. Attachment never rotates it. The WebView gets a
+  different, single-use handoff for run control.
+- **Start**. Agent wakes the broker eagerly. Desktop and Terminal use the shared
+  `omdroid-root/watcher` and `wake` files for lazy startup. An idle broker may
+  exit after five minutes. Android releases the broker on the last detach.
+  The `ProotService` log records lifecycle events without logging request bodies.
 - **Socket**: `/tmp/omdroid-root/sock` in the guest (directory 0700, socket 0600), one request per
   connection, concurrent connections allowed. One line per request in
   `/tmp/omdroid-root/rootd.log`: time, `argv[0]`, exit code. It is outside the runtime dir, so the
-  host removes a leftover socket before every session (`SessionPrep`, the log stays); a broker
+  host removes a leftover socket on cold start (`SessionPrep`, the log stays); a broker
   that is told to end removes its own socket while the path is still its own, and a new broker
   unlinks the path before it binds. Peers other than the app's own uid are refused.
 - **Guest**: `/etc/phoshdroid/sudo` is linked to `/usr/local/bin/sudo` at image time (both image
@@ -173,13 +201,25 @@ A monitor appearing is a dock; it going away is an undock. Neither is a reason t
 session (section 3 keeps a live size change alive too), and neither is a reason to lose an open
 window.
 
-**Who decides.** The host: `app/src/main/kotlin/com/phoshdroid/app/launch/DockState.kt` is the
+**Phone and Fold.** When automatic opening is enabled, a single public, launchable
+presentation display takes priority. Otherwise a Fold needs an inner panel at
+least 600 dp across its shorter dimension, aspect ratio below 1.65, an app window
+at least 600 dp wide, an external alphabetic keyboard and an external mouse or
+touchpad. Internal One UI pointer sources do not count. Locked devices defer launch.
+A background process may offer a notification when permitted. A manually dismissed
+desktop stays dismissed until another attachment or a manual request. Losing the
+target hides an automatically opened desktop without closing its windows. A late
+boot must stay hidden. A visible X surface, matching display and connected client
+confirm placement before settings controls move. DeX and unknown Samsung desktop
+mode leave global pointer routing to Android. The explicit UI pin always wins.
+
+**Tablet policy.** The host: `app/src/main/kotlin/com/phoshdroid/app/launch/DockState.kt` is the
 pure dock rule — an external, non-default display docks the device, presentation displays first,
 public before private — and that rule alone places the desktop. Android's `UI_MODE_TYPE_DESK` is
 reported in the `dock:` log line but never docks on its own (a charging stand sets it, and flipping
 the phone to the desktop layout with no monitor attached would be a regression).
 
-**The UI mode file.** The host owns `~/.config/omdroid/ui` in the guest
+**The tablet UI mode file.** The host owns `~/.config/omdroid/ui` in the guest
 (`<rootfs>/home/omarchy/.config/omdroid/ui`) and writes `desktop` only while a physical alphabetic
 keyboard is attached AND the built-in panel measures at least the threshold
 (`UiModePolicy`, default 6.5", a settings choice of 6.0-8.0"). The measurement is the built-in
@@ -303,7 +343,19 @@ or `lorie: renderer path legacy (<reason>)`. The legacy path uploads the whole f
 `glTexSubImage2D` on every damaged frame and keeps a duplicate `LorieBuffer`, so a `legacy` line in
 logcat means a 24 MiB per-frame cost on a 3200x1970 panel.
 
-**Who decides.** The host: `launch/GpuMode.kt`, `GpuModeRule.resolve(preference, kgslUsable)`. The
+**Phone and Fold.** When automatic opening is enabled, a single public, launchable
+presentation display takes priority. Otherwise a Fold needs an inner panel at
+least 600 dp across its shorter dimension, aspect ratio below 1.65, an app window
+at least 600 dp wide, an external alphabetic keyboard and an external mouse or
+touchpad. Internal One UI pointer sources do not count. Locked devices defer launch.
+A background process may offer a notification when permitted. A manually dismissed
+desktop stays dismissed until another attachment or a manual request. Losing the
+target hides an automatically opened desktop without closing its windows. A late
+boot must stay hidden. A visible X surface, matching display and connected client
+confirm placement before settings controls move. DeX and unknown Samsung desktop
+mode leave global pointer routing to Android. The explicit UI pin always wins.
+
+**Tablet policy.** The host: `launch/GpuMode.kt`, `GpuModeRule.resolve(preference, kgslUsable)`. The
 preference is Settings -> Graphics (`gpu_mode` in the `phoshdroid_prefs` store): `auto` (default and
 the value of anything unknown), `kgsl` or `software`. `auto` picks `kgsl` when `/dev/kgsl-3d0`
 exists and this app can read and write it, else `software`. An explicit `kgsl` or `software` is
@@ -447,10 +499,10 @@ systemd or `uwsm`, absent here) are mapped onto one request channel.
   A request is ignored when no session is running.
 - **Actions.** `stop` (Logout): end the guest, show the session-ended screen (exit 0). `restart`
   (Reboot): end the guest, then the launcher starts a fresh session (`session_restart` extra, the START
-  path of `LaunchDecision`). `shutdown`: end the guest and remove the app's tasks and process (the X
-  server lives in it). `home` (Suspend, Lock): the Android home screen comes up, the session keeps
+  path of `LaunchDecision`). `shutdown` closes Desktop and returns to the phone when
+  other jobs remain. With no phone jobs it removes the app tasks. `home` (Suspend, Lock): the Android home screen comes up, the session keeps
   running; Android owns locking and sleeping. None of them retries (`SessionExit.shouldRetry` is not
-  consulted for a requested end). The guest ends itself once the host has acknowledged: `omdroid-session` calls Hyprland's exit dispatcher (`hyprctl dispatch 'hl.dsp.exit()'`; the orderly path; SIGTERM only when that fails. Hyprland also segfaults at exit now and then on either path, which the launcher reports as exit 139 on an exit from inside, see `r11-completeness.md`) and tells the fake-root broker's python program to end, and proot exits by itself. The host waits 10 s for the guest process to die, and only then signals it (SIGTERM, then SIGKILL, 3 s each): on the device a signal to the session proot did not end the guest, and the broker proot outlived SIGKILL. A request is finished exactly once, by the monitor thread or by the request thread, whichever sees the exit first. `OMDROID_SESSION_END=term` (session.env) skips the dispatcher. Log lines (tag `Phoshdroid`): `session: request <ACTION>`,
+  consulted for a requested end). The guest ends itself once the host has acknowledged: `omdroid-session` calls Hyprland's exit dispatcher (`hyprctl dispatch 'hl.dsp.exit()'`; the orderly path; SIGTERM only when that fails. Hyprland also segfaults at exit now and then on either path, which the launcher reports as exit 139 on an exit from inside, see `r11-completeness.md`) and its own proot exits. It leaves the broker to the workspace. The host waits 10 s for the guest process to die, and only then signals it (SIGTERM, then SIGKILL, 3 s each): on the device a signal to the session proot did not end the guest, and the broker proot outlived SIGKILL. A request is finished exactly once, by the monitor thread or by the request thread, whichever sees the exit first. `OMDROID_SESSION_END=term` (session.env) skips the dispatcher. Log lines (tag `Phoshdroid`): `session: request <ACTION>`,
   `session: request <ACTION>: guest process ended by itself|after SIGTERM|after SIGKILL`, `session: root-broker stopped (<outcome>)` or `session: root-broker still alive after SIGKILL`, `launch: session ended by request
   <ACTION>`, `launch: restart requested by the guest`; guest `/tmp/omdroid-session.log`: time, action,
   acknowledgement delay, taken yes/no.
@@ -1180,8 +1232,11 @@ same mutation gate used by model downloads and reset.
 
 The headless service owns the proxy. A worker in that proxy owns each accepted
 turn. Closing or recreating the WebView and changing chats only detach observers.
-The phone keeps voice input and playback tied to its visible UI. Switching the
-whole guest to Desktop still stops the headless session in this version.
+The phone keeps voice input and playback tied to its visible UI. Opening,
+hiding, restarting or closing Desktop leaves the Agent process and its
+pending approvals alone. Browser opens HTTP(S) links in Android, outside the
+chat WebView. The preview sets `OMDROID_PROXY_PORT=18081` and
+`OMDROID_ENGINE_PORT=18080` instead of the ordinary defaults of 8081 and 8080.
 
 **Session and compatibility.** After session preparation, Android writes an
 independent random 256-bit key to `$XDG_RUNTIME_DIR/omdroid-run.token` (0600).
@@ -1194,10 +1249,13 @@ Android pins the page and assets from the same APK or verified overlay that
 supplied the proxy. Only the host's in-memory document gets the
 `omdroid-runs-v1` meta element. The client sends its value in
 `X-Omdroid-Session` on same-origin API requests, with redirects disabled.
-The voice bridge is confined to `http://127.0.0.1:8081/`. Frames are blocked.
+The voice bridge is confined to the exact configured loopback proxy origin. Frames are blocked.
 Status and model probes remain accessible. On the private Unix socket a
 read-only observer may use `GET /api/v1/follow` for the active or most recent
-run and then query its run ID. Decisions and Stop always require the key.
+run and then query its run ID. The **Follow Agent** desktop entry reads this
+snapshot from `/tmp/omdroid-agent/omdroid-proxy.sock` and strips terminal control
+characters. It has no command or approval controls. Decisions and Stop always
+require the key.
 Without a host key the old stream and built-in page remain available and
 v1 is disabled. Legacy decision and stop routes cannot control v1 turns.
 
