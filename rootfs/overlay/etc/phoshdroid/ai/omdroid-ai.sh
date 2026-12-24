@@ -472,6 +472,11 @@ fi
 # client can use on the phone; the TCP listener on 8081 stays for the desktop guest and the app.
 PROXY_SOCKET="${XDG_RUNTIME_DIR:-/run/user/1000}/omdroid-proxy.sock"
 PROXY_ARGS=(--port 8081 --engine "$ENGINE_CLIENT" --unix-socket "$PROXY_SOCKET")
+# A host predating reconnectable runs has no independent run credential.
+RUN_TOKEN="${XDG_RUNTIME_DIR:-/run/user/1000}/omdroid-run.token"
+if [ -f "$RUN_TOKEN" ]; then
+    PROXY_ARGS+=(--run-token-file "$RUN_TOKEN")
+fi
 if [ "$BACKEND" = "llamacpp" ]; then
     PROXY_ARGS+=(--engine-control "$ENGINE_CONTROL" --engine-idle-timeout "$ENGINE_IDLE_TIMEOUT")
     if [ -n "$ENGINE_KV_DIR" ]; then

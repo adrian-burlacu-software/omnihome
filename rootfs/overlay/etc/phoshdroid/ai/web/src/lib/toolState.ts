@@ -46,6 +46,7 @@ export interface ToolRequestInput {
   cwd?: string;
   why?: string;
   autoRun?: boolean;
+  expiresAt?: number;
   root?: boolean;
   step?: number;
   protocolViolation?: string;
@@ -82,6 +83,7 @@ export function createToolCardFromRequest(req: ToolRequestInput): ToolCardState 
     output: '',
     approval: isAuto ? 'auto' : undefined,
     root,
+    expiresAt: req.expiresAt,
     protocolViolation: req.protocolViolation,
     deciding: false,
     autoRun: isAuto,

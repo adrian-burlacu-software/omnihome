@@ -28,6 +28,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebResourceError
+import android.webkit.WebResourceResponse
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -61,6 +62,7 @@ import com.phoshdroid.app.agent.VoiceBridge
 import com.phoshdroid.app.agent.VoiceChoice
 import com.phoshdroid.app.agent.VoiceRanking
 import com.phoshdroid.app.agent.VoiceSnapshot
+import com.phoshdroid.app.ai.AgentChatPage
 import com.phoshdroid.app.ai.AiModelFile
 import com.phoshdroid.app.ai.AppearancePreferences
 import com.phoshdroid.app.ai.DownloadNetworkDecision
@@ -524,7 +526,33 @@ class TensorFoldActivity : AppCompatActivity() {
                     request: WebResourceRequest?,
                 ): Boolean {
                     val url = request?.url?.toString()
-                    return !TensorFoldEndpoints.isAllowedChatUrl(url)
+                    return request?.isForMainFrame != true || !TensorFoldEndpoints.isAllowedChatUrl(url) ||
+                        request.url.path != "/"
+                }
+
+                // Resolve the page and its scripts from the same synced overlay as the proxy.
+                // Never bootstrap the bridge or hand the credential to a page supplied by an
+                // arbitrary loopback listener. Only same-origin API calls reach the network.
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? {
+                    val url = request.url
+                    val path = url.encodedPath.orEmpty()
+                    fun blocked() = WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), null)
+                    if (!TensorFoldEndpoints.isAllowedChatUrl(url.toString())) return blocked()
+                    if (!request.isForMainFrame && path.startsWith("/api/")) return null
+                    if (request.method != "GET") return blocked()
+                    val page = chatPage ?: return blocked()
+                    if (request.isForMainFrame && path == "/") {
+                        val token = chatSessionKey ?: return blocked()
+                        return WebResourceResponse("text/html", "utf-8", 200, "OK", AgentChatPage.headers, page.document(token))
+                    }
+                    if (request.isForMainFrame) return blocked()
+                    val mime = when (path.substringAfterLast('.')) {
+                        "js" -> "text/javascript"
+                        "css" -> "text/css"
+                        "woff2" -> "font/woff2"
+                        else -> return blocked()
+                    }
+                    return WebResourceResponse(mime, null, page.asset(path) ?: return blocked())
                 }
 
                 override fun onPageCommitVisible(
@@ -1692,6 +1720,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     withContext(Dispatchers.IO) {
                         SessionPrep(tmpDir).prepare(keepXServer = true)
                         RootBrokerToken.writeFresh(File(tmpDir, "omarchy-runtime"))
+                        chatSessionKey = AgentRunToken.writeFresh(File(tmpDir, "omarchy-runtime"))
                         GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
                             ensureAgentModelsMigrated(root)
                             AiModelFile(root).write(model.path)
@@ -1884,6 +1913,9 @@ class TensorFoldActivity : AppCompatActivity() {
         webViewLoadedForCurrentSession = false
         ProotService.stop(applicationContext)
         RootBrokerToken.clear(File(prefixDir(), "tmp/omarchy-runtime"))
+        chatSessionKey = null
+        chatPage = null
+        AgentRunToken.clear(File(prefixDir(), "tmp/omarchy-runtime"))
         chatWebView.stopLoading()
         chatWebView.loadUrl("about:blank")
         chatWebView.visibility = View.GONE
@@ -2018,7 +2050,9 @@ class TensorFoldActivity : AppCompatActivity() {
                     ProotLinkStorage.prepare(rootfsDir)
                     val t0 = SystemClock.elapsedRealtime()
                     // The verified downloaded overlay when its generation is above this APK's, else the APK's.
-                    val synced = OverlayOta.syncGuest(applicationContext, rootfsDir)
+                    val synced = OverlayOta.syncGuest(applicationContext, rootfsDir) { source ->
+                        chatPage = AgentChatPage(source)
+                    }
                     val elapsedMs = SystemClock.elapsedRealtime() - t0
                     android.util.Log.i(
                         TAG,
@@ -2937,6 +2971,14 @@ class TensorFoldActivity : AppCompatActivity() {
         @Volatile
         private var startInProgress = false
 
+        // The headless service survives Activity recreation. Reattach with its
+        // original key, even after the proxy consumed the one-time handoff file.
+        @Volatile
+        private var chatSessionKey: String? = null
+
+        @Volatile
+        private var chatPage: AgentChatPage? = null
+
         @Volatile
         private var engineReady = false
 
@@ -3137,24 +3179,27 @@ internal object AgentRuntimeRecovery {
  * Desktop launches wipe `omarchy-runtime` in `SessionPrep` without writing this file, so desktop
  * `sudo`/`fakeroot` keep their existing behaviour while headless Agent sessions require the token.
  */
-internal object RootBrokerToken {
-    const val FILE_NAME = "omdroid-root.token"
-    private const val TOKEN_BYTES = 32
+internal object RootBrokerToken : SessionToken("omdroid-root.token")
+
+/** Separate secret. A run subscriber never receives the broker credential. */
+internal object AgentRunToken : SessionToken("omdroid-run.token")
+
+internal open class SessionToken(val fileName: String) {
     private val secureRandom = SecureRandom()
 
-    fun tokenFile(runtimeDir: File): File = File(runtimeDir, FILE_NAME)
+    fun tokenFile(runtimeDir: File): File = File(runtimeDir, fileName)
 
     fun writeFresh(runtimeDir: File): String {
         val dirPath = runtimeDir.toPath()
         check(!Files.isSymbolicLink(dirPath)) { "Session runtime directory is a symlink" }
         check(runtimeDir.isDirectory || runtimeDir.mkdirs()) { "Cannot create session runtime directory" }
-        val bytes = ByteArray(TOKEN_BYTES).also { secureRandom.nextBytes(it) }
+        val bytes = ByteArray(32).also { secureRandom.nextBytes(it) }
         val token = bytes.joinToString("") { "%02x".format(it) }
         val target = tokenFile(runtimeDir)
         val targetPath = target.toPath()
-        check(!Files.isSymbolicLink(targetPath)) { "Session broker token path is a symlink" }
+        check(!Files.isSymbolicLink(targetPath)) { "Session token path is a symlink" }
         val ownerOnly = PosixFilePermissions.fromString("rw-------")
-        val tmp = File(runtimeDir, ".$FILE_NAME.tmp.${System.nanoTime()}")
+        val tmp = File(runtimeDir, ".$fileName.tmp.${System.nanoTime()}")
         val tmpPath = tmp.toPath()
         check(!Files.exists(tmpPath, LinkOption.NOFOLLOW_LINKS)) { "Temporary token path already exists" }
         try {

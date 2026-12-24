@@ -95,6 +95,14 @@ export const ToolCard: React.FC<ToolCardProps> = ({ card, onDecision }) => {
         </div>
       )}
 
+      {card.status === 'pending' && card.expiresAt && (
+        <div className="tool-card__note">
+          Approval expires at <time dateTime={new Date(card.expiresAt).toISOString()}>
+            {new Date(card.expiresAt).toLocaleTimeString()}
+          </time>
+        </div>
+      )}
+
       {card.status === 'pending' && (
         <div className="tool-card__actions">
           <button

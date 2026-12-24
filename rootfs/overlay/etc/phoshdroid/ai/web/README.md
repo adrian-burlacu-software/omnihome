@@ -41,6 +41,7 @@ Commit `index.html`, `assets/` and any `package-lock.json` change; `node_modules
 
 ```bash
 npm run verify                                    # the repo proxy (qwen-demo-server.py)
+node verify/screens.mjs --runs                     # real Chromium reloads during approval and execution
 node verify/drive.mjs --proxy <other proxy.py>    # e.g. a newer proxy from another branch
 node verify/drive.mjs --tool-style sh             # force the older ```sh tool fence (auto-picked)
 npm run verify:screens -- --out /tmp/shots        # headless Chromium screenshots
@@ -51,6 +52,17 @@ bash verify/static-checks.sh                      # bundle size, forbidden strin
 real proxy with `HOME` in a throwaway directory, and `python3 -m http.server` on the bundle, all
 on 127.0.0.1. It then runs the UI's own `src/lib` modules (API client, SSE normaliser, live-turn
 reducer, tool-card state machine, export) against them and prints a PASS/FAIL table.
+
+## Reconnecting on Android
+
+The host injects a session key into the private copy of the page. With that
+capability the client starts a worker once and follows its numbered events.
+Reopening a conversation resumes the same run. A chat switch or lost response
+leaves the worker alone. Stop and approvals refer to one run. The original
+stream remains available on hosts without this capability.
+
+See [the launch contract](../../../../../../docs/omarchy/launch-contract.md#171-reconnectable-agent-turns-v1)
+for the start receipt, snapshot and recovery rules.
 
 ## Stream shapes the UI reads
 

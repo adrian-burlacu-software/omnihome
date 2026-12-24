@@ -260,6 +260,7 @@ export function reduceLiveTurn(
         cwd: event.cwd,
         why: event.why,
         autoRun: event.autoRun,
+        expiresAt: event.expiresAt,
         root: event.root,
         step: event.step,
         protocolViolation: event.protocolViolation,

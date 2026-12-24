@@ -337,10 +337,15 @@ class TensorFoldLaunchDecisionTest {
     }
 
     @Test
-    fun `chat URL guard allows loopback http URLs and rejects remote or non-http URLs`() {
+    fun `chat URL guard only allows the exact chat origin`() {
         assertTrue(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:8081"))
         assertTrue(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:8081/"))
-        assertTrue(TensorFoldEndpoints.isAllowedChatUrl("http://localhost:8081/chat"))
+        assertTrue(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:8081/api/v1/runs"))
+        assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://localhost:8081/chat"))
+        assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:8080"))
+        assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1"))
+        assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://untrusted@127.0.0.1:8081/"))
+        assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:8081@evil.example/"))
         assertFalse(TensorFoldEndpoints.isAllowedChatUrl("https://example.com"))
         assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://192.168.1.10:8081"))
         assertFalse(TensorFoldEndpoints.isAllowedChatUrl("file:///etc/passwd"))

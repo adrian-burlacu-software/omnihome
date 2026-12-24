@@ -191,14 +191,14 @@ object TensorFoldEndpoints {
     const val CHAT_PROXY_STATUS_URL = "http://127.0.0.1:8081/api/status"
     const val ENGINE_MODELS_URL = "http://127.0.0.1:8080/v1/models"
 
-    /** True only for loopback HTTP URLs (so the chat WebView never navigates off-device). */
+    /** The voice bridge is available to the chat origin alone, including its exact port. */
     fun isAllowedChatUrl(rawUrl: String?): Boolean {
         if (rawUrl.isNullOrBlank()) return false
         return try {
             val uri = URI(rawUrl)
             val scheme = uri.scheme?.lowercase()
             val host = uri.host?.lowercase()
-            scheme == "http" && (host == "127.0.0.1" || host == "localhost")
+            scheme == "http" && host == "127.0.0.1" && uri.rawAuthority == "127.0.0.1:8081"
         } catch (_: Exception) {
             false
         }

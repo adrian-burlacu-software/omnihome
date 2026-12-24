@@ -58,6 +58,9 @@ SCRIPTS = {
         0.04,
     ),
     "mixed": (chunks("Sure, this prints the kernel:\n\n" + tool_block("uname -a", "show the kernel")), 0.01),
+    "run-reconnect": ([tool_block(
+        "echo once >> runs; while [ ! -e release ] && [ \"$SECONDS\" -lt 30 ]; do sleep .1; done", "test reconnect"
+    )], 0.0),
     "run-ok": ([tool_block("echo verify-ok", "prove the approve path")], 0.0),
     "run-fail": ([tool_block("ls /definitely-missing-dir", "show a failing command")], 0.0),
     "run-policy": ([tool_block("sudo id", "policy check")], 0.0),

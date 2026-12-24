@@ -17,6 +17,8 @@ be reached over an AF_UNIX socket (`--engine unix:<path>`) and the UI can also b
 (`--unix-socket <path>`); both default to the loopback forms of the desktop guest.
 """
 import argparse
+from collections import deque
+import hmac
 import datetime
 import errno
 import hashlib
@@ -1716,8 +1718,10 @@ class EngineState:
             return None
         return [m.get("id") for m in data if isinstance(m, dict)]
 
-    def _wait_for_engine(self, deadline, abort_on_unrecoverable=True):
+    def _wait_for_engine(self, deadline, abort_on_unrecoverable=True, cancel=None):
         while time.monotonic() < deadline and not self._stop.is_set():
+            if cancel is not None and cancel.is_set():
+                return False
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
@@ -1738,7 +1742,7 @@ class EngineState:
             time.sleep(0.2)
         return False
 
-    def ensure_ready(self):
+    def ensure_ready(self, cancel=None):
         """Make the engine answer, relaunching a cold/crashed one or restarting a hung warm one.
 
         A warm engine is confirmed with one short `/v1/models` health probe:
@@ -1780,7 +1784,7 @@ class EngineState:
                     self.log("demo: engine is %s; asking the session to relaunch" % (lc_state or "cold"))
                     self._write_marker(self.want_path())
                 self._set_state(ENGINE_STATE_LOADING, "waiting for the engine to load the model")
-                if self._wait_for_engine(time.monotonic() + self.start_timeout_s):
+                if self._wait_for_engine(time.monotonic() + self.start_timeout_s, cancel=cancel):
                     self._restore_slot_for_new_launch()
                     self._set_state(ENGINE_STATE_WARM, "engine answers")
                     self.note_request()
@@ -1797,7 +1801,7 @@ class EngineState:
                     self._write_marker(self.restart_path())
                 self._set_state(ENGINE_STATE_LOADING, "restarting unresponsive engine")
                 wait_s = min(self.restart_timeout_s, self.start_timeout_s)
-                if self._wait_for_engine(time.monotonic() + wait_s):
+                if self._wait_for_engine(time.monotonic() + wait_s, cancel=cancel):
                     self._restore_slot_for_new_launch()
                     self._set_state(ENGINE_STATE_WARM, "engine answers")
                     self.note_request()
@@ -1809,7 +1813,7 @@ class EngineState:
                 return False
 
             self._set_state(ENGINE_STATE_LOADING, "waiting for the engine to load the model")
-            if self._wait_for_engine(time.monotonic() + self.start_timeout_s):
+            if self._wait_for_engine(time.monotonic() + self.start_timeout_s, cancel=cancel):
                 self._restore_slot_for_new_launch()
                 self._set_state(ENGINE_STATE_WARM, "engine answers")
                 self.note_request()
@@ -2297,22 +2301,33 @@ class EngineResponse:
                 self._connection.close()
 
 
-def open_engine(engine, path, data=None, headers=None, timeout=600):
+def open_engine(engine, path, data=None, headers=None, timeout=600, run=None):
     """One request to the engine, returning an EngineResponse.
 
-    A TCP engine (`http://host:port`) goes through urllib as it always did. `unix:/path` is a plain
+    Agent turns keep the connection socket to interrupt a blocked read. `unix:/path` is a plain
     HTTP exchange on an AF_UNIX connection, because loopback TCP to a listener inside the Omdroid
     guest hangs on the phone while unix sockets complete (measured on the Galaxy Z Fold). Status
     codes >= 400 raise urllib.error.HTTPError in both modes, so callers keep one error path.
     """
     headers = dict(headers or {})
     socket_path = engine_unix_path(engine)
-    if socket_path is None:
+    if socket_path is not None:
+        conn = _UnixHTTPConnection(socket_path, timeout=timeout)
+    elif run is not None:
+        url = urllib.parse.urlsplit(engine_base_url(engine))
+        connection = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+        conn = connection(url.hostname, url.port, timeout=timeout)
+        path = url.path + path
+    else:
         req = urllib.request.Request(engine_base_url(engine) + path, data=data, headers=headers)
         return EngineResponse(urllib.request.urlopen(req, timeout=timeout))
-    conn = _UnixHTTPConnection(socket_path, timeout=timeout)
     method = "POST" if data is not None else "GET"
     try:
+        if run is not None:
+            # Stop must also interrupt a long prefill before the first response
+            # header. Closing a buffered response may block on its reader lock.
+            conn.connect()
+            run.set_upstream(conn.sock)
         conn.request(method, path, body=data, headers=headers)
         response = conn.getresponse()
     except Exception:
@@ -2527,7 +2542,16 @@ class ChatStore:
             "model": str(raw.get("model") or ""),
             "auto_run": bool(raw.get("auto_run", False)),
             "messages": messages,
+            **({"_runs": raw["_runs"]} if isinstance(raw.get("_runs"), dict) else {}),
         }
+
+    def checkpoint(self, chat_id, record):
+        with self._lock:
+            chat = self.get(chat_id)
+            if not chat or chat["_runs"]["latest"]["run_id"] != record["run_id"]:
+                raise RuntimeError("run no longer owns this chat")
+            chat["_runs"]["latest"] = record
+            self._atomic_write(self._path_for(chat_id), chat)
 
     def prune_stale_temps(self):
         with self._lock:
@@ -2740,6 +2764,7 @@ class ChatStore:
         model=None,
         regenerate=False,
         edit_index=None,
+        run=None,
     ):
         with self._lock:
             if chat_id:
@@ -2787,6 +2812,15 @@ class ChatStore:
                 if chat["title"] in ("", "New chat"):
                     chat["title"] = derive_title(text)
 
+            # The prompt and its receipt are ONE atomic commit, before the worker
+            # may touch the engine. Retain small receipts even across edits/retries.
+            if run is not None:
+                run.base = len(chat["messages"])
+                ledger = chat.setdefault("_runs", {"requests": {}})
+                ledger["requests"][run.request_id] = [run.run_id, run.digest]
+                ledger["latest"] = run.record()
+            elif "_runs" in chat:
+                chat["_runs"].pop("latest", None)
             chat["updated"] = now_iso()
             self._atomic_write(self._path_for(chat["id"]), chat)
             return chat
@@ -2866,7 +2900,10 @@ class UiPrefsStore:
 
 
 class PendingDecision:
-    def __init__(self, cmd_id, run_id, chat_id, command, cwd):
+    def __init__(self, cmd_id, run_id, chat_id, command, cwd, timeout, root):
+        self.deadline = time.monotonic() + timeout
+        self.expires_at_ms = int((time.time() + timeout) * 1000)
+        self.root = root
         self.cmd_id = cmd_id
         self.run_id = run_id
         self.chat_id = chat_id
@@ -2888,6 +2925,8 @@ class AgentRun:
     def set_upstream(self, upstream):
         with self._upstream_lock:
             self._upstream = upstream
+        if upstream is not None and self.cancel_event.is_set():
+            self.cancel()
 
     def cancel(self):
         self.cancel_event.set()
@@ -2896,9 +2935,66 @@ class AgentRun:
             self._upstream = None
         if up is not None:
             try:
-                up.close()
+                up.shutdown(socket.SHUT_RDWR)
             except Exception:
                 pass
+
+
+class PersistentRun(AgentRun):
+    """One writer, any number of disposable observers. No socket owns execution."""
+
+    def __init__(self, store, chat_id, request_id, digest):
+        super().__init__(uuid.uuid4().hex, chat_id)
+        self.store = store
+        self.request_id = request_id
+        self.digest = digest
+        self.changed = threading.Condition()
+        self.base = 0
+        self.seq = 0
+        self.state = "active"
+        self.events = deque(maxlen=256)
+        self.snapshot = []
+
+    def record(self):
+        return {"chat_id": self.chat_id, "run_id": self.run_id, "base": self.base,
+                "state": self.state, "cursor": self.seq}
+
+    def publish(self, event):
+        with self.changed:
+            if self.state != "active":
+                return
+            kind = event["type"]
+            self.seq += 1
+            item = dict(event, seq=self.seq)
+            self.events.append(item)
+            # Compact token history by step. Six steps, capped generation and
+            # capped tool output bound the snapshot independently of subscribers.
+            if kind == "delta" and self.snapshot and self.snapshot[-1]["type"] == "delta":
+                item = dict(item, content=self.snapshot.pop()["content"] + item["content"])
+            if kind == "step_done" and event["has_command"] and self.snapshot[-1]["type"] == "delta":
+                self.snapshot.pop()
+            self.snapshot.append(item)
+            if kind == "agent_done":
+                self.state = event["reason"]
+            if kind in ("command_request", "command_status", "command_result", "agent_done"):
+                self.store.checkpoint(self.chat_id, self.record())
+            self.changed.notify_all()
+
+    def observe(self, after):
+        with self.changed:
+            if after == self.seq and self.state == "active":
+                self.changed.wait_for(lambda: self.seq != after or self.state != "active", timeout=8)
+            reset = after < self.seq - len(self.events) or after > self.seq
+            events = list(self.snapshot) if reset else [e for e in self.events if e["seq"] > after]
+            page = dict(self.record(), reset=reset, events=events)
+        if page["state"] != "active":
+            # A consumer may submit its next turn immediately on terminal status.
+            self.done_event.wait()
+        return page
+
+
+class RunBusy(Exception):
+    pass
 
 
 class AgentCoordinator:
@@ -2908,6 +3004,73 @@ class AgentCoordinator:
         self._lock = threading.Lock()
         self._runs = {}
         self._pending = {}
+        self.engine_gate = threading.Lock()
+        self._recent = None
+
+    def start_persistent(self, worker, body):
+        chat_id, request_id = body.get("chat_id"), body.get("request_id")
+        if not isinstance(request_id, str) or not re.fullmatch("[0-9a-f]{32}", request_id):
+            raise ValueError("expected a random 32-hex request_id")
+        digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+        with self._lock:
+            chat = worker.store.get(chat_id)
+            if not chat:
+                return 404, {"error": "chat not found"}
+            previous = chat.get("_runs", {}).get("requests", {}).get(request_id)
+            if previous:
+                if previous[1] != digest:
+                    return 409, {"error": "request_id reused with different input"}
+                return 200, {"run_id": previous[0], "chat_id": chat_id}
+            if not self.engine_gate.acquire(blocking=False):
+                return 409, {"error": "Another turn is active. Return to that chat to follow it."}
+            run = PersistentRun(worker.store, chat_id, request_id, digest)
+            try:
+                chat = worker.prepare_request(body, run)
+                self._runs[run.run_id] = run
+                threading.Thread(target=worker.execute, args=(chat, run), daemon=True).start()
+            except Exception:
+                self._runs.pop(run.run_id, None)
+                self.engine_gate.release()
+                raise
+            return 202, {"run_id": run.run_id, "chat_id": chat_id}
+
+    def lookup(self, run_id=None):
+        with self._lock:
+            run = self._runs.get(run_id) if run_id else next(iter(self._runs.values()), None)
+            if run is None and self._recent and (not run_id or self._recent.run_id == run_id):
+                run = self._recent
+            return run if isinstance(run, PersistentRun) else None
+
+    def describe(self, chat):
+        # No pending consent survives a process restart. Never replay a tool to
+        # find out whether a side effect happened before the last checkpoint.
+        record = chat.pop("_runs", {}).get("latest")
+        if record:
+            if record["state"] == "active" and not self.lookup(record["run_id"]):
+                record["state"] = "interrupted"
+            chat["run"] = record
+        return chat
+
+    def active_chat(self):
+        with self._lock:
+            return next((r.chat_id for r in self._runs.values() if isinstance(r, PersistentRun)), None)
+
+    def edit_chat(self, store, chat_id, fields):
+        with self._lock:
+            if any(r.chat_id == chat_id for r in self._runs.values()) and (
+                "truncate_to" in fields or fields.get("auto_run")
+            ):
+                raise RunBusy("Stop the active turn before editing.")
+            return store.update(chat_id, fields)
+
+    def delete_chat(self, store, chat_id):
+        with self._lock:
+            if any(r.chat_id == chat_id for r in self._runs.values()):
+                raise RunBusy("Stop the active turn before deleting.")
+            deleted = store.delete(chat_id)
+            if self._recent and self._recent.chat_id == chat_id:
+                self._recent = None
+            return deleted
 
     def start_run(self, chat_id):
         run = AgentRun(uuid.uuid4().hex[:12], chat_id)
@@ -2918,6 +3081,9 @@ class AgentCoordinator:
     def finish_run(self, run_id):
         with self._lock:
             run = self._runs.pop(run_id, None)
+            if isinstance(run, PersistentRun):
+                self._recent = run
+                self.engine_gate.release()
             stale = [cid for cid, p in self._pending.items() if p.run_id == run_id]
             for cid in stale:
                 p = self._pending.pop(cid, None)
@@ -2926,7 +3092,7 @@ class AgentCoordinator:
         if run is not None:
             run.done_event.set()
 
-    def stop_run(self, run_id=None, chat_id=None, wait_timeout=2.0):
+    def stop_run(self, run_id=None, chat_id=None, wait_timeout=2.0, persistent=False):
         matched = []
         with self._lock:
             if run_id:
@@ -2937,7 +3103,9 @@ class AgentCoordinator:
                 for run in self._runs.values():
                     if run.chat_id == chat_id:
                         matched.append(run)
+            matched = [r for r in matched if isinstance(r, PersistentRun) == persistent]
             for run in matched:
+                run.cancel_event.set()
                 for p in self._pending.values():
                     if p.run_id == run.run_id:
                         p.event.set()
@@ -2952,9 +3120,9 @@ class AgentCoordinator:
                 run.done_event.wait(timeout=rem)
         return len(matched) > 0
 
-    def create_pending(self, run_id, chat_id, command, cwd):
-        cmd_id = uuid.uuid4().hex[:12]
-        pending = PendingDecision(cmd_id, run_id, chat_id, command, cwd)
+    def create_pending(self, run_id, chat_id, command, cwd, timeout, root):
+        cmd_id = uuid.uuid4().hex
+        pending = PendingDecision(cmd_id, run_id, chat_id, command, cwd, timeout, root)
         with self._lock:
             self._pending[cmd_id] = pending
         return pending
@@ -2963,15 +3131,22 @@ class AgentCoordinator:
         with self._lock:
             self._pending.pop(cmd_id, None)
 
-    def submit_decision(self, cmd_id, decision):
+    def submit_decision(self, cmd_id, decision, run_id=None):
         if decision not in AGENT_DECISIONS:
             return 400, {"error": "decision must be approve, deny, or auto"}
         if not isinstance(cmd_id, str) or not cmd_id.strip():
             return 400, {"error": "missing command id"}
         with self._lock:
             pending = self._pending.get(cmd_id)
-            if pending is None:
+            run = self._runs.get(pending.run_id) if pending else None
+            if not run or (run_id is not None and pending.run_id != run_id) or (
+                isinstance(run, PersistentRun) and not run_id
+            ):
                 return 404, {"error": "no pending command with that id"}
+            if run.cancel_event.is_set() or time.monotonic() >= pending.deadline:
+                return 409, {"error": "approval expired"}
+            if run_id and pending.root and decision == "auto":
+                return 400, {"error": "root requires explicit approval"}
             if pending.decision is not None:
                 return 409, {"error": "decision already recorded"}
             pending.decision = decision
@@ -5784,32 +5959,21 @@ updateAgentControls();
 """
 
 
-class Handler(BaseHTTPRequestHandler):
-    engine = "http://127.0.0.1:8080"
-    store = ChatStore()
-    prefs = UiPrefsStore()
-    agent_coordinator = AgentCoordinator()
-    models_json_path = None
-    web_dir = None  # defaults to <dir of this script>/web
-    agent_max_steps = AGENT_MAX_STEPS
-    agent_command_timeout_s = AGENT_COMMAND_TIMEOUT_S
-    agent_decision_timeout_s = AGENT_DECISION_TIMEOUT_S
-    agent_output_max_bytes = AGENT_OUTPUT_MAX_BYTES
-    agent_sudo_path = None  # defaults to the first executable sudo on PATH
-    agent_root_token_file = None  # override for tests; defaults to OMDROID_ROOTD_TOKEN_FILE or $XDG_RUNTIME_DIR/omdroid-root.token
-    engine_state = None  # an EngineState for a llama.cpp session; None keeps the old behaviour
-    engine_status_path = None  # override for tests; defaults to engine_state.status_path() or ~/.local/state/omdroid/engine/engine.status
-
-    def log_message(self, fmt, *args):  # keep the guest log readable
-        print("demo: " + (fmt % args), flush=True)
-
-    def _json(self, code, payload):
-        body = json.dumps(payload).encode("utf-8")
-        self.send_response(code)
-        self.send_header("content-type", "application/json; charset=utf-8")
-        self.send_header("content-length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+class AgentLoop:
+    def prepare_request(self, body, run=None):
+        return self.store.prepare_turn(
+            run=run,
+            chat_id=body.get("chat_id"),
+            prompt=body.get("prompt"),
+            system=body.get("system") if "system" in body else None,
+            temperature=body.get("temperature") if "temperature" in body else None,
+            max_tokens=body.get("max_tokens") if "max_tokens" in body else None,
+            seed=body.get("seed"),
+            seed_set="seed" in body,
+            model=body.get("model") if "model" in body else None,
+            regenerate=bool(body.get("regenerate")),
+            edit_index=body.get("edit_index") if "edit_index" in body else None,
+        )
 
     def _engine_ready(self):
         """True when a chat request may go to the engine; a cold engine is relaunched first."""
@@ -5818,16 +5982,6 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return state.ensure_ready()
 
-    def _engine_unavailable(self, chat_id=None):
-        state = self.engine_state
-        body = {
-            "error": "the engine is not answering",
-            "detail": (state.snapshot().get("detail") if state is not None else None),
-        }
-        if chat_id:
-            body["chat_id"] = chat_id
-        self._json(503, body)
-
     def _note_engine_request(self):
         if self.engine_state is not None:
             self.engine_state.note_request()
@@ -5835,46 +5989,6 @@ class Handler(BaseHTTPRequestHandler):
     def _note_turn(self, stats):
         if self.engine_state is not None:
             self.engine_state.note_turn(stats)
-
-    def _read_json_body(self):
-        raw_len = self.headers.get("content-length")
-        if not raw_len:
-            return {}
-        try:
-            length = int(raw_len)
-        except ValueError:
-            raise ValueError("invalid content-length")
-        if length < 0 or length > MAX_REQUEST_BYTES:
-            raise ValueError("request body too large")
-        if length == 0:
-            return {}
-        raw = self.rfile.read(length)
-        if not raw:
-            return {}
-        try:
-            obj = json.loads(raw.decode("utf-8"))
-        except Exception:
-            raise ValueError("invalid json body")
-        if not isinstance(obj, dict):
-            raise ValueError("json body must be an object")
-        return obj
-
-    def _parse_chat_id(self, path):
-        if not path.startswith("/api/chats/"):
-            return None
-        tail = path[len("/api/chats/"):]
-        if not tail or "/" in tail:
-            return ""
-        return urllib.parse.unquote(tail)
-
-    def _engine(self, path, payload=None, timeout=600):
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        if payload is not None and self.engine_state is not None:
-            self.engine_state.note_slot(payload)
-        with open_engine(
-            self.engine, path, data=data, headers={"content-type": "application/json"}, timeout=timeout
-        ) as resp:
-            return json.loads(resp.read())
 
     def _build_upstream_messages(self, chat, agent_mode=False):
         msgs = []
@@ -5899,7 +6013,7 @@ class Handler(BaseHTTPRequestHandler):
                 msgs.append({"role": "user", "content": format_tool_result_for_model(item)})
         return msgs
 
-    def _open_upstream_stream(self, payload):
+    def _open_upstream_stream(self, payload, run=None):
         self._note_engine_request()
         if self.engine_state is not None:
             self.engine_state.note_slot(payload)
@@ -5913,82 +6027,11 @@ class Handler(BaseHTTPRequestHandler):
                 "accept": "text/event-stream",
             },
             timeout=600,
+            run=run,
         )
         if self.engine_state is not None:
             self.engine_state.begin_stream()
         return upstream
-
-    def _client_disconnected(self, run):
-        if run.cancel_event.is_set():
-            return True
-        try:
-            sock = self.connection
-            readable, _, _ = select.select([sock], [], [], 0)
-            if readable:
-                peek = sock.recv(1, socket.MSG_PEEK)
-                if peek == b"":
-                    run.cancel()
-                    return True
-        except OSError:
-            run.cancel()
-            return True
-        return False
-
-    # SSE wire protocol emitted by POST /api/chat/stream:
-    #
-    # 1. Non-agent mode (agent=false/omitted, _stream_engine):
-    #    - HTTP header `x-chat-id: <chat_id>`
-    #    - Forwards raw OpenAI SSE frames: `data: {"choices":[{"delta":{"content":"..."}}]}\n\n`
-    #    - Terminated by `data: [DONE]\n\n`
-    #
-    # 2. Agent mode (agent=true, _stream_agent_loop):
-    #    - HTTP headers `x-chat-id: <chat_id>` and `x-agent-run-id: <run_id>`
-    #    - Every event is `data: {"type": "<name>", ...}\n\n` (terminated by `data: [DONE]\n\n`),
-    #      preserving the existing event names (which differ from the draft names in
-    #      contract-agent-v2.md as noted in parentheses):
-    #      * `agent_start`:     {run_id, chat_id, title, max_steps, auto_run}  (contract: `chat`)
-    #      * `step_start`:      {run_id, step, max_steps}                      (not in contract table)
-    #      * `delta`:           {step, content}                                (contract: `token`/`text`)
-    #      * `step_done`:       {step, has_command, content?, protocol?, reason?, stats} (not in contract table)
-    #      * `notice`:          {step, text, reason?}                          (matches contract `notice`)
-    #      * `command_request`: {id, run_id, chat_id, step, command, cwd, auto_run, protocol, reason?, timeout_s?, root?}
-    #                           (contract: `tool_request`; protocol in json_tool|sh_fence; root: true only
-    #                            for an explicit root request, which always waits for approval)
-    #      * `chat_updated`:    {chat_id, auto_run}                            (not in contract table)
-    #      * `command_status`:  {id, step, status: "approved", approval}       (not in contract table)
-    #      * `command_result`:  {id, run_id, chat_id, step, command, cwd, status, approval, exit_code, output, timed_out, protocol, reason?, root?}
-    #                           (contract: `tool_result`; approval also includes `stopped`)
-    #      * `agent_error`:     {step, error, detail?}                         (not in contract table)
-    #      * `agent_done`:      {run_id, reason, steps, message?}
-    #                           (contract: `done`; reason in completed|step_limit|stopped|error|decision_timeout)
-    #    - Keepalive comments `: keepalive\n\n` while awaiting approval or running a command.
-    def _send_sse_json(self, event, run):
-        try:
-            line = "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
-            self.wfile.write(line.encode("utf-8"))
-            self.wfile.flush()
-            return True
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            run.cancel()
-            return False
-
-    def _send_sse_comment(self, text, run):
-        try:
-            self.wfile.write((": " + text + "\n\n").encode("utf-8"))
-            self.wfile.flush()
-            return True
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            run.cancel()
-            return False
-
-    def _send_sse_done(self, run):
-        try:
-            self.wfile.write(b"data: [DONE]\n\n")
-            self.wfile.flush()
-            return True
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            run.cancel()
-            return False
 
     def _stream_agent_step(self, upstream, step, run):
         t0 = time.monotonic()
@@ -5999,7 +6042,7 @@ class Handler(BaseHTTPRequestHandler):
         stream_error = None
         last_timings = None
 
-        run.set_upstream(upstream)
+        complete = False
         try:
             with upstream as response:
                 for raw in response:
@@ -6011,6 +6054,9 @@ class Handler(BaseHTTPRequestHandler):
                     if timings:
                         last_timings = timings
                     kind, piece = classify_engine_sse_line(line)
+                    if kind == "done":
+                        complete = True
+                        break
                     if kind == "error":
                         stream_error = piece
                         print("demo: agent engine error mid-stream: %s" % piece, flush=True)
@@ -6024,9 +6070,6 @@ class Handler(BaseHTTPRequestHandler):
                     if not self._send_sse_json({"type": "delta", "step": step, "content": piece}, run):
                         aborted = True
                         break
-        except (BrokenPipeError, ConnectionResetError):
-            aborted = True
-            run.cancel()
         except Exception as error:
             if run.cancel_event.is_set():
                 aborted = True
@@ -6039,6 +6082,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if not aborted and self._client_disconnected(run):
             aborted = True
+        if isinstance(run, PersistentRun) and not complete and not aborted and not stream_error:
+            stream_error = "Engine disconnected before completing the turn."
 
         now_t = time.monotonic()
         total_s = round(now_t - t0, 2)
@@ -6049,19 +6094,19 @@ class Handler(BaseHTTPRequestHandler):
         self._note_turn(stats)
         return "".join(answer_parts), stats, aborted, stream_error
 
-    def _stream_agent_loop(self, chat):
+    def _stream_agent_loop(self, chat, run=None):
         chat_id = chat["id"]
         max_steps = max(1, int(self.agent_max_steps))
         cmd_timeout = float(self.agent_command_timeout_s)
         decision_timeout = float(self.agent_decision_timeout_s)
         max_out_bytes = int(self.agent_output_max_bytes)
 
-        if not self._engine_ready():
-            self._engine_unavailable(chat_id)
-            return
-
-        run = self.agent_coordinator.start_run(chat_id)
-        headers_sent = False
+        if run is None:
+            if not self._engine_ready():
+                self._engine_unavailable(chat_id)
+                return
+            run = self.agent_coordinator.start_run(chat_id)
+        headers_sent = isinstance(run, PersistentRun)
 
         try:
             for step in range(1, max_steps + 1):
@@ -6083,7 +6128,7 @@ class Handler(BaseHTTPRequestHandler):
                     payload["seed"] = cur_chat["seed"]
 
                 try:
-                    upstream = self._open_upstream_stream(payload)
+                    upstream = self._open_upstream_stream(payload, run)
                 except urllib.error.HTTPError as error:
                     err_msg = "engine HTTP %s" % error.code
                     detail = error.read()[:400].decode(errors="replace")
@@ -6095,6 +6140,8 @@ class Handler(BaseHTTPRequestHandler):
                         self._send_sse_done(run)
                     return
                 except Exception as error:
+                    if run.cancel_event.is_set() and isinstance(run, PersistentRun):
+                        return
                     if not headers_sent:
                         self._json(502, {"error": str(error), "chat_id": chat_id})
                     else:
@@ -6288,7 +6335,7 @@ class Handler(BaseHTTPRequestHandler):
                     }, run):
                         return
                 else:
-                    pending = self.agent_coordinator.create_pending(run.run_id, chat_id, command, run_cwd)
+                    pending = self.agent_coordinator.create_pending(run.run_id, chat_id, command, run_cwd, decision_timeout, root)
                     cmd_id = pending.cmd_id
                     req_ev = {
                         "type": "command_request",
@@ -6300,6 +6347,7 @@ class Handler(BaseHTTPRequestHandler):
                         "cwd": run_cwd,
                         "auto_run": False,
                         "timeout_s": int(decision_timeout),
+                        "expires_at_ms": pending.expires_at_ms,
                         "protocol": protocol,
                         "protocol_violation": violation,
                     }
@@ -6311,7 +6359,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.agent_coordinator.remove_pending(cmd_id)
                         return
 
-                    wait_deadline = time.monotonic() + decision_timeout
+                    wait_deadline = pending.deadline
                     last_ping = time.monotonic()
                     decision = None
                     decision_timed_out = False
@@ -6488,6 +6536,8 @@ class Handler(BaseHTTPRequestHandler):
                 last_ping = time.monotonic()
                 while not exec_done.wait(timeout=0.1):
                     if self._client_disconnected(run):
+                        if isinstance(run, PersistentRun):
+                            exec_done.wait()  # keep the reservation until the process group drains
                         break
                     now_m = time.monotonic()
                     if now_m - last_ping >= 1.5:
@@ -6565,7 +6615,212 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_sse_done(run)
                     return
         finally:
-            self.agent_coordinator.finish_run(run.run_id)
+            if not isinstance(run, PersistentRun) and not run.done_event.is_set():
+                self.agent_coordinator.finish_run(run.run_id)
+
+class AgentWorker(AgentLoop):
+    """Copy only the session configuration, never a Handler or its client connection."""
+
+    def __init__(self, handler):
+        for name in ("store", "engine", "engine_state", "agent_coordinator", "agent_max_steps",
+                     "agent_command_timeout_s", "agent_decision_timeout_s", "agent_output_max_bytes",
+                     "agent_sudo_path", "agent_root_token_file"):
+            setattr(self, name, getattr(handler, name))
+
+    def _client_disconnected(self, run):
+        return run.cancel_event.is_set()
+
+    def _send_sse_json(self, event, run):
+        run.publish(event)
+        return True
+
+    def _send_sse_comment(self, text, run):
+        return True
+
+    def _send_sse_done(self, run):
+        pass
+
+    def execute(self, chat, run):
+        try:
+            run.publish({"type": "agent_start", "run_id": run.run_id, "chat_id": run.chat_id,
+                         "title": chat["title"], "max_steps": self.agent_max_steps, "auto_run": chat["auto_run"]})
+            if not run.cancel_event.is_set():
+                if self.engine_state is None or self.engine_state.ensure_ready(cancel=run.cancel_event):
+                    self._stream_agent_loop(chat, run)
+                elif not run.cancel_event.is_set():
+                    run.publish({"type": "agent_error", "error": "The engine is not answering."})
+        except Exception as error:
+            print("demo: agent worker failed (%s)" % type(error).__name__, flush=True)
+            run.publish({"type": "agent_error", "error": "Agent interrupted. Check command results before retrying."})
+        finally:
+            try:
+                if run.state == "active":
+                    reason = "stopped" if run.cancel_event.is_set() else "error"
+                    run.publish({"type": "agent_done", "run_id": run.run_id, "reason": reason})
+            finally:
+                self.agent_coordinator.finish_run(run.run_id)
+
+
+class Handler(AgentLoop, BaseHTTPRequestHandler):
+    run_token = None
+    _owns_engine = False
+    engine = "http://127.0.0.1:8080"
+    store = ChatStore()
+    prefs = UiPrefsStore()
+    agent_coordinator = AgentCoordinator()
+    models_json_path = None
+    web_dir = None  # defaults to <dir of this script>/web
+    agent_max_steps = AGENT_MAX_STEPS
+    agent_command_timeout_s = AGENT_COMMAND_TIMEOUT_S
+    agent_decision_timeout_s = AGENT_DECISION_TIMEOUT_S
+    agent_output_max_bytes = AGENT_OUTPUT_MAX_BYTES
+    agent_sudo_path = None  # defaults to the first executable sudo on PATH
+    agent_root_token_file = None  # override for tests; defaults to OMDROID_ROOTD_TOKEN_FILE or $XDG_RUNTIME_DIR/omdroid-root.token
+    engine_state = None  # an EngineState for a llama.cpp session; None keeps the old behaviour
+    engine_status_path = None  # override for tests; defaults to engine_state.status_path() or ~/.local/state/omdroid/engine/engine.status
+
+    def log_message(self, fmt, *args):  # keep the guest log readable
+        print("demo: " + (fmt % args), flush=True)
+
+    def _json(self, code, payload):
+        self._release_engine()
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(code)
+        self.send_header("content-type", "application/json; charset=utf-8")
+        self.send_header("cache-control", "no-store")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _engine_unavailable(self, chat_id=None):
+        state = self.engine_state
+        body = {
+            "error": "the engine is not answering",
+            "detail": (state.snapshot().get("detail") if state is not None else None),
+        }
+        if chat_id:
+            body["chat_id"] = chat_id
+        self._json(503, body)
+
+    def _read_json_body(self):
+        raw_len = self.headers.get("content-length")
+        if not raw_len:
+            return {}
+        try:
+            length = int(raw_len)
+        except ValueError:
+            raise ValueError("invalid content-length")
+        if length < 0 or length > MAX_REQUEST_BYTES:
+            raise ValueError("request body too large")
+        if length == 0:
+            return {}
+        raw = self.rfile.read(length)
+        if not raw:
+            return {}
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except Exception:
+            raise ValueError("invalid json body")
+        if not isinstance(obj, dict):
+            raise ValueError("json body must be an object")
+        return obj
+
+    def _parse_chat_id(self, path):
+        if not path.startswith("/api/chats/"):
+            return None
+        tail = path[len("/api/chats/"):]
+        if not tail or "/" in tail:
+            return ""
+        return urllib.parse.unquote(tail)
+
+    def _engine(self, path, payload=None, timeout=600):
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        if payload is not None and self.engine_state is not None:
+            self.engine_state.note_slot(payload)
+        with open_engine(
+            self.engine, path, data=data, headers={"content-type": "application/json"}, timeout=timeout
+        ) as resp:
+            return json.loads(resp.read())
+
+    def _client_disconnected(self, run):
+        if run.cancel_event.is_set():
+            return True
+        try:
+            sock = self.connection
+            readable, _, _ = select.select([sock], [], [], 0)
+            if readable:
+                peek = sock.recv(1, socket.MSG_PEEK)
+                if peek == b"":
+                    run.cancel()
+                    return True
+        except OSError:
+            run.cancel()
+            return True
+        return False
+
+    # SSE wire protocol emitted by POST /api/chat/stream:
+    #
+    # 1. Non-agent mode (agent=false/omitted, _stream_engine):
+    #    - HTTP header `x-chat-id: <chat_id>`
+    #    - Forwards raw OpenAI SSE frames: `data: {"choices":[{"delta":{"content":"..."}}]}\n\n`
+    #    - Terminated by `data: [DONE]\n\n`
+    #
+    # 2. Agent mode (agent=true, _stream_agent_loop):
+    #    - HTTP headers `x-chat-id: <chat_id>` and `x-agent-run-id: <run_id>`
+    #    - Every event is `data: {"type": "<name>", ...}\n\n` (terminated by `data: [DONE]\n\n`),
+    #      preserving the existing event names (which differ from the draft names in
+    #      contract-agent-v2.md as noted in parentheses):
+    #      * `agent_start`:     {run_id, chat_id, title, max_steps, auto_run}  (contract: `chat`)
+    #      * `step_start`:      {run_id, step, max_steps}                      (not in contract table)
+    #      * `delta`:           {step, content}                                (contract: `token`/`text`)
+    #      * `step_done`:       {step, has_command, content?, protocol?, reason?, stats} (not in contract table)
+    #      * `notice`:          {step, text, reason?}                          (matches contract `notice`)
+    #      * `command_request`: {id, run_id, chat_id, step, command, cwd, auto_run, protocol, reason?, timeout_s?, root?}
+    #                           (contract: `tool_request`; protocol in json_tool|sh_fence; root: true only
+    #                            for an explicit root request, which always waits for approval)
+    #      * `chat_updated`:    {chat_id, auto_run}                            (not in contract table)
+    #      * `command_status`:  {id, step, status: "approved", approval}       (not in contract table)
+    #      * `command_result`:  {id, run_id, chat_id, step, command, cwd, status, approval, exit_code, output, timed_out, protocol, reason?, root?}
+    #                           (contract: `tool_result`; approval also includes `stopped`)
+    #      * `agent_error`:     {step, error, detail?}                         (not in contract table)
+    #      * `agent_done`:      {run_id, reason, steps, message?}
+    #                           (contract: `done`; reason in completed|step_limit|stopped|error|decision_timeout)
+    #    - Keepalive comments `: keepalive\n\n` while awaiting approval or running a command.
+    def _send_sse_json(self, event, run):
+        try:
+            line = "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+            self.wfile.write(line.encode("utf-8"))
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            run.cancel()
+            return False
+
+    def _send_sse_comment(self, text, run):
+        try:
+            self.wfile.write((": " + text + "\n\n").encode("utf-8"))
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            run.cancel()
+            return False
+
+    def _release_engine(self):
+        if self._owns_engine:
+            self._owns_engine = False
+            self.agent_coordinator.engine_gate.release()
+
+    def _send_sse_done(self, run):
+        # Legacy readers can start another turn as soon as they see [DONE].
+        self.agent_coordinator.finish_run(run.run_id)
+        self._release_engine()
+        try:
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            run.cancel()
+            return False
 
     def _stream_engine(self, payload, chat_id=None):
         if not self._engine_ready():
@@ -6683,6 +6938,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as error:
                 print("demo: failed to persist assistant message: %s" % error, flush=True)
 
+        self._release_engine()
         if deferred_done is not None:
             try:
                 self.wfile.write((deferred_done + "\n\n").encode("utf-8"))
@@ -6905,7 +7161,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/prefs":
             self._json(200, self.prefs.get())
         elif path == "/api/chats":
-            self._json(200, {"chats": self.store.list_chats()})
+            chats = self.store.list_chats()
+            active = self.agent_coordinator.active_chat()
+            if active:
+                chats.sort(key=lambda c: c["id"] != active)
+            self._json(200, {"chats": chats})
         elif path.startswith("/api/chats/"):
             chat_id = self._parse_chat_id(path)
             try:
@@ -6916,12 +7176,78 @@ class Handler(BaseHTTPRequestHandler):
             if chat is None:
                 self._json(404, {"error": "chat not found"})
                 return
-            self._json(200, chat)
+            self._json(200, self.agent_coordinator.describe(chat))
         else:
             self._json(404, {"error": "not found"})
 
+    def _authorized(self, path):
+        # Old APKs and the standalone demo keep their original streaming API.
+        # Only a session with a host credential can create persistent work.
+        if self.run_token is None:
+            if path.startswith("/api/v1/"):
+                self._json(404, {"error": "run protocol unavailable"})
+                return False
+            return True
+        if path in ("/api/status", "/api/models") and self.command == "GET":
+            return True
+        if self.command == "GET" and self.connection.family == socket.AF_UNIX and (
+            path == "/api/v1/follow" or path.startswith("/api/v1/runs/")
+        ):
+            return True
+        supplied = self.headers.get("X-Omdroid-Session", "")
+        if not hmac.compare_digest(self.run_token.encode(), supplied.encode()):
+            self._json(403, {"error": "session required"})
+            return False
+        return True
+
+    def _run_post(self, path):
+        try:
+            body = self._read_json_body()
+            if path == "/api/v1/runs":
+                code, data = self.agent_coordinator.start_persistent(AgentWorker(self), body)
+            else:
+                match = re.fullmatch(r"/api/v1/runs/([a-f0-9]{32})/(decision|stop)", path)
+                if not match:
+                    self._json(404, {"error": "unknown run action"})
+                    return
+                run_id, action = match.groups()
+                if action == "decision":
+                    code, data = self.agent_coordinator.submit_decision(body.get("id"), body.get("decision"), run_id)
+                else:
+                    stopped = self.agent_coordinator.stop_run(run_id=run_id, persistent=True)
+                    code, data = 200, {"stopped": stopped}
+        except (ValueError, TypeError) as error:
+            code, data = 400, {"error": str(error)}
+        except OSError:
+            code, data = 500, {"error": "Could not persist the turn. Check the chat before retrying."}
+        try:
+            self._json(code, data)
+        except OSError:
+            pass  # A lost start response may be retried with the same request_id.
+
     def do_GET(self):
-        path = urllib.parse.urlsplit(self.path).path
+        url = urllib.parse.urlsplit(self.path)
+        path = url.path
+        if path.startswith("/api/") and not self._authorized(path):
+            return
+        match = re.fullmatch(r"/api/v1/runs/([a-f0-9]{32})", path)
+        if match or path == "/api/v1/follow":
+            run = self.agent_coordinator.lookup(match.group(1) if match else None)
+            if run is None:
+                self._json(404, {"error": "run unavailable"})
+                return
+            try:
+                after = int(urllib.parse.parse_qs(url.query).get("after", ["-1"])[0])
+            except ValueError:
+                self._json(400, {"error": "invalid cursor"})
+                return
+            page = run.observe(after)
+            try:
+                self._json(200, page)
+            except OSError:
+                pass  # Losing a subscriber has no bearing on the worker.
+            return
+
         if path == "/api" or path.startswith("/api/"):
             self._handle_api_get(path)
             return
@@ -6929,6 +7255,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
+        if not self._authorized(path):
+            return
+        if path.startswith("/api/v1/runs"):
+            self._run_post(path)
+            return
+        if path in ("/api/chat", "/api/chat/stream"):
+            gate = self.agent_coordinator.engine_gate
+            if not gate.acquire(blocking=False):
+                self._json(409, {"error": "Another turn is active."})
+                return
+            self._owns_engine = True
+            try:
+                self._post(path)
+            finally:
+                self._release_engine()
+            return
+        self._post(path)
+
+    def _post(self, path):
         if path == "/api/agent/decision":
             try:
                 body = self._read_json_body()
@@ -6981,25 +7326,14 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/agent/warm":
             state = self.engine_state
-            started = bool(state and state.warm_prefix_async())
+            started = bool(state and not self.agent_coordinator.engine_gate.locked() and state.warm_prefix_async())
             self._json(202, {"warming": started})
             return
 
         if path == "/api/chat/stream":
             try:
                 body = self._read_json_body()
-                chat = self.store.prepare_turn(
-                    chat_id=body.get("chat_id"),
-                    prompt=body.get("prompt"),
-                    system=body.get("system") if "system" in body else None,
-                    temperature=body.get("temperature") if "temperature" in body else None,
-                    max_tokens=body.get("max_tokens") if "max_tokens" in body else None,
-                    seed=body.get("seed"),
-                    seed_set="seed" in body,
-                    model=body.get("model") if "model" in body else None,
-                    regenerate=bool(body.get("regenerate")),
-                    edit_index=body.get("edit_index") if "edit_index" in body else None,
-                )
+                chat = self.prepare_request(body)
             except ValueError as error:
                 self._json(400, {"error": str(error)})
                 return
@@ -7071,6 +7405,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         path = urllib.parse.urlsplit(self.path).path
+        if not self._authorized(path):
+            return
         if path == "/api/prefs":
             try:
                 body = self._read_json_body()
@@ -7086,24 +7422,32 @@ class Handler(BaseHTTPRequestHandler):
         chat_id = self._parse_chat_id(path)
         try:
             body = self._read_json_body()
-            chat = self.store.update(chat_id, body)
+            chat = self.agent_coordinator.edit_chat(self.store, chat_id, body)
+        except RunBusy as error:
+            self._json(409, {"error": str(error)})
+            return
         except ValueError as error:
             self._json(400, {"error": str(error)})
             return
         if chat is None:
             self._json(404, {"error": "chat not found"})
             return
-        self._json(200, chat)
+        self._json(200, self.agent_coordinator.describe(chat))
 
     def do_DELETE(self):
         path = urllib.parse.urlsplit(self.path).path
+        if not self._authorized(path):
+            return
         if not path.startswith("/api/chats/"):
             self._json(404, {"error": "not found"})
             return
         chat_id = self._parse_chat_id(path)
         self.agent_coordinator.stop_run(chat_id=chat_id)
         try:
-            deleted = self.store.delete(chat_id)
+            deleted = self.agent_coordinator.delete_chat(self.store, chat_id)
+        except RunBusy as error:
+            self._json(409, {"error": str(error)})
+            return
         except ValueError as error:
             self._json(400, {"error": str(error)})
             return
@@ -7161,7 +7505,15 @@ def main():
         default=ENGINE_CONVERSATION_IDLE_S,
         help="seconds of quiet after a turn before the idle conversation's KV state is saved (0: never)",
     )
+    ap.add_argument("--run-token-file", help="consume and unlink a one-time app credential for reconnectable runs")
     args = ap.parse_args()
+    if args.run_token_file:
+        # One-time handoff. No command subprocess inherits the credential or
+        # finds it sitting in XDG_RUNTIME_DIR. The broker has a separate key.
+        Handler.run_token, status = read_root_broker_token(path=args.run_token_file)
+        if status != "present" or not re.fullmatch("[a-f0-9]{64}", Handler.run_token):
+            ap.error("invalid run credential")
+        os.unlink(args.run_token_file)
     prune_startup_temps(Handler.store, Handler.prefs)
     Handler.engine = args.engine if engine_unix_path(args.engine) is not None else args.engine.rstrip("/")
     if args.engine_control:

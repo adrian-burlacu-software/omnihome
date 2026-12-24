@@ -1176,6 +1176,55 @@ same mutation gate used by model downloads and reset.
   the key it computes matches the seed manifest; any mismatch, and every other APK, prefills as before
   (`docs/omarchy/llamacpp-backend.md`, "The baked prefix seed").
 
+### 17.1 Reconnectable Agent turns (v1)
+
+The headless service owns the proxy. A worker in that proxy owns each accepted
+turn. Closing or recreating the WebView and changing chats only detach observers.
+The phone keeps voice input and playback tied to its visible UI. Switching the
+whole guest to Desktop still stops the headless session in this version.
+
+**Session and compatibility.** After session preparation, Android writes an
+independent random 256-bit key to `$XDG_RUNTIME_DIR/omdroid-run.token` (0600).
+The host keeps its copy in process memory across Activity recreation. When
+present, `omdroid-ai.sh` passes the file path as `--run-token-file` and the proxy
+reads and unlinks it before serving requests. An invalid credential fails
+startup. Never pass the root broker key to the WebView.
+
+Android pins the page and assets from the same APK or verified overlay that
+supplied the proxy. Only the host's in-memory document gets the
+`omdroid-runs-v1` meta element. The client sends its value in
+`X-Omdroid-Session` on same-origin API requests, with redirects disabled.
+The voice bridge is confined to `http://127.0.0.1:8081/`. Frames are blocked.
+Status and model probes remain accessible. On the private Unix socket a
+read-only observer may use `GET /api/v1/follow` for the active or most recent
+run and then query its run ID. Decisions and Stop always require the key.
+Without a host key the old stream and built-in page remain available and
+v1 is disabled. Legacy decision and stop routes cannot control v1 turns.
+
+**JSON protocol.** All paths below are relative to the proxy origin.
+
+| Request | Result |
+| --- | --- |
+| `POST /api/v1/runs` | Send the usual agent turn fields with an existing `chat_id` and random 32-character lowercase hex `request_id`. Returns 202 with `run_id` and `chat_id`, or 200 with the original receipt for a retry. Changed input for the same ID or a busy engine returns 409 before adding a prompt. |
+| `GET /api/chats` and `GET /api/chats/<id>` | The active chat sorts first. Its latest `run` carries the state and `base`, the count of stored messages through this turn's user prompt. Render this prefix before replaying the worker snapshot. |
+| `GET /api/v1/runs/<run_id>?after=<cursor>` | Long poll for up to eight seconds. The response includes ordered `events`, `cursor`, `state` and `reset`. Use `-1` initially. Each event has a sequence number and the legacy agent payload. Replace the live turn on reset, including when the requested cursor precedes the 256-event window. A compact snapshot coalesces text deltas. The active and last finished runs are available in memory. Read the saved chat for older results. |
+| `POST /api/v1/runs/<run_id>/decision` | Supply the pending command `id` and `decision` of `approve`, `deny` or `auto`. The same request card retains its command, directory, root flag and original `expires_at_ms`. The server enforces a monotonic deadline. A root request always requires a separate decision and rejects `auto`. |
+| `POST /api/v1/runs/<run_id>/stop` | Cancel this worker, wake approval waits and interrupt the upstream stream or owned command group. Observe the terminal state before submitting more work. |
+
+**Recovery.** The existing app-private chat JSON contains an internal
+`_runs` ledger. The initial receipt and prompt commit together before execution.
+Receipts remain for the life of the chat, including after edits. The proxy
+checkpoints the cursor at tool requests, approval, results and completion.
+Completed results stay in ordinary chat messages. No live consent is restored
+from disk. If the proxy dies while the recorded state is active, the next
+proxy reports `interrupted`. The command might already have changed files.
+It is never replayed automatically. Retrying the same request cannot recover
+an unknown external side effect.
+
+Run `python3 docs/omarchy/tools/test_persistent_runs.py` for the proxy checks.
+Run `node verify/screens.mjs --runs` in the chat web directory to exercise the
+built client in Chromium. Both use throwaway homes and a scripted engine.
+
 ## 18. Guest-script overlay source (host -> guest)
 
 `/etc/phoshdroid/**` is written by the host at every cold start (`GuestOverlay.sync`, section 16) from one of two
