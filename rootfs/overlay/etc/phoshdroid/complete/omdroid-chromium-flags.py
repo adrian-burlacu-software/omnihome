@@ -73,6 +73,10 @@ def block(wayland: bool, software_gpu: bool = False, low_mem: bool = False) -> l
         "--no-sandbox",
         "--disable-dev-shm-usage",
         "--password-store=basic",
+        # Wayland claims WebGPU-on-Vulkan-via-GL interop; without a DRM render node the GPU
+        # process still initializes Vulkan, logs "'--ozone-platform=wayland' is not compatible
+        # with Vulkan", and then fails WebGPU context creation. Selecting GLES skips that path.
+        "--use-webgpu-adapter=opengles",
     ]
     if wayland:
         lines.insert(1, "# --ozone-platform=wayland: this file's x11 lines are parked below.")
