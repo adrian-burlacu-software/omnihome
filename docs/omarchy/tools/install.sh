@@ -31,7 +31,13 @@ sh_() { adb -s "$T" shell "$@" 2>/dev/null | tr -d '\r'; }
 # them - so both are granted via `appops set`, and Settings' Special access page is the manual
 # fallback without adb (or if an OEM policy refuses the app-op).
 grants() {
-    sh_ pm grant "$PKG" android.permission.POST_NOTIFICATIONS
+    local sdk
+    sdk=$(sh_ getprop ro.build.version.sdk)
+    # POST_NOTIFICATIONS is an Android 13 (API 33) runtime permission; `pm grant` throws
+    # Unknown permission on the Android 12 devices this app still supports.
+    if [ "${sdk:-0}" -ge 33 ]; then
+        sh_ pm grant "$PKG" android.permission.POST_NOTIFICATIONS
+    fi
     sh_ pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS
     sh_ appops set "$PKG" WRITE_SETTINGS allow
     local write_secure_settings write_settings declared
@@ -96,8 +102,7 @@ grants() {
     # session past 32 child processes and ActivityManager kills cage, Hyprland and the browser
     # ("Trimming phantom processes", session exit=137). Raise the limit and pin it against
     # DeviceConfig sync; Android 12L/13+ ignore this value once the settings switch is false.
-    local sdk max_phantom
-    sdk=$(sh_ getprop ro.build.version.sdk)
+    local max_phantom
     if [ "${sdk:-0}" = 31 ]; then
         sh_ device_config set_sync_disabled_for_tests persistent
         sh_ device_config put activity_manager max_phantom_processes 2147483647
