@@ -89,6 +89,25 @@ grants() {
             echo "        Grant it by hand: Settings > Apps > Omdroid > Special access > All files access > Allow (or Omdroid Settings > Storage)."
             ;;
     esac
+
+    # Android 12 (API 31) before QPR3 has no settings_enable_monitor_phantom_procs switch and the
+    # monitor ignores that key when it is present. PhantomProcessList always enforces DeviceConfig
+    # max_phantom_processes (32 by default), so opening a Chromium web app (e.g. X) pushes the
+    # session past 32 child processes and ActivityManager kills cage, Hyprland and the browser
+    # ("Trimming phantom processes", session exit=137). Raise the limit and pin it against
+    # DeviceConfig sync; Android 12L/13+ ignore this value once the settings switch is false.
+    local sdk max_phantom
+    sdk=$(sh_ getprop ro.build.version.sdk)
+    if [ "${sdk:-0}" = 31 ]; then
+        sh_ device_config set_sync_disabled_for_tests persistent
+        sh_ device_config put activity_manager max_phantom_processes 2147483647
+        max_phantom=$(sh_ device_config get activity_manager max_phantom_processes)
+        echo "PHANTOM sdk=$sdk max_phantom_processes=${max_phantom:-unavailable}"
+        if [ "$max_phantom" != "2147483647" ]; then
+            echo "PHANTOM: max_phantom_processes was not raised; the desktop can still die with exit 137 when a browser opens."
+            echo "         Run by hand: adb shell device_config set_sync_disabled_for_tests persistent && adb shell device_config put activity_manager max_phantom_processes 2147483647"
+        fi
+    fi
 }
 installed_sha() {
     local p

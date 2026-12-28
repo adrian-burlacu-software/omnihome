@@ -376,6 +376,13 @@ agent.
 ## Requirements
 
 - Android 12 (API 31) or newer, arm64.
+- **Android 12 (API 31) before QPR3:** the platform has no
+  `settings_enable_monitor_phantom_procs` switch and caps an app's child processes
+  at 32 regardless of that setting. Raise the limit once over adb (the installer
+  does this on API 31):
+  `adb shell device_config set_sync_disabled_for_tests persistent && adb shell device_config put activity_manager max_phantom_processes 2147483647`.
+  Without it, opening a Chromium web app such as X can push the session past 32
+  processes and Android kills cage, Hyprland and the browser (session exit 137).
 - **Desktop:** a Qualcomm Adreno GPU for the accelerated path (Mesa KGSL). Without
   it the guest falls back to software rendering (`swrast`/`pixman`); there is no
   virgl route, because the payload contains no `virpipe` driver. About **6.5 GB**
@@ -454,7 +461,7 @@ hand lasts only until the next start unless the APK carries it.
 | `coldstart.sh` | Cold-starts the app the way the launcher icon does, times the hand-over and the desktop, screenshots each run. |
 | `screen.sh` | Emulates other screens with Android's own overrides: `set <W>x<H> <dpi>`, `rot <0\|1\|2\|3\|auto>`, `reset`, `show`. |
 | `hc.sh` / `sx.sh` / `gx.sh` | `hyprctl` against the live session; a shell command inside the live session; a shell command in the guest with no session needed. |
-| `install.sh` | Tries `pm install` from `/data/local/tmp` first, falls back to the on-device installer, grants the permissions, and proves the installed APK is the local one. |
+| `install.sh` | Tries `pm install` from `/data/local/tmp` first, falls back to the on-device installer, grants the permissions, raises the Android 12 phantom-process limit, and proves the installed APK is the local one. |
 | `ai-mode-test.sh` | Runs the agent's guest scripts and the proxy against stand-ins, including the engine launch and the pager environment. |
 | `test_llamacpp_backend.py` | The proxy's SSE handling, the guest script's argv and refusals, and the committed `llama-server` under qemu-user. |
 | `build-chain.sh` | Repacks the guest image, checks the overlay scripts inside it, assembles the APK, runs the unit tests. |
@@ -583,6 +590,14 @@ proxy to answer `/api/status` with a 200, which only happens when the engine ans
 over the socket. Check `~/.local/state/omdroid/ai.log` in the guest for the launch
 line, the load progress and the pager statistics, and check `getconf PAGESIZE` in
 the guest: anything but 4096 cannot run the llama.cpp backend.
+
+**The desktop session stops unexpectedly with exit 137 when a browser or web app opens (Android 12).**
+Android 12 before QPR3 enforces its 32-child-process limit in `PhantomProcessList`
+even when `settings_enable_monitor_phantom_procs=false` is already set. Run the
+following from a computer with USB debugging on, then restart the app:
+`adb shell device_config set_sync_disabled_for_tests persistent && adb shell device_config put activity_manager max_phantom_processes 2147483647`.
+`adb shell device_config get activity_manager max_phantom_processes` should return
+`2147483647`. `docs/omarchy/tools/install.sh` runs this on API 31.
 
 ## Coding agents
 
