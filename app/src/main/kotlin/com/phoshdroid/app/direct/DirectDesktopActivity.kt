@@ -147,33 +147,84 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         DirectDisplay.detach(holder.surface)
     }
 
+    /** Pointers the desktop has been told about (down and not yet up or cancelled). */
+    private val activePointers = mutableSetOf<Int>()
+
+    /**
+     * Android's own gesture strip (the home swipe along the bottom edge): a touch that starts
+     * there belongs to Android. Forwarded, its first moves dragged the desktop's drawer up before
+     * Android took the gesture and cancelled it, leaving the drawer half open.
+     */
+    private fun inSystemGestureStrip(x: Float, y: Float): Boolean {
+        val strip = window.decorView.rootWindowInsets?.getInsets(WindowInsets.Type.mandatorySystemGestures()) ?: return false
+        val v = surface
+        return (strip.bottom > 0 && y >= v.height - strip.bottom) || (strip.top > 0 && y < strip.top) ||
+            (strip.left > 0 && x < strip.left) || (strip.right > 0 && x >= v.width - strip.right)
+    }
+
     private fun forwardTouch(event: MotionEvent): Boolean {
         val w = surface.width.toFloat().coerceAtLeast(1f)
         val h = surface.height.toFloat().coerceAtLeast(1f)
         // Direct display needs Android 16 (DirectDisplayMode.begin); the check is for lint.
         val exact = android.os.Build.VERSION.SDK_INT >= 34
         val now = if (exact) event.eventTimeNanos else event.eventTime * 1_000_000
-        fun send(index: Int, action: Int) = DirectDisplay.touch(event.getPointerId(index), action, event.getX(index) / w, event.getY(index) / h, now)
+        fun send(index: Int, action: Int, t: Long = now) =
+            DirectDisplay.touch(event.getPointerId(index), action, event.getX(index) / w, event.getY(index) / h, t)
+        var sent = false
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> send(event.actionIndex, DOWN)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = event.actionIndex
+                if (!inSystemGestureStrip(event.getX(i), event.getY(i))) {
+                    activePointers += event.getPointerId(i)
+                    send(i, DOWN)
+                    sent = true
+                }
+            }
             MotionEvent.ACTION_MOVE -> {
                 // Android batches the finger's positions between two frames into one event; each
                 // goes on with its own time, so a drag follows the finger's real path and speed.
                 for (k in 0 until event.historySize) {
                     val t = if (exact) event.getHistoricalEventTimeNanos(k) else event.getHistoricalEventTime(k) * 1_000_000
+                    var any = false
                     for (i in 0 until event.pointerCount) {
+                        if (event.getPointerId(i) !in activePointers) continue
                         DirectDisplay.touch(event.getPointerId(i), MOVE, event.getHistoricalX(i, k) / w, event.getHistoricalY(i, k) / h, t)
+                        any = true
                     }
-                    DirectDisplay.touch(0, FRAME, 0f, 0f, t)
+                    if (any) DirectDisplay.touch(0, FRAME, 0f, 0f, t)
                 }
-                for (i in 0 until event.pointerCount) send(i, MOVE)
+                for (i in 0 until event.pointerCount) {
+                    if (event.getPointerId(i) in activePointers) {
+                        send(i, MOVE)
+                        sent = true
+                    }
+                }
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> send(event.actionIndex, UP)
-            MotionEvent.ACTION_CANCEL -> for (i in 0 until event.pointerCount) send(i, CANCEL)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val i = event.actionIndex
+                if (activePointers.remove(event.getPointerId(i))) {
+                    send(i, UP)
+                    sent = true
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> sent = cancelTouches(now)
             else -> return false
         }
-        DirectDisplay.touch(0, FRAME, 0f, 0f, now)
+        if (sent) DirectDisplay.touch(0, FRAME, 0f, 0f, now)
         return true
+    }
+
+    /** Ends every touch the desktop holds (Android took the gesture, or the screen is leaving). */
+    private fun cancelTouches(timeNs: Long = 0): Boolean {
+        if (activePointers.isEmpty()) return false
+        for (id in activePointers) DirectDisplay.touch(id, CANCEL, 0f, 0f, timeNs)
+        activePointers.clear()
+        return true
+    }
+
+    override fun onPause() {
+        if (cancelTouches()) DirectDisplay.touch(0, FRAME, 0f, 0f)
+        super.onPause()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
