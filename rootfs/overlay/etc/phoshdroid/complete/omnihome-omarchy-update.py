@@ -191,30 +191,58 @@ def download_package(desc, work):
     return path
 
 
-def package_files(package, work):
-    """{path under usr/share/omarchy: sha256} of what the signed package installs there. The
-    package keeps the scripts in /usr/bin and links bin/ to them: a link is followed inside the
-    package, so the check is on the script itself."""
+def package_members(package, work):
+    """{path in the package: ("file", sha256) or ("link", target)}. Python reads the package
+    itself (zstd since 3.14, the guest's); bsdtar unpacks it where Python cannot."""
+    members = {}
+    try:
+        with tarfile.open(package) as tar:
+            for m in tar:
+                name = m.name.lstrip("./")
+                if m.issym():
+                    members[name] = ("link", m.linkname)
+                elif m.isfile():
+                    digest = hashlib.sha256()
+                    stream = tar.extractfile(m)
+                    for block in iter(lambda: stream.read(1 << 20), b""):
+                        digest.update(block)
+                    members[name] = ("file", digest.hexdigest())
+        return members
+    except (tarfile.ReadError, tarfile.CompressionError):
+        pass
     out_dir = os.path.join(work, "package")
     os.makedirs(out_dir)
     subprocess.run(["bsdtar", "-xf", package, "-C", out_dir, "usr/share/omarchy", "usr/bin"], check=True,
                    capture_output=True)
-    root = os.path.join(out_dir, "usr/share/omarchy")
+    for base, _, names in os.walk(out_dir):
+        for n in names:
+            path = os.path.join(base, n)
+            rel = os.path.relpath(path, out_dir)
+            members[rel] = ("link", os.readlink(path)) if os.path.islink(path) else ("file", sha256_file(path))
+    return members
+
+
+def package_files(package, work):
+    """{path under usr/share/omarchy: sha256} of what the signed package installs there. The
+    package keeps the scripts in /usr/bin and links bin/ to them: a link is followed inside the
+    package, so the check is on the script itself."""
+    members = package_members(package, work)
+    prefix = "usr/share/omarchy/"
     files = {}
-    for base, _, names in os.walk(root):
-        for name in names:
-            path = os.path.join(base, name)
-            rel = os.path.relpath(path, root)
-            target = path
-            for _ in range(8):
-                if not os.path.islink(target):
-                    break
-                link = os.readlink(target)
-                target = os.path.join(out_dir, link.lstrip("/")) if link.startswith("/") else os.path.join(
-                    os.path.dirname(target), link)
-            if os.path.islink(target) or not os.path.isfile(target):
-                raise Skip("Omarchy's package links %s outside itself" % rel)
-            files[rel] = sha256_file(target)
+    for name in members:
+        if not name.startswith(prefix):
+            continue
+        rel, target = name[len(prefix):], name
+        for _ in range(8):
+            kind, value = members.get(target, (None, None))
+            if kind != "link":
+                break
+            target = os.path.normpath(value.lstrip("/") if value.startswith("/") else
+                                      os.path.join(os.path.dirname(target), value))
+        kind, value = members.get(target, (None, None))
+        if kind != "file":
+            raise Skip("Omarchy's package links %s outside itself" % rel)
+        files[rel] = value
     return files
 
 
