@@ -62,8 +62,13 @@ Java_com_phoshdroid_app_experiments_DisplayTest_serve(JNIEnv *env, jclass cls, j
 
     listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
-    if (listener < 0 || strlen(path) >= sizeof addr.sun_path) {
+    if (listener < 0) {
         SAY("no socket: %s\n", strerror(errno));
+        goto done;
+    }
+    if (strlen(path) >= sizeof addr.sun_path) {
+        SAY("the socket path is too long for a Unix socket (%zu of %zu characters): %s\n", strlen(path),
+            sizeof addr.sun_path - 1, path);
         goto done;
     }
     strcpy(addr.sun_path, path);

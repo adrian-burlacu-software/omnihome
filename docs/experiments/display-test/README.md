@@ -13,7 +13,7 @@ Two steps, both written for Omnihome:
 2. `omnihome-display-test.c` is the desktop half of **Settings > Experiments > GPU display
    test**. The app (`display-test/`, `app/.../experiments/DisplayTest.kt`) allocates a buffer
    from Android's display allocator (GPU sampled + colour output + composer overlay, no CPU
-   access), serves it on `$XDG_RUNTIME_DIR/omnihome-display-test.sock` with
+   access), serves it on `$XDG_RUNTIME_DIR/display-test.sock` with
    `AHardwareBuffer_sendHandleToUnixSocket`, and shows it once this program has drawn into it.
    The program prints the buffer's layout (stride, usage, gralloc handle ints) and imports the
    first fd as a LINEAR image with that stride. A tiled buffer shows as scrambled blocks.

@@ -16,7 +16,9 @@ object DisplayTest {
     const val WIDTH = 512
     const val HEIGHT = 512
     const val TIMEOUT_MS = 120_000
-    const val SOCKET_NAME = "omnihome-display-test.sock"
+    // Short on purpose: the app's side of the path (/data/user/0/<package>/files/usr/tmp/
+    // omarchy-runtime/...) already uses most of a Unix socket path's 107 characters.
+    const val SOCKET_NAME = "display-test.sock"
 
     // AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | GPU_COLOR_OUTPUT | COMPOSER_OVERLAY: what a
     // buffer the desktop draws and Android shows needs, and no CPU access (which can force a

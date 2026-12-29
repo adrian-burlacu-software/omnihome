@@ -1,6 +1,6 @@
 // omnihome-display-test, the desktop half of Omnihome's GPU display test (MIT).
 // Settings > Experiments > GPU display test serves one buffer from Android's display allocator
-// on $XDG_RUNTIME_DIR/omnihome-display-test.sock; this imports it with the desktop's Vulkan
+// on $XDG_RUNTIME_DIR/display-test.sock; this imports it with the desktop's Vulkan
 // driver, draws a test pattern into it and answers one line, which Settings shows with the buffer.
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
@@ -93,7 +93,7 @@ int main(void) {
 
   // The buffer from Android.
   const char *rt = getenv("XDG_RUNTIME_DIR");
-  char path[256]; snprintf(path, sizeof path, "%s/omnihome-display-test.sock", rt ? rt : "/run/user/1000");
+  char path[256]; snprintf(path, sizeof path, "%s/display-test.sock", rt ? rt : "/run/user/1000");
   conn_fd = socket(AF_UNIX, SOCK_STREAM, 0);
   struct sockaddr_un sa = { .sun_family = AF_UNIX }; strncpy(sa.sun_path, path, sizeof sa.sun_path - 1);
   if (connect(conn_fd, (struct sockaddr *)&sa, sizeof sa) != 0) {
