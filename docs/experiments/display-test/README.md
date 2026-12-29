@@ -10,14 +10,19 @@ Two steps, both written for Omnihome:
    allocator (`/dev/dma_heap/system`), imports it into Vulkan, has the GPU write a pattern and
    reads it back. Galaxy S25 FE (Xclipse, `RADV GALILEO` on amdgpu DRM 3.49), 2026-12-29:
    65,536 of 65,536 pixels correct with a LINEAR modifier.
-2. `omnihome-display-test.c` is the desktop half of **Settings > Experiments > GPU display
-   test**. The app (`display-test/`, `app/.../experiments/DisplayTest.kt`) allocates a buffer
+2. `omnihome-display-test.c` was the desktop half of **Settings > Experiments > GPU display
+   test** (0.3.6 and 0.3.7 only; the app side was removed once it passed, and is in git history
+   from commit 7a69ee5 to 8ae8294). The app (`display-test/`, `app/.../experiments/DisplayTest.kt`) allocated a buffer
    from Android's display allocator (GPU sampled + colour output + composer overlay, no CPU
-   access), serves it on `$XDG_RUNTIME_DIR/display-test.sock` with
-   `AHardwareBuffer_sendHandleToUnixSocket`, and shows it once this program has drawn into it.
+   access), served it on `$XDG_RUNTIME_DIR/display-test.sock` with
+   `AHardwareBuffer_sendHandleToUnixSocket`, and showed it once this program had drawn into it.
    The program prints the buffer's layout (stride, usage, gralloc handle ints) and imports the
    first fd as a LINEAR image with that stride. A tiled buffer shows as scrambled blocks.
 
+   Galaxy S25 FE, 0.3.7, 2026-12-29: **passed**. Android's buffer (512x512 RGBA8888, usage 0xb00,
+   stride 512 px; two fds, 1 MB of pixels and 16 KB of metadata) imported into RADV as DRM
+   modifier LINEAR, the GPU drew the pattern, all 262,144 pixels read back correct, and
+   Android showed the picture clean. A zero-copy display path without X11 is viable there.
+
 Build both with `./build.sh` (NDK clang plus a glibc sysroot from the desktop's own locked
-packages); copy `out/omnihome-display-test` into the desktop and run it from a terminal after
-tapping the setting.
+packages); `omnihome-display-test` needs the app side, so it runs only against those builds.

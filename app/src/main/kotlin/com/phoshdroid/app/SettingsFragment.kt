@@ -43,11 +43,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
             true
         }
 
-        findPreference<Preference>("display_test")?.setOnPreferenceClickListener {
-            runDisplayTest()
-            true
-        }
-
         bindUiModePin()
         bindGpuSummary()
         bindOverlayUpdate()
@@ -258,71 +253,4 @@ class SettingsFragment : PreferenceFragmentCompat() {
             }
     }
 
-
-    private var displayTestRunning = false
-
-    /**
-     * Omnihome: Settings > Experiments > GPU display test (experiments/DisplayTest.kt). Waits for
-     * the desktop's test program, then shows its report and the buffer it drew into.
-     */
-    private fun runDisplayTest() {
-        val ctx = requireContext()
-        val dir = com.phoshdroid.app.experiments.DisplayTest.runtimeDir(ctx.filesDir)
-        if (dir == null) {
-            Toast.makeText(ctx, "Start the desktop once first", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (displayTestRunning) {
-            Toast.makeText(ctx, "The test is already waiting for the desktop", Toast.LENGTH_SHORT).show()
-            return
-        }
-        displayTestRunning = true
-        val waiting =
-            AlertDialog.Builder(ctx)
-                .setTitle("GPU display test")
-                .setMessage(
-                    "Waiting for the desktop (up to two minutes).\n\nOpen the desktop, start a terminal and run:\n\n" +
-                        "omnihome-display-test\n\nThen come back here.",
-                )
-                .setNegativeButton("Hide", null)
-                .show()
-        lifecycleScope.launch {
-            val result =
-                withContext(Dispatchers.IO) { com.phoshdroid.app.experiments.DisplayTest.run(dir) }
-            displayTestRunning = false
-            waiting.dismiss()
-            if (!isAdded) return@launch
-            val view =
-                android.widget.LinearLayout(ctx).apply {
-                    orientation = android.widget.LinearLayout.VERTICAL
-                    val pad = (16 * resources.displayMetrics.density).toInt()
-                    setPadding(pad, pad, pad, pad)
-                    addView(
-                        android.widget.TextView(ctx).apply {
-                            text = result.report
-                            setTextIsSelectable(true)
-                            typeface = android.graphics.Typeface.MONOSPACE
-                            textSize = 12f
-                        },
-                    )
-                    result.buffer?.let { hb ->
-                        android.graphics.Bitmap.wrapHardwareBuffer(hb, android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
-                            ?.let { bmp ->
-                                addView(
-                                    android.widget.ImageView(ctx).apply {
-                                        setImageBitmap(bmp)
-                                        adjustViewBounds = true
-                                    },
-                                )
-                            }
-                    }
-                }
-            AlertDialog.Builder(ctx)
-                .setTitle(if (result.buffer != null) "GPU display test: drawn" else "GPU display test: no picture")
-                .setView(android.widget.ScrollView(ctx).apply { addView(view) })
-                .setPositiveButton("Close") { _, _ -> result.buffer?.close() }
-                .setOnCancelListener { result.buffer?.close() }
-                .show()
-        }
-    }
 }
