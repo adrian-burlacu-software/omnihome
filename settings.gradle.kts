@@ -17,6 +17,9 @@ rootProject.name = "Phoshdroid"
 
 include(":app")
 
+// Omnihome: the Android half of the direct display experiment (Settings > Experiments).
+include(":direct-display")
+
 // Termux terminal emulator library
 include(":terminal-emulator")
 project(":terminal-emulator").projectDir = file("termux-app/terminal-emulator")

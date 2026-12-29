@@ -43,6 +43,12 @@ class SettingsFragment : PreferenceFragmentCompat() {
             true
         }
 
+        // Omnihome: Settings > Experiments > Direct display (experiments/DirectDisplayActivity.kt).
+        findPreference<Preference>("direct_display")?.setOnPreferenceClickListener {
+            startActivity(Intent(requireContext(), com.phoshdroid.app.experiments.DirectDisplayActivity::class.java))
+            true
+        }
+
         bindUiModePin()
         bindGpuSummary()
         bindOverlayUpdate()

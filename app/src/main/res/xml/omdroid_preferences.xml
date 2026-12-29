@@ -106,6 +106,13 @@
             app:defaultValue="false" />
     </PreferenceCategory>
 
+    <PreferenceCategory app:title="Experiments">
+        <Preference
+            app:key="direct_display"
+            app:title="Direct display (stage 1)"
+            app:summary="A desktop program draws straight into Android's screen buffers with its own GPU, without the X server. Run omnihome-display-demo in a desktop terminal, then tap here. Back closes it" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="Advanced">
         <SwitchPreferenceCompat
             app:key="phantom_limit_fix"

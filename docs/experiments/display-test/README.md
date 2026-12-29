@@ -36,5 +36,24 @@ Three steps, all written for Omnihome:
      writes on such buffers, so a display path must pass explicit fences everywhere and must
      not rely on implicit sync, inside the desktop too (between apps and the compositor).
 
+## Stage 1: direct display
+
+`omnihome-display-demo.c` and the app's `direct-display/` module (Settings > Experiments >
+Direct display) put the three results together into a moving picture. The app owns four
+AHardwareBuffers (RGBA8888, GPU sampled + colour output + composer overlay) at the screen's
+size and lends them, one at a time, to the demo over `$XDG_RUNTIME_DIR/direct-display.sock`
+(SOCK_SEQPACKET). The protocol, ours:
+
+- app to desktop: HELLO (width, height, buffer count), then each buffer as
+  `AHardwareBuffer_sendHandleToUnixSocket` sends it;
+- app to desktop: REQUEST buffer i, with Android's release fence attached when there is one;
+- desktop to app: DONE buffer i, with the GPU's acquire fence attached.
+
+The app asks for frames on the display's vsync (AChoreographer), at most two in flight, and
+shows each with an ASurfaceTransaction; `ASurfaceTransaction_setBufferWithRelease` (Android 16+)
+hands every buffer back with its own release fence. The demo imports that fence into a
+semaphore its GPU waits on and exports its finished semaphore as the acquire fence, so neither
+CPU waits for a GPU. Only public NDK APIs are used.
+
 Build them with `./build.sh` (NDK clang plus a glibc sysroot from the desktop's own locked
 packages); `omnihome-display-test` needs the app side, so it runs only against those builds.

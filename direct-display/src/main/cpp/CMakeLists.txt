@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+project(omnihome_direct_display C)
+add_library(omnihome_direct_display SHARED direct_display.c)
+target_compile_options(omnihome_direct_display PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_link_libraries(omnihome_direct_display android nativewindow log dl)

@@ -1216,6 +1216,7 @@ dependencies {
     implementation(project(":termux-shared"))
     // termux-x11-app converted to library module so we can embed it in the same APK
     implementation(project(":termux-x11-app"))
+    implementation(project(":direct-display"))
 
     testImplementation(libs.junit5.api)
     testRuntimeOnly(libs.junit5.engine)
