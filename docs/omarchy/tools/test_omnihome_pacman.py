@@ -71,12 +71,15 @@ class Guard(unittest.TestCase):
             self.assertEqual(r.returncode, 0, args)
             self.assertEqual(calls, [" ".join(args)], args)
 
-    def test_sysupgrade_is_refused(self):
-        for args in (["-Syu"], ["-Su"], ["-S", "--sysupgrade"], ["-Syyuu", "foo"]):
-            r, calls = self.run_guard(*args)
-            self.assertEqual(r.returncode, 1, args)
-            self.assertIn("system upgrades", r.stderr)
-            self.assertEqual(calls, [], args)
+    def test_sysupgrade_goes_through_the_tripwire(self):
+        # Nothing to hold (the fake knows no upgrades): the upgrade runs, without -y (done first).
+        for args, final in ((["-Syu"], "-Su"), (["-Su"], "-Su"), (["-S", "--sysupgrade"], "-S --sysupgrade")):
+            self.fresh_dbs()
+            os.path.exists(self.log) and os.remove(self.log)
+            r, calls = self.run_guard(*args, env={"OMNIHOME_APP_ELF_DIRS": self.dir, "OMNIHOME_APP_LIB_DIRS": self.dir})
+            self.assertEqual(r.returncode, 0, (args, r.stderr))
+            self.assertEqual(calls[-1], final, args)
+            self.assertNotIn("Held back", r.stderr)
 
     def test_sysupgrade_on_purpose(self):
         r, calls = self.run_guard("-Syu", env={"OMDROID_ALLOW_UPGRADE": "1"})

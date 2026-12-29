@@ -1,0 +1,22 @@
+#!/bin/bash
+# Omnihome: what `omarchy update` runs in the Android desktop (omnihome-update-route.sh routes it
+# here), in place of Omarchy's own update, whose snapshots, firmware, boot and service steps
+# belong to a booted machine.
+#
+#   1. System packages from Omarchy's stable channel, through the guest's pacman guard
+#      (omnihome-pacman.py): a package whose new version would break the desktop's graphics
+#      (Hyprland, aquamarine and Mesa in /opt, the app's own binaries) is held back, with the
+#      reason, and the rest is upgraded.
+#   2. The Omnihome app (omnihome-post-update.sh), which brings new graphics builds with it.
+#
+# `omarchy update -y` answers pacman's questions itself.
+set -u
+noconfirm=()
+[ "${1:-}" = -y ] && noconfirm=(--noconfirm)
+
+echo
+echo "System packages:"
+if ! sudo pacman -Syu "${noconfirm[@]}"; then
+    echo "  System packages were not updated (see above); the app update still runs."
+fi
+bash /etc/phoshdroid/complete/omnihome-post-update.sh
