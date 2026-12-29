@@ -128,25 +128,31 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         var bottom = maxOf(bars.bottom, ime)
         keyBar?.let { bar ->
             val show = imeUp
+            // Only real changes: this runs from the layout listener too, and setting the same
+            // layout params again asked for another layout pass, every frame (120 a second).
             if (show) {
-                (bar.layoutParams as FrameLayout.LayoutParams).let {
-                    it.bottomMargin = bottom
-                    it.leftMargin = bars.left
-                    it.rightMargin = bars.right
-                    bar.layoutParams = it
+                val lp = bar.layoutParams as FrameLayout.LayoutParams
+                if (lp.bottomMargin != bottom || lp.leftMargin != bars.left || lp.rightMargin != bars.right) {
+                    lp.bottomMargin = bottom
+                    lp.leftMargin = bars.left
+                    lp.rightMargin = bars.right
+                    bar.layoutParams = lp
                 }
                 if (bar.height == 0) bar.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
                 bottom += if (bar.height > 0) bar.height else bar.measuredHeight
-            } else {
+            } else if (bar.visibility == View.VISIBLE) {
                 bar.consumeModifiers()
             }
-            bar.visibility = if (show) View.VISIBLE else View.GONE
+            val visibility = if (show) View.VISIBLE else View.GONE
+            if (bar.visibility != visibility) bar.visibility = visibility
         }
         val margin = (4 * resources.displayMetrics.density).toInt()
         (keyboardButton.layoutParams as FrameLayout.LayoutParams).let {
-            it.rightMargin = bars.right + margin
-            it.bottomMargin = bottom + margin
-            keyboardButton.layoutParams = it
+            if (it.rightMargin != bars.right + margin || it.bottomMargin != bottom + margin) {
+                it.rightMargin = bars.right + margin
+                it.bottomMargin = bottom + margin
+                keyboardButton.layoutParams = it
+            }
         }
         val w = view.width
         val h = view.height
