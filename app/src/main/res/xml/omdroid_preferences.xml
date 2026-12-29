@@ -106,6 +106,13 @@
             app:defaultValue="false" />
     </PreferenceCategory>
 
+    <PreferenceCategory app:title="Experiments">
+        <Preference
+            app:key="display_test"
+            app:title="GPU display test"
+            app:summary="Checks whether the desktop's GPU can draw straight into Android's screen buffers, the way a desktop without the X server would. Tap, then run omnihome-display-test in a desktop terminal within two minutes" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="Advanced">
         <SwitchPreferenceCompat
             app:key="phantom_limit_fix"

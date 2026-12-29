@@ -66,8 +66,8 @@ android {
         minSdk = 31
         targetSdk = 35
         // Omnihome 0.3.x is built on Omdroid 0.0.39's guest image (release-0.3 branch).
-        versionCode = 62
-        versionName = "0.3.5-alpha"
+        versionCode = 63
+        versionName = "0.3.6-alpha"
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
         // Self-update (update/AppUpdater.kt): releases of this repository, APKs named
         // <UPDATE_FLAVOR>-<versionName>-<versionCode>.apk with a .sha256 file next to each.
@@ -1216,6 +1216,7 @@ dependencies {
     implementation(project(":termux-shared"))
     // termux-x11-app converted to library module so we can embed it in the same APK
     implementation(project(":termux-x11-app"))
+    implementation(project(":display-test"))
 
     testImplementation(libs.junit5.api)
     testRuntimeOnly(libs.junit5.engine)

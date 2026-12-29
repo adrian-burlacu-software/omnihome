@@ -1,0 +1,3 @@
+# ninja log v5
+0	121	1798554478128000000	CMakeFiles/omnihome_display_test.dir/display_test.c.o	a59ebd798bc15b2c
+122	145	1798554478151000000	/home/adria/Work/omnihome/display-test/build/intermediates/cxx/RelWithDebInfo/2e6ujb85/obj/arm64-v8a/libomnihome_display_test.so	532397124ea7cafe

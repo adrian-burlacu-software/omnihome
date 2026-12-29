@@ -1,0 +1,38 @@
+{
+  "buildFiles": [
+    "/home/adria/Work/omnihome/display-test/src/main/cpp/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/home/adria/.local/share/android-sdk/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/home/adria/Work/omnihome/display-test/.cxx/RelWithDebInfo/2e6ujb85/arm64-v8a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/home/adria/.local/share/android-sdk/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/home/adria/Work/omnihome/display-test/.cxx/RelWithDebInfo/2e6ujb85/arm64-v8a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "omnihome_display_test::@6890427a1f51a3e7e1df": {
+      "toolchain": "toolchain",
+      "abi": "arm64-v8a",
+      "artifactName": "omnihome_display_test",
+      "output": "/home/adria/Work/omnihome/display-test/build/intermediates/cxx/RelWithDebInfo/2e6ujb85/obj/arm64-v8a/libomnihome_display_test.so",
+      "runtimeFiles": []
+    }
+  },
+  "toolchains": {
+    "toolchain": {
+      "cCompilerExecutable": "/home/adria/.local/share/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/clang.lld",
+      "cppCompilerExecutable": "/home/adria/.local/share/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++.lld"
+    }
+  },
+  "cFileExtensions": [
+    "c"
+  ],
+  "cppFileExtensions": []
+}
