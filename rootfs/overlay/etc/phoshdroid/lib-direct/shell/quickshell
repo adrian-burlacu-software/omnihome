@@ -1,0 +1,13 @@
+#!/bin/sh
+# Omnihome direct display: the shell draws with Qt Quick's GPU renderer.
+#
+# omarchy-launch-shell starts quickshell by name with Qt Quick's software renderer and its basic
+# render loop. On the direct display path with a GPU that can (start.sh sets OMNIHOME_SHELL_RHI and
+# puts this directory first in PATH), this replaces those with the GPU renderer and the threaded
+# loop, then runs the real quickshell. Drawing on the CPU took long and uneven times per frame, and
+# drags stuttered; on the GPU frames come at an even pace. Any Omarchy tree works unchanged.
+if [ -n "${OMNIHOME_SHELL_RHI:-}" ]; then
+    unset QT_QUICK_BACKEND
+    export QSG_RHI_BACKEND="$OMNIHOME_SHELL_RHI" QSG_RENDER_LOOP=threaded
+fi
+exec /usr/bin/quickshell "$@"

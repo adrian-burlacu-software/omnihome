@@ -185,6 +185,15 @@ case "$OMDROID_GPU" in
         ;;
 esac
 echo "gpu: mode=$OMDROID_GPU source=$OMDROID_GPU_SOURCE from=$gpu_from"
+# Omnihome direct display: the shell draws on the GPU, through Qt Quick's Vulkan renderer
+# (lib-direct/shell/quickshell). Only Xclipse is tested: its RADV draws the shell where Qt's GL
+# and Vulkan windows stayed black on the X11 path. Other GPUs keep the software renderer.
+if [ "$OMNIHOME_DISPLAY_PATH" = direct ] && [ "$OMDROID_GPU" = xclipse ] && [ -f /etc/phoshdroid/lib-direct/shell/quickshell ]; then
+    chmod 755 /etc/phoshdroid/lib-direct/shell/quickshell 2>/dev/null
+    export OMNIHOME_SHELL_RHI=vulkan
+    export PATH="/etc/phoshdroid/lib-direct/shell:$PATH"
+    echo "shell: GPU (Vulkan)"
+fi
 # mpv has no environment switch for its GPU API, so the choice above goes in
 # the system config: only a file Omnihome wrote is rewritten or removed.
 omnihome_mpv_conf=/etc/mpv/mpv.conf
