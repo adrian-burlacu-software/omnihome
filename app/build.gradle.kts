@@ -594,7 +594,8 @@ val verifyOmdroidAssets =
         outputs.upToDateWhen { false }
         onlyIf {
             val packaging = graph.allTasks.any {
-                it.project.path == ":app" && Regex("(assemble|package|bundle)Omdroid.*").matches(it.name)
+                it.project.path == ":app" &&
+                    Regex("assembleOmdroid.*|(bundle|package)Omdroid(Debug|Release)").matches(it.name)
             }
             val present = desktopManifestFile.asFile.isFile
             if (!packaging || !present) {
