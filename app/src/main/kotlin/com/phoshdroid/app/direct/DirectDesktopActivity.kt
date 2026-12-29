@@ -20,7 +20,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
-import android.widget.TextView
+import android.widget.ImageView
 import com.phoshdroid.app.input.GuestTyping
 import com.phoshdroid.app.settings.PhoshdroidPreferences
 import java.io.File
@@ -31,18 +31,33 @@ import java.io.File
  * go to Hyprland over the same socket. Android's Back is the desktop's Back, as on the X11 path
  * (the guest helper, [GuestTyping]); text from Android's keyboard is typed by that helper too, so
  * every character arrives through the desktop's own keyboard layout. The keyboard button in the
- * corner brings Android's keyboard up and down.
+ * corner (the X11 screen's own) brings Android's keyboard up and down.
+ *
+ * With Settings > Android status and navigation bars on, the desktop goes under Android's
+ * transparent bars, as on X11 (DesktopUnderBars): the space they, a cutout and Android's keyboard
+ * cover goes to the guest, whose watcher keeps Hyprland's windows out of it. Off, the bars hide.
  */
 class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surface: SurfaceView
     private lateinit var input: TextSink
     private lateinit var typing: GuestTyping
+    private lateinit var keyboardButton: View
+    private var underBars = true
+    private var lastReserved: List<Int>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         typing = GuestTyping(File(filesDir, "usr/" + GuestTyping.FIFO))
         if (PhoshdroidPreferences(this).keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
+        underBars = PhoshdroidPreferences(this).androidSystemBars
+        window.setDecorFitsSystemWindows(false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        window.isNavigationBarContrastEnforced = false
+        window.isStatusBarContrastEnforced = false
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         surface =
             SurfaceView(this).apply {
@@ -53,29 +68,63 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         input = TextSink(this, typing)
         root.addView(input, FrameLayout.LayoutParams(1, 1))
         val density = resources.displayMetrics.density
-        val button =
-            TextView(this).apply {
-                text = "\u2328"
-                textSize = 22f
-                setTextColor(0xCCFFFFFF.toInt())
-                setBackgroundColor(0x66000000)
-                gravity = Gravity.CENTER
+        // The X11 screen's keyboard button, as it looks there (termux-x11's main_activity.xml).
+        keyboardButton =
+            ImageView(this).apply {
+                setImageResource(com.termux.x11.R.drawable.ic_extra_keys)
+                setBackgroundResource(com.termux.x11.R.drawable.extra_keys_button_bg)
+                val pad = (6 * density).toInt()
+                setPadding(pad, pad, pad, pad)
                 contentDescription = "Keyboard"
                 setOnClickListener { toggleKeyboard() }
             }
-        val size = (44 * density).toInt()
-        root.addView(
-            button,
-            FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.END).apply {
-                rightMargin = (8 * density).toInt()
-                bottomMargin = (8 * density).toInt()
-            },
-        )
+        val size = (36 * density).toInt()
+        root.addView(keyboardButton, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.END))
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            onInsets(view, insets)
+            insets
+        }
+        // A new size (the screen turned) comes after the insets: report again with it.
+        root.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ -> view.rootWindowInsets?.let { onInsets(view, it) } }
         setContentView(root)
         window.insetsController?.let {
-            it.hide(WindowInsets.Type.systemBars())
-            it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (underBars) {
+                it.show(WindowInsets.Type.systemBars())
+            } else {
+                it.hide(WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
         }
+    }
+
+    /**
+     * What Android's bars, a cutout and the keyboard cover: to the guest (reserved on Hyprland's
+     * monitor, in surface pixels, through the same channel as on X11), and the button above it.
+     */
+    private fun onInsets(
+        view: View,
+        insets: WindowInsets,
+    ) {
+        val bars =
+            if (underBars) {
+                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            } else {
+                android.graphics.Insets.NONE
+            }
+        val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+        val bottom = maxOf(bars.bottom, ime)
+        val margin = (4 * resources.displayMetrics.density).toInt()
+        (keyboardButton.layoutParams as FrameLayout.LayoutParams).let {
+            it.rightMargin = bars.right + margin
+            it.bottomMargin = bottom + margin
+            keyboardButton.layoutParams = it
+        }
+        val w = view.width
+        val h = view.height
+        val reserved = listOf(bars.top, bars.right, bottom, bars.left, w, h)
+        if (w <= 0 || h <= 0 || reserved == lastReserved) return
+        lastReserved = reserved
+        com.termux.x11.utils.DesktopUnderBars.listener?.reserved(bars.top, bars.right, bottom, bars.left, w, h)
     }
 
     override fun onDestroy() {
@@ -87,7 +136,12 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         DirectDisplay.attach(holder.surface)
     }
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+    // The screen turned (or the surface first got its size): buffers of the new shape, then show.
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (width <= 0 || height <= 0 || DirectDisplay.size == (width to height)) return
+        DirectDisplay.resize(width, height)?.let { android.util.Log.w("Phoshdroid", "direct display: no resize: $it") }
+        DirectDisplay.attach(holder.surface)
+    }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         DirectDisplay.detach(holder.surface)
@@ -96,15 +150,29 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
     private fun forwardTouch(event: MotionEvent): Boolean {
         val w = surface.width.toFloat().coerceAtLeast(1f)
         val h = surface.height.toFloat().coerceAtLeast(1f)
-        fun send(index: Int, action: Int) = DirectDisplay.touch(event.getPointerId(index), action, event.getX(index) / w, event.getY(index) / h)
+        // Direct display needs Android 16 (DirectDisplayMode.begin); the check is for lint.
+        val exact = android.os.Build.VERSION.SDK_INT >= 34
+        val now = if (exact) event.eventTimeNanos else event.eventTime * 1_000_000
+        fun send(index: Int, action: Int) = DirectDisplay.touch(event.getPointerId(index), action, event.getX(index) / w, event.getY(index) / h, now)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> send(event.actionIndex, DOWN)
-            MotionEvent.ACTION_MOVE -> for (i in 0 until event.pointerCount) send(i, MOVE)
+            MotionEvent.ACTION_MOVE -> {
+                // Android batches the finger's positions between two frames into one event; each
+                // goes on with its own time, so a drag follows the finger's real path and speed.
+                for (k in 0 until event.historySize) {
+                    val t = if (exact) event.getHistoricalEventTimeNanos(k) else event.getHistoricalEventTime(k) * 1_000_000
+                    for (i in 0 until event.pointerCount) {
+                        DirectDisplay.touch(event.getPointerId(i), MOVE, event.getHistoricalX(i, k) / w, event.getHistoricalY(i, k) / h, t)
+                    }
+                    DirectDisplay.touch(0, FRAME, 0f, 0f, t)
+                }
+                for (i in 0 until event.pointerCount) send(i, MOVE)
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> send(event.actionIndex, UP)
             MotionEvent.ACTION_CANCEL -> for (i in 0 until event.pointerCount) send(i, CANCEL)
             else -> return false
         }
-        DirectDisplay.touch(0, FRAME, 0f, 0f)
+        DirectDisplay.touch(0, FRAME, 0f, 0f, now)
         return true
     }
 

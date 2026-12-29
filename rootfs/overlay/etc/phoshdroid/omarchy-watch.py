@@ -367,11 +367,18 @@ def wait_for_tick(delay):
 
 def direct_display_size():
     """Omnihome direct display: (width, height) of Android's display, which is the session's
-    size there (no cage, no X root to follow), or None on the X11 path."""
+    size there (no cage, no X root to follow), or None on the X11 path. The app rewrites
+    omnihome-direct-size in the runtime dir when the screen turns; the session's start size
+    (OMNIHOME_DIRECT_SIZE) stands in until it does."""
     if os.environ.get("OMNIHOME_DISPLAY_PATH") != "direct":
         return None
     try:
-        w, h = os.environ.get("OMNIHOME_DIRECT_SIZE", "").split("x")
+        with open(os.path.join(RUNTIME, "omnihome-direct-size")) as fh:
+            value = fh.read().strip()
+    except OSError:
+        value = os.environ.get("OMNIHOME_DIRECT_SIZE", "")
+    try:
+        w, h = value.split("x")
         return (int(w), int(h)) if int(w) > 0 and int(h) > 0 else None
     except ValueError:
         return None

@@ -20,11 +20,41 @@ object DirectDisplay {
     private val loaded by lazy { runCatching { System.loadLibrary("omnihome_direct_display") }.isSuccess }
 
     /** Starts lending buffers of [width] x [height] in the desktop's runtime dir; null, or why not. */
+    private var runtimeDir: File? = null
+
+    /** The size the buffers have now (portrait or landscape), or null when nothing runs. */
+    @Volatile var size: Pair<Int, Int>? = null
+        private set
+
     @Synchronized
     fun start(runtimeDir: File, width: Int, height: Int): String? {
         if (!loaded) return "this build has no direct display library"
         stop()
-        return nativeStart(width, height, File(runtimeDir, SOCKET_NAME).path)
+        val error = nativeStart(width, height, File(runtimeDir, SOCKET_NAME).path)
+        if (error == null) {
+            this.runtimeDir = runtimeDir
+            size = width to height
+            // The session's size for the guest's watcher (omarchy-watch.py direct_display_size).
+            runCatching {
+                val tmp = File(runtimeDir, ".omnihome-direct-size.tmp")
+                tmp.writeText("${width}x$height\n")
+                tmp.renameTo(File(runtimeDir, "omnihome-direct-size"))
+            }
+        }
+        return error
+    }
+
+    /**
+     * The screen turned: new buffers of [width] x [height] in place of the old. The compositor
+     * loses its connection, reconnects within half a second and takes the new size as a new mode
+     * of the same output, so windows are laid out again rather than the desktop restarting.
+     */
+    @Synchronized
+    fun resize(width: Int, height: Int): String? {
+        val dir = runtimeDir ?: return "not running"
+        if (size == (width to height)) return null
+        android.util.Log.i("Phoshdroid", "direct display: ${size?.first}x${size?.second} -> ${width}x$height")
+        return start(dir, width, height)
     }
 
     private var attached: Surface? = null
@@ -48,12 +78,16 @@ object DirectDisplay {
     fun stop() {
         if (!loaded) return
         attached = null
+        size = null
         nativeStop()
     }
 
-    /** One touch: action 0 down, 1 move, 2 up, 3 cancel, 4 end of a set; x and y from 0 to 1. */
-    fun touch(id: Int, action: Int, x: Float, y: Float) {
-        if (loaded) nativeTouch(id, action, x, y)
+    /**
+     * One touch: action 0 down, 1 move, 2 up, 3 cancel, 4 end of a set; x and y from 0 to 1;
+     * [timeNs] when it happened (MotionEvent's time), 0 for now.
+     */
+    fun touch(id: Int, action: Int, x: Float, y: Float, timeNs: Long = 0) {
+        if (loaded) nativeTouch(id, action, x, y, timeNs)
     }
 
     /** A Linux input key code (KEY_*), pressed or released. */
@@ -68,6 +102,9 @@ object DirectDisplay {
 
     fun connected(): Boolean = loaded && nativeConnected()
 
+    /** How many times the compositor connected since the session started. */
+    fun connections(): Long = if (loaded) nativeConnections() else 0
+
     fun status(): String = if (loaded) nativeStatus() else ""
 
     @JvmStatic private external fun nativeStart(width: Int, height: Int, path: String): String?
@@ -78,7 +115,7 @@ object DirectDisplay {
 
     @JvmStatic private external fun nativeStop()
 
-    @JvmStatic private external fun nativeTouch(id: Int, action: Int, x: Float, y: Float)
+    @JvmStatic private external fun nativeTouch(id: Int, action: Int, x: Float, y: Float, timeNs: Long)
 
     @JvmStatic private external fun nativeKey(code: Int, down: Boolean)
 
@@ -87,6 +124,8 @@ object DirectDisplay {
     @JvmStatic private external fun nativeFps(): Double
 
     @JvmStatic private external fun nativeConnected(): Boolean
+
+    @JvmStatic private external fun nativeConnections(): Long
 
     @JvmStatic private external fun nativeStatus(): String
 }

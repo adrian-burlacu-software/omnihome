@@ -112,6 +112,6 @@ With the fake display, a second, unchanged Hyprland 0.57.2 on the backend drew 3
 1080x2340, scale 2. The app path is not tested on a device yet.
 
 Not done yet:
-- rotation (the Direct screen is portrait only);
+- rotation is handled by new buffers and a reconnect (a short blank on turning), not tested yet;
 - the AMD tiled layout (buffers are linear);
 - the IME's composing text (only committed text and editing keys reach the desktop).

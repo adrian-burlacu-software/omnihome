@@ -65,7 +65,7 @@ class DisplayPathBadge : Application.ActivityLifecycleCallbacks {
 
     private fun text(activity: Activity?): String =
         if (activity is DirectDesktopActivity) {
-            "DIRECT  %.0f fps".format(DirectDisplay.fps())
+            DirectDisplay.fps().let { if (it > 0) "DIRECT  %.0f fps".format(it) else "DIRECT  idle" }
         } else {
             val reason = DirectDisplayMode.fallbackReason
             if (reason != null) "X11  (direct fell back: $reason)" else "X11"

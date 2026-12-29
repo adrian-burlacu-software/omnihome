@@ -206,12 +206,12 @@ class ProotCommandBuilderTest {
     }
 
     @Test
-    fun `direct display tells the session its socket and size, fullscreen`() {
+    fun `direct display tells the session its socket and size, and keeps Android's bars`() {
         val env = builder().buildEnvironment(width = 0, height = 0, scale = 2, refreshMhz = 60_000, directDisplaySize = "1080x2340")
 
         assertEquals("/run/user/1000/direct-display.sock", env["OMNIHOME_DIRECT_DISPLAY"])
         assertEquals("1080x2340", env["OMNIHOME_DIRECT_SIZE"])
-        assertEquals("0", env["OMNIHOME_ANDROID_BARS"])
+        assertEquals("1", env["OMNIHOME_ANDROID_BARS"])
     }
 
     @Test

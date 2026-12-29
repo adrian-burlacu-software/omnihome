@@ -45,7 +45,7 @@ object DirectDisplayMode {
             fallBack("needs Android 16")
             return false
         }
-        // The whole display, in its natural (portrait) orientation: the direct desktop is fullscreen.
+        // The whole display, portrait to begin with; the desktop screen resizes when it is turned.
         val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
         val width = minOf(bounds.width(), bounds.height())
         val height = maxOf(bounds.width(), bounds.height())

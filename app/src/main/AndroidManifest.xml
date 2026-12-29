@@ -174,13 +174,11 @@
             android:exported="false" />
 
         <!-- Omnihome: the desktop on direct display (Settings > Direct display, experimental).
-             Portrait only for now: its buffers are not rebuilt on rotation yet. -->
+             It turns with the phone: new buffers of the new shape, the same Hyprland session. -->
         <activity android:name=".direct.DirectDesktopActivity" android:exported="false"
-            android:screenOrientation="portrait"
-            android:configChanges="keyboard|keyboardHidden|navigation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
+            android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
             android:windowSoftInputMode="adjustNothing"
-            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
-            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
+            android:theme="@android:style/Theme.Black.NoTitleBar" />
         <service android:name=".extraction.BasePackKeepAlive"
             android:foregroundServiceType="dataSync" android:exported="false" />
         <service android:name=".launch.GuestUpdateService"

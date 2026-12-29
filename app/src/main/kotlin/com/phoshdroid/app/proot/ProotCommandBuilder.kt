@@ -275,11 +275,10 @@ class ProotCommandBuilder(
             env["OMDROID_TEXT_FOCUS"] = "0"
         }
         // Omnihome direct display (direct/DirectDisplayMode.kt): Hyprland draws into Android's own
-        // buffers, fullscreen, so the desktop shows its own top bar.
+        // buffers. Android's bars stay as the setting says, over the desktop as on X11.
         if (directDisplaySize != null) {
             env["OMNIHOME_DIRECT_DISPLAY"] = DIRECT_DISPLAY_SOCKET
             env["OMNIHOME_DIRECT_SIZE"] = directDisplaySize
-            env["OMNIHOME_ANDROID_BARS"] = "0"
         }
         return env
     }

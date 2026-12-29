@@ -929,7 +929,12 @@ class LauncherActivity : AppCompatActivity() {
         // goes back to X11 at once instead of waiting out the ready timeout on a display nothing
         // draws on.
         if (direct && !waitForDirectFrame()) {
-            val reason = if (DirectDisplay.connected()) "Hyprland drew no frame" else "Hyprland never connected"
+            val reason =
+                when {
+                    DirectDisplay.connections() == 0L -> "Hyprland never connected"
+                    !ProotService.isDesktopRunning() -> "Hyprland exited after connecting"
+                    else -> "Hyprland drew no frame"
+                }
             DirectDisplayMode.fallBack(reason)
             logLaunch("display direct failed: $reason; again on x11")
             statusText.text = getString(R.string.direct_display_fell_back)

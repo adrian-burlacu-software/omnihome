@@ -12,10 +12,10 @@ index b913f4d..a16553c 100644
      class IAllocator {
 diff --git i/include/aquamarine/backend/Android.hpp w/include/aquamarine/backend/Android.hpp
 new file mode 100644
-index 0000000..24ff904
+index 0000000..b45ab87
 --- /dev/null
 +++ w/include/aquamarine/backend/Android.hpp
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,177 @@
 +#pragma once
 +
 +// Omnihome direct display: an output whose buffers are Android's own display buffers.
@@ -179,6 +179,7 @@ index 0000000..24ff904
 +        uint32_t                                        seq        = 0;
 +        std::vector<Hyprutils::Memory::CSharedPointer<CAndroidBuffer>> buffers;
 +        Hyprutils::Memory::CSharedPointer<CAndroidTouch>    touch;
++        Hyprutils::Memory::CSharedPointer<std::function<void()>> devicescb; // announces touch and keyboard from the loop
 +        Hyprutils::Memory::CSharedPointer<CAndroidKeyboard> keyboard;
 +
 +        // Buffers the app lent with a release fence that has not signalled yet.
@@ -231,10 +232,10 @@ index ef3d6f5..e8f2f63 100644
          if (impl && impl->type() == AQ_BACKEND_WAYLAND) {
 diff --git i/src/backend/Android.cpp w/src/backend/Android.cpp
 new file mode 100644
-index 0000000..1f20cab
+index 0000000..8e5361b
 --- /dev/null
 +++ w/src/backend/Android.cpp
-@@ -0,0 +1,585 @@
+@@ -0,0 +1,591 @@
 +// Omnihome direct display backend: see include/aquamarine/backend/Android.hpp.
 +#include <aquamarine/backend/Android.hpp>
 +#include <algorithm>
@@ -775,10 +776,16 @@ index 0000000..1f20cab
 +void Aquamarine::CAndroidBackend::onReady() {
 +    createOutput("");
 +    // The phone's touch screen and keyboard come over the same socket as the display.
-+    touch    = makeShared<CAndroidTouch>();
-+    keyboard = makeShared<CAndroidKeyboard>();
-+    backend->events.newTouch.emit(SP<ITouch>(touch));
-+    backend->events.newKeyboard.emit(SP<IKeyboard>(keyboard));
++    // They are announced from the event loop, not from start(): a compositor makes its input
++    // handling after the backend has started (Hyprland's CInputManager), and a device announced
++    // before that reaches nothing (Hyprland crashes). DRM's libinput devices arrive the same way.
++    touch     = makeShared<CAndroidTouch>();
++    keyboard  = makeShared<CAndroidKeyboard>();
++    devicescb = makeShared<std::function<void()>>([this]() {
++        backend->events.newTouch.emit(SP<ITouch>(touch));
++        backend->events.newKeyboard.emit(SP<IKeyboard>(keyboard));
++    });
++    backend->addIdleEvent(devicescb);
 +}
 +
 +const std::string& Aquamarine::CAndroidTouch::getName() {

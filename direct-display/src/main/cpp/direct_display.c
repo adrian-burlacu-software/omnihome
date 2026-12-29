@@ -88,6 +88,7 @@ struct session {
     int vsync_posted, stopping;
     struct buffer buf[NBUF];
     int kept, kept_fd; // the newest frame while there is no surface, or -1
+    int front;         // the buffer on screen (the last one shown), or -1
     uint32_t seq, input_seq;
     int lent, pending; // buffers with the compositor; transactions not yet completed
     long frames, window_frames;
@@ -101,7 +102,9 @@ static pthread_mutex_t status_mu = PTHREAD_MUTEX_INITIALIZER;
 static char status_text[512] = "Not started.";
 static volatile long total_frames; // frames drawn by the compositor since the session started
 static volatile double current_fps;
+static volatile int64_t last_frame_ns;
 static volatile int connected;
+static volatile long connections; // compositor connections since the session started
 static struct session *current;
 
 static int64_t now_ns(void) {
@@ -227,6 +230,7 @@ static void count_frame(struct session *s) {
     s->window_frames++;
     total_frames++;
     int64_t now = now_ns();
+    last_frame_ns = now;
     if (now - s->window_start >= 500000000LL) {
         s->fps = s->window_frames * 1e9 / (double) (now - s->window_start);
         current_fps = s->fps;
@@ -252,6 +256,7 @@ static void show(struct session *s, int idx, int acquire_fd) {
     b->state = QUEUED;
     b->done_ns = now_ns();
     s->pending++;
+    s->front = idx;
 }
 
 // A finished frame: on screen if there is one, else kept as the newest (the older one is free).
@@ -329,6 +334,7 @@ static int on_listener(int fd, int events, void *data) {
     s->window_start = s->connected_ns = now_ns();
     s->fps = 0;
     connected = 1;
+    connections++;
     LOGI("compositor connected");
     update_status(s);
     if (!s->vsync_posted) {
@@ -340,6 +346,15 @@ static int on_listener(int fd, int events, void *data) {
 
 static void detach(struct session *s) {
     if (!s->sc) return;
+    // The frame on screen stays ours, to go straight back up when a surface returns: an idle
+    // desktop draws nothing new, and the screen would stay black until it did. Android still
+    // hands it back (on_release), which then only records the release fence.
+    if (s->front >= 0 && s->kept < 0 && s->buf[s->front].state == QUEUED) {
+        s->buf[s->front].state = KEPT;
+        s->kept = s->front;
+        s->kept_fd = -1; // drawn long ago
+    }
+    s->front = -1;
     ASurfaceTransaction *t = ASurfaceTransaction_create();
     ASurfaceTransaction_reparent(t, s->sc, NULL);
     ASurfaceTransaction_apply(t);
@@ -380,7 +395,7 @@ static int on_wake(int fd, int events, void *data) {
             struct buffer *b = &s->buf[ev.idx];
             if (b->release_fd >= 0) close(b->release_fd);
             b->release_fd = ev.fd;
-            if (b->state == QUEUED) b->state = FREE;
+            if (b->state == QUEUED) b->state = FREE; // a KEPT one stays kept
         } else if (ev.type == EV_COMPLETED && ev.idx >= 0 && ev.idx < NBUF) {
             s->pending--;
             count_frame(s);
@@ -460,7 +475,7 @@ JNIEXPORT jstring JNICALL JNI(nativeStart)(JNIEnv *env, jclass cls, jint width, 
     if (!set_buffer_with_release) return (*env)->NewStringUTF(env, "direct display needs Android 16 or later");
     struct session *s = calloc(1, sizeof *s);
     s->listener = s->conn = s->dirfd = s->wake[0] = s->wake[1] = -1;
-    s->kept = s->kept_fd = -1;
+    s->kept = s->kept_fd = s->front = -1;
     for (int i = 0; i < NBUF; i++) s->buf[i].release_fd = -1;
     s->width = width;
     s->height = height;
@@ -501,6 +516,7 @@ JNIEXPORT jstring JNICALL JNI(nativeStart)(JNIEnv *env, jclass cls, jint width, 
         goto fail;
     }
     total_frames = 0;
+    connections = 0;
     current = s;
     return NULL;
 fail:
@@ -538,14 +554,15 @@ static void send_input(struct ohd_input in) {
     pthread_mutex_lock(&conn_mu);
     if (s->conn >= 0) {
         in.seq = ++s->input_seq;
-        in.t_ns = now_ns();
+        if (in.t_ns <= 0) in.t_ns = now_ns();
         send(s->conn, &in, sizeof in, MSG_NOSIGNAL | MSG_DONTWAIT);
     }
     pthread_mutex_unlock(&conn_mu);
 }
 
-JNIEXPORT void JNICALL JNI(nativeTouch)(JNIEnv *env, jclass cls, jint id, jint action, jfloat x, jfloat y) {
-    send_input((struct ohd_input){.type = OHD_TOUCH, .id = id, .action = (uint32_t) action, .x = x, .y = y});
+// t_ns: when the finger was there (MotionEvent's own time, CLOCK_MONOTONIC like now_ns), or 0 for now.
+JNIEXPORT void JNICALL JNI(nativeTouch)(JNIEnv *env, jclass cls, jint id, jint action, jfloat x, jfloat y, jlong t_ns) {
+    send_input((struct ohd_input){.type = OHD_TOUCH, .id = id, .action = (uint32_t) action, .x = x, .y = y, .t_ns = t_ns});
 }
 
 JNIEXPORT void JNICALL JNI(nativeKey)(JNIEnv *env, jclass cls, jint code, jboolean down) {
@@ -554,7 +571,12 @@ JNIEXPORT void JNICALL JNI(nativeKey)(JNIEnv *env, jclass cls, jint code, jboole
 
 JNIEXPORT jlong JNICALL JNI(nativeFrames)(JNIEnv *env, jclass cls) { return total_frames; }
 
-JNIEXPORT jdouble JNICALL JNI(nativeFps)(JNIEnv *env, jclass cls) { return current_fps; }
+// An idle desktop draws nothing: no frame for a second reads as 0, not the last busy rate.
+JNIEXPORT jdouble JNICALL JNI(nativeFps)(JNIEnv *env, jclass cls) {
+    return now_ns() - last_frame_ns > 1000000000LL ? 0 : current_fps;
+}
+
+JNIEXPORT jlong JNICALL JNI(nativeConnections)(JNIEnv *env, jclass cls) { return connections; }
 
 JNIEXPORT jboolean JNICALL JNI(nativeConnected)(JNIEnv *env, jclass cls) { return connected != 0; }
 
