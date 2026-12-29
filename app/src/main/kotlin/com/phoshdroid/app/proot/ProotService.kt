@@ -1143,6 +1143,7 @@ class ProotService : Service() {
                         androidSystemBars = PhoshdroidPreferences(this@ProotService).androidSystemBars,
                         lowMemory = lowMemory,
                         textFocusEnabled = textFocusEnabled,
+                        directDisplaySize = com.phoshdroid.app.direct.DirectDisplayMode.sessionSize,
                     )
             }
         val brokerCommand =
@@ -1381,6 +1382,7 @@ class ProotService : Service() {
                 androidSystemBars = PhoshdroidPreferences(this@ProotService).androidSystemBars,
                 lowMemory = lowMemory,
                 textFocusEnabled = textFocusEnabled,
+                directDisplaySize = com.phoshdroid.app.direct.DirectDisplayMode.sessionSize,
             )
         prootProcess = launched
 
@@ -1414,6 +1416,7 @@ class ProotService : Service() {
                             androidSystemBars = PhoshdroidPreferences(this@ProotService).androidSystemBars,
                             lowMemory = lowMemory,
                             textFocusEnabled = textFocusEnabled,
+                            directDisplaySize = com.phoshdroid.app.direct.DirectDisplayMode.sessionSize,
                         ).also { prootProcess = it }
                     }
                     if (stopping || !coordinator.isCurrent(gen)) {

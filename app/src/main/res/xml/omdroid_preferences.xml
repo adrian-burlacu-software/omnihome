@@ -53,6 +53,16 @@
             app:dependency="android_system_bars"
             app:defaultValue="true" />
         <SwitchPreferenceCompat
+            app:key="direct_display"
+            app:title="Direct display (experimental)"
+            app:summary="Hyprland draws straight into Android's display, without X11: smoother and up to the screen's full refresh rate. If it does not start, the desktop falls back to X11 by itself. Applies at the next desktop start"
+            app:defaultValue="false" />
+        <SwitchPreferenceCompat
+            app:key="display_path_badge"
+            app:title="Show display path"
+            app:summary="A small badge on the desktop says DIRECT (with its frame rate) or X11, and why Direct fell back if it did. For testing"
+            app:defaultValue="false" />
+        <SwitchPreferenceCompat
             app:key="keep_screen_on"
             app:title="Keep screen on"
             app:summary="The screen stays on while the desktop is in front. Off: the phone follows Android's screen timeout and locks as usual. The desktop's Stay awake tile switches it too"

@@ -8,6 +8,8 @@ class PhoshdroidApp : com.termux.x11.LorieApp() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        // Omnihome: Settings > Show display path (direct/DisplayPathBadge.kt).
+        registerActivityLifecycleCallbacks(com.phoshdroid.app.direct.DisplayPathBadge())
         if (resources.getBoolean(R.bool.desktop_mode_enabled)) {
             // Process-wide hook — fires once when the app foregrounds (cold
             // start, recents, notification-tap, fold/unfold) regardless of

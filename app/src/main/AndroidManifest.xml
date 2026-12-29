@@ -173,6 +173,14 @@
             android:foregroundServiceType="specialUse"
             android:exported="false" />
 
+        <!-- Omnihome: the desktop on direct display (Settings > Direct display, experimental).
+             Portrait only for now: its buffers are not rebuilt on rotation yet. -->
+        <activity android:name=".direct.DirectDesktopActivity" android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
+            android:windowSoftInputMode="adjustNothing"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
         <service android:name=".extraction.BasePackKeepAlive"
             android:foregroundServiceType="dataSync" android:exported="false" />
         <service android:name=".launch.GuestUpdateService"

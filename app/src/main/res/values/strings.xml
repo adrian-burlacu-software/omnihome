@@ -27,6 +27,7 @@
     <string name="action_stop">Stop</string>
     <string name="extracting_termux">Extracting Termux environment\u2026</string>
     <string name="extracting_rootfs">Extracting Omarchy\u2026</string>
+    <string name="direct_display_fell_back">Direct display did not start. Starting the desktop on X11…</string>
     <string name="base_pack_notification_title">Downloading the desktop</string>
     <string name="base_pack_downloading">Downloading the desktop: %1$s of %2$s</string>
     <string name="base_pack_failed">Could not download the desktop\u2019s files.\n\n%1$s\n\nOpen Omnihome again to continue where it stopped.</string>

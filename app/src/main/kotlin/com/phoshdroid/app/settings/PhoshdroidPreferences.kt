@@ -68,6 +68,20 @@ class PhoshdroidPreferences(context: Context) {
      * FLAG_KEEP_SCREEN_ON). Off by default: the phone follows Android's screen timeout and locks as
      * usual. Omnihome Settings > Display and the desktop's Stay awake tile both switch it.
      */
+    /**
+     * Omnihome: direct display (experimental). Hyprland draws straight into Android's display
+     * buffers, without cage and X11 (direct/DirectDisplayMode.kt). Off by default; the desktop falls
+     * back to X11 by itself when it does not start.
+     */
+    var directDisplay: Boolean
+        get() = prefs.getBoolean(KEY_DIRECT_DISPLAY, false)
+        set(value) = prefs.edit().putBoolean(KEY_DIRECT_DISPLAY, value).apply()
+
+    /** Omnihome: a small badge on the desktop says which display path runs (direct/DisplayPathBadge.kt). */
+    var displayPathBadge: Boolean
+        get() = prefs.getBoolean(KEY_DISPLAY_PATH_BADGE, false)
+        set(value) = prefs.edit().putBoolean(KEY_DISPLAY_PATH_BADGE, value).apply()
+
     var keepScreenOn: Boolean
         get() = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false)
         set(value) = prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
@@ -204,6 +218,8 @@ class PhoshdroidPreferences(context: Context) {
 
     companion object {
         const val KEY_ANDROID_SYSTEM_BARS = "android_system_bars"
+        const val KEY_DIRECT_DISPLAY = "direct_display"
+        const val KEY_DISPLAY_PATH_BADGE = "display_path_badge"
         const val KEY_SPECIAL_KEYS_BAR = "special_keys_bar"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
         const val KEY_WALLPAPER_BEHIND_BARS = "wallpaper_behind_bars"

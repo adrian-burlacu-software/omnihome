@@ -49,6 +49,14 @@ class GuestTyping(
         }
     }
 
+    /** Omnihome direct display: text from Android's keyboard, typed by the helper (`t` lines). */
+    @Synchronized
+    fun text(text: String): Boolean = pieces(text).all { send(lineForText(it)) }
+
+    /** Omnihome direct display: one named key from Android's keyboard (`k <keysym>`). */
+    @Synchronized
+    fun key(name: String): Boolean = name.matches(KEY_NAME) && send("k $name\n")
+
     /** Android's Home: the helper takes the desktop home (an empty workspace, the home page; `h`). */
     @Synchronized
     fun home(): Boolean = send("h\n")

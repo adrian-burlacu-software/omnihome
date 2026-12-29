@@ -25,10 +25,10 @@ done
 cp -r "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/vulkan" "$sysroot/usr/include/"
 [[ -d $ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/vk_video ]] &&
   cp -r "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/vk_video" "$sysroot/usr/include/"
-for prog in dma-heap-test omnihome-display-test fence-test omnihome-display-demo; do
+for prog in dma-heap-test omnihome-display-test fence-test omnihome-display-demo omnihome-fake-display; do
   "$bin/clang" --target=aarch64-linux-gnu --sysroot="$sysroot" -O2 -mno-outline-atomics -fuse-ld=lld \
     -nostartfiles -nostdlib "$sysroot/usr/lib/crt1.o" "$sysroot/usr/lib/crti.o" "$here/$prog.c" \
     "$sysroot/usr/lib/crtn.o" -L"$sysroot/usr/lib" -lc -ldl -lm \
     -Wl,--dynamic-linker=/lib/ld-linux-aarch64.so.1 -o "$work/$prog"
 done
-echo "built in $work: dma-heap-test omnihome-display-test fence-test omnihome-display-demo"
+echo "built in $work: dma-heap-test omnihome-display-test fence-test omnihome-display-demo omnihome-fake-display"

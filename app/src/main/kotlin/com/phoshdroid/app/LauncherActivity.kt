@@ -1,5 +1,8 @@
 package com.phoshdroid.app
 
+import com.phoshdroid.app.direct.DirectDesktopActivity
+import com.phoshdroid.app.direct.DirectDisplay
+import com.phoshdroid.app.direct.DirectDisplayMode
 import com.phoshdroid.app.extraction.BasePackKeepAlive
 import com.phoshdroid.app.extraction.BasePacks
 import android.Manifest
@@ -278,9 +281,17 @@ class LauncherActivity : AppCompatActivity() {
                 showError("Startup failed: ${e.message}\n\n${e.stackTraceToString()}", copyable = true)
             } finally {
                 bootstrapInProgress = false
+                // Omnihome: direct display drew nothing; the same start again, on X11.
+                if (retryOnX11) {
+                    retryOnX11 = false
+                    window.decorView.post { startBootstrap() }
+                }
             }
         }
     }
+
+    /** Omnihome: set when a direct display session drew nothing and the launch goes again on X11. */
+    private var retryOnX11 = false
 
     // onConfigurationChanged / onResume / DisplayListener inside this
     // activity intentionally do NOT trigger shift detection — splash-time
@@ -454,7 +465,30 @@ class LauncherActivity : AppCompatActivity() {
         )
     }
 
+    /** Omnihome: true once Hyprland drew on direct display, false after the timeout or its exit. */
+    private suspend fun waitForDirectFrame(): Boolean {
+        val until = System.currentTimeMillis() + DirectDisplayMode.FIRST_FRAME_TIMEOUT_MS
+        while (System.currentTimeMillis() < until) {
+            if (DirectDisplay.frames() > 0) {
+                logLaunch("display direct first frame")
+                return true
+            }
+            if (!ProotService.isDesktopRunning()) return false
+            delay(250)
+        }
+        return false
+    }
+
     private fun forwardToMainActivity() {
+        // Omnihome: this session runs on direct display; its screen is DirectDesktopActivity.
+        if (DirectDisplayMode.active) {
+            startActivity(Intent(this, DirectDesktopActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
+            logLaunch("handover done direct")
+            finish()
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+            return
+        }
         // A re-forward in this process (notification tap, onResume) may be the
         // first hand-over this activity instance sees; predict the geometry now
         // so the margins match the running X root.
@@ -870,6 +904,16 @@ class LauncherActivity : AppCompatActivity() {
                 "${if (scaleOutcome?.written == true) "written" else "kept"}",
         )
         val launchStartedAtMs = System.currentTimeMillis()
+        // Omnihome: direct display or X11 (direct/DirectDisplayMode.kt). Direct starts lending
+        // buffers now: Hyprland has to draw before the desktop can be ready at all.
+        val direct = DirectDisplayMode.begin(this, File(prefixDir))
+        logLaunch(
+            if (direct) {
+                "display direct ${DirectDisplayMode.sessionSize}"
+            } else {
+                "display x11" + (DirectDisplayMode.fallbackReason?.let { " (direct fell back: $it)" } ?: "")
+            },
+        )
         ProotService.start(
             this,
             launchWidth,
@@ -880,6 +924,22 @@ class LauncherActivity : AppCompatActivity() {
         )
         logLaunch("session-started")
         statusText.text = getString(R.string.starting_desktop)
+
+        // Omnihome: on direct display Hyprland must draw its first frame in time, or this session
+        // goes back to X11 at once instead of waiting out the ready timeout on a display nothing
+        // draws on.
+        if (direct && !waitForDirectFrame()) {
+            val reason = if (DirectDisplay.connected()) "Hyprland drew no frame" else "Hyprland never connected"
+            DirectDisplayMode.fallBack(reason)
+            logLaunch("display direct failed: $reason; again on x11")
+            statusText.text = getString(R.string.direct_display_fell_back)
+            runInterruptible(Dispatchers.IO) {
+                if (ProotService.isDesktopRunning()) ProotService.stopAndAwait(applicationContext)
+                DirectDisplay.stop()
+            }
+            retryOnX11 = true
+            return false
+        }
 
         // Hand over only once the guest is actually drawn (contract section 2):
         // the ready marker, or the fallback for a guest image that has no marker
@@ -894,6 +954,17 @@ class LauncherActivity : AppCompatActivity() {
             // display nothing drew on.
             val reason = decision.reason.name.lowercase()
             logLaunch("failed $reason")
+            // Omnihome: on direct display, try once more on X11 before showing an error.
+            if (direct) {
+                DirectDisplayMode.fallBack("the desktop was not ready ($reason)")
+                statusText.text = getString(R.string.direct_display_fell_back)
+                runInterruptible(Dispatchers.IO) {
+                    if (ProotService.isDesktopRunning()) ProotService.stopAndAwait(applicationContext)
+                    DirectDisplay.stop()
+                }
+                retryOnX11 = true
+                return false
+            }
             runInterruptible(Dispatchers.IO) {
                 if (ProotService.isDesktopRunning()) ProotService.stopAndAwait(applicationContext)
                 GuestRuntimeAccess.rejectUnconfirmed(applicationContext)

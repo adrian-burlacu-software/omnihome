@@ -1,0 +1,888 @@
+diff --git i/include/aquamarine/allocator/Allocator.hpp w/include/aquamarine/allocator/Allocator.hpp
+index b913f4d..a16553c 100644
+--- i/include/aquamarine/allocator/Allocator.hpp
++++ w/include/aquamarine/allocator/Allocator.hpp
+@@ -22,6 +22,7 @@ namespace Aquamarine {
+         // value last so the ABI values used by existing allocators stay put.
+         AQ_ALLOCATOR_TYPE_DMA_HEAP,
+         AQ_ALLOCATOR_TYPE_VULKAN,
++        AQ_ALLOCATOR_TYPE_ANDROID, // Omnihome direct display: Android's own buffers
+     };
+ 
+     class IAllocator {
+diff --git i/include/aquamarine/backend/Android.hpp w/include/aquamarine/backend/Android.hpp
+new file mode 100644
+index 0000000..24ff904
+--- /dev/null
++++ w/include/aquamarine/backend/Android.hpp
+@@ -0,0 +1,176 @@
++#pragma once
++
++// Omnihome direct display: an output whose buffers are Android's own display buffers.
++//
++// Omnihome (the Android app) listens on a Unix socket, AQ_ANDROID_DISPLAY. It lends the
++// compositor a ring of AHardwareBuffers, one REQUEST at a time, each with the release fence
++// Android gave back for it; the compositor draws into the lent buffer and returns it with DONE
++// and its GPU fence, and the app shows it with an ASurfaceTransaction. No X server, no nested
++// compositor, no copy. Protocol "OHD1", all messages SOCK_SEQPACKET:
++//
++//   app -> compositor  HELLO {magic, version, width, height, nbuf, reserved}, then each buffer
++//                      as AHardwareBuffer_sendHandleToUnixSocket sends it ('GB01' + fds)
++//   app -> compositor  REQUEST {type=1, seq, idx, flags, t_ns}, release fence attached if flags&1
++//   compositor -> app  DONE    {type=2, seq, idx, flags, t_ns}, acquire fence attached if flags&1
++//   app -> compositor  TOUCH   {type=3, seq, id, action, t_ns, x, y, code, 0}: action 0 down,
++//                      1 move, 2 up, 3 cancel, 4 frame; x and y from 0 to 1 across the display
++//   app -> compositor  KEY     {type=4, seq, 0, action, t_ns, 0, 0, code, 0}: action 1 press,
++//                      0 release; code a Linux input key code (KEY_*)
++//
++// Built only into the direct display library; the stock library is untouched.
++
++#include "./Backend.hpp"
++#include "../allocator/Allocator.hpp"
++#include "../allocator/Swapchain.hpp"
++#include "../output/Output.hpp"
++#include "../input/Input.hpp"
++#include <hyprutils/memory/WeakPtr.hpp>
++#include <hyprutils/os/FileDescriptor.hpp>
++#include <chrono>
++#include <string>
++#include <vector>
++
++namespace Aquamarine {
++    class CAndroidBackend;
++    class CAndroidAllocator;
++
++    // One of Android's display buffers, imported: a linear dma-buf.
++    class CAndroidBuffer : public IBuffer {
++      public:
++        virtual ~CAndroidBuffer();
++        virtual eBufferCapability caps();
++        virtual eBufferType       type();
++        virtual void              update(const Hyprutils::Math::CRegion& damage);
++        virtual bool              isSynchronous();
++        virtual bool              good();
++        virtual SDMABUFAttrs      dmabuf();
++
++        uint32_t                  index      = 0;
++        uint64_t                  generation = 0;
++        bool                      lent       = false; // the app lent it to us: we may draw into it
++
++      private:
++        CAndroidBuffer() = default;
++        SDMABUFAttrs attrs{.success = false};
++
++        friend class CAndroidBackend;
++    };
++
++    // Hands the swapchain Android's buffers instead of allocating any.
++    class CAndroidAllocator : public IAllocator {
++      public:
++        virtual Hyprutils::Memory::CSharedPointer<IBuffer>  acquire(const SAllocatorBufferParams& params, Hyprutils::Memory::CSharedPointer<CSwapchain> swapchain);
++        virtual Hyprutils::Memory::CSharedPointer<CBackend> getBackend();
++        virtual int                                         drmFD();
++        virtual eAllocatorType                              type();
++        size_t                                              ringLength();
++
++      private:
++        CAndroidAllocator() = default;
++        Hyprutils::Memory::CWeakPointer<CAndroidBackend> backend;
++        size_t                                           next = 0;
++
++        friend class CAndroidBackend;
++    };
++
++    class CAndroidTouch : public ITouch {
++      public:
++        virtual const std::string& getName();
++
++      private:
++        const std::string name = "omnihome-touch";
++    };
++
++    class CAndroidKeyboard : public IKeyboard {
++      public:
++        virtual const std::string& getName();
++
++      private:
++        const std::string name = "omnihome-keyboard";
++    };
++
++    class CAndroidOutput : public IOutput {
++      public:
++        virtual ~CAndroidOutput();
++        virtual bool                                                      commit();
++        virtual bool                                                      test();
++        virtual Hyprutils::Memory::CSharedPointer<IBackendImplementation> getBackend();
++        virtual void                                                      scheduleFrame(const scheduleFrameReason reason = AQ_SCHEDULE_UNKNOWN);
++        virtual bool                                                      destroy();
++        virtual std::vector<SDRMFormat>                                   getRenderFormats();
++        virtual bool                                                      pendingPageFlip();
++        virtual bool                                                      pendingIdleFrame();
++
++        Hyprutils::Memory::CWeakPointer<CAndroidOutput>                   self;
++
++      private:
++        CAndroidOutput(const std::string& name_, Hyprutils::Memory::CWeakPointer<CAndroidBackend> backend_);
++
++        Hyprutils::Memory::CWeakPointer<CAndroidBackend>         backend;
++        Hyprutils::Memory::CSharedPointer<std::function<void()>> framecb;
++        bool                                                     frameScheduled = false;
++
++        friend class CAndroidBackend;
++    };
++
++    class CAndroidBackend : public IBackendImplementation {
++      public:
++        virtual ~CAndroidBackend();
++        virtual eBackendType                                               type();
++        virtual bool                                                       start();
++        virtual std::vector<Hyprutils::Memory::CSharedPointer<SPollFD>>    pollFDs();
++        virtual int                                                        drmFD();
++        virtual int                                                        drmRenderNodeFD();
++        virtual bool                                                       dispatchEvents();
++        virtual uint32_t                                                   capabilities();
++        virtual bool                                                       setCursor(Hyprutils::Memory::CSharedPointer<IBuffer> buffer, const Hyprutils::Math::Vector2D& hotspot);
++        virtual void                                                       onReady();
++        virtual std::vector<SDRMFormat>                                    getRenderFormats();
++        virtual std::vector<SDRMFormat>                                    getCursorFormats();
++        virtual bool                                                       createOutput(const std::string& name = "");
++        virtual Hyprutils::Memory::CSharedPointer<IAllocator>              preferredAllocator();
++        virtual std::vector<Hyprutils::Memory::CSharedPointer<IAllocator>> getAllocators();
++        virtual Hyprutils::Memory::CWeakPointer<IBackendImplementation>    getPrimary();
++
++        static Hyprutils::Memory::CSharedPointer<CAndroidBackend>          create(Hyprutils::Memory::CSharedPointer<CBackend> backend_);
++
++        Hyprutils::Memory::CWeakPointer<CAndroidBackend>                   self;
++
++      private:
++        CAndroidBackend(Hyprutils::Memory::CSharedPointer<CBackend> backend_);
++
++        bool connectToApp(bool waitForIt);
++        void disconnect(const std::string& why);
++        void onSocket();
++        void onTimer();
++        void armTimer(std::chrono::milliseconds in);
++        void lend(uint32_t idx, Hyprutils::OS::CFileDescriptor releaseFence);
++        void checkPendingReleases();
++        bool sendDone(uint32_t idx, int fence);
++        void frameReady();
++        void onInput(const void* data, size_t len);
++
++        Hyprutils::Memory::CWeakPointer<CBackend>       backend;
++        Hyprutils::Memory::CSharedPointer<CAndroidAllocator> allocator;
++        Hyprutils::Memory::CSharedPointer<CAndroidOutput>    output;
++
++        std::string                                     socketPath;
++        Hyprutils::OS::CFileDescriptor                  epoll, timer, conn, renderNode;
++        uint32_t                                        width = 0, height = 0, refreshMHz = 60000;
++        uint64_t                                        generation = 0;
++        uint32_t                                        seq        = 0;
++        std::vector<Hyprutils::Memory::CSharedPointer<CAndroidBuffer>> buffers;
++        Hyprutils::Memory::CSharedPointer<CAndroidTouch>    touch;
++        Hyprutils::Memory::CSharedPointer<CAndroidKeyboard> keyboard;
++
++        // Buffers the app lent with a release fence that has not signalled yet.
++        struct SPending {
++            uint32_t                       idx;
++            Hyprutils::OS::CFileDescriptor fence;
++        };
++        std::vector<SPending> pending;
++
++        friend class CAndroidOutput;
++        friend class CAndroidAllocator;
++    };
++};
+diff --git i/include/aquamarine/backend/Backend.hpp w/include/aquamarine/backend/Backend.hpp
+index bd55c7c..8626bb0 100644
+--- i/include/aquamarine/backend/Backend.hpp
++++ w/include/aquamarine/backend/Backend.hpp
+@@ -28,6 +28,7 @@ namespace Aquamarine {
+         AQ_BACKEND_DRM,
+         AQ_BACKEND_HEADLESS,
+         AQ_BACKEND_NULL,
++        AQ_BACKEND_ANDROID, // Omnihome direct display (Android.hpp); last, so the others keep their values
+     };
+ 
+     enum eBackendGPUDriver : uint32_t {
+diff --git i/src/allocator/Swapchain.cpp w/src/allocator/Swapchain.cpp
+index ef3d6f5..e8f2f63 100644
+--- i/src/allocator/Swapchain.cpp
++++ w/src/allocator/Swapchain.cpp
+@@ -2,6 +2,7 @@
+ #include <cstdlib>
+ #include <aquamarine/allocator/Swapchain.hpp>
+ #include <aquamarine/backend/Backend.hpp>
++#include <aquamarine/backend/Android.hpp>
+ #include "FormatUtils.hpp"
+ 
+ using namespace Aquamarine;
+@@ -44,6 +45,12 @@ bool Aquamarine::CSwapchain::reconfigure(const SSwapchainOptions& requested_) {
+         return false;
+ 
+     SSwapchainOptions options_ = requested_;
++    // Omnihome direct display: the ring is exactly the buffers Android lent, in their order.
++    if (options_.length > 0) {
++        const auto impl = backendImpl.lock();
++        if (impl && impl->type() == AQ_BACKEND_ANDROID && allocator->type() == AQ_ALLOCATOR_TYPE_ANDROID)
++            options_.length = static_cast<CAndroidAllocator*>(allocator.get())->ringLength();
++    }
+     if (options_.length > waylandRingCap()) {
+         const auto impl = backendImpl.lock();
+         if (impl && impl->type() == AQ_BACKEND_WAYLAND) {
+diff --git i/src/backend/Android.cpp w/src/backend/Android.cpp
+new file mode 100644
+index 0000000..1f20cab
+--- /dev/null
++++ w/src/backend/Android.cpp
+@@ -0,0 +1,585 @@
++// Omnihome direct display backend: see include/aquamarine/backend/Android.hpp.
++#include <aquamarine/backend/Android.hpp>
++#include <algorithm>
++#include <cerrno>
++#include <cstdlib>
++#include <cstring>
++#include <ctime>
++#include <dirent.h>
++#include <drm_fourcc.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <sys/epoll.h>
++#include <sys/socket.h>
++#include <sys/timerfd.h>
++#include <sys/un.h>
++#include <unistd.h>
++#include "Shared.hpp"
++
++using namespace Aquamarine;
++using namespace Hyprutils::Memory;
++using namespace Hyprutils::Math;
++using Hyprutils::OS::CFileDescriptor;
++#define SP CSharedPointer
++
++namespace {
++    constexpr uint32_t OHD_MAGIC     = 0x4f484431u; // "OHD1"
++    constexpr uint32_t OHD_VERSION   = 1;
++    constexpr uint32_t OHD_REQUEST   = 1;
++    constexpr uint32_t OHD_DONE      = 2;
++    constexpr uint32_t OHD_HAS_FENCE = 1;
++    constexpr uint32_t OHD_TOUCH     = 3;
++    constexpr uint32_t OHD_KEY       = 4;
++    constexpr uint32_t GB01          = 0x47423031u; // a flattened GraphicBuffer
++    constexpr int32_t  AHB_RGBA8888  = 1;
++    constexpr uint32_t MAX_BUFFERS   = 8;
++
++    struct SHello {
++        uint32_t magic, version, width, height, nbuf, reserved;
++    };
++    struct SMsg {
++        uint32_t type, seq, idx, flags;
++        int64_t  tNs;
++    };
++    struct SInput {
++        uint32_t type, seq;
++        int32_t  id;
++        uint32_t action;
++        int64_t  tNs;
++        float    x, y;
++        uint32_t code, reserved;
++    };
++
++    // One SEQPACKET message with any fds attached. Returns bytes read, 0 on hang-up, -1 on error.
++    ssize_t receive(int fd, void* data, size_t len, std::vector<CFileDescriptor>& fds, int flags) {
++        alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int) * 16)];
++        iovec                 iov = {.iov_base = data, .iov_len = len};
++        msghdr                msg = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control};
++        ssize_t               n   = recvmsg(fd, &msg, MSG_CMSG_CLOEXEC | flags);
++        if (n < 0)
++            return -1;
++        for (cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
++            if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS)
++                continue;
++            const size_t count = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++            for (size_t i = 0; i < count; i++) {
++                int received;
++                memcpy(&received, CMSG_DATA(c) + i * sizeof(int), sizeof(int));
++                fds.emplace_back(received);
++            }
++        }
++        return n;
++    }
++
++    bool waitReadable(int fd, int timeoutMs) {
++        pollfd p = {.fd = fd, .events = POLLIN};
++        return poll(&p, 1, timeoutMs) == 1 && (p.revents & POLLIN);
++    }
++
++    bool signalled(int fence) {
++        pollfd p = {.fd = fence, .events = POLLIN};
++        return poll(&p, 1, 0) == 1;
++    }
++
++    std::string env(const char* name) {
++        const char* value = std::getenv(name);
++        return value ? value : "";
++    }
++}
++
++// ----- buffer ---------------------------------------------------------------------------------
++
++Aquamarine::CAndroidBuffer::~CAndroidBuffer() {
++    events.destroy.emit();
++    for (int i = 0; i < attrs.planes; i++)
++        if (attrs.fds[i] >= 0)
++            close(attrs.fds[i]);
++}
++
++eBufferCapability Aquamarine::CAndroidBuffer::caps() {
++    return BUFFER_CAPABILITY_NONE;
++}
++
++eBufferType Aquamarine::CAndroidBuffer::type() {
++    return BUFFER_TYPE_DMABUF;
++}
++
++void Aquamarine::CAndroidBuffer::update(const CRegion& damage) {}
++
++bool Aquamarine::CAndroidBuffer::isSynchronous() {
++    return false;
++}
++
++bool Aquamarine::CAndroidBuffer::good() {
++    return attrs.success;
++}
++
++SDMABUFAttrs Aquamarine::CAndroidBuffer::dmabuf() {
++    return attrs;
++}
++
++// ----- allocator ------------------------------------------------------------------------------
++
++SP<IBuffer> Aquamarine::CAndroidAllocator::acquire(const SAllocatorBufferParams& params, SP<CSwapchain> swapchain) {
++    if (!backend || backend->buffers.empty())
++        return nullptr;
++    // The swapchain asks for its whole ring in a row (CSwapchain::reconfigure gives an
++    // Android swapchain exactly as many buffers as Android lent): hand them out in order.
++    const auto buffer = backend->buffers.at(next++ % backend->buffers.size());
++    if (params.size != buffer->size) {
++        backend->backend->log(AQ_LOG_ERROR, std::format("android: swapchain wants {}, Android's buffers are {}", params.size, buffer->size));
++        return nullptr;
++    }
++    return buffer;
++}
++
++SP<CBackend> Aquamarine::CAndroidAllocator::getBackend() {
++    return backend ? backend->backend.lock() : nullptr;
++}
++
++size_t Aquamarine::CAndroidAllocator::ringLength() {
++    return backend ? backend->buffers.size() : 0;
++}
++
++int Aquamarine::CAndroidAllocator::drmFD() {
++    return -1;
++}
++
++eAllocatorType Aquamarine::CAndroidAllocator::type() {
++    return AQ_ALLOCATOR_TYPE_ANDROID;
++}
++
++// ----- output ---------------------------------------------------------------------------------
++
++Aquamarine::CAndroidOutput::CAndroidOutput(const std::string& name_, CWeakPointer<CAndroidBackend> backend_) : backend(backend_) {
++    name             = name_;
++    description      = "Omnihome direct display";
++    make             = "Omnihome";
++    model            = "Android display";
++    supportsExplicit = true;
++}
++
++Aquamarine::CAndroidOutput::~CAndroidOutput() {
++    events.destroy.emit();
++}
++
++bool Aquamarine::CAndroidOutput::commit() {
++    const auto  snapshot = state->snapshot();
++    const auto& st       = snapshot.state();
++
++    if ((st.committed & COutputState::AQ_OUTPUT_STATE_BUFFER) && st.buffer) {
++        const auto it = std::ranges::find_if(backend->buffers, [&](const auto& b) { return b.get() == st.buffer.get(); });
++        if (it == backend->buffers.end() || !(*it)->lent) {
++            backend->backend->log(AQ_LOG_ERROR, "android: commit of a buffer Android has not lent us");
++            return false;
++        }
++        const int fence = (st.committed & COutputState::AQ_OUTPUT_STATE_EXPLICIT_IN_FENCE) ? st.explicitInFence : -1;
++        // Back to Android: the swapchain skips it until Android lends it again.
++        (*it)->lent = false;
++        (*it)->lock();
++        backend->sendDone((*it)->index, fence);
++    }
++
++    events.commit.emit();
++    state->consume(snapshot);
++    needsFrame = false;
++
++    timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    events.present.emit(IOutput::SPresentEvent{.presented = true, .when = &now, .refresh = (int)(1000000000000LL / backend->refreshMHz)});
++    return true;
++}
++
++bool Aquamarine::CAndroidOutput::test() {
++    return true;
++}
++
++SP<IBackendImplementation> Aquamarine::CAndroidOutput::getBackend() {
++    return backend.lock();
++}
++
++void Aquamarine::CAndroidOutput::scheduleFrame(const scheduleFrameReason reason) {
++    needsFrame = true;
++    backend->frameReady();
++}
++
++bool Aquamarine::CAndroidOutput::destroy() {
++    return false; // the one Android display stays
++}
++
++std::vector<SDRMFormat> Aquamarine::CAndroidOutput::getRenderFormats() {
++    return backend->getRenderFormats();
++}
++
++bool Aquamarine::CAndroidOutput::pendingPageFlip() {
++    return false;
++}
++
++bool Aquamarine::CAndroidOutput::pendingIdleFrame() {
++    return frameScheduled;
++}
++
++// ----- backend --------------------------------------------------------------------------------
++
++SP<CAndroidBackend> Aquamarine::CAndroidBackend::create(SP<CBackend> backend_) {
++    auto backend  = SP<CAndroidBackend>(new CAndroidBackend(backend_));
++    backend->self = backend;
++    backend->allocator          = SP<CAndroidAllocator>(new CAndroidAllocator());
++    backend->allocator->backend = backend;
++    return backend;
++}
++
++Aquamarine::CAndroidBackend::CAndroidBackend(SP<CBackend> backend_) : backend(backend_) {
++    socketPath = env("AQ_ANDROID_DISPLAY");
++    if (const auto mhz = std::atoi(env("AQ_WAYLAND_REFRESH_MHZ").c_str()); mhz >= 1000 && mhz <= 1000000)
++        refreshMHz = mhz;
++    epoll = CFileDescriptor{epoll_create1(EPOLL_CLOEXEC)};
++    timer = CFileDescriptor{timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK)};
++    epoll_event ev = {.events = EPOLLIN, .data = {.u32 = 1}};
++    epoll_ctl(epoll.get(), EPOLL_CTL_ADD, timer.get(), &ev);
++}
++
++Aquamarine::CAndroidBackend::~CAndroidBackend() {
++    ;
++}
++
++eBackendType Aquamarine::CAndroidBackend::type() {
++    return AQ_BACKEND_ANDROID;
++}
++
++bool Aquamarine::CAndroidBackend::start() {
++    if (socketPath.empty())
++        return false;
++    // The app is listening before the session starts; give it a moment anyway.
++    int waitS = std::atoi(env("AQ_ANDROID_DISPLAY_WAIT").c_str());
++    if (waitS <= 0)
++        waitS = 10;
++    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(waitS);
++    while (!connectToApp(true)) {
++        if (std::chrono::steady_clock::now() >= until) {
++            backend->log(AQ_LOG_ERROR, std::format("android: no Omnihome display at {}", socketPath));
++            return false;
++        }
++        usleep(100 * 1000);
++    }
++    // Hyprland's renderer and its dma-buf feedback want the GPU's render node, if there is one.
++    std::string node = env("AQ_ANDROID_RENDER_NODE");
++    if (node.empty()) {
++        if (DIR* dir = opendir("/dev/dri")) {
++            while (dirent* e = readdir(dir))
++                if (strncmp(e->d_name, "renderD", 7) == 0 && node.empty())
++                    node = std::string("/dev/dri/") + e->d_name;
++            closedir(dir);
++        }
++    }
++    if (!node.empty())
++        renderNode = CFileDescriptor{open(node.c_str(), O_RDWR | O_CLOEXEC)};
++    backend->log(AQ_LOG_DEBUG, std::format("android: render node {}", renderNode.isValid() ? node : "none"));
++    return true;
++}
++
++bool Aquamarine::CAndroidBackend::connectToApp(bool quiet) {
++    sockaddr_un addr = {.sun_family = AF_UNIX};
++    if (socketPath.size() >= sizeof addr.sun_path)
++        return false;
++    memcpy(addr.sun_path, socketPath.c_str(), socketPath.size());
++    CFileDescriptor fd{socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0)};
++    if (!fd.isValid() || connect(fd.get(), (sockaddr*)&addr, sizeof addr) != 0)
++        return false;
++
++    SHello                       hello{};
++    std::vector<CFileDescriptor> none;
++    if (!waitReadable(fd.get(), 3000) || receive(fd.get(), &hello, sizeof hello, none, 0) != (ssize_t)sizeof hello || hello.magic != OHD_MAGIC ||
++        hello.version != OHD_VERSION || hello.nbuf == 0 || hello.nbuf > MAX_BUFFERS || hello.width == 0 || hello.height == 0) {
++        backend->log(AQ_LOG_ERROR, "android: the app's HELLO is not one this backend speaks");
++        return false;
++    }
++
++    std::vector<SP<CAndroidBuffer>> received;
++    generation++;
++    for (uint32_t i = 0; i < hello.nbuf; i++) {
++        int32_t                      w[1024];
++        std::vector<CFileDescriptor> fds;
++        const auto                   n = waitReadable(fd.get(), 3000) ? receive(fd.get(), w, sizeof w, fds, 0) : -1;
++        if (n < 13 * 4 || w[0] != (int32_t)GB01 || fds.empty() || w[4] != AHB_RGBA8888 || (uint32_t)w[1] < hello.width || (uint32_t)w[2] < hello.height ||
++            (uint32_t)w[3] < hello.width) {
++            backend->log(AQ_LOG_ERROR, std::format("android: buffer {} is not a linear RGBA buffer this backend can draw into", i));
++            return false;
++        }
++        auto b               = SP<CAndroidBuffer>(new CAndroidBuffer());
++        b->index             = i;
++        b->generation        = generation;
++        b->size              = Vector2D{(double)hello.width, (double)hello.height};
++        b->opaque            = true;
++        b->attrs.success     = true;
++        b->attrs.size        = b->size;
++        b->attrs.format      = DRM_FORMAT_XBGR8888; // AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM's bytes, shown opaque
++        b->attrs.modifier    = DRM_FORMAT_MOD_LINEAR;
++        b->attrs.planes      = 1;
++        b->attrs.fds[0]      = fds.front().take(); // the rest (metadata) close with the vector
++        b->attrs.offsets[0]  = 0;
++        b->attrs.strides[0]  = (uint32_t)w[3] * 4;
++        b->lock(); // Android's until it lends it
++        received.emplace_back(b);
++    }
++
++    disconnect("");
++    conn = std::move(fd);
++    epoll_event ev = {.events = EPOLLIN, .data = {.u32 = 2}};
++    epoll_ctl(epoll.get(), EPOLL_CTL_ADD, conn.get(), &ev);
++    const bool resized = width != hello.width || height != hello.height;
++    width              = hello.width;
++    height             = hello.height;
++    buffers            = std::move(received);
++    allocator->next    = 0;
++    backend->log(AQ_LOG_DEBUG, std::format("android: connected, {}x{}, {} buffers, row {} bytes", width, height, buffers.size(), buffers.front()->attrs.strides[0]));
++
++    if (output) {
++        // A new ring (the app came back, maybe rotated): rebuild the swapchain from it.
++        output->modes.clear();
++        output->modes.emplace_back(SP<SOutputMode>(new SOutputMode{.pixelSize = Vector2D{(double)width, (double)height}, .refreshRate = refreshMHz, .preferred = true}));
++        if (output->swapchain) {
++            auto options = output->swapchain->currentOptions();
++            output->swapchain->reconfigure(SSwapchainOptions{});
++            if (!resized && options.length > 0)
++                output->swapchain->reconfigure(options);
++        }
++        if (resized)
++            output->events.state.emit(IOutput::SStateEvent{.size = Vector2D{(double)width, (double)height}});
++        output->scheduleFrame(IOutput::AQ_SCHEDULE_NEW_MONITOR);
++    }
++    return true;
++}
++
++void Aquamarine::CAndroidBackend::disconnect(const std::string& why) {
++    if (!why.empty())
++        backend->log(AQ_LOG_DEBUG, std::format("android: display gone ({}), waiting for it to come back", why));
++    if (conn.isValid()) {
++        epoll_ctl(epoll.get(), EPOLL_CTL_DEL, conn.get(), nullptr);
++        conn.reset();
++    }
++    pending.clear();
++    for (auto& b : buffers) {
++        if (b->lent) {
++            b->lent = false;
++            b->lock();
++        }
++    }
++    if (!why.empty())
++        armTimer(std::chrono::milliseconds(500));
++}
++
++std::vector<SP<SPollFD>> Aquamarine::CAndroidBackend::pollFDs() {
++    return {makeShared<SPollFD>(epoll.get(), [this]() { dispatchEvents(); })};
++}
++
++bool Aquamarine::CAndroidBackend::dispatchEvents() {
++    epoll_event events[4];
++    const int   n = epoll_wait(epoll.get(), events, 4, 0);
++    for (int i = 0; i < n; i++) {
++        if (events[i].data.u32 == 1)
++            onTimer();
++        else if (events[i].data.u32 == 2)
++            onSocket();
++    }
++    return true;
++}
++
++void Aquamarine::CAndroidBackend::onSocket() {
++    while (conn.isValid()) {
++        alignas(8) char              raw[64];
++        std::vector<CFileDescriptor> fds;
++        const auto                   n = receive(conn.get(), raw, sizeof raw, fds, MSG_DONTWAIT);
++        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
++            return;
++        if (n <= 0) {
++            disconnect(n == 0 ? "the app closed it" : strerror(errno));
++            return;
++        }
++        uint32_t type = 0;
++        if (n >= 4)
++            memcpy(&type, raw, 4);
++        if ((type == OHD_TOUCH || type == OHD_KEY) && n == (ssize_t)sizeof(SInput)) {
++            onInput(raw, n);
++            continue;
++        }
++        SMsg m{};
++        if (n == (ssize_t)sizeof m)
++            memcpy(&m, raw, sizeof m);
++        if (n != (ssize_t)sizeof m || m.type != OHD_REQUEST || m.idx >= buffers.size()) {
++            disconnect("a message this backend does not speak");
++            return;
++        }
++        lend(m.idx, (m.flags & OHD_HAS_FENCE) && !fds.empty() ? std::move(fds.front()) : CFileDescriptor{});
++    }
++}
++
++void Aquamarine::CAndroidBackend::onInput(const void* data, size_t len) {
++    SInput in;
++    memcpy(&in, data, sizeof in);
++    const auto ms = (uint32_t)(in.tNs / 1000000);
++    if (in.type == OHD_KEY && keyboard) {
++        keyboard->events.key.emit(IKeyboard::SKeyEvent{.timeMs = ms, .key = in.code, .pressed = in.action == 1});
++        return;
++    }
++    if (in.type != OHD_TOUCH || !touch)
++        return;
++    const Vector2D pos{std::clamp((double)in.x, 0.0, 1.0), std::clamp((double)in.y, 0.0, 1.0)};
++    switch (in.action) {
++        case 0: touch->events.down.emit(ITouch::SDownEvent{.timeMs = ms, .touchID = in.id, .pos = pos}); break;
++        case 1: touch->events.move.emit(ITouch::SMotionEvent{.timeMs = ms, .touchID = in.id, .pos = pos}); break;
++        case 2: touch->events.up.emit(ITouch::SUpEvent{.timeMs = ms, .touchID = in.id}); break;
++        case 3: touch->events.cancel.emit(ITouch::SCancelEvent{.timeMs = ms, .touchID = in.id}); break;
++        case 4: touch->events.frame.emit(); break;
++        default: break;
++    }
++}
++
++void Aquamarine::CAndroidBackend::lend(uint32_t idx, CFileDescriptor releaseFence) {
++    auto& b = buffers.at(idx);
++    if (b->lent)
++        return;
++    // Never draw into a buffer before Android is done reading it.
++    if (releaseFence.isValid() && !signalled(releaseFence.get())) {
++        pending.emplace_back(SPending{.idx = idx, .fence = std::move(releaseFence)});
++        armTimer(std::chrono::milliseconds(1));
++        return;
++    }
++    b->lent = true;
++    b->unlock();
++    frameReady();
++}
++
++void Aquamarine::CAndroidBackend::checkPendingReleases() {
++    std::vector<uint32_t> ready;
++    std::erase_if(pending, [&](const SPending& p) {
++        if (!signalled(p.fence.get()))
++            return false;
++        ready.push_back(p.idx);
++        return true;
++    });
++    for (auto idx : ready)
++        lend(idx, CFileDescriptor{});
++    if (!pending.empty())
++        armTimer(std::chrono::milliseconds(1));
++}
++
++void Aquamarine::CAndroidBackend::onTimer() {
++    uint64_t expirations;
++    read(timer.get(), &expirations, sizeof expirations);
++    checkPendingReleases();
++    if (!conn.isValid() && !connectToApp(true))
++        armTimer(std::chrono::milliseconds(500));
++}
++
++void Aquamarine::CAndroidBackend::armTimer(std::chrono::milliseconds in) {
++    itimerspec ts = {.it_value = {.tv_sec = (time_t)(in.count() / 1000), .tv_nsec = (long)(in.count() % 1000) * 1000000L}};
++    timerfd_settime(timer.get(), 0, &ts, nullptr);
++}
++
++bool Aquamarine::CAndroidBackend::sendDone(uint32_t idx, int fence) {
++    if (!conn.isValid())
++        return false;
++    timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    SMsg  m   = {.type = OHD_DONE, .seq = ++seq, .idx = idx, .flags = fence >= 0 ? OHD_HAS_FENCE : 0, .tNs = now.tv_sec * 1000000000LL + now.tv_nsec};
++    iovec iov = {.iov_base = &m, .iov_len = sizeof m};
++    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
++    msghdr                msg = {.msg_iov = &iov, .msg_iovlen = 1};
++    if (fence >= 0) {
++        msg.msg_control    = control;
++        msg.msg_controllen = sizeof control;
++        cmsghdr* c         = CMSG_FIRSTHDR(&msg);
++        c->cmsg_level      = SOL_SOCKET;
++        c->cmsg_type       = SCM_RIGHTS;
++        c->cmsg_len        = CMSG_LEN(sizeof(int));
++        memcpy(CMSG_DATA(c), &fence, sizeof(int));
++    }
++    if (sendmsg(conn.get(), &msg, MSG_NOSIGNAL) != (ssize_t)sizeof m) {
++        disconnect(strerror(errno));
++        return false;
++    }
++    return true;
++}
++
++void Aquamarine::CAndroidBackend::frameReady() {
++    if (!output || !output->needsFrame || output->frameScheduled)
++        return;
++    if (std::ranges::none_of(buffers, [](const auto& b) { return b->lent; }))
++        return; // the next REQUEST brings one
++    if (!output->framecb) {
++        output->framecb = makeShared<std::function<void()>>([weak = CWeakPointer<CAndroidOutput>(output)]() {
++            if (!weak)
++                return;
++            weak->frameScheduled = false;
++            weak->events.frame.emit();
++        });
++    }
++    output->frameScheduled = true;
++    backend->addIdleEvent(output->framecb);
++}
++
++int Aquamarine::CAndroidBackend::drmFD() {
++    return -1;
++}
++
++int Aquamarine::CAndroidBackend::drmRenderNodeFD() {
++    return renderNode.isValid() ? renderNode.get() : -1;
++}
++
++uint32_t Aquamarine::CAndroidBackend::capabilities() {
++    return 0;
++}
++
++bool Aquamarine::CAndroidBackend::setCursor(SP<IBuffer> buffer, const Vector2D& hotspot) {
++    return false; // drawn by the compositor into the frame
++}
++
++void Aquamarine::CAndroidBackend::onReady() {
++    createOutput("");
++    // The phone's touch screen and keyboard come over the same socket as the display.
++    touch    = makeShared<CAndroidTouch>();
++    keyboard = makeShared<CAndroidKeyboard>();
++    backend->events.newTouch.emit(SP<ITouch>(touch));
++    backend->events.newKeyboard.emit(SP<IKeyboard>(keyboard));
++}
++
++const std::string& Aquamarine::CAndroidTouch::getName() {
++    return name;
++}
++
++const std::string& Aquamarine::CAndroidKeyboard::getName() {
++    return name;
++}
++
++std::vector<SDRMFormat> Aquamarine::CAndroidBackend::getRenderFormats() {
++    return {SDRMFormat{.drmFormat = DRM_FORMAT_XBGR8888, .modifiers = {DRM_FORMAT_MOD_LINEAR}}};
++}
++
++std::vector<SDRMFormat> Aquamarine::CAndroidBackend::getCursorFormats() {
++    return {};
++}
++
++bool Aquamarine::CAndroidBackend::createOutput(const std::string& name) {
++    if (output || buffers.empty())
++        return false;
++    output       = SP<CAndroidOutput>(new CAndroidOutput(name.empty() ? "ANDROID-1" : name, self));
++    output->self = output;
++    output->modes.emplace_back(SP<SOutputMode>(new SOutputMode{.pixelSize = Vector2D{(double)width, (double)height}, .refreshRate = refreshMHz, .preferred = true}));
++    output->swapchain = CSwapchain::create(allocator, self.lock());
++    backend->events.newOutput.emit(SP<IOutput>(output));
++    output->scheduleFrame(IOutput::AQ_SCHEDULE_NEW_MONITOR);
++    return true;
++}
++
++SP<IAllocator> Aquamarine::CAndroidBackend::preferredAllocator() {
++    return allocator;
++}
++
++std::vector<SP<IAllocator>> Aquamarine::CAndroidBackend::getAllocators() {
++    return {allocator};
++}
++
++CWeakPointer<IBackendImplementation> Aquamarine::CAndroidBackend::getPrimary() {
++    return {};
++}
+diff --git i/src/backend/Backend.cpp w/src/backend/Backend.cpp
+index 5296848..6c09517 100644
+--- i/src/backend/Backend.cpp
++++ w/src/backend/Backend.cpp
+@@ -1,6 +1,8 @@
+ #include <aquamarine/backend/Backend.hpp>
++#include <cstdlib>
+ #include <aquamarine/backend/Wayland.hpp>
+ #include <aquamarine/backend/Headless.hpp>
++#include <aquamarine/backend/Android.hpp>
+ #include <aquamarine/backend/DRM.hpp>
+ #include <aquamarine/backend/Null.hpp>
+ #include <aquamarine/allocator/GBM.hpp>
+@@ -45,6 +47,7 @@ static const char* backendTypeToName(eBackendType type) {
+         case AQ_BACKEND_DRM: return "drm";
+         case AQ_BACKEND_HEADLESS: return "headless";
+         case AQ_BACKEND_WAYLAND: return "wayland";
++        case AQ_BACKEND_ANDROID: return "android";
+         default: break;
+     }
+     return "invalid";
+@@ -79,7 +82,19 @@ Hyprutils::Memory::CSharedPointer<CBackend> Aquamarine::CBackend::create(const s
+ 
+     backend->log(AQ_LOG_DEBUG, "Creating an Aquamarine backend!");
+ 
++    // Omnihome direct display: with AQ_ANDROID_DISPLAY set, the display the compositor asks for
++    // (DRM) is Android's, through Omnihome's socket. The compositor needs no change for it.
++    const char* androidDisplay = std::getenv("AQ_ANDROID_DISPLAY");
++    const bool  useAndroid     = androidDisplay && *androidDisplay;
++
+     for (auto const& b : backends) {
++        if (useAndroid && (b.backendType == AQ_BACKEND_DRM || b.backendType == AQ_BACKEND_ANDROID)) {
++            auto ref = CAndroidBackend::create(backend);
++            backend->implementations.emplace_back(ref);
++            continue;
++        }
++        if (useAndroid && b.backendType == AQ_BACKEND_WAYLAND)
++            continue; // no parent compositor on this path
+         if (b.backendType == AQ_BACKEND_WAYLAND) {
+             auto ref = SP<CWaylandBackend>(new CWaylandBackend(backend));
+             backend->implementations.emplace_back(ref);
+@@ -194,6 +209,15 @@ bool Aquamarine::CBackend::start() {
+             primaryAllocator = CSHMAllocator::create(self);
+     }
+ 
++    if (!primaryAllocator) {
++        for (auto const& b : implementations) {
++            if (b->type() == AQ_BACKEND_ANDROID) {
++                primaryAllocator = b->preferredAllocator();
++                break;
++            }
++        }
++    }
++
+     if (!primaryAllocator && (implementations.empty() || implementations.at(0)->type() != AQ_BACKEND_NULL)) {
+         log(AQ_LOG_CRITICAL, "Cannot open backend: no allocator available");
+         return false;
+@@ -266,7 +290,7 @@ bool Aquamarine::CBackend::hasSession() {
+ 
+ std::vector<SDRMFormat> Aquamarine::CBackend::getPrimaryRenderFormats() {
+     for (auto const& b : implementations) {
+-        if (b->type() != AQ_BACKEND_DRM && b->type() != AQ_BACKEND_WAYLAND)
++        if (b->type() != AQ_BACKEND_DRM && b->type() != AQ_BACKEND_WAYLAND && b->type() != AQ_BACKEND_ANDROID)
+             continue;
+ 
+         return b->getRenderFormats();

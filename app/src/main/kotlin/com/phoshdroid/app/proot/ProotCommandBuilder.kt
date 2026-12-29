@@ -190,6 +190,7 @@ class ProotCommandBuilder(
         androidSystemBars: Boolean = true,
         lowMemory: Boolean = false,
         textFocusEnabled: Boolean = true,
+        directDisplaySize: String? = null,
     ): Map<String, String> {
         val hyprlandStage = "/opt/omarchy-android/hyprland"
         val mesa = GpuModeRule.MESA
@@ -272,6 +273,13 @@ class ProotCommandBuilder(
             env.remove("QT_LINUX_ACCESSIBILITY_ALWAYS_ON")
             env.remove("ACCESSIBILITY_ENABLED")
             env["OMDROID_TEXT_FOCUS"] = "0"
+        }
+        // Omnihome direct display (direct/DirectDisplayMode.kt): Hyprland draws into Android's own
+        // buffers, fullscreen, so the desktop shows its own top bar.
+        if (directDisplaySize != null) {
+            env["OMNIHOME_DIRECT_DISPLAY"] = DIRECT_DISPLAY_SOCKET
+            env["OMNIHOME_DIRECT_SIZE"] = directDisplaySize
+            env["OMNIHOME_ANDROID_BARS"] = "0"
         }
         return env
     }
@@ -363,6 +371,11 @@ class ProotCommandBuilder(
         }
 
     companion object {
+
+        /** The direct display socket as the guest sees it (direct/DirectDisplay.kt). */
+
+        const val DIRECT_DISPLAY_SOCKET = "/run/user/1000/direct-display.sock"
+
         /** The broker the rootfs overlay installs; ProotService runs it as the root proot's program. */
         const val BROKER_SCRIPT = "/etc/phoshdroid/omdroid-rootd.py"
 

@@ -53,6 +53,7 @@ class ProotDistroManager(
         androidSystemBars: Boolean = true,
         lowMemory: Boolean = false,
         textFocusEnabled: Boolean = true,
+        directDisplaySize: String? = null,
     ): Process {
         return processRunner.start(
             commandBuilder.buildLoginCommand(startupScript, bindSdcard),
@@ -67,6 +68,7 @@ class ProotDistroManager(
                 androidSystemBars = androidSystemBars,
                 lowMemory = lowMemory,
                 textFocusEnabled = textFocusEnabled,
+                directDisplaySize = directDisplaySize,
             ),
         )
     }

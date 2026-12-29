@@ -76,3 +76,42 @@ Two layout findings on the way, both about Samsung's allocator and RADV:
   `AHARDWAREBUFFER_USAGE_CPU_READ_RARELY` gets plain rows (stride 1088). Drawing the tiled
   layout itself is a later optimisation; the demo prints each buffer's description to help
   with it.
+
+## Stage 2: Hyprland on direct display
+
+Settings > Display > Direct display (experimental). Hyprland itself draws into Android's
+buffers: no cage, no X server, no copy.
+
+- **Compositor side.** A new aquamarine backend, `CAndroidBackend`
+  (`rootfs/graphics-runtime/patches/aquamarine-direct-display.patch`), stands in for DRM when
+  `AQ_ANDROID_DISPLAY` names the app's socket. Hyprland is unchanged. The backend imports the
+  lent buffers as linear dma-bufs, hands the compositor's EGL fence back as DONE's acquire fence,
+  and turns the TOUCH (3) and KEY (4) messages into an aquamarine touch device and keyboard.
+- **Built as a second library.** `rootfs/graphics-runtime/build-direct-display.sh` cross-builds
+  it on the host (no emulator) against the base pack plus the locked build packages, into
+  `rootfs/overlay/etc/phoshdroid/lib-direct/`. The stock library in `lib/` is untouched. If an
+  aquamarine update stops the patch applying, the script says so and the old build stays; a
+  session that does not find the library takes the X11 path.
+- **App side.** `direct-display/` (native) and `app/.../direct/`:
+  - The app lends buffers from the moment the session starts, because the desktop is not ready
+    until Hyprland draws. Until `DirectDesktopActivity`'s surface exists, the newest frame is
+    kept and then shown at once.
+  - If no frame arrives within 45 s, the launcher stops the session and starts it again on X11.
+    It does not try Direct again in that app process.
+  - Settings > Show display path puts a DIRECT (fps) or X11 (with the fallback reason) badge on
+    the desktop.
+- **Input.** Touch and hardware keys go straight to Hyprland's own devices. Android's keyboard,
+  Back and Home go through the guest's typing helper, the same as on X11.
+- **Testing without the app.** `omnihome-fake-display.c` plays the app's part with dma-heap
+  buffers and can save a frame as a PPM.
+
+### Stage 2 result so far (Galaxy S26 FE)
+
+With the fake display, a second, unchanged Hyprland 0.57.2 on the backend drew 300 frames in
+2.7 s, each with a GPU fence. The saved frame showed Foot, the wallpaper and the cursor at
+1080x2340, scale 2. The app path is not tested on a device yet.
+
+Not done yet:
+- rotation (the Direct screen is portrait only);
+- the AMD tiled layout (buffers are linear);
+- the IME's composing text (only committed text and editing keys reach the desktop).

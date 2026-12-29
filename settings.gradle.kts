@@ -36,3 +36,5 @@ project(":termux-x11-stub").projectDir = file("termux-x11/shell-loader/stub")
 // Termux:X11 Wayland compositor
 include(":termux-x11-app")
 project(":termux-x11-app").projectDir = file("termux-x11/lorie")
+// Omnihome: the Android half of direct display (Settings > Direct display).
+include(":direct-display")

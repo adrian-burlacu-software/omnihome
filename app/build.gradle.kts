@@ -231,6 +231,8 @@ val syncGuestOverlay =
             include("backgrounds/**")
             include("fake-proc/**")
             include("lib/**")
+            // Omnihome: the direct display aquamarine, used only with Settings > Direct display on.
+            include("lib-direct/**")
             // Omnihome per-vendor Vulkan ICDs (Mali PanVK kbase, Xclipse RADV sgpu), built by
             // .github/workflows/gpu-drivers.yml; see vulkan/README.md.
             include("vulkan/**")
@@ -1235,6 +1237,8 @@ dependencies {
 
     // Termux modules
     implementation(project(":terminal-emulator"))
+    // Omnihome: the Android half of direct display (Settings > Direct display).
+    implementation(project(":direct-display"))
     implementation(project(":termux-shared"))
     // termux-x11-app converted to library module so we can embed it in the same APK
     implementation(project(":termux-x11-app"))

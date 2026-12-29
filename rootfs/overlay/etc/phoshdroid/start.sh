@@ -60,6 +60,19 @@ fi
 # /etc/phoshdroid/lib comes first: it holds the APK-synced aquamarine with touch
 # (libaquamarine.so.15, see lib/README.md), which wins over the image copy below.
 export LD_LIBRARY_PATH=/etc/phoshdroid/lib:/opt/omarchy-android/mesa/root/usr/lib:/opt/omarchy-android/aquamarine/lib
+# Omnihome direct display (Settings > Direct display, experimental): the app lends Hyprland
+# Android's own display buffers over this socket, so Hyprland runs without cage and X11, on the
+# aquamarine in lib-direct/ (its README). Without the app's request, or without that library, the
+# session is exactly as before. The app falls back to X11 itself when no frame arrives.
+if [ -n "${OMNIHOME_DIRECT_DISPLAY:-}" ] && [ -f /etc/phoshdroid/lib-direct/libaquamarine.so.15 ]; then
+    export OMNIHOME_DISPLAY_PATH=direct
+    export AQ_ANDROID_DISPLAY="$OMNIHOME_DIRECT_DISPLAY" AQ_ANDROID_DISPLAY_WAIT=30
+    export LD_LIBRARY_PATH="/etc/phoshdroid/lib-direct:$LD_LIBRARY_PATH"
+    echo "display: direct, $AQ_ANDROID_DISPLAY"
+else
+    export OMNIHOME_DISPLAY_PATH=x11
+    [ -n "${OMNIHOME_DIRECT_DISPLAY:-}" ] && echo "display: direct asked for, but lib-direct is missing: x11"
+fi
 
 # The registered graphics package declares its library dependencies. The root
 # broker admits full upgrades only with that package registered; pacman rejects
@@ -392,5 +405,8 @@ exec dbus-run-session \
             bash /etc/phoshdroid/omdroid-text-focus-a11y-run.sh &
         else
             echo "a11y: skipped (OMDROID_TEXT_FOCUS=0)"
+        fi
+        if [ "$OMNIHOME_DISPLAY_PATH" = direct ]; then
+            exec /etc/phoshdroid/session-child.sh
         fi
         exec cage -- /etc/phoshdroid/session-child.sh'

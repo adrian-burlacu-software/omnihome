@@ -365,9 +365,26 @@ def wait_for_tick(delay):
         # the runtime dir): keep waiting out the rest of the delay.
 
 
+def direct_display_size():
+    """Omnihome direct display: (width, height) of Android's display, which is the session's
+    size there (no cage, no X root to follow), or None on the X11 path."""
+    if os.environ.get("OMNIHOME_DISPLAY_PATH") != "direct":
+        return None
+    try:
+        w, h = os.environ.get("OMNIHOME_DIRECT_SIZE", "").split("x")
+        return (int(w), int(h)) if int(w) > 0 and int(h) > 0 else None
+    except ValueError:
+        return None
+
+
 def xroot():
-    """(width, height) of the X root, or None. Keeps one connection open."""
+    """(width, height) of the X root, or None. Keeps one connection open.
+
+    On the direct display path the display's own size stands in for the X root."""
     global _DPY, _XFD, _X_EVENTS
+    direct = direct_display_size()
+    if direct:
+        return direct
     if _DPY is None:
         _DPY = x11.XOpenDisplay(os.environ.get("DISPLAY", ":0").encode())
         if not _DPY:

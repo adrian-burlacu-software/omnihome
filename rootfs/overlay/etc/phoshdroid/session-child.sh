@@ -24,6 +24,11 @@
 # Runs inside dbus-run-session, with the guest environment already exported.
 X=${PHOSHDROID_XDISPLAY:-:0}
 rm -f /tmp/omarchy-fit
+# Omnihome direct display: no cage and no X root to fit; the display's size comes from the app.
+if [ "${OMNIHOME_DISPLAY_PATH:-x11}" = direct ]; then
+    PHOSHDROID_FIT_DAEMON=
+    FIT_SKIP=1
+fi
 # Prefer the already-running fit-x11.py daemon (started by start.sh) which
 # atomically publishes /tmp/omarchy-fit once cage's window fits, saving a
 # full Python 3 cold start on the critical path before Hyprland. Fall back to
@@ -49,7 +54,7 @@ if [ -n "${PHOSHDROID_FIT_DAEMON:-}" ]; then
     done
     [ -n "$wait_fd" ] && exec {wait_fd}<&-
 fi
-if [ "$fit_ready" -eq 0 ]; then
+if [ "$fit_ready" -eq 0 ] && [ -z "${FIT_SKIP:-}" ]; then
     python3 /etc/phoshdroid/fit-x11.py --wait "${FIT_WAIT:-10}" "$X"
 fi
 if read -r fw fh < /tmp/omarchy-fit; then

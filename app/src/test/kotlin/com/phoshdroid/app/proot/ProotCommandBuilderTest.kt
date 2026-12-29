@@ -206,6 +206,23 @@ class ProotCommandBuilderTest {
     }
 
     @Test
+    fun `direct display tells the session its socket and size, fullscreen`() {
+        val env = builder().buildEnvironment(width = 0, height = 0, scale = 2, refreshMhz = 60_000, directDisplaySize = "1080x2340")
+
+        assertEquals("/run/user/1000/direct-display.sock", env["OMNIHOME_DIRECT_DISPLAY"])
+        assertEquals("1080x2340", env["OMNIHOME_DIRECT_SIZE"])
+        assertEquals("0", env["OMNIHOME_ANDROID_BARS"])
+    }
+
+    @Test
+    fun `without direct display the session takes the X11 path`() {
+        val env = builder().buildEnvironment(width = 0, height = 0, scale = 2, refreshMhz = 60_000)
+
+        assertFalse(env.containsKey("OMNIHOME_DIRECT_DISPLAY"))
+        assertFalse(env.containsKey("OMNIHOME_DIRECT_SIZE"))
+    }
+
+    @Test
     fun `disabled textFocus drops accessibility exports and sets OMDROID_TEXT_FOCUS=0`() {
         val env =
             builder().buildEnvironment(
