@@ -167,6 +167,15 @@ static int import_buffer(int s, struct frame *f, uint32_t want_w, uint32_t want_
            (uint32_t)w[1] >= want_w && (uint32_t)w[2] >= want_h; // wider buffers are shown cropped
   if (!ok) { printf("unexpected buffer from Android (%d bytes, %d fds)\n", k, nf); for (int i = 0; i < nf; i++) close(fds[i]); return -1; }
   int W = w[1], H = w[2], stride = w[3]; *stride_out = stride;
+  static int described;
+  if (!described++) { // the first buffer's full description, for working out its layout
+    unsigned long long usage = (unsigned)w[6] | ((unsigned long long)(unsigned)w[12] << 32);
+    printf("buffer: %dx%d stride %d format %d usage 0x%llx, %d fds, %d handle ints\n", W, H, stride, w[4], usage, nf, w[11]);
+    for (int i = 0; i < nf; i++) printf("  fd %d: %lld bytes\n", i, (long long)lseek(fds[i], 0, SEEK_END));
+    printf("  ints:");
+    for (int i = 0; i < w[11] && 13 + i < k / 4; i++) if (w[13 + i] != -1 && w[13 + i] != 0) printf(" [%d]=0x%x", i, (unsigned)w[13 + i]);
+    printf("\n");
+  }
   off_t len = lseek(fds[0], 0, SEEK_END);
   VkSubresourceLayout plane = { .offset = 0, .size = (VkDeviceSize)stride * 4 * H, .rowPitch = (VkDeviceSize)stride * 4 };
   VkImageDrmFormatModifierExplicitCreateInfoEXT explicit = { .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,

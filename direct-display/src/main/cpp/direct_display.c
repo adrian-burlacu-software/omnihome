@@ -70,7 +70,7 @@ struct callback_ctx { struct mailbox *box; int idx; };
 struct session {
     ANativeWindow *window;
     ASurfaceControl *sc;
-    int width, height;
+    int width, height, stride;
     char path[PATH_MAX];
     int listener, conn, dirfd, wake[2];
     struct mailbox *box;
@@ -150,12 +150,12 @@ static int send_with_fd(int sock, const void *data, size_t len, int fd) {
 
 static void update_status(struct session *s) {
     if (s->conn < 0) {
-        set_status("Waiting for the desktop.\n\nIn a desktop terminal, run:\nomnihome-display-demo\n\n%dx%d, %d buffers",
-                   s->width, s->height, NBUF);
+        set_status("Waiting for the desktop.\n\nIn a desktop terminal, run:\nomnihome-display-demo\n\n%dx%d, %d buffers, stride %d px",
+                   s->width, s->height, NBUF, s->stride);
         return;
     }
-    set_status("%.1f fps  (%ld frames)\ndesktop draws in %.2f ms\nAndroid latches %.2f ms later\n%dx%d, %d buffers, %d lent",
-               s->fps, s->frames, s->draw_ms, s->latch_ms, s->width, s->height, NBUF, s->lent);
+    set_status("%.1f fps  (%ld frames)\ndesktop draws in %.2f ms\nAndroid latches %.2f ms later\n%dx%d, %d buffers, stride %d px, %d lent",
+               s->fps, s->frames, s->draw_ms, s->latch_ms, s->width, s->height, NBUF, s->stride, s->lent);
 }
 
 static void drop_connection(struct session *s, const char *why) {
@@ -413,14 +413,21 @@ Java_com_phoshdroid_app_experiments_DirectDisplay_nativeStart(JNIEnv *env, jclas
     AHardwareBuffer_Desc d = {
         .width = (uint32_t) ((width + 63) & ~63), .height = (uint32_t) height, .layers = 1,
         .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+        // CPU_READ_RARELY asks for plain rows: on the Galaxy S26 FE, screen-sized buffers without it
+        // come out in AMD's tiled block order (stride 0), which the desktop drew into as rows and
+        // Android showed as black. Speaking the tiled layout is a later optimisation.
         .usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT |
-                 AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY,
+                 AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY | AHARDWAREBUFFER_USAGE_CPU_READ_RARELY,
     };
     for (int i = 0; i < NBUF; i++)
         if (AHardwareBuffer_allocate(&d, &s->buf[i].ahb) != 0) {
             snprintf(err, sizeof err, "could not allocate buffer %d", i);
             goto fail;
         }
+    AHardwareBuffer_Desc got;
+    AHardwareBuffer_describe(s->buf[0].ahb, &got);
+    s->stride = (int) got.stride;
+    LOGI("buffers %ux%u, stride %u px, usage 0x%llx", got.width, got.height, got.stride, (unsigned long long) got.usage);
     if (pipe2(s->wake, O_CLOEXEC | O_NONBLOCK) != 0 || listen_at(s) != 0) {
         snprintf(err, sizeof err, "could not listen on %s: %s", s->path, strerror(errno));
         goto fail;
