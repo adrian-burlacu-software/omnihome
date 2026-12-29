@@ -8,7 +8,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/** omnihome-update-route.sh turns Omdroid's `omarchy update` dead end into the app update. */
+/** omnihome-update-route.sh turns Omdroid's `omarchy update` dead end into Omnihome's update. */
 class UpdateRouteScriptTest {
     @TempDir
     lateinit var dir: File
@@ -40,17 +40,31 @@ class UpdateRouteScriptTest {
     }
 
     @Test
-    fun `the dead end runs the app update and keeps everything else`() {
+    fun `the dead end runs Omnihome's update and keeps everything else`() {
         val f = File(dir, "omarchy-update").apply { writeText(upstream); setExecutable(true) }
         route(f)
         val text = f.readText()
         assertFalse(text.contains("Update the Omdroid Android app"))
-        assertTrue(text.contains("bash /etc/phoshdroid/complete/omnihome-post-update.sh\n  exit 0\nfi\n"))
+        assertTrue(text.contains("  bash /etc/phoshdroid/complete/omnihome-update.sh \"${'$'}@\"\n  exit 0\nfi\n"))
         assertEquals(upstream.lines().size, text.lines().size)
         assertTrue(f.canExecute())
         // Idempotent: a second session start changes nothing.
         route(f)
         assertEquals(text, f.readText())
+    }
+
+    @Test
+    fun `the earlier Omnihome route (app update only) is brought up to date`() {
+        val earlier =
+            upstream.replace(
+                "  echo \"Update the Omdroid Android app to update this desktop.\"",
+                "  echo \"Omnihome updates this desktop together with the app.\"; bash /etc/phoshdroid/complete/omnihome-post-update.sh",
+            )
+        val f = File(dir, "omarchy-update").apply { writeText(earlier); setExecutable(true) }
+        route(f)
+        val text = f.readText()
+        assertFalse(text.contains("omnihome-post-update.sh"))
+        assertTrue(text.contains("  bash /etc/phoshdroid/complete/omnihome-update.sh \"${'$'}@\"\n"))
     }
 
     @Test

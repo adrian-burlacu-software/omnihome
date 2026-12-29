@@ -42,6 +42,7 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var input: TextSink
     private lateinit var typing: GuestTyping
     private lateinit var keyboardButton: View
+    private var keyBar: DirectKeyBar? = null
     private var underBars = true
     private var lastReserved: List<Int>? = null
 
@@ -51,6 +52,9 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         if (PhoshdroidPreferences(this).keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
         underBars = PhoshdroidPreferences(this).androidSystemBars
+        // Without this flag Android paints its own black behind the bars, whatever colour is asked
+        // for (the plain theme here does not set it; the X11 screen's AppCompat theme does).
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         window.setDecorFitsSystemWindows(false)
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.TRANSPARENT
@@ -65,7 +69,15 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
                 setOnTouchListener { _, event -> forwardTouch(event) }
             }
         root.addView(surface, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        input = TextSink(this, typing)
+        // Settings > Input > special keys bar: above Android's keyboard while it is up, as on X11.
+        if (PhoshdroidPreferences(this).specialKeysBar) {
+            keyBar =
+                DirectKeyBar(this).also {
+                    it.visibility = View.GONE
+                    root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+                }
+        }
+        input = TextSink(this, typing) { keyBar }
         root.addView(input, FrameLayout.LayoutParams(1, 1))
         val density = resources.displayMetrics.density
         // The X11 screen's keyboard button, as it looks there (termux-x11's main_activity.xml).
@@ -112,7 +124,24 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
                 android.graphics.Insets.NONE
             }
         val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
-        val bottom = maxOf(bars.bottom, ime)
+        val imeUp = insets.isVisible(WindowInsets.Type.ime())
+        var bottom = maxOf(bars.bottom, ime)
+        keyBar?.let { bar ->
+            val show = imeUp
+            if (show) {
+                (bar.layoutParams as FrameLayout.LayoutParams).let {
+                    it.bottomMargin = bottom
+                    it.leftMargin = bars.left
+                    it.rightMargin = bars.right
+                    bar.layoutParams = it
+                }
+                if (bar.height == 0) bar.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+                bottom += if (bar.height > 0) bar.height else bar.measuredHeight
+            } else {
+                bar.consumeModifiers()
+            }
+            bar.visibility = if (show) View.VISIBLE else View.GONE
+        }
         val margin = (4 * resources.displayMetrics.density).toInt()
         (keyboardButton.layoutParams as FrameLayout.LayoutParams).let {
             it.rightMargin = bars.right + margin
@@ -265,6 +294,7 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
     private class TextSink(
         context: Context,
         private val typing: GuestTyping,
+        private val keyBar: () -> DirectKeyBar?,
     ) : View(context) {
         init {
             isFocusable = true
@@ -278,7 +308,7 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
             outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
             return object : BaseInputConnection(this, false) {
                 override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
-                    type(text.toString())
+                    if (!shortcut(text.toString())) type(text.toString())
                     return true
                 }
 
@@ -294,6 +324,22 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
                     return true
                 }
             }
+        }
+
+        /**
+         * With the bar's CTRL, ALT or SUPER latched, one character from Android's keyboard is a
+         * shortcut: its key, pressed with them (and shift when the character needs it).
+         */
+        private fun shortcut(text: String): Boolean {
+            val bar = keyBar() ?: return false
+            if (bar.modifiers.isEmpty() || text.codePointCount(0, text.length) != 1) return false
+            val events = android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
+            val down = events?.firstOrNull { it.action == KeyEvent.ACTION_DOWN && LinuxKeys.code(it.keyCode, 0) != 0 } ?: return false
+            val shift = down.isShiftPressed
+            if (shift) DirectDisplay.key(KEY_LEFTSHIFT, true)
+            bar.pressWithModifiers(LinuxKeys.code(down.keyCode, 0))
+            if (shift) DirectDisplay.key(KEY_LEFTSHIFT, false)
+            return true
         }
 
         // Everything from Android's keyboard goes through the one helper, in order: text and the
@@ -312,6 +358,7 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         const val CANCEL = 3
         const val FRAME = 4
         const val KEY_ESC = 1
+        const val KEY_LEFTSHIFT = 42
         val KEY_NAMES =
             mapOf(
                 KeyEvent.KEYCODE_DEL to "BackSpace",
