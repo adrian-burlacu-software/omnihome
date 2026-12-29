@@ -297,11 +297,19 @@ val desktopGuestImage = "rootfs.bin"
 val agentGuestImage = "rootfs-agent.bin"
 val stagedGuestAssetsRoot = layout.buildDirectory.dir("generated/guestAssets")
 
+// Omnihome: the desktop APK carries none of the base pack's files (rootfs/base-pack.properties,
+// extraction/BasePack.kt): they come unchanged from the Omdroid base and are 93% of its size, so the
+// app downloads them once instead of with every update. It ships the pinned list instead.
+val basePackFiles = listOf("rootfs.bin", "bootstrap.bin", "desktop.bin", "guest-update.bin")
+val basePackManifest = rootProject.file("rootfs/base-pack.properties")
+
 val stageOmdroidAssets =
     tasks.register<Sync>("stageOmdroidAssets") {
         from(layout.projectDirectory.dir("src/main/assets")) {
             exclude(agentGuestImage)
+            exclude(basePackFiles)
         }
+        from(basePackManifest)
         into(stagedGuestAssetsRoot.map { it.dir("omdroid") })
     }
 
@@ -573,15 +581,19 @@ val verifyOmdroidAssets =
         val shippedOverlaysDir = guestImageOverlaysDir
         val stagedOverlaysDir = guestImageOverlayAssetsRoot
         val overlayFileName = guestImageOverlayName
-        val guestImageFile = layout.projectDirectory.file("src/main/assets/$omdroidGuestImage")
+        // desktop.properties is the one packaging input the release copies in from the base APK
+        // (the base pack's files are no longer in the APK), so it marks a real packaging attempt.
+        val desktopManifestFile = layout.projectDirectory.file("src/main/assets/desktop.properties")
+        val pinnedPack = basePackManifest
+        val packFiles = basePackFiles
         // A gate that goes "up to date" is not a gate.
         outputs.upToDateWhen { false }
         onlyIf {
-            val present = guestImageFile.asFile.isFile
+            val present = desktopManifestFile.asFile.isFile
             if (!present) {
                 logger.lifecycle(
-                    "verifyOmdroidAssets: $omdroidGuestImage is not present (gitignored build output; " +
-                        "CI assembles no APK) - skipping. Run rootfs/package-omarchy-rootfs.sh to package for real.",
+                    "verifyOmdroidAssets: desktop.properties is not present (copied from the base APK by the " +
+                        "release workflow; CI assembles no APK) - skipping.",
                 )
             }
             present
@@ -592,45 +604,47 @@ val verifyOmdroidAssets =
             val staged = stagedAssetsDir.get().asFile
             val problems = mutableListOf<String>()
 
-            fun verifyLockedArchive(asset: String, manifest: String) {
-                val metadata = File(staged, manifest)
-                if (!metadata.isFile) {
-                    problems += "$manifest is missing from the staged omdroid assets: rebuild $asset"
-                    return
-                }
-                val values = Properties()
-                metadata.inputStream().use { values.load(it) }
-                val payload = File(staged, asset)
-                val bytes = values.getProperty("bytes")?.toLongOrNull()
-                val expected = values.getProperty("sha256", "")
-                if (values.getProperty("format") != "1" || bytes == null || bytes <= 0 ||
-                    !Regex("[0-9a-f]{64}").matches(expected)
+            // The base pack: pinned in rootfs/base-pack.properties, staged as base-pack.properties,
+            // and every manifest the APK carries for those files must name the same bytes.
+            val pack = Properties()
+            val stagedPack = File(staged, "base-pack.properties")
+            if (!stagedPack.isFile) {
+                problems += "base-pack.properties did not reach the staged omdroid assets: stageOmdroidAssets dropped it"
+            } else {
+                stagedPack.inputStream().use { pack.load(it) }
+            }
+            val packed = pack.getProperty("files", "").split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (pack.getProperty("format") != "1" || packed.toSet() != packFiles.toSet()) {
+                problems += "${pinnedPack.name} must have format=1 and files=${packFiles.joinToString(",")}"
+            }
+            for (asset in packFiles) {
+                if (File(staged, asset).exists()) problems += "$asset reached the staged omdroid assets: it belongs in the base pack"
+                if (!Regex("[0-9a-f]{64}").matches(pack.getProperty("$asset.sha256", "")) ||
+                    (pack.getProperty("$asset.bytes")?.toLongOrNull() ?: 0L) <= 0L
                 ) {
-                    problems += "$manifest is malformed: rebuild $asset and its manifest together"
-                    return
-                }
-                if (!payload.isFile || payload.length() != bytes) {
-                    problems += "$asset size does not match $manifest: rebuild the archive and manifest together"
-                    return
-                }
-                val digest = MessageDigest.getInstance("SHA-256")
-                payload.inputStream().use { input ->
-                    val buffer = ByteArray(256 * 1024)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        digest.update(buffer, 0, count)
-                    }
-                }
-                if (digest.digest().joinToString("") { "%02x".format(it) } != expected) {
-                    problems += "$asset sha256 does not match $manifest: rebuild the archive and manifest together"
+                    problems += "${pinnedPack.name} has no valid $asset.sha256 / $asset.bytes"
                 }
             }
-
-            verifyLockedArchive("bootstrap.bin", "host-prefix.properties")
-            verifyLockedArchive("guest-update.bin", "guest-update.properties")
+            fun samePin(asset: String, manifest: String) {
+                val values = Properties()
+                val file = File(staged, manifest)
+                if (!file.isFile) {
+                    problems += "$manifest is missing from the staged omdroid assets"
+                    return
+                }
+                file.inputStream().use { values.load(it) }
+                if (values.getProperty("sha256") != pack.getProperty("$asset.sha256") ||
+                    values.getProperty("bytes") != null && values.getProperty("bytes") != pack.getProperty("$asset.bytes")
+                ) {
+                    problems += "$manifest names other bytes than ${pinnedPack.name} does for $asset: update them together"
+                }
+            }
+            samePin("bootstrap.bin", "host-prefix.properties")
+            samePin("guest-update.bin", "guest-update.properties")
+            samePin("desktop.bin", "desktop.properties")
 
             for ((asset, minimumBytes, remedy) in omdroidRequiredAssets) {
+                if (asset in packFiles) continue
                 val sourceFile = File(source, asset)
                 val sourceLength = if (sourceFile.isFile) sourceFile.length() else -1L
                 if (sourceLength < minimumBytes) {
@@ -672,7 +686,7 @@ val verifyOmdroidAssets =
                     problems += "app/src/main/assets/desktop.properties has no 40-hex commit= entry: " +
                         "run rootfs/package-desktop.py"
                 }
-                val payloadFile = File(staged, "desktop.bin")
+                val payloadFile = File(staged, "desktop.bin") // only in a build that still stages it
                 if (digestShape.matches(expectedDigest) && payloadFile.isFile) {
                     val actual =
                         MessageDigest.getInstance("SHA-256").run {
@@ -735,10 +749,9 @@ val verifyOmdroidAssets =
                     },
                 )
             }
-            val sizes = omdroidRequiredAssets.joinToString(", ") { (asset, _, _) -> "$asset ${File(source, asset).length()}" }
             logger.lifecycle(
-                "verifyOmdroidAssets: $sizes; desktop.properties matches desktop.bin; " +
-                    "${shippedOverlays.size} image overlay(s)",
+                "verifyOmdroidAssets: base pack ${pack.getProperty("tag")} pinned for ${packFiles.joinToString(", ")}; " +
+                    "their manifests agree; ${shippedOverlays.size} image overlay(s)",
             )
         }
     }

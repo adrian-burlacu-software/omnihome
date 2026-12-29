@@ -1,5 +1,6 @@
 package com.phoshdroid.app
 
+import com.phoshdroid.app.extraction.BasePacks
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
@@ -1915,7 +1916,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 withContext(Dispatchers.IO) {
                     GuestImageInstaller.installFresh(
                         bootstrapDir, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
-                        { assets.open("bootstrap.bin") }, extractor,
+                        { BasePacks.open(this@TensorFoldActivity, BasePacks.BOOTSTRAP) }, extractor,
                     )
                 }
             if (!extracted) {

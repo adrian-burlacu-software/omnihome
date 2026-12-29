@@ -63,15 +63,57 @@ jobs:
           done
           test "$n" -ge 2
 
+  base-pack:
+    # The desktop's big files (rootfs.bin, bootstrap.bin, desktop.bin, guest-update.bin) come
+    # unchanged from the base APK and are no longer in Omnihome's APK: the app downloads them
+    # once from their own release (rootfs/base-pack.properties, extraction/BasePack.kt). This
+    # publishes that release the first time a base is used, and checks it on every later run.
+    # It holds no .apk, so the in-app updater never mistakes it for an app release.
+    name: Base pack release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish or check the base pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pins=rootfs/base-pack.properties
+          prop() { sed -n "s/^$1=//p" "$pins"; }
+          tag=$(prop tag); repo=$(prop repository); files=$(prop files | tr , ' ')
+          [ "$repo" = "$GITHUB_REPOSITORY" ] || { echo "::error::$pins names $repo, not $GITHUB_REPOSITORY"; exit 1; }
+          have=$(gh release view "$tag" --json assets -q '.assets[] | "\(.name) \(.size)"' 2>/dev/null || true)
+          missing=""
+          for f in $files; do
+            echo "$have" | grep -qx "$f $(prop "$f.bytes")" || missing="$missing $f"
+          done
+          if [ -z "$missing" ]; then echo "base pack $tag is complete"; exit 0; fi
+          echo "base pack $tag lacks:$missing"
+          curl -fsSL --retry 3 -o base.apk "$BASE_APK_URL"
+          echo "$BASE_APK_SHA256  base.apk" | sha256sum -c -
+          mkdir pack
+          for f in $missing; do
+            unzip -p base.apk "assets/$f" > "pack/$f"
+            echo "$(prop "$f.sha256")  pack/$f" | sha256sum -c -
+          done
+          rm base.apk
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --prerelease --title "Omnihome desktop base pack ($tag)" --notes \
+              "The desktop's unchanging files, downloaded once by the Omnihome app instead of shipping in every APK. Taken byte for byte from the base APK ($BASE_APK_URL, sha256 $BASE_APK_SHA256); checksums in rootfs/base-pack.properties. Not an app release."
+          fi
+          gh release upload "$tag" pack/* --clobber
+
   apk:
     name: Signed APK
-    needs: guest-check
+    needs: [guest-check, base-pack]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
       contents: write
     steps:
-      - name: Make room (the guest image is ~1 GB, twice over while packaging)
+      - name: Make room
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
             /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL /usr/share/swift
@@ -99,7 +141,8 @@ jobs:
         run: |
           curl -fsSL --retry 3 -o base.apk "$BASE_APK_URL"
           echo "$BASE_APK_SHA256  base.apk" | sha256sum -c -
-          unzip -o base.apk assets/rootfs.bin assets/bootstrap.bin assets/desktop.bin assets/desktop.properties assets/guest-update.bin -d base
+          # Only the small manifest: the big files are in the base pack release (job base-pack).
+          unzip -o base.apk assets/desktop.properties -d base
           mv base/assets/* app/src/main/assets/
           rm -rf base base.apk
 
@@ -171,6 +214,8 @@ jobs:
           Samsung Xclipse: RADV), falling back to software only when needed.
 
           Alpha. Built on Omdroid 0.0.39's guest image. Installs next to Omdroid (its own package id).
+          The APK no longer carries that image: a fresh install downloads it once (about 1.1 GB, on
+          Wi-Fi) from the base pack release; an update of the app downloads nothing more.
 
           **Verify:** \`sha256sum -c ${{ steps.out.outputs.name }}.sha256\`. Signing certificate SHA-256:
           \`${{ steps.out.outputs.cert }}\`. Later updates arrive through \`omarchy update\`

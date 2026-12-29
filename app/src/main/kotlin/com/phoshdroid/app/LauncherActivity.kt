@@ -1,5 +1,6 @@
 package com.phoshdroid.app
 
+import com.phoshdroid.app.extraction.BasePacks
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -985,6 +986,16 @@ class LauncherActivity : AppCompatActivity() {
         // between the two steps.
         withContext(Dispatchers.IO) { GuestRuntimeAccess.rejectUnconfirmed(applicationContext) }
         val rootfsDir = GuestRuntimeAccess.selectedRoot(this@LauncherActivity)
+        // Omnihome: the desktop's big unchanging files are not in the APK (extraction/BasePack.kt).
+        // A first start fetches what it is about to unpack here, with its own progress and errors.
+        val wanted = buildList {
+            if (!prefixReady) add(BasePacks.BOOTSTRAP)
+            if (!File(rootfsDir, ".extraction_complete").exists()) {
+                add(BasePacks.ROOTFS)
+                add(BasePacks.DESKTOP)
+            }
+        }
+        if (!downloadBasePack(wanted)) return@coroutineScope null
         var guestImage: Deferred<Boolean>? = null
         if (!File(rootfsDir, ".extraction_complete").exists()) {
             showProgress(getString(R.string.extracting_rootfs))
@@ -1035,7 +1046,7 @@ class LauncherActivity : AppCompatActivity() {
                 withContext(Dispatchers.IO) {
                     GuestImageInstaller.installFresh(
                         bootstrapDir, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
-                        { assets.open("bootstrap.bin") }, extractor,
+                        { BasePacks.open(this@LauncherActivity, BasePacks.BOOTSTRAP) }, extractor,
                     )
                 }
             if (!extracted) {
@@ -1048,7 +1059,7 @@ class LauncherActivity : AppCompatActivity() {
         // a separate versioned directory instead of extracting over that tree.
         try {
             withContext(Dispatchers.IO) {
-                HostRuntimeUpdate(File(filesDir, "host-runtime")).prepare(hostManifest, { assets.open("bootstrap.bin") }) { input, target ->
+                HostRuntimeUpdate(File(filesDir, "host-runtime")).prepare(hostManifest, { BasePacks.open(this@LauncherActivity, BasePacks.BOOTSTRAP) }) { input, target ->
                     GuestImageInstaller.installFresh(
                         target, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
                         { input }, extractor,
@@ -1090,7 +1101,7 @@ class LauncherActivity : AppCompatActivity() {
     private fun installGuestPayload(root: File, requireCurrentDesktop: Boolean = false): DesktopUpdate {
         val update = DesktopUpdate(root)
         val manifest = assets.open("desktop.properties").use(DesktopUpdate.Manifest::read)
-        val changed = update.install(manifest) { assets.open("desktop.bin") }
+        val changed = update.install(manifest) { BasePacks.open(this, BasePacks.DESKTOP) }
         // A migrated package cohort must boot its matching desktop. A regular
         // desktop-only update retains the established prior-desktop fallback.
         if (requireCurrentDesktop) check(!update.isRejected(manifest)) { "The desktop payload failed its previous boot" }
@@ -1320,6 +1331,54 @@ class LauncherActivity : AppCompatActivity() {
             }
         } else {
             errorText.setOnClickListener(null)
+        }
+    }
+
+    /**
+     * Omnihome: downloads whichever of [names] neither the APK nor files/base-pack/ has, showing
+     * progress. False when an error screen is showing instead.
+     */
+    private suspend fun downloadBasePack(names: List<String>): Boolean {
+        val pack = withContext(Dispatchers.IO) { BasePacks.get(this@LauncherActivity) }
+        val missing = names.filterNot(pack::available)
+        if (missing.isEmpty()) return true
+        val total = pack.missingBytes(missing)
+        val available = StatFs(filesDir.absolutePath).availableBytes
+        val required = total + BuildConfig.GUEST_IMAGE_REQUIRED_BYTES
+        if (available < required) {
+            showError(getString(R.string.error_no_space, formatSize(required), formatSize(available)))
+            return false
+        }
+        showProgress(getString(R.string.base_pack_downloading, formatSize(0), formatSize(total)))
+        progressBar.isIndeterminate = false
+        progressBar.max = 1000
+        return try {
+            withContext(Dispatchers.IO) {
+                var before = 0L
+                for (name in missing) {
+                    var lastShown = -1
+                    pack.ensure(name) { p ->
+                        val done = before + p.done
+                        val permille = (done * 1000 / total).toInt()
+                        if (permille != lastShown) {
+                            lastShown = permille
+                            runOnUiThread {
+                                statusText.text = getString(R.string.base_pack_downloading, formatSize(done), formatSize(total))
+                                progressBar.progress = permille
+                            }
+                        }
+                    }
+                    before += pack.manifest.files[name]?.bytes ?: 0L
+                }
+            }
+            logLaunch("base-pack downloaded ${missing.joinToString(",")}")
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            android.util.Log.e("Phoshdroid", "Base pack download failed", error)
+            showError(getString(R.string.base_pack_failed, error.message ?: error.javaClass.simpleName))
+            false
         }
     }
 

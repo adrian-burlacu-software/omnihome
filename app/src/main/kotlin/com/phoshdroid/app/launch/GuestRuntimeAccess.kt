@@ -1,5 +1,6 @@
 package com.phoshdroid.app.launch
 
+import com.phoshdroid.app.extraction.BasePacks
 import android.content.Context
 import android.os.StatFs
 import android.provider.Settings
@@ -109,7 +110,7 @@ object GuestRuntimeAccess {
             }
             GuestImageInstaller.installFresh(
                 root, GuestImage(BuildConfig.GUEST_IMAGE_ASSET, BuildConfig.VERSION_CODE.toLong()),
-                { context.assets.open(BuildConfig.GUEST_IMAGE_ASSET) },
+                { BasePacks.open(context, BuildConfig.GUEST_IMAGE_ASSET) },
             )
         }
         prepareImageOverlays(context, expectedRoot)
@@ -139,7 +140,7 @@ object GuestRuntimeAccess {
         when (val result = GuestImageInstaller.ensureChain(
             targetDir = root,
             image = GuestImage(BuildConfig.GUEST_IMAGE_ASSET, BuildConfig.VERSION_CODE.toLong()),
-            openAsset = { context.assets.open(BuildConfig.GUEST_IMAGE_ASSET) },
+            openAsset = { BasePacks.open(context, BuildConfig.GUEST_IMAGE_ASSET) },
             overlays = imageOverlays,
             openOverlay = { context.assets.open(it.asset) },
             availableBytes = { StatFs(context.filesDir.absolutePath).availableBytes },
@@ -195,7 +196,7 @@ object GuestRuntimeAccess {
             check(GuestUpdateService.isActive()) { "The desktop update service has stopped" }
             val source = state.roots.activeRoot()
             val inputs = GuestUpdateBundle(File(app.filesDir, "guest-update-inputs"))
-                .prepare(state.bundle) { app.assets.open("guest-update.bin") }
+                .prepare(state.bundle) { BasePacks.open(app, BasePacks.GUEST_UPDATE) }
             progress.stage(GuestUpdateProgress.Stage.CHECKING_STORAGE)
             return state.roots.prepare(state.bundle.cohort,
                 onCopyStarted = { progress.stage(GuestUpdateProgress.Stage.COPYING) }) { clone ->
