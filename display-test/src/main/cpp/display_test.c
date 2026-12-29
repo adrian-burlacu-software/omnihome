@@ -8,6 +8,8 @@
 #include <android/hardware_buffer.h>
 #include <android/hardware_buffer_jni.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <jni.h>
 #include <poll.h>
 #include <stdio.h>
@@ -49,7 +51,7 @@ Java_com_phoshdroid_app_experiments_DisplayTest_serve(JNIEnv *env, jclass cls, j
         .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM, .usage = (uint64_t) usage,
     };
     AHardwareBuffer *buf = NULL;
-    int listener = -1, conn = -1;
+    int listener = -1, conn = -1, dirfd = -1;
     int r = AHardwareBuffer_allocate(&want, &buf);
     if (r != 0 || !buf) {
         SAY("Android could not allocate the buffer (%d)\n", r);
@@ -66,12 +68,29 @@ Java_com_phoshdroid_app_experiments_DisplayTest_serve(JNIEnv *env, jclass cls, j
         SAY("no socket: %s\n", strerror(errno));
         goto done;
     }
-    if (strlen(path) >= sizeof addr.sun_path) {
-        SAY("the socket path is too long for a Unix socket (%zu of %zu characters): %s\n", strlen(path),
-            sizeof addr.sun_path - 1, path);
+    // A Unix socket path holds at most 107 characters, and the app's data directory uses most of
+    // them (the TensorFold package id is longer still). When the full path does not fit, bind
+    // through the directory's descriptor: /proc/self/fd/<n>/<name> names the same place.
+    const char *slash = strrchr(path, '/');
+    if (strlen(path) < sizeof addr.sun_path) {
+        strcpy(addr.sun_path, path);
+    } else if (slash && slash != path) {
+        char dir[PATH_MAX];
+        snprintf(dir, sizeof dir, "%.*s", (int) (slash - path), path);
+        dirfd = open(dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+        if (dirfd < 0) {
+            SAY("cannot open %s: %s\n", dir, strerror(errno));
+            goto done;
+        }
+        int k = snprintf(addr.sun_path, sizeof addr.sun_path, "/proc/self/fd/%d%s", dirfd, slash);
+        if (k < 0 || (size_t) k >= sizeof addr.sun_path) {
+            SAY("the socket name is too long: %s\n", slash + 1);
+            goto done;
+        }
+    } else {
+        SAY("not a socket path: %s\n", path);
         goto done;
     }
-    strcpy(addr.sun_path, path);
     unlink(path);
     if (bind(listener, (struct sockaddr *) &addr, sizeof addr) != 0 || listen(listener, 1) != 0) {
         SAY("could not listen on %s: %s\n", path, strerror(errno));
@@ -120,6 +139,7 @@ done:
         close(listener);
         unlink(path);
     }
+    if (dirfd >= 0) close(dirfd);
     if (buf) AHardwareBuffer_release(buf);
     (*env)->ReleaseStringUTFChars(env, jpath, path);
     return (*env)->NewStringUTF(env, report);
