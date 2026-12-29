@@ -4,7 +4,7 @@ Can the desktop's own GPU driver draw straight into Android's screen buffers? If
 desktop could reach the screen without the X server and without copying frames (the design
 Portal calls Anland; no Portal code is used here, see the project's licence decision).
 
-Two steps, both written for Omnihome:
+Three steps, all written for Omnihome:
 
 1. `dma-heap-test.c` runs in the desktop alone: it takes a buffer from Android's kernel
    allocator (`/dev/dma_heap/system`), imports it into Vulkan, has the GPU write a pattern and
@@ -24,5 +24,17 @@ Two steps, both written for Omnihome:
    modifier LINEAR, the GPU drew the pattern, all 262,144 pixels read back correct, and
    Android showed the picture clean. A zero-copy display path without X11 is viable there.
 
-Build both with `./build.sh` (NDK clang plus a glibc sysroot from the desktop's own locked
+3. `fence-test.c` (part C) asks whether the desktop's Vulkan driver can hand Android the
+   "GPU done" fence that Android's BufferQueue wants with every frame, and take Android's
+   release fence back. Galaxy S26 FE, 2026-12-29, during a 48 ms GPU job on a 16 MB buffer
+   from Android's system heap:
+   - a semaphore and a fence each exported as a real sync_file (timeline `drm_sched-gfx`),
+     pending while the job ran and signalled when it ended (about 35 ms in);
+   - a pending sync_file imported into a semaphore held a second job back until it signalled;
+   - **but** the dma-buf's own implicit fence (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`) was a stub,
+     already signalled while the GPU was still writing. The kernel does not track this GPU's
+     writes on such buffers, so a display path must pass explicit fences everywhere and must
+     not rely on implicit sync, inside the desktop too (between apps and the compositor).
+
+Build them with `./build.sh` (NDK clang plus a glibc sysroot from the desktop's own locked
 packages); `omnihome-display-test` needs the app side, so it runs only against those builds.
