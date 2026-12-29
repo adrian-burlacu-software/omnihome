@@ -58,6 +58,7 @@ G(vkMapMemory) G(vkCreateCommandPool) G(vkAllocateCommandBuffers) G(vkFreeComman
 G(vkEndCommandBuffer) G(vkCmdPipelineBarrier) G(vkCmdCopyBufferToImage) G(vkCmdClearColorImage) G(vkQueueSubmit)
 G(vkDeviceWaitIdle) G(vkCreateSemaphore) G(vkDestroySemaphore) G(vkGetSemaphoreFdKHR) G(vkImportSemaphoreFdKHR)
 G(vkCreateFence) G(vkDestroyFence) G(vkWaitForFences) G(vkResetFences) G(vkResetCommandBuffer)
+G(vkCmdFillBuffer) G(vkCmdCopyBuffer) G(vkDestroyBuffer)
 
 static int has_ext(VkExtensionProperties *e, uint32_t n, const char *name) {
   for (uint32_t i = 0; i < n; i++) if (!strcmp(e[i].extensionName, name)) return 1;
@@ -105,6 +106,7 @@ static void init_vulkan(void) {
   DL(vkEndCommandBuffer); DL(vkCmdPipelineBarrier); DL(vkCmdCopyBufferToImage); DL(vkCmdClearColorImage); DL(vkQueueSubmit);
   DL(vkDeviceWaitIdle); DL(vkCreateSemaphore); DL(vkDestroySemaphore); DL(vkGetSemaphoreFdKHR); DL(vkImportSemaphoreFdKHR);
   DL(vkCreateFence); DL(vkDestroyFence); DL(vkWaitForFences); DL(vkResetFences); DL(vkResetCommandBuffer);
+  DL(vkCmdFillBuffer); DL(vkCmdCopyBuffer); DL(vkDestroyBuffer);
   vkGetDeviceQueue(dev, qfam, 0, &queue);
 }
 
@@ -134,6 +136,9 @@ static void make_art(void) {
 
 struct frame {
   VkImage img; VkDeviceMemory mem; VkCommandBuffer cb; VkFence done;
+  // Buffer mode: when the driver refuses Android's row spacing for an image, the dma-buf is
+  // imported as plain GPU memory and drawn with fill and copy commands (still no CPU copy).
+  VkBuffer mem_buf; uint32_t stride;
   VkSemaphore finished; // exported to Android as the acquire fence
   VkSemaphore released; // Android's release fence, imported
 };
@@ -159,7 +164,7 @@ static int import_buffer(int s, struct frame *f, uint32_t want_w, uint32_t want_
   int32_t w[1024]; int fds[16], nf = 0;
   int k = recv_msg(s, w, sizeof w, fds, &nf);
   int ok = k >= 13 * 4 && w[0] == 0x47423031 /* 'GB01' */ && nf >= 1 && w[4] == 1 /* RGBA8888 */ &&
-           (uint32_t)w[1] == want_w && (uint32_t)w[2] == want_h;
+           (uint32_t)w[1] >= want_w && (uint32_t)w[2] >= want_h; // wider buffers are shown cropped
   if (!ok) { printf("unexpected buffer from Android (%d bytes, %d fds)\n", k, nf); for (int i = 0; i < nf; i++) close(fds[i]); return -1; }
   int W = w[1], H = w[2], stride = w[3]; *stride_out = stride;
   off_t len = lseek(fds[0], 0, SEEK_END);
@@ -172,20 +177,33 @@ static int import_buffer(int s, struct frame *f, uint32_t want_w, uint32_t want_
     .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {(uint32_t)W, (uint32_t)H, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
     .tiling = have_mod ? VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT : VK_IMAGE_TILING_LINEAR,
     .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
-  CK(vkCreateImage(dev, &ii, NULL, &f->img));
+  f->stride = (uint32_t)stride;
+  VkResult ir = vkCreateImage(dev, &ii, NULL, &f->img);
   VkMemoryFdPropertiesKHR fdp = { .sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR };
   CK(vkGetMemoryFdPropertiesKHR(dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fds[0], &fdp));
-  VkMemoryRequirements mr; vkGetImageMemoryRequirements(dev, f->img, &mr);
+  VkMemoryRequirements mr;
+  if (ir != VK_SUCCESS) {
+    static int said;
+    if (!said) printf("the driver refuses this row spacing for an image (%d px = %d bytes per row, error %d): drawing in buffer mode\n", stride, stride * 4, ir);
+    said = 1;
+    f->img = VK_NULL_HANDLE;
+    VkExternalMemoryBufferCreateInfo emb = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT };
+    VkBufferCreateInfo bci = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &emb, .size = (VkDeviceSize)stride * 4 * H,
+      .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT };
+    CK(vkCreateBuffer(dev, &bci, NULL, &f->mem_buf));
+    vkGetBufferMemoryRequirements(dev, f->mem_buf, &mr);
+  } else vkGetImageMemoryRequirements(dev, f->img, &mr);
   uint32_t bits = fdp.memoryTypeBits & mr.memoryTypeBits, mt = 0;
   if (!bits) { printf("no memory type fits Android's buffer\n"); exit(1); }
   while (!(bits & (1u << mt))) mt++;
   // Vulkan takes this fd; the others (gralloc metadata) are not needed here.
   VkImportMemoryFdInfoKHR imp = { .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR, .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, .fd = fds[0] };
-  VkMemoryDedicatedAllocateInfo ded = { .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .pNext = &imp, .image = f->img };
+  VkMemoryDedicatedAllocateInfo ded = { .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .pNext = &imp, .image = f->img, .buffer = f->mem_buf };
   VkMemoryAllocateInfo mai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &ded,
     .allocationSize = mr.size > (VkDeviceSize)len ? mr.size : (VkDeviceSize)len, .memoryTypeIndex = mt };
   CK(vkAllocateMemory(dev, &mai, NULL, &f->mem));
-  CK(vkBindImageMemory(dev, f->img, f->mem, 0));
+  if (f->img) CK(vkBindImageMemory(dev, f->img, f->mem, 0));
+  else CK(vkBindBufferMemory(dev, f->mem_buf, f->mem, 0));
   for (int i = 1; i < nf; i++) close(fds[i]);
   VkExportSemaphoreCreateInfo exs = { .sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, .handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT };
   VkSemaphoreCreateInfo sx = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &exs }, sp = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
@@ -196,11 +214,49 @@ static int import_buffer(int s, struct frame *f, uint32_t want_w, uint32_t want_
   return 0;
 }
 
+// Where the moving parts are at time t (shared by both drawing modes).
+static void layout_at(uint32_t W, uint32_t H, double t, uint32_t *bx, double *px, double *py) {
+  *bx = (uint32_t)(fmod(t / 2.0, 1.0) * (W - BAR));
+  double span_x = W - SPRITE, span_y = H - SPRITE;
+  *px = fmod(t * 600, 2 * span_x); *py = fmod(t * 450, 2 * span_y);
+  if (*px > span_x) *px = 2 * span_x - *px;
+  if (*py > span_y) *py = 2 * span_y - *py;
+}
+
+// Buffer mode: the same picture with a fill (background) and row copies (bar, square).
+static void record_buffer(struct frame *f, uint32_t W, uint32_t H, double t) {
+  VkCommandBuffer cb = f->cb;
+  VkDeviceSize pitch = (VkDeviceSize)f->stride * 4;
+  uint8_t c[4] = { (uint8_t)(255 * (0.10 + 0.08 * sin(t * 0.7))), (uint8_t)(255 * (0.12 + 0.08 * sin(t * 0.9 + 2))),
+                   (uint8_t)(255 * (0.22 + 0.10 * sin(t * 0.5 + 4))), 255 };
+  uint32_t word; memcpy(&word, c, 4);
+  vkCmdFillBuffer(cb, f->mem_buf, 0, pitch * H, word);
+  VkBufferMemoryBarrier bb = { .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+    .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+    .buffer = f->mem_buf, .size = VK_WHOLE_SIZE };
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 1, &bb, 0, NULL);
+  uint32_t bx; double px, py; layout_at(W, H, t, &bx, &px, &py);
+  static VkBufferCopy regs[4096];
+  uint32_t n = 0;
+  for (uint32_t y = 0; y < H && n < 4096; y++)
+    regs[n++] = (VkBufferCopy){ .srcOffset = (VkDeviceSize)SPRITE * SPRITE * 4, .dstOffset = y * pitch + (VkDeviceSize)bx * 4, .size = BAR * 4 };
+  vkCmdCopyBuffer(cb, art, f->mem_buf, n, regs);
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 1, &bb, 0, NULL);
+  n = 0;
+  for (uint32_t y = 0; y < SPRITE; y++)
+    regs[n++] = (VkBufferCopy){ .srcOffset = (VkDeviceSize)y * SPRITE * 4, .dstOffset = ((VkDeviceSize)py + y) * pitch + (VkDeviceSize)px * 4, .size = SPRITE * 4 };
+  vkCmdCopyBuffer(cb, art, f->mem_buf, n, regs);
+  VkBufferMemoryBarrier out = bb; out.dstAccessMask = 0;
+  if (have_foreign) { out.srcQueueFamilyIndex = qfam; out.dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT; }
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 1, &out, 0, NULL);
+}
+
 static void record(struct frame *f, uint32_t W, uint32_t H, double t) {
   VkCommandBuffer cb = f->cb;
   CK(vkResetCommandBuffer(cb, 0));
   VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
   CK(vkBeginCommandBuffer(cb, &bi));
+  if (!f->img) { record_buffer(f, W, H, t); CK(vkEndCommandBuffer(cb)); return; }
   VkImageSubresourceRange rng = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
   // Everything is redrawn, so the old contents may be discarded (UNDEFINED).
   VkImageMemoryBarrier in = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -212,16 +268,13 @@ static void record(struct frame *f, uint32_t W, uint32_t H, double t) {
   VkImageMemoryBarrier ww = in; ww.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; ww.oldLayout = ww.newLayout;
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &ww);
   // The bar crosses the screen every 2 s; the square bounces at 600 px/s.
-  uint32_t bx = (uint32_t)(fmod(t / 2.0, 1.0) * (W - BAR));
+  uint32_t bx; double px, py; layout_at(W, H, t, &bx, &px, &py);
   VkBufferImageCopy regs[64]; uint32_t nr = 0;
   for (uint32_t y = 0; y < H && nr < 63; y += SPRITE) {
     uint32_t h = H - y < SPRITE ? H - y : SPRITE;
     regs[nr++] = (VkBufferImageCopy){ .bufferOffset = (VkDeviceSize)SPRITE * SPRITE * 4, .bufferRowLength = BAR,
       .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageOffset = {(int32_t)bx, (int32_t)y, 0}, .imageExtent = {BAR, h, 1} };
   }
-  double span_x = W - SPRITE, span_y = H - SPRITE, px = fmod(t * 600, 2 * span_x), py = fmod(t * 450, 2 * span_y);
-  if (px > span_x) px = 2 * span_x - px;
-  if (py > span_y) py = 2 * span_y - py;
   vkCmdCopyBufferToImage(cb, art, f->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, nr, regs);
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &ww);
   VkBufferImageCopy sprite = { .bufferRowLength = SPRITE, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
@@ -261,7 +314,8 @@ static void session(int s, VkCommandPool pool) {
     VkCommandBufferAllocateInfo cai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = n };
     CK(vkAllocateCommandBuffers(dev, &cai, cbs));
     for (uint32_t i = 0; i < n; i++) f[i].cb = cbs[i];
-    printf("connected: %ux%u, %u buffers from Android, row stride %d px. Drawing.\n", h.width, h.height, n, stride);
+    printf("connected: %ux%u, %u buffers from Android, row stride %d px, drawing %s.\n", h.width, h.height, n, stride,
+           f[0].img ? "into images" : "in buffer mode");
     long frames = 0, window = 0; double t0 = now_s(), last = t0, gpu_wait = 0;
     for (;;) {
       struct ohd_msg m; nf = 0;
@@ -305,7 +359,7 @@ static void session(int s, VkCommandPool pool) {
   vkDeviceWaitIdle(dev);
   for (uint32_t i = 0; i < n; i++) {
     vkDestroyFence(dev, f[i].done, NULL); vkDestroySemaphore(dev, f[i].finished, NULL); vkDestroySemaphore(dev, f[i].released, NULL);
-    vkDestroyImage(dev, f[i].img, NULL); vkFreeMemory(dev, f[i].mem, NULL); // drop Android's buffers: they are its memory
+    vkDestroyImage(dev, f[i].img, NULL); vkDestroyBuffer(dev, f[i].mem_buf, NULL); vkFreeMemory(dev, f[i].mem, NULL); // drop Android's buffers: they are its memory
   }
 }
 

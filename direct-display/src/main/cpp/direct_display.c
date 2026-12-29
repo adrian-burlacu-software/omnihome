@@ -208,6 +208,7 @@ static void show(struct session *s, int idx, int acquire_fd) {
     *done = (struct callback_ctx){s->box, idx};
     set_buffer_with_release(t, s->sc, b->ahb, acquire_fd, rel, on_release);
     ASurfaceTransaction_setVisibility(t, s->sc, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+    ASurfaceTransaction_setCrop(t, s->sc, &(ARect){0, 0, s->width, s->height});
     ASurfaceTransaction_setBufferTransparency(t, s->sc, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
     ASurfaceTransaction_setOnComplete(t, done, on_complete);
     ASurfaceTransaction_apply(t);
@@ -406,8 +407,11 @@ Java_com_phoshdroid_app_experiments_DirectDisplay_nativeStart(JNIEnv *env, jclas
         snprintf(err, sizeof err, "no surface control for the window");
         goto fail;
     }
+    // AMD's GPUs (RADV on Xclipse) want an image's rows on 256-byte boundaries, and a 1080-pixel
+    // row is not one, so the buffers are a little wider than the screen (a multiple of 64 pixels)
+    // and shown cropped. The desktop draws the visible part, HELLO's width and height.
     AHardwareBuffer_Desc d = {
-        .width = (uint32_t) width, .height = (uint32_t) height, .layers = 1,
+        .width = (uint32_t) ((width + 63) & ~63), .height = (uint32_t) height, .layers = 1,
         .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
         .usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT |
                  AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY,
