@@ -17,6 +17,9 @@
 // kept, and shown the moment one is. Fences go both ways as sync_files attached to the message; a
 // buffer is lent again only after Android hands it back (ASurfaceTransaction_setBufferWithRelease,
 // Android 16+). Frames are lent on the display's vsync (AChoreographer), at most two in flight.
+// Android takes one buffer per vsync and drops all but the newest of those that came since, so a
+// frame goes to Android only once the one before it is taken (its commit callback); one that is
+// done sooner waits for that, and then shows a vsync later instead of being dropped.
 //
 // Everything runs on one looper thread; Android's callbacks and the app's calls, which arrive on
 // other threads, are passed to it through a pipe. Input is sent from the caller's thread under
@@ -64,14 +67,15 @@ typedef void (*set_buffer_with_release_fn)(ASurfaceTransaction *, ASurfaceContro
                                            release_fn);
 
 // FREE: ours; LENT: the compositor's; QUEUED: Android's; KEPT: the newest frame, kept for a
-// surface that is not there yet (its acquire fence in kept_fd).
-enum { FREE, LENT, QUEUED, KEPT };
+// surface that is not there yet (its acquire fence in kept_fd); HELD: a finished frame waiting
+// for Android to take the one before it (its acquire fence in held_fd).
+enum { FREE, LENT, QUEUED, KEPT, HELD };
 struct buffer { AHardwareBuffer *ahb; int state; int release_fd; int64_t requested_ns, done_ns; };
 
 // What Android's callbacks need, kept apart from the session: a callback can still arrive
 // after the session has ended, and then finds `dead` set. Never freed (a few bytes a session).
 struct mailbox { pthread_mutex_t mu; int fd; int dead; };
-enum { EV_RELEASED = 1, EV_COMPLETED, EV_STOP, EV_ATTACH, EV_DETACH };
+enum { EV_RELEASED = 1, EV_COMPLETED, EV_STOP, EV_ATTACH, EV_DETACH, EV_COMMITTED };
 struct event { int type, idx, fd; int64_t t_ns; void *ptr; };
 struct callback_ctx { struct mailbox *box; int idx; };
 
@@ -88,6 +92,9 @@ struct session {
     int vsync_posted, stopping;
     struct buffer buf[NBUF];
     int kept, kept_fd; // the newest frame while there is no surface, or -1
+    int held, held_fd; // a finished frame waiting for Android to take the one before it, or -1
+    int uncommitted;   // transactions Android has not taken yet
+    int64_t applied_ns; // when the newest of them was applied
     int front;         // the buffer on screen (the last one shown), or -1
     uint32_t seq, input_seq;
     int lent, pending; // buffers with the compositor; transactions not yet completed
@@ -139,7 +146,15 @@ static void on_release(void *context, int release_fd) {
     free(c);
 }
 
-// Android: the transaction that showed buffer idx was latched (any thread).
+// Android: the transaction that shows buffer idx was taken for the next vsync (any thread).
+static void on_commit(void *context, ASurfaceTransactionStats *stats) {
+    (void) stats;
+    struct callback_ctx *c = context;
+    post(c->box, (struct event){EV_COMMITTED, c->idx, -1, 0, NULL});
+    free(c);
+}
+
+// Android: the transaction that showed buffer idx was presented (any thread).
 static void on_complete(void *context, ASurfaceTransactionStats *stats) {
     struct callback_ctx *c = context;
     post(c->box, (struct event){EV_COMPLETED, c->idx, -1, ASurfaceTransactionStats_getLatchTime(stats), NULL});
@@ -177,6 +192,13 @@ static void drop_kept(struct session *s) {
     s->kept = s->kept_fd = -1;
 }
 
+static void drop_held(struct session *s) {
+    if (s->held < 0) return;
+    s->buf[s->held].state = FREE;
+    if (s->held_fd >= 0) close(s->held_fd);
+    s->held = s->held_fd = -1;
+}
+
 static void drop_connection(struct session *s, const char *why) {
     if (s->conn < 0) return;
     LOGI("desktop disconnected: %s", why);
@@ -194,7 +216,7 @@ static void drop_connection(struct session *s, const char *why) {
 }
 
 static void request_frames(struct session *s, int64_t vsync_ns) {
-    while (s->conn >= 0 && s->lent + s->pending < IN_FLIGHT) {
+    while (s->conn >= 0 && s->lent + s->pending + (s->held >= 0) < IN_FLIGHT) {
         int idx = -1;
         for (int i = 0; i < NBUF; i++)
             if (s->buf[i].state == FREE) { idx = i; break; }
@@ -216,10 +238,19 @@ static void request_frames(struct session *s, int64_t vsync_ns) {
     }
 }
 
+static void show(struct session *s, int idx, int acquire_fd);
+
 static void on_vsync(int64_t frame_ns, void *data) {
     struct session *s = data;
     s->vsync_posted = 0;
     if (s->stopping || s->conn < 0) return;
+    // A commit callback that never came must not hold the screen still.
+    if (s->held >= 0 && s->sc && now_ns() - s->applied_ns > 100000000LL) {
+        int idx = s->held, fd = s->held_fd;
+        s->held = s->held_fd = -1;
+        s->uncommitted = 0;
+        show(s, idx, fd);
+    }
     request_frames(s, frame_ns);
     AChoreographer_postFrameCallback64(s->choreographer, on_vsync, s);
     s->vsync_posted = 1;
@@ -243,15 +274,19 @@ static void count_frame(struct session *s) {
 static void show(struct session *s, int idx, int acquire_fd) {
     struct buffer *b = &s->buf[idx];
     ASurfaceTransaction *t = ASurfaceTransaction_create();
-    struct callback_ctx *rel = malloc(sizeof *rel), *done = malloc(sizeof *done);
+    struct callback_ctx *rel = malloc(sizeof *rel), *done = malloc(sizeof *done), *commit = malloc(sizeof *commit);
     *rel = (struct callback_ctx){s->box, idx};
     *done = (struct callback_ctx){s->box, idx};
+    *commit = (struct callback_ctx){s->box, idx};
     set_buffer_with_release(t, s->sc, b->ahb, acquire_fd, rel, on_release);
     ASurfaceTransaction_setVisibility(t, s->sc, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
     ASurfaceTransaction_setCrop(t, s->sc, &(ARect){0, 0, s->width, s->height});
     ASurfaceTransaction_setBufferTransparency(t, s->sc, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
     ASurfaceTransaction_setOnComplete(t, done, on_complete);
+    ASurfaceTransaction_setOnCommit(t, commit, on_commit);
     ASurfaceTransaction_apply(t);
+    s->uncommitted++;
+    s->applied_ns = now_ns();
     ASurfaceTransaction_delete(t);
     b->state = QUEUED;
     b->done_ns = now_ns();
@@ -259,8 +294,16 @@ static void show(struct session *s, int idx, int acquire_fd) {
     s->front = idx;
 }
 
-// A finished frame: on screen if there is one, else kept as the newest (the older one is free).
+// A finished frame: on screen if there is one (after the one before it is taken: held until
+// then, the newer of two held replacing the older), else kept as the newest (the older is free).
 static void frame_done(struct session *s, int idx, int acquire_fd) {
+    if (s->sc && s->uncommitted > 0) {
+        drop_held(s);
+        s->buf[idx].state = HELD;
+        s->held = idx;
+        s->held_fd = acquire_fd;
+        return;
+    }
     if (s->sc) {
         show(s, idx, acquire_fd);
         return;
@@ -322,6 +365,7 @@ static int on_listener(int fd, int events, void *data) {
     if (c < 0) return 1;
     if (s->conn >= 0) drop_connection(s, "a new compositor connected"); // a restarted desktop
     drop_kept(s);
+    drop_held(s);
     pthread_mutex_lock(&conn_mu);
     s->conn = c;
     pthread_mutex_unlock(&conn_mu);
@@ -346,6 +390,16 @@ static int on_listener(int fd, int events, void *data) {
 
 static void detach(struct session *s) {
     if (!s->sc) return;
+    // A held frame is the newest: it goes up first when a surface returns.
+    if (s->held >= 0) {
+        drop_kept(s);
+        s->buf[s->held].state = KEPT;
+        s->kept = s->held;
+        s->kept_fd = s->held_fd;
+        s->held = s->held_fd = -1;
+        count_frame(s);
+    }
+    s->uncommitted = 0; // the old surface's callbacks no longer hold anything back
     // The frame on screen stays ours, to go straight back up when a surface returns: an idle
     // desktop draws nothing new, and the screen would stay black until it did. Android still
     // hands it back (on_release), which then only records the release fence.
@@ -396,6 +450,13 @@ static int on_wake(int fd, int events, void *data) {
             if (b->release_fd >= 0) close(b->release_fd);
             b->release_fd = ev.fd;
             if (b->state == QUEUED) b->state = FREE; // a KEPT one stays kept
+        } else if (ev.type == EV_COMMITTED) {
+            if (s->uncommitted > 0) s->uncommitted--;
+            if (s->uncommitted == 0 && s->held >= 0 && s->sc) {
+                int idx = s->held, fd = s->held_fd;
+                s->held = s->held_fd = -1;
+                show(s, idx, fd);
+            }
         } else if (ev.type == EV_COMPLETED && ev.idx >= 0 && ev.idx < NBUF) {
             s->pending--;
             count_frame(s);
@@ -450,6 +511,7 @@ static void destroy(struct session *s) {
         pthread_mutex_unlock(&s->box->mu);
     }
     drop_kept(s);
+    drop_held(s);
     for (int i = 0; i < NBUF; i++) {
         if (s->buf[i].ahb) AHardwareBuffer_release(s->buf[i].ahb);
         if (s->buf[i].release_fd >= 0) close(s->buf[i].release_fd);
@@ -475,7 +537,7 @@ JNIEXPORT jstring JNICALL JNI(nativeStart)(JNIEnv *env, jclass cls, jint width, 
     if (!set_buffer_with_release) return (*env)->NewStringUTF(env, "direct display needs Android 16 or later");
     struct session *s = calloc(1, sizeof *s);
     s->listener = s->conn = s->dirfd = s->wake[0] = s->wake[1] = -1;
-    s->kept = s->kept_fd = s->front = -1;
+    s->kept = s->kept_fd = s->front = s->held = s->held_fd = -1;
     for (int i = 0; i < NBUF; i++) s->buf[i].release_fd = -1;
     s->width = width;
     s->height = height;

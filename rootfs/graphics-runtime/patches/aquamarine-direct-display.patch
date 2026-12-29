@@ -12,10 +12,10 @@ index b913f4d..a16553c 100644
      class IAllocator {
 diff --git i/include/aquamarine/backend/Android.hpp w/include/aquamarine/backend/Android.hpp
 new file mode 100644
-index 0000000..b45ab87
+index 0000000..d98adc8
 --- /dev/null
 +++ w/include/aquamarine/backend/Android.hpp
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,187 @@
 +#pragma once
 +
 +// Omnihome direct display: an output whose buffers are Android's own display buffers.
@@ -161,6 +161,8 @@ index 0000000..b45ab87
 +        void disconnect(const std::string& why);
 +        void onSocket();
 +        void onTimer();
++        void onPace();
++        void noteVsync(int64_t vsyncNs);
 +        void armTimer(std::chrono::milliseconds in);
 +        void lend(uint32_t idx, Hyprutils::OS::CFileDescriptor releaseFence);
 +        void checkPendingReleases();
@@ -177,6 +179,14 @@ index 0000000..b45ab87
 +        uint32_t                                        width = 0, height = 0, refreshMHz = 60000;
 +        uint64_t                                        generation = 0;
 +        uint32_t                                        seq        = 0;
++        // Frame pacing: at most one frame per Android vsync, started on the vsync. The app lends
++        // buffers on its vsync (AChoreographer) and stamps each REQUEST with that vsync's time,
++        // which gives the phase and, between consecutive ones, the period.
++        Hyprutils::OS::CFileDescriptor                  pacer;
++        int64_t                                         vsyncNs = 0, periodNs = 0, frameSlotNs = 0;
++        int64_t                                         periods[8] = {};
++        uint32_t                                        periodIdx = 0;
++        bool                                            paceArmed = false;
 +        std::vector<Hyprutils::Memory::CSharedPointer<CAndroidBuffer>> buffers;
 +        Hyprutils::Memory::CSharedPointer<CAndroidTouch>    touch;
 +        Hyprutils::Memory::CSharedPointer<std::function<void()>> devicescb; // announces touch and keyboard from the loop
@@ -232,10 +242,10 @@ index ef3d6f5..e8f2f63 100644
          if (impl && impl->type() == AQ_BACKEND_WAYLAND) {
 diff --git i/src/backend/Android.cpp w/src/backend/Android.cpp
 new file mode 100644
-index 0000000..8e5361b
+index 0000000..8b8e291
 --- /dev/null
 +++ w/src/backend/Android.cpp
-@@ -0,0 +1,591 @@
+@@ -0,0 +1,689 @@
 +// Omnihome direct display backend: see include/aquamarine/backend/Android.hpp.
 +#include <aquamarine/backend/Android.hpp>
 +#include <algorithm>
@@ -475,6 +485,9 @@ index 0000000..8e5361b
 +    timer = CFileDescriptor{timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK)};
 +    epoll_event ev = {.events = EPOLLIN, .data = {.u32 = 1}};
 +    epoll_ctl(epoll.get(), EPOLL_CTL_ADD, timer.get(), &ev);
++    pacer = CFileDescriptor{timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK)};
++    epoll_event pev = {.events = EPOLLIN, .data = {.u32 = 3}};
++    epoll_ctl(epoll.get(), EPOLL_CTL_ADD, pacer.get(), &pev);
 +}
 +
 +Aquamarine::CAndroidBackend::~CAndroidBackend() {
@@ -619,18 +632,67 @@ index 0000000..8e5361b
 +            onTimer();
 +        else if (events[i].data.u32 == 2)
 +            onSocket();
++        else if (events[i].data.u32 == 3)
++            onPace();
 +    }
 +    return true;
 +}
 +
++// Input that arrived together, with each finger's moves merged into its newest one. A finger on
++// the screen reports several positions per vsync (the app sends Android's in-between samples too);
++// passing each one, with its own touch frame, on to the shell made it handle the drag several
++// times per frame, and frames came late. Downs, ups, cancels and keys are never merged, and stay
++// in order; a move is merged only with an earlier move of the same finger after that finger's
++// last down.
++static void coalesceInput(std::vector<SInput>& in) {
++    std::vector<SInput> out;
++    out.reserve(in.size());
++    for (const auto& e : in) {
++        if (e.type == OHD_TOUCH && e.action == 1) {
++            bool merged = false;
++            for (auto it = out.rbegin(); it != out.rend(); ++it) {
++                if (it->type == OHD_TOUCH && it->action == 4)
++                    continue;
++                if (it->type == OHD_TOUCH && it->id == e.id) {
++                    if (it->action == 1) {
++                        it->x   = e.x;
++                        it->y   = e.y;
++                        it->tNs = e.tNs;
++                        merged  = true;
++                    }
++                    break;
++                }
++                if (it->type == OHD_TOUCH && it->action == 1)
++                    continue; // another finger's move
++                break;        // a key, or another finger's down or up: keep the order
++            }
++            if (merged)
++                continue;
++        } else if (e.type == OHD_TOUCH && e.action == 4 && !out.empty() && out.back().type == OHD_TOUCH && out.back().action == 4)
++            continue; // one frame closes them all
++        out.push_back(e);
++    }
++    in.swap(out);
++}
++
 +void Aquamarine::CAndroidBackend::onSocket() {
++    std::vector<SInput> batch;
++    const auto          flush = [&]() {
++        coalesceInput(batch);
++        for (const auto& e : batch)
++            onInput(&e, sizeof e);
++        batch.clear();
++    };
 +    while (conn.isValid()) {
 +        alignas(8) char              raw[64];
 +        std::vector<CFileDescriptor> fds;
 +        const auto                   n = receive(conn.get(), raw, sizeof raw, fds, MSG_DONTWAIT);
-+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
++        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
++            flush();
 +            return;
++        }
 +        if (n <= 0) {
++            batch.clear();
 +            disconnect(n == 0 ? "the app closed it" : strerror(errno));
 +            return;
 +        }
@@ -638,9 +700,12 @@ index 0000000..8e5361b
 +        if (n >= 4)
 +            memcpy(&type, raw, 4);
 +        if ((type == OHD_TOUCH || type == OHD_KEY) && n == (ssize_t)sizeof(SInput)) {
-+            onInput(raw, n);
++            SInput e;
++            memcpy(&e, raw, sizeof e);
++            batch.push_back(e);
 +            continue;
 +        }
++        flush();
 +        SMsg m{};
 +        if (n == (ssize_t)sizeof m)
 +            memcpy(&m, raw, sizeof m);
@@ -648,6 +713,7 @@ index 0000000..8e5361b
 +            disconnect("a message this backend does not speak");
 +            return;
 +        }
++        noteVsync(m.tNs);
 +        lend(m.idx, (m.flags & OHD_HAS_FENCE) && !fds.empty() ? std::move(fds.front()) : CFileDescriptor{});
 +    }
 +}
@@ -740,11 +806,53 @@ index 0000000..8e5361b
 +    return true;
 +}
 +
++void Aquamarine::CAndroidBackend::noteVsync(int64_t t) {
++    if (t <= vsyncNs)
++        return;
++    const int64_t d = t - vsyncNs;
++    vsyncNs         = t;
++    // Consecutive vsyncs give the period; a gap of several is a multiple of it, hence the
++    // smallest of the last few. Kept fresh, so a switch of refresh rate (60, 120 Hz) follows.
++    if (d < 2000000 || d > 100000000)
++        return;
++    periods[periodIdx++ % 8] = d;
++    int64_t best             = 0;
++    for (auto p : periods)
++        if (p > 0 && (best == 0 || p < best))
++            best = p;
++    periodNs = best;
++}
++
++void Aquamarine::CAndroidBackend::onPace() {
++    uint64_t expirations;
++    read(pacer.get(), &expirations, sizeof expirations);
++    paceArmed = false;
++    frameReady();
++}
++
 +void Aquamarine::CAndroidBackend::frameReady() {
-+    if (!output || !output->needsFrame || output->frameScheduled)
++    if (!output || !output->needsFrame || output->frameScheduled || paceArmed)
 +        return;
 +    if (std::ranges::none_of(buffers, [](const auto& b) { return b->lent; }))
 +        return; // the next REQUEST brings one
++    // One frame per vsync: Android shows only the newest buffer of a vsync, so a second frame
++    // drawn in the same one was thrown away and the next vsync had none (judder). A frame that
++    // comes too early waits for the next vsync.
++    if (vsyncNs > 0 && periodNs > 0) {
++        timespec now;
++        clock_gettime(CLOCK_MONOTONIC, &now);
++        const int64_t t    = now.tv_sec * 1000000000LL + now.tv_nsec;
++        const int64_t k    = t >= vsyncNs ? (t - vsyncNs) / periodNs : -(((vsyncNs - t) + periodNs - 1) / periodNs);
++        const int64_t slot = vsyncNs + k * periodNs; // the vsync this moment belongs to
++        if (frameSlotNs >= slot) {
++            const int64_t     next = slot + periodNs;
++            const itimerspec  ts   = {.it_value = {.tv_sec = (time_t)(next / 1000000000LL), .tv_nsec = (long)(next % 1000000000LL)}};
++            timerfd_settime(pacer.get(), TFD_TIMER_ABSTIME, &ts, nullptr);
++            paceArmed = true;
++            return;
++        }
++        frameSlotNs = slot;
++    }
 +    if (!output->framecb) {
 +        output->framecb = makeShared<std::function<void()>>([weak = CWeakPointer<CAndroidOutput>(output)]() {
 +            if (!weak)
