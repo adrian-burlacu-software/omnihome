@@ -60,6 +60,9 @@ packages); `omnihome-display-test` needs the app side, so it runs only against t
 
 ### Stage 1 result (Galaxy S26 FE, Omnihome 0.3.10)
 
+The app side (direct-display/, Settings > Experiments) was removed after this test; it is in
+commit 7242033 for Stage 2 to build on.
+
 Works: the desktop's GPU draws a full-screen 1080x2340 frame straight into Android's display
 buffers, cleanly, at the display's own rate (74-81 fps on the 120 Hz panel, where X11 holds
 60), in 7.7 ms of GPU time, with the CPU waiting 0.5 ms per frame.

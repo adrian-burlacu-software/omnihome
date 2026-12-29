@@ -88,12 +88,6 @@
         android:theme="@style/Theme.Phoshdroid"
         android:extractNativeLibs="true"
         tools:replace="android:theme">
-        <!-- Omnihome: Settings > Experiments > Direct display. Portrait only: stage 1 does not
-             rebuild its buffers on rotation. -->
-        <activity android:name=".experiments.DirectDisplayActivity" android:exported="false"
-            android:screenOrientation="portrait"
-            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
-            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
         <activity android:name=".settings.WifiJoinActivity" android:exported="false"
             android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
