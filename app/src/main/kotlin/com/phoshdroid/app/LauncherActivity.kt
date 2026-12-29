@@ -1182,11 +1182,13 @@ class LauncherActivity : AppCompatActivity() {
         // A migrated package cohort must boot its matching desktop. A regular
         // desktop-only update retains the established prior-desktop fallback.
         if (requireCurrentDesktop) check(!update.isRejected(manifest)) { "The desktop payload failed its previous boot" }
+        // A newer Omarchy that `omarchy update` prepared goes in now, before the session runs it.
+        val live = if (changed) null else update.applyLive(manifest)
         // The downloaded overlay (docs/omarchy/overlay-ota.md) when it is verified and of a higher generation than this
         // APK, otherwise the APK's own; either way the same GuestOverlay.sync writes it.
         val synced = OverlayOta.syncGuest(applicationContext, root)
         logLaunch(
-            "desktop-update version=${manifest.version} changed=$changed overlay=${synced.changed.size} " +
+            "desktop-update version=${manifest.version} changed=$changed live=${live ?: "-"} overlay=${synced.changed.size} " +
                 "overlay-source=${synced.origin}",
         )
         return update

@@ -27,14 +27,44 @@ Tested in `docs/omarchy/tools/test_omnihome_tripwire.py`, and against real data:
 image's package database with Omarchy's current repositories, plus a made-up hyprutils 0.15 that
 drops `libhyprutils.so=13`, which was held back along with the hyprlang that needed it.
 
-## Stage 2: Omarchy itself (next)
+## Stage 2: Omarchy itself (done, not yet tried on a phone)
 
-`/usr/share/omarchy` comes from the app's desktop payload (Omarchy 4.6.0 and the patches in
-`rootfs/patches/omarchy/`). Omarchy also publishes it as the `omarchy` package. The plan: unpack a
-newer `omarchy` package to a staging directory, apply the same patch series, and only if every
-patch applies, swap it in and run Omarchy's migrations; otherwise keep the current version and
-say which patch no longer applies. That is the same rule as the direct display library: the
-patched version goes on top, or the old one stays.
+`/usr/share/omarchy` comes from the desktop payload, which Omnihome takes byte for byte from
+Omdroid 0.0.39's APK: Omarchy 4.6.0 with the patches in `rootfs/patches/omarchy/`. Omnihome
+never rebuilds that payload, so a newer Omarchy reaches the phone only through `omarchy update`:
+
+1. `complete/omnihome-omarchy-update.py` (step 2 of `omnihome-update.sh`, as root) compares the
+   `omarchy` package in Omarchy's stable repository with the running release
+   (`omdroid-release.json`). Nothing newer: nothing to do.
+2. It downloads that package and its signature, checks the checksum against the repository
+   database and the signature with pacman's keyring (`pacman-key --verify`).
+3. It downloads the release's source, the `v<version>` tag from GitHub: the patches are written
+   against the source tree, and the package splits it over several packages. Every file the
+   signed package installs under `/usr/share/omarchy` (its `bin/` links followed to
+   `/usr/bin`) must be in the source byte for byte, so the files the package covers are as
+   Omarchy signed them.
+4. It applies Omnihome's live series, `complete/omarchy-live/patches/`, with `git apply`, in
+   name order. If one does not apply, nothing changes and the message names the patch: the
+   desktop stays on its Omarchy until an Omnihome update brings a series for the new release.
+5. It adds what `rootfs/package-desktop.py` adds after the patches (the Android bridge plugin,
+   the Qt Quick import preparation from the shared `complete/omarchy_tree.py`, the release
+   files) and leaves the tree in `/usr/share/.omnihome-live-stage`. The running desktop is not
+   touched.
+
+On the next start the app swaps it in before the session runs (`DesktopUpdate.applyLive`). If
+that start never draws the desktop, the start after it puts the old tree back and writes
+`/usr/share/.omnihome-live-rejected`; the updater then skips that release with that series. A
+new APK desktop payload replaces a live-updated tree (and drops a staged one); the next
+`omarchy update` brings the newest Omarchy back on top of it with the new APK's patches.
+
+Omarchy's own migrations do not run, as they never have for the APK's desktop either: they are
+written for a booted Arch machine (packages, services, hardware) and need going through one by
+one before any runs here.
+
+The live series is `rootfs/patches/omarchy/` rebased onto 4.6.3 with git's three-way merge
+(`complete/omarchy-live/series.json`). The conflicts were in the audio, Bluetooth and network
+panels, which upstream rewrote, and the update check, which moved from the bar widget to the
+`system-update` service. Each new Omarchy release that breaks a patch needs the same rebase.
 
 ## Stage 3: graphics builds for held packages (later)
 

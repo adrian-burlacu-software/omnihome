@@ -79,6 +79,7 @@ jobs:
           python3 docs/omarchy/tools/test_package_providers.py
           python3 docs/omarchy/tools/test_omnihome_pacman.py
           python3 docs/omarchy/tools/test_omnihome_tripwire.py
+          python3 docs/omarchy/tools/test_omnihome_omarchy_update.py
           python3 docs/omarchy/tools/test_launcher_metadata_migration.py
           python3 docs/omarchy/tools/test_session_portals.py
           python3 docs/omarchy/tools/test_gtk_defaults.py

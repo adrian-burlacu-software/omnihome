@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "about": "Omnihome's Android patches for live Omarchy updates (docs/omarchy/live-updates.md). complete/omnihome-omarchy-update.py applies them, in name order, to a newer Omarchy release; if one does not apply, the installed Omarchy stays.",
+  "rebased_on": {
+    "version": "4.6.3",
+    "tag": "v4.6.3",
+    "commit": "470ba00c2fc246eaa5903863d9a81c48225687e1",
+    "source_url": "https://codeload.github.com/omacom/omarchy/tar.gz/refs/tags/v4.6.3",
+    "source_sha256": "7e0f3e0c98755826e8abd7f2aa9c5c89bb7953f9123c863711ba02c39df90e98"
+  },
+  "origin": "rootfs/patches/omarchy (Omarchy 4.6.0, the desktop payload's series), rebased with git's three-way merge"
+}

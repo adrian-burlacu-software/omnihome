@@ -276,4 +276,79 @@ class DesktopUpdateTest {
         assertEquals(ReadyDecision.Done(ReadyReason.MARKER), LaunchReadiness.decide(true, 30_000, 30_000, true, requireMarker = true))
         assertEquals(ReadyDecision.Done(ReadyReason.TIMEOUT), LaunchReadiness.decide(false, 120_000, 120_000, true, requireMarker = true))
     }
+
+    // Live Omarchy updates (docs/omarchy/live-updates.md, stage 2).
+    private val liveStage get() = File(parent, ".omnihome-live-stage")
+    private val livePrevious get() = File(parent, ".omnihome-live-previous")
+    private val liveRejected get() = File(parent, ".omnihome-live-rejected")
+
+    private fun installed(): DesktopUpdate.Manifest {
+        oldDesktop()
+        val bytes = payload()
+        val m = manifest(bytes)
+        DesktopUpdate(root).apply { install(m) { bytes.inputStream() }; confirmBoot() }
+        return m
+    }
+
+    private fun stageLive(base: String, version: String = "4.6.4") {
+        File(liveStage, "bin/omarchy").apply { parentFile!!.mkdirs(); writeText("#!/bin/bash\n") }
+        File(liveStage, "shell/shell.qml").apply { parentFile!!.mkdirs(); writeText("live $version") }
+        File(liveStage, DesktopUpdate.ID_FILE).writeText(base + "\n")
+        File(liveStage, DesktopUpdate.LIVE_FILE).writeText("$version series1\n")
+    }
+
+    @Test fun `a live Omarchy update built on this desktop goes in and is kept once it boots`() {
+        val m = installed()
+        stageLive(m.sha256)
+        val update = DesktopUpdate(root)
+        assertFalse(update.install(m) { error("the APK desktop is current") })
+        assertEquals("4.6.4 series1", update.applyLive(m))
+        assertEquals("live 4.6.4", File(live, "shell/shell.qml").readText())
+        assertFalse(liveStage.exists())
+        assertEquals("new shell", File(livePrevious, "shell/shell.qml").readText())
+        update.confirmBoot()
+        assertFalse(livePrevious.exists())
+        // The next start keeps it: same APK desktop id, nothing staged.
+        val next = DesktopUpdate(root)
+        assertFalse(next.install(m) { error("the APK desktop is current") })
+        assertNull(next.applyLive(m))
+        assertEquals("live 4.6.4", File(live, "shell/shell.qml").readText())
+    }
+
+    @Test fun `a live update that never draws the desktop is rolled back and rejected`() {
+        val m = installed()
+        stageLive(m.sha256)
+        DesktopUpdate(root).apply { install(m) { error("current") }; applyLive(m) }
+        // No confirmBoot: the next start restores the tree it replaced.
+        val next = DesktopUpdate(root)
+        assertFalse(next.install(m) { error("current") })
+        assertEquals("new shell", File(live, "shell/shell.qml").readText())
+        assertEquals("4.6.4 series1", liveRejected.readText().trim())
+        assertFalse(livePrevious.exists())
+        assertNull(next.applyLive(m))
+    }
+
+    @Test fun `a live update staged on another APK's desktop is dropped`() {
+        val m = installed()
+        stageLive("0".repeat(64))
+        val update = DesktopUpdate(root)
+        assertNull(update.applyLive(m))
+        assertFalse(liveStage.exists())
+        assertEquals("new shell", File(live, "shell/shell.qml").readText())
+    }
+
+    @Test fun `a new APK desktop replaces a live update and its stage`() {
+        val m = installed()
+        stageLive(m.sha256)
+        DesktopUpdate(root).apply { applyLive(m); confirmBoot() }
+        stageLive(m.sha256, "4.6.5")
+        val bytes = payload { tar ->
+            val entry = TarArchiveEntry("README").apply { size = 1; mode = 420 }
+            tar.putArchiveEntry(entry); tar.write("x".toByteArray()); tar.closeArchiveEntry()
+        }
+        val update = DesktopUpdate(root)
+        assertTrue(update.install(manifest(bytes)) { bytes.inputStream() })
+        assertFalse(liveStage.exists())
+        assertEquals("new shell", File(live, "shell/shell.qml").readText())
+    }
 }

@@ -30,6 +30,15 @@ class DesktopUpdate(
     private val archive = File(parent, ".omdroid-desktop-download")
     private val rejected = File(parent, ".omdroid-desktop-rejected")
 
+    // Omnihome live Omarchy updates (docs/omarchy/live-updates.md, stage 2): `omarchy update`
+    // in the guest (complete/omnihome-omarchy-update.py) leaves a newer, verified and patched
+    // Omarchy tree in [liveStage]; [applyLive] swaps it in before the session starts, and a
+    // start that never draws the desktop rolls it back on the next one ([recover]).
+    private val liveStage = File(parent, ".omnihome-live-stage")
+    private val livePrevious = File(parent, ".omnihome-live-previous")
+    private val liveBooting = File(parent, ".omnihome-live-booting")
+    private val liveRejected = File(parent, ".omnihome-live-rejected")
+
     /** Raised before staging when free storage is below [requiredBytes] for this payload. */
     class InsufficientSpaceException(
         val requiredBytes: Long,
@@ -74,6 +83,16 @@ class DesktopUpdate(
 
     /** Called before any guest process starts. Recover a swap interrupted before boot confirmation. */
     fun recover() {
+        if (liveBooting.exists()) {
+            // The live Omarchy update was swapped in on the last start and never drew the
+            // desktop: back to the tree it replaced, and the guest skips that version.
+            if (livePrevious.isDirectory) {
+                remove(live)
+                move(livePrevious, live)
+            }
+            durableWrite(liveRejected, liveBooting.readText())
+            check(liveBooting.delete()) { "Cannot clear the live desktop update" }
+        }
         if (journal.exists()) {
             // Record the attempted payload before clearing recovery state. If recovery
             // itself is interrupted, the journal lets us repeat this safely.
@@ -127,6 +146,10 @@ class DesktopUpdate(
             }
             durableWrite(File(stage, ID_FILE), manifest.sha256 + "\n")
             durableWrite(journal, manifest.sha256 + "\n")
+            // The APK's own desktop replaces any live Omarchy update; `omarchy update` brings
+            // the newest Omarchy back on top of it, with this APK's patches.
+            remove(liveStage)
+            remove(livePrevious)
             move(live, previous)
             move(stage, live)
             return true
@@ -138,10 +161,34 @@ class DesktopUpdate(
         }
     }
 
+    /**
+     * Swaps in the Omarchy tree a live update staged, if it was built on this APK's desktop
+     * ([ID_FILE] equal to [manifest]'s): one from before an APK update carries the old APK's
+     * patches and is dropped. Returns the version swapped in, or null.
+     */
+    fun applyLive(manifest: Manifest): String? {
+        if (!liveStage.isDirectory) return null
+        if (journal.exists() || liveBooting.exists()) return null
+        val base = File(liveStage, ID_FILE).takeIf { it.isFile }?.readText()?.trim()
+        val info = File(liveStage, LIVE_FILE).takeIf { it.isFile }?.readText()?.trim()
+        val complete = File(liveStage, "bin/omarchy").isFile && File(liveStage, "shell/shell.qml").isFile
+        if (base != manifest.sha256 || info.isNullOrEmpty() || !complete || Files.isSymbolicLink(liveStage.toPath())) {
+            remove(liveStage)
+            return null
+        }
+        remove(livePrevious)
+        durableWrite(liveBooting, info + "\n")
+        move(live, livePrevious)
+        move(liveStage, live)
+        return info
+    }
+
     /** A drawn desktop commits the swap; a failed boot leaves the old tree recoverable. */
     fun confirmBoot() {
         if (journal.exists()) check(journal.delete()) { "Cannot confirm desktop update" }
         remove(previous)
+        if (liveBooting.exists()) check(liveBooting.delete()) { "Cannot confirm the live desktop update" }
+        remove(livePrevious)
     }
 
     val pending: Boolean get() = journal.exists()
@@ -250,6 +297,9 @@ class DesktopUpdate(
 
     companion object {
         const val ID_FILE = ".omdroid-desktop-id"
+
+        /** In a live-updated tree: "<Omarchy version> <patch series id>", what was swapped in. */
+        const val LIVE_FILE = ".omnihome-live"
         private const val MAX_BYTES = 1024L * 1024 * 1024
         internal const val SPACE_MARGIN_BYTES = 32L * 1024 * 1024
         internal const val DEFAULT_REQUIRED_BYTES = 128L * 1024 * 1024
