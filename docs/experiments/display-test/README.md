@@ -8,7 +8,7 @@ Two steps, both written for Omnihome:
 
 1. `dma-heap-test.c` runs in the desktop alone: it takes a buffer from Android's kernel
    allocator (`/dev/dma_heap/system`), imports it into Vulkan, has the GPU write a pattern and
-   reads it back. Galaxy S25 FE (Xclipse, `RADV GALILEO` on amdgpu DRM 3.49), 2026-12-29:
+   reads it back. Galaxy S26 FE (Xclipse, `RADV GALILEO` on amdgpu DRM 3.49), 2026-12-29:
    65,536 of 65,536 pixels correct with a LINEAR modifier.
 2. `omnihome-display-test.c` was the desktop half of **Settings > Experiments > GPU display
    test** (0.3.6 and 0.3.7 only; the app side was removed once it passed, and is in git history
@@ -19,7 +19,7 @@ Two steps, both written for Omnihome:
    The program prints the buffer's layout (stride, usage, gralloc handle ints) and imports the
    first fd as a LINEAR image with that stride. A tiled buffer shows as scrambled blocks.
 
-   Galaxy S25 FE, 0.3.7, 2026-12-29: **passed**. Android's buffer (512x512 RGBA8888, usage 0xb00,
+   Galaxy S26 FE, 0.3.7, 2026-12-29: **passed**. Android's buffer (512x512 RGBA8888, usage 0xb00,
    stride 512 px; two fds, 1 MB of pixels and 16 KB of metadata) imported into RADV as DRM
    modifier LINEAR, the GPU drew the pattern, all 262,144 pixels read back correct, and
    Android showed the picture clean. A zero-copy display path without X11 is viable there.

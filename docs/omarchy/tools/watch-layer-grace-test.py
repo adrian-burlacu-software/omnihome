@@ -65,7 +65,7 @@ class LayerGraceTest(unittest.TestCase):
         self.assertLessEqual(result['acts'][0], 1017.25)
 
     def test_restarts_that_never_bring_the_dock_back_stop_at_the_cap(self):
-        # Omnihome: a restarted shell that comes back without its dock (S25 FE, 0.3.2) was judged
+        # Omnihome: a restarted shell that comes back without its dock (S26 FE, 0.3.2) was judged
         # whole at once ("layers fit again 0.0 s"), which reset the budget: a restart every ~25 s
         # for good. Each one now counts, and the watcher gives up after RETRY_CAP.
         def state(t):
@@ -87,7 +87,7 @@ class LayerGraceTest(unittest.TestCase):
         return sim.run_sim(sim.DEFAULT_WATCH, duration, state, act_hook=lambda t: None)
 
     def test_a_dock_that_takes_long_to_load_is_waited_for(self):
-        # The S25 FE: the dock maps ~8 s after the shell's background; a slower load is waited
+        # The S26 FE: the dock maps ~8 s after the shell's background; a slower load is waited
         # for while the launcher has not reported in, never restarted.
         result = self.dock_case(launcher_pid=None, dock_at=1060)
         self.assertEqual([], result['acts'])
