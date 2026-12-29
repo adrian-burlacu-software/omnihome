@@ -12,10 +12,10 @@ index b913f4d..a16553c 100644
      class IAllocator {
 diff --git i/include/aquamarine/backend/Android.hpp w/include/aquamarine/backend/Android.hpp
 new file mode 100644
-index 0000000..d98adc8
+index 0000000..d7cef71
 --- /dev/null
 +++ w/include/aquamarine/backend/Android.hpp
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,191 @@
 +#pragma once
 +
 +// Omnihome direct display: an output whose buffers are Android's own display buffers.
@@ -66,6 +66,10 @@ index 0000000..d98adc8
 +        uint32_t                  index      = 0;
 +        uint64_t                  generation = 0;
 +        bool                      lent       = false; // the app lent it to us: we may draw into it
++        // The swapchain frame this buffer was last drawn in (0: never), for its true age: the
++        // app hands buffers back in any order, so they do not simply rotate. drawnBefore is
++        // the one before, put back when the swapchain rolls a frame back.
++        uint64_t                  drawnAt = 0, drawnBefore = 0;
 +
 +      private:
 +        CAndroidBuffer() = default;
@@ -216,7 +220,7 @@ index bd55c7c..8626bb0 100644
  
      enum eBackendGPUDriver : uint32_t {
 diff --git i/src/allocator/Swapchain.cpp w/src/allocator/Swapchain.cpp
-index ef3d6f5..e8f2f63 100644
+index ef3d6f5..b7433be 100644
 --- i/src/allocator/Swapchain.cpp
 +++ w/src/allocator/Swapchain.cpp
 @@ -2,6 +2,7 @@
@@ -240,6 +244,35 @@ index ef3d6f5..e8f2f63 100644
      if (options_.length > waylandRingCap()) {
          const auto impl = backendImpl.lock();
          if (impl && impl->type() == AQ_BACKEND_WAYLAND) {
+@@ -117,6 +124,18 @@ SP<IBuffer> Aquamarine::CSwapchain::next(int* age) {
+         if (age)
+             *age = options.length; // we always just rotate
+ 
++        // Omnihome direct display: Android hands buffers back in any order, so one can hold a
++        // frame older than the ring is long. Its true age (0, a full redraw, when unknown) keeps
++        // Hyprland from redrawing only what changed onto a buffer that is older than it thinks.
++        if (auto ab = dynamic_cast<CAndroidBuffer*>(buffers.at(candidate).get())) {
++            static uint64_t frames = 0;
++            ++frames;
++            if (age)
++                *age = ab->drawnAt ? (int)std::min<uint64_t>(frames - ab->drawnAt, 1000) : 0;
++            ab->drawnBefore = ab->drawnAt;
++            ab->drawnAt     = frames;
++        }
++
+         return buffers.at(lastAcquired);
+     }
+ 
+@@ -185,6 +204,9 @@ const SSwapchainOptions& Aquamarine::CSwapchain::currentOptions() {
+ }
+ 
+ void Aquamarine::CSwapchain::rollback() {
++    if (lastAcquired >= 0 && (size_t)lastAcquired < buffers.size())
++        if (auto ab = dynamic_cast<CAndroidBuffer*>(buffers.at(lastAcquired).get()))
++            ab->drawnAt = ab->drawnBefore; // not drawn after all
+     lastAcquired--;
+     if (lastAcquired < 0)
+         lastAcquired = options.length - 1;
 diff --git i/src/backend/Android.cpp w/src/backend/Android.cpp
 new file mode 100644
 index 0000000..8b8e291
