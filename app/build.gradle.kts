@@ -586,17 +586,25 @@ val verifyOmdroidAssets =
         val desktopManifestFile = layout.projectDirectory.file("src/main/assets/desktop.properties")
         val pinnedPack = basePackManifest
         val packFiles = basePackFiles
+        // Only packaging is gated: lint also merges the assets, and CI lints with a desktop.bin and
+        // desktop.properties it builds from source to test them, which the release pins rightly
+        // do not name.
+        val graph = gradle.taskGraph
         // A gate that goes "up to date" is not a gate.
         outputs.upToDateWhen { false }
         onlyIf {
+            val packaging = graph.allTasks.any {
+                it.project.path == ":app" && Regex("(assemble|package|bundle)Omdroid.*").matches(it.name)
+            }
             val present = desktopManifestFile.asFile.isFile
-            if (!present) {
+            if (!packaging || !present) {
                 logger.lifecycle(
-                    "verifyOmdroidAssets: desktop.properties is not present (copied from the base APK by the " +
-                        "release workflow; CI assembles no APK) - skipping.",
+                    "verifyOmdroidAssets: " + (if (!packaging) "no omdroid APK is being packaged" else
+                        "desktop.properties is not present (the release workflow copies it from the base APK)") +
+                        " - skipping.",
                 )
             }
-            present
+            packaging && present
         }
 
         doLast {
