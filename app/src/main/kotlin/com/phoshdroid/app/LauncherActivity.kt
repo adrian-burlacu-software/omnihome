@@ -1,5 +1,6 @@
 package com.phoshdroid.app
 
+import com.phoshdroid.app.extraction.BasePackKeepAlive
 import com.phoshdroid.app.extraction.BasePacks
 import android.Manifest
 import android.content.ClipData
@@ -1352,6 +1353,9 @@ class LauncherActivity : AppCompatActivity() {
         showProgress(getString(R.string.base_pack_downloading, formatSize(0), formatSize(total)))
         progressBar.isIndeterminate = false
         progressBar.max = 1000
+        // A foreground service with wake and Wi-Fi locks: with the screen off the download
+        // otherwise stops until the screen comes back.
+        BasePackKeepAlive.start(this)
         return try {
             withContext(Dispatchers.IO) {
                 var before = 0L
@@ -1366,6 +1370,7 @@ class LauncherActivity : AppCompatActivity() {
                                 statusText.text = getString(R.string.base_pack_downloading, formatSize(done), formatSize(total))
                                 progressBar.progress = permille
                             }
+                            if (permille % 10 == 0) BasePackKeepAlive.progress(this@LauncherActivity, done, total)
                         }
                     }
                     before += pack.manifest.files[name]?.bytes ?: 0L
@@ -1379,6 +1384,8 @@ class LauncherActivity : AppCompatActivity() {
             android.util.Log.e("Phoshdroid", "Base pack download failed", error)
             showError(getString(R.string.base_pack_failed, error.message ?: error.javaClass.simpleName))
             false
+        } finally {
+            BasePackKeepAlive.stop(this)
         }
     }
 
