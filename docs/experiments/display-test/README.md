@@ -57,3 +57,19 @@ CPU waits for a GPU. Only public NDK APIs are used.
 
 Build them with `./build.sh` (NDK clang plus a glibc sysroot from the desktop's own locked
 packages); `omnihome-display-test` needs the app side, so it runs only against those builds.
+
+### Stage 1 result (Galaxy S26 FE, Omnihome 0.3.10)
+
+Works: the desktop's GPU draws a full-screen 1080x2340 frame straight into Android's display
+buffers, cleanly, at the display's own rate (74-81 fps on the 120 Hz panel, where X11 holds
+60), in 7.7 ms of GPU time, with the CPU waiting 0.5 ms per frame.
+
+Two layout findings on the way, both about Samsung's allocator and RADV:
+
+- RADV wants an image's rows 256-byte aligned, so the app pads the width to a multiple of 64
+  pixels (1080 to 1088) and crops it back (`ASurfaceTransaction_setCrop`).
+- Screen-sized buffers asked for only as GPU and composer buffers come back in AMD's tiled block
+  order (allocated 1152x2432, stride 0, uncompressed). Drawn as rows they show black. Adding
+  `AHARDWAREBUFFER_USAGE_CPU_READ_RARELY` gets plain rows (stride 1088). Drawing the tiled
+  layout itself is a later optimisation; the demo prints each buffer's description to help
+  with it.
