@@ -243,10 +243,16 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         return true
     }
 
-    /** Ends every touch the desktop holds (Android took the gesture, or the screen is leaving). */
+    /**
+     * Ends every touch the desktop holds (Android took the gesture, or the screen is leaving), as
+     * a lift: Hyprland 0.57 keeps a cancel to itself (CInputManager::onTouchCancel never sends
+     * wl_touch.cancel), so the shell kept the finger down. The next touch, with the same id, then
+     * lifted that old press as a tap: the Omarchy menu button opened and closed the menu by
+     * itself, and a drawer stayed half open.
+     */
     private fun cancelTouches(timeNs: Long = 0): Boolean {
         if (activePointers.isEmpty()) return false
-        for (id in activePointers) DirectDisplay.touch(id, CANCEL, 0f, 0f, timeNs)
+        for (id in activePointers) DirectDisplay.touch(id, UP, 0f, 0f, timeNs)
         activePointers.clear()
         return true
     }
@@ -355,7 +361,6 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         const val DOWN = 0
         const val MOVE = 1
         const val UP = 2
-        const val CANCEL = 3
         const val FRAME = 4
         const val KEY_ESC = 1
         const val KEY_LEFTSHIFT = 42
