@@ -18,6 +18,11 @@ the app's desktop payload is prepared, and leaves it next to the running one:
 The finished tree goes to /usr/share/.omnihome-live-stage. The app swaps it in on the next
 start, before the desktop runs (launch/DesktopUpdate.kt applyLive), and puts the old one back if
 that start never draws the desktop; this script then skips that release with these patches.
+
+Once the new Omarchy has drawn the desktop, the app keeps the one it replaced
+(/usr/share/.omnihome-live-kept, one copy). `omarchy update --previous` (this script with
+--previous) stages that one again, and records the release being left as rejected, so a plain
+`omarchy update` does not bring it straight back; an Omnihome update with new patches does.
 """
 import hashlib
 import json
@@ -37,6 +42,7 @@ LIVE = os.path.join(SHARE, "omarchy")
 STAGE = os.path.join(SHARE, ".omnihome-live-stage")
 WORK = os.path.join(SHARE, ".omnihome-live-work")
 REJECTED = os.path.join(SHARE, ".omnihome-live-rejected")
+KEPT = os.path.join(SHARE, ".omnihome-live-kept")
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATCHES = os.environ.get("OMNIHOME_LIVE_PATCHES", os.path.join(HERE, "omarchy-live/patches"))
 ANDROID_PLUGIN = os.environ.get(
@@ -322,11 +328,38 @@ def update():
     return 0
 
 
+def previous():
+    """Stage the kept Omarchy again (it goes in on the next start, like an update)."""
+    if not os.path.isfile(os.path.join(KEPT, "bin/omarchy")):
+        raise Skip("there is no previous Omarchy kept")
+    if read_text(os.path.join(KEPT, ID_FILE)) != read_text(os.path.join(LIVE, ID_FILE)):
+        raise Skip("the kept Omarchy belongs to an earlier Omnihome version")
+    back = read_json(os.path.join(KEPT, "omdroid-release.json")).get("version", "?")
+    leaving = read_text(os.path.join(LIVE, LIVE_FILE))
+    mark = read_text(os.path.join(KEPT, LIVE_FILE))
+    if not mark:
+        mark = "%s app" % back  # the app's own desktop; DesktopUpdate.applyLive wants a mark
+        with open(os.path.join(KEPT, LIVE_FILE), "w") as fh:
+            fh.write(mark + "\n")
+    shutil.rmtree(STAGE, ignore_errors=True)
+    os.rename(KEPT, STAGE)
+    if leaving:
+        with open(REJECTED, "w") as fh:
+            fh.write(leaving + "\n")
+    elif read_text(REJECTED) == mark:
+        os.remove(REJECTED)  # going back to a release that was set aside: it is wanted again
+    say("  Omarchy %s comes back the next time the desktop starts: stop the desktop" % back)
+    say("  (Stop in Omnihome's notification) and open Omnihome again.")
+    if leaving:
+        say("  `omarchy update` skips Omarchy %s from now on, until Omnihome's patches change." % leaving.split()[0])
+    return 0
+
+
 def main():
     say()
     say("Omarchy:")
     try:
-        return update()
+        return previous() if "--previous" in sys.argv[1:] else update()
     except Skip as why:
         current = read_json(os.path.join(LIVE, "omdroid-release.json")).get("version", "the installed version")
         say("  Not updated: %s. The desktop stays on Omarchy %s." % (why, current))

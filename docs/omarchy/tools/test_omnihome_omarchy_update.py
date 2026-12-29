@@ -182,6 +182,35 @@ class LiveUpdate(unittest.TestCase):
         out = self.run_update()
         self.assertIn("did not start the desktop last time", out)
 
+    def test_previous_puts_back_the_kept_release_and_sets_the_new_one_aside(self):
+        self.run_update()
+        # What the app does on the next start and once the desktop has drawn: the staged tree
+        # goes live, the one it replaced is kept (DesktopUpdate.applyLive and confirmBoot).
+        live, kept = os.path.join(self.share, "omarchy"), os.path.join(self.share, ".omnihome-live-kept")
+        os.rename(live, kept)
+        os.rename(self.stage, live)
+        with open(os.path.join(kept, "bin/omarchy"), "w") as fh:
+            fh.write("#!/bin/bash\n")
+        new_mark = self.read(live, ".omnihome-live").strip()
+        out = self.run_update_args("--previous")
+        self.assertIn("Omarchy 4.6.0 comes back", out)
+        self.assertEqual(self.read(self.stage, ".omnihome-live"), "4.6.0 app\n")
+        self.assertFalse(os.path.exists(kept))
+        self.assertEqual(self.read(self.share, ".omnihome-live-rejected").strip(), new_mark)
+
+    def test_previous_without_a_kept_release_changes_nothing(self):
+        self.assertIn("no previous Omarchy kept", self.run_update_args("--previous"))
+        self.assertFalse(os.path.exists(self.stage))
+
+    def run_update_args(self, *args):
+        env = dict(os.environ, OMNIHOME_LIVE_SHARE=self.share, OMNIHOME_LIVE_PATCHES=self.patches,
+                   OMNIHOME_LIVE_ANDROID_PLUGIN=self.plugin, OMNIHOME_PACMAN_SYNC_DIR=self.sync,
+                   OMNIHOME_PACMAN_CONF=self.conf, OMNIHOME_PACMAN_KEY=self.key,
+                   OMNIHOME_LIVE_SOURCE_URL=self.source_url)
+        p = subprocess.run([sys.executable, UPDATER, *args], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p.stdout
+
 
 if __name__ == "__main__":
     unittest.main()

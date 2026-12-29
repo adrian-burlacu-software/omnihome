@@ -12,8 +12,13 @@
 #      to the running one; the app swaps it in when the desktop next starts.
 #   3. The Omnihome app (omnihome-post-update.sh), which brings new graphics builds with it.
 #
-# `omarchy update -y` answers pacman's questions itself.
+# `omarchy update -y` answers pacman's questions itself. `omarchy update --previous` only puts
+# back the Omarchy the last live update replaced (on the next start of the desktop).
 set -u
+if [ "${1:-}" = --previous ]; then
+    sudo python3 /etc/phoshdroid/complete/omnihome-omarchy-update.py --previous
+    exit $?
+fi
 noconfirm=()
 [ "${1:-}" = -y ] && noconfirm=(--noconfirm)
 

@@ -36,6 +36,9 @@ class DesktopUpdate(
     // start that never draws the desktop rolls it back on the next one ([recover]).
     private val liveStage = File(parent, ".omnihome-live-stage")
     private val livePrevious = File(parent, ".omnihome-live-previous")
+    // The Omarchy a live update replaced, kept once the new one has drawn the desktop (one copy,
+    // about 70 MB, replaced by the next update): `omarchy update --previous` stages it again.
+    private val liveKept = File(parent, ".omnihome-live-kept")
     private val liveBooting = File(parent, ".omnihome-live-booting")
     private val liveRejected = File(parent, ".omnihome-live-rejected")
 
@@ -150,6 +153,7 @@ class DesktopUpdate(
             // the newest Omarchy back on top of it, with this APK's patches.
             remove(liveStage)
             remove(livePrevious)
+            remove(liveKept)
             move(live, previous)
             move(stage, live)
             return true
@@ -188,7 +192,10 @@ class DesktopUpdate(
         if (journal.exists()) check(journal.delete()) { "Cannot confirm desktop update" }
         remove(previous)
         if (liveBooting.exists()) check(liveBooting.delete()) { "Cannot confirm the live desktop update" }
-        remove(livePrevious)
+        if (livePrevious.isDirectory) {
+            remove(liveKept)
+            move(livePrevious, liveKept)
+        }
     }
 
     val pending: Boolean get() = journal.exists()

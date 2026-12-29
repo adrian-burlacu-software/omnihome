@@ -53,7 +53,13 @@ never rebuilds that payload, so a newer Omarchy reaches the phone only through `
 
 On the next start the app swaps it in before the session runs (`DesktopUpdate.applyLive`). If
 that start never draws the desktop, the start after it puts the old tree back and writes
-`/usr/share/.omnihome-live-rejected`; the updater then skips that release with that series. A
+`/usr/share/.omnihome-live-rejected`; the updater then skips that release with that series.
+
+Once the new Omarchy has drawn the desktop, the one it replaced is kept
+(`/usr/share/.omnihome-live-kept`, one copy of about 70 MB, replaced by the next update), for a
+release that starts but misbehaves: `omarchy update --previous` stages it again for the next
+start and sets the release being left aside, so a plain `omarchy update` skips it until
+Omnihome's patches change. A
 new APK desktop payload replaces a live-updated tree (and drops a staged one); the next
 `omarchy update` brings the newest Omarchy back on top of it with the new APK's patches.
 

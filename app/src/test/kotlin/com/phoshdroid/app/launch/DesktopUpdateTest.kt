@@ -308,6 +308,8 @@ class DesktopUpdateTest {
         assertEquals("new shell", File(livePrevious, "shell/shell.qml").readText())
         update.confirmBoot()
         assertFalse(livePrevious.exists())
+        // The replaced Omarchy is kept, for `omarchy update --previous`.
+        assertEquals("new shell", File(parent, ".omnihome-live-kept/shell/shell.qml").readText())
         // The next start keeps it: same APK desktop id, nothing staged.
         val next = DesktopUpdate(root)
         assertFalse(next.install(m) { error("the APK desktop is current") })
@@ -349,6 +351,7 @@ class DesktopUpdateTest {
         val update = DesktopUpdate(root)
         assertTrue(update.install(manifest(bytes)) { bytes.inputStream() })
         assertFalse(liveStage.exists())
+        assertFalse(File(parent, ".omnihome-live-kept").exists())
         assertEquals("new shell", File(live, "shell/shell.qml").readText())
     }
 }
