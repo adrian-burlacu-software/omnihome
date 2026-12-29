@@ -47,6 +47,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "perf_hint.h"
+
 #define TAG "OmnihomeDirectDisplay"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 
@@ -75,7 +77,7 @@ struct buffer { AHardwareBuffer *ahb; int state; int release_fd; int64_t request
 // What Android's callbacks need, kept apart from the session: a callback can still arrive
 // after the session has ended, and then finds `dead` set. Never freed (a few bytes a session).
 struct mailbox { pthread_mutex_t mu; int fd; int dead; };
-enum { EV_RELEASED = 1, EV_COMPLETED, EV_STOP, EV_ATTACH, EV_DETACH, EV_COMMITTED };
+enum { EV_RELEASED = 1, EV_COMPLETED, EV_STOP, EV_ATTACH, EV_DETACH, EV_COMMITTED, EV_TOUCH_DOWN };
 struct event { int type, idx, fd; int64_t t_ns; void *ptr; };
 struct callback_ctx { struct mailbox *box; int idx; };
 
@@ -95,6 +97,10 @@ struct session {
     int held, held_fd; // a finished frame waiting for Android to take the one before it, or -1
     int uncommitted;   // transactions Android has not taken yet
     int64_t applied_ns; // when the newest of them was applied
+    struct perf_hint *hint;     // Android's performance hints for the frame threads (perf_hint.c)
+    int64_t last_done_ns;       // when the compositor's previous frame came
+    int64_t last_vsync_ns, vsync_deltas[8];
+    int vsync_idx;
     int front;         // the buffer on screen (the last one shown), or -1
     uint32_t seq, input_seq;
     int lent, pending; // buffers with the compositor; transactions not yet completed
@@ -240,9 +246,22 @@ static void request_frames(struct session *s, int64_t vsync_ns) {
 
 static void show(struct session *s, int idx, int acquire_fd);
 
+// The display's period: the shortest of the last 8 vsync intervals (a late callback only lengthens one).
+static void note_vsync(struct session *s, int64_t frame_ns) {
+    int64_t d = frame_ns - s->last_vsync_ns;
+    s->last_vsync_ns = frame_ns;
+    if (d < 2000000 || d > 100000000) return;
+    s->vsync_deltas[s->vsync_idx++ % 8] = d;
+    int64_t period = 0;
+    for (int i = 0; i < 8; i++)
+        if (s->vsync_deltas[i] && (!period || s->vsync_deltas[i] < period)) period = s->vsync_deltas[i];
+    if (s->vsync_idx >= 8) perf_hint_target(s->hint, period);
+}
+
 static void on_vsync(int64_t frame_ns, void *data) {
     struct session *s = data;
     s->vsync_posted = 0;
+    note_vsync(s, frame_ns);
     if (s->stopping || s->conn < 0) return;
     // A commit callback that never came must not hold the screen still.
     if (s->held >= 0 && s->sc && now_ns() - s->applied_ns > 100000000LL) {
@@ -343,6 +362,12 @@ static int on_conn(int fd, int events, void *data) {
         return 0;
     }
     s->lent--;
+    // How long this frame took, from the one before: what Android's clocks are steered by. A gap
+    // over 100 ms is the desktop resting, not a slow frame.
+    int64_t now = now_ns();
+    if (s->last_done_ns && now - s->last_done_ns < 100000000LL) perf_hint_frame(s->hint, s->last_done_ns, now - s->last_done_ns);
+    s->last_done_ns = now;
+    perf_hint_threads(s->hint, now, 0);
     if (!(m.flags & OHD_HAS_FENCE) && fence >= 0) {
         close(fence);
         fence = -1;
@@ -380,6 +405,8 @@ static int on_listener(int fd, int events, void *data) {
     connected = 1;
     connections++;
     LOGI("compositor connected");
+    s->last_done_ns = 0;
+    perf_hint_threads(s->hint, now_ns(), 1);
     update_status(s);
     if (!s->vsync_posted) {
         AChoreographer_postFrameCallback64(s->choreographer, on_vsync, s);
@@ -450,6 +477,8 @@ static int on_wake(int fd, int events, void *data) {
             if (b->release_fd >= 0) close(b->release_fd);
             b->release_fd = ev.fd;
             if (b->state == QUEUED) b->state = FREE; // a KEPT one stays kept
+        } else if (ev.type == EV_TOUCH_DOWN) {
+            perf_hint_boost(s->hint, now_ns());
         } else if (ev.type == EV_COMMITTED) {
             if (s->uncommitted > 0) s->uncommitted--;
             if (s->uncommitted == 0 && s->held >= 0 && s->sc) {
@@ -493,6 +522,7 @@ static void *thread_main(void *data) {
     struct session *s = data;
     s->looper = ALooper_prepare(0);
     s->choreographer = AChoreographer_getInstance();
+    s->hint = perf_hint_create();
     ALooper_addFd(s->looper, s->listener, 0, ALOOPER_EVENT_INPUT, on_listener, s);
     ALooper_addFd(s->looper, s->wake[0], 0, ALOOPER_EVENT_INPUT, on_wake, s);
     update_status(s);
@@ -501,6 +531,8 @@ static void *thread_main(void *data) {
     detach(s);
     ALooper_removeFd(s->looper, s->listener);
     ALooper_removeFd(s->looper, s->wake[0]);
+    perf_hint_destroy(s->hint);
+    s->hint = NULL;
     return NULL;
 }
 
@@ -618,6 +650,7 @@ static void send_input(struct ohd_input in) {
         in.seq = ++s->input_seq;
         if (in.t_ns <= 0) in.t_ns = now_ns();
         send(s->conn, &in, sizeof in, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (in.type == OHD_TOUCH && in.action == 0) post(s->box, (struct event){EV_TOUCH_DOWN, -1, -1, 0, NULL});
     }
     pthread_mutex_unlock(&conn_mu);
 }
