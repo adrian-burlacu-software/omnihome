@@ -906,7 +906,8 @@ class LauncherActivity : AppCompatActivity() {
         val launchStartedAtMs = System.currentTimeMillis()
         // Omnihome: direct display or X11 (direct/DirectDisplayMode.kt). Direct starts lending
         // buffers now: Hyprland has to draw before the desktop can be ready at all.
-        val direct = DirectDisplayMode.begin(this, File(prefixDir))
+        // The software half path draws at half each axis here too; Android scales it up.
+        val direct = DirectDisplayMode.begin(this, File(prefixDir), sessionDisplay.halfResolution)
         logLaunch(
             if (direct) {
                 "display direct ${DirectDisplayMode.sessionSize}"

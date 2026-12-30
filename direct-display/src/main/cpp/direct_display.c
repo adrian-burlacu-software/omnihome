@@ -86,6 +86,9 @@ struct session {
     ANativeWindow *window;
     ASurfaceControl *sc;
     int width, height, stride;
+    // The surface's size. Larger than the buffers when they are drawn smaller (a CPU-drawn desktop
+    // at half each axis): Android's compositor scales them up to it, for free.
+    int shown_width, shown_height;
     char path[PATH_MAX];
     int listener, conn, dirfd, wake[2];
     struct mailbox *box;
@@ -302,6 +305,8 @@ static void show(struct session *s, int idx, int acquire_fd) {
     set_buffer_with_release(t, s->sc, b->ahb, acquire_fd, rel, on_release);
     ASurfaceTransaction_setVisibility(t, s->sc, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
     ASurfaceTransaction_setCrop(t, s->sc, &(ARect){0, 0, s->width, s->height});
+    if (s->shown_width != s->width || s->shown_height != s->height)
+        ASurfaceTransaction_setScale(t, s->sc, (float) s->shown_width / s->width, (float) s->shown_height / s->height);
     ASurfaceTransaction_setBufferTransparency(t, s->sc, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
     ASurfaceTransaction_setOnComplete(t, done, on_complete);
     ASurfaceTransaction_setOnCommit(t, commit, on_commit);
@@ -570,7 +575,7 @@ static void destroy(struct session *s) {
 
 #define JNI(name) Java_com_phoshdroid_app_direct_DirectDisplay_##name
 
-JNIEXPORT jstring JNICALL JNI(nativeStart)(JNIEnv *env, jclass cls, jint width, jint height, jstring jpath) {
+JNIEXPORT jstring JNICALL JNI(nativeStart)(JNIEnv *env, jclass cls, jint width, jint height, jint divisor, jstring jpath) {
     if (current) return (*env)->NewStringUTF(env, "a direct display session is already running"); // stop it first
     if (!set_buffer_with_release) {
         void *lib = dlopen("libandroid.so", RTLD_NOW);
@@ -581,8 +586,12 @@ JNIEXPORT jstring JNICALL JNI(nativeStart)(JNIEnv *env, jclass cls, jint width, 
     s->listener = s->conn = s->dirfd = s->wake[0] = s->wake[1] = -1;
     s->kept = s->kept_fd = s->front = s->held = s->held_fd = -1;
     for (int i = 0; i < NBUF; i++) s->buf[i].release_fd = -1;
-    s->width = width;
-    s->height = height;
+    // Buffers of the surface's size over [divisor] each axis; the compositor gets that size.
+    if (divisor < 1) divisor = 1;
+    s->shown_width = width;
+    s->shown_height = height;
+    s->width = width = (width + divisor - 1) / divisor;
+    s->height = height = (height + divisor - 1) / divisor;
     const char *p = (*env)->GetStringUTFChars(env, jpath, NULL);
     snprintf(s->path, sizeof s->path, "%s", p);
     (*env)->ReleaseStringUTFChars(env, jpath, p);

@@ -22,22 +22,35 @@ object DirectDisplay {
     /** Starts lending buffers of [width] x [height] in the desktop's runtime dir; null, or why not. */
     private var runtimeDir: File? = null
 
-    /** The size the buffers have now (portrait or landscape), or null when nothing runs. */
+    /** The size of the surface shown now (portrait or landscape), or null when nothing runs. */
     @Volatile var size: Pair<Int, Int>? = null
         private set
+
+    /**
+     * Buffers are the surface's size over this, each axis, and Android's compositor scales them
+     * up to the surface: 2 for a desktop drawn on the CPU, which then draws a quarter of the
+     * pixels (SoftwareResolution's half path, which X11 scales the same way). Kept for a resize.
+     */
+    @Volatile var divisor = 1
+
+    /** The buffers' size, which is the compositor's output: the surface's over [divisor]. */
+    fun bufferSize(width: Int, height: Int): Pair<Int, Int> =
+        divisor.coerceAtLeast(1).let { d -> (width + d - 1) / d to (height + d - 1) / d }
 
     @Synchronized
     fun start(runtimeDir: File, width: Int, height: Int): String? {
         if (!loaded) return "this build has no direct display library"
         stop()
-        val error = nativeStart(width, height, File(runtimeDir, SOCKET_NAME).path)
+        val error = nativeStart(width, height, divisor.coerceAtLeast(1), File(runtimeDir, SOCKET_NAME).path)
         if (error == null) {
             this.runtimeDir = runtimeDir
             size = width to height
-            // The session's size for the guest's watcher (omarchy-watch.py direct_display_size).
+            // The session's size for the guest's watcher (omarchy-watch.py direct_display_size):
+            // the compositor's, the buffers'.
             runCatching {
+                val (bw, bh) = bufferSize(width, height)
                 val tmp = File(runtimeDir, ".omnihome-direct-size.tmp")
-                tmp.writeText("${width}x$height\n")
+                tmp.writeText("${bw}x$bh\n")
                 tmp.renameTo(File(runtimeDir, "omnihome-direct-size"))
             }
         }
@@ -107,7 +120,7 @@ object DirectDisplay {
 
     fun status(): String = if (loaded) nativeStatus() else ""
 
-    @JvmStatic private external fun nativeStart(width: Int, height: Int, path: String): String?
+    @JvmStatic private external fun nativeStart(width: Int, height: Int, divisor: Int, path: String): String?
 
     @JvmStatic private external fun nativeAttach(surface: Surface)
 

@@ -31,10 +31,14 @@ object DirectDisplayMode {
     /** Settings > Direct display is on, and nothing ruled it out in this process. */
     fun wanted(context: Context): Boolean = PhoshdroidPreferences(context).directDisplay && fallbackReason == null
 
-    /** Decides this session's path; true when it is direct display. */
+    /**
+     * Decides this session's path; true when it is direct display. [halfResolution]: the desktop
+     * is drawn on the CPU at half each axis (SoftwareResolution) and shown scaled up.
+     */
     fun begin(
         context: Context,
         prefixDir: File,
+        halfResolution: Boolean = false,
     ): Boolean {
         sessionSize = null
         if (!wanted(context)) {
@@ -50,12 +54,14 @@ object DirectDisplayMode {
         val width = minOf(bounds.width(), bounds.height())
         val height = maxOf(bounds.width(), bounds.height())
         val runtime = File(prefixDir, "tmp/omarchy-runtime").apply { mkdirs() }
+        DirectDisplay.divisor = if (halfResolution) 2 else 1
         val error = DirectDisplay.start(runtime, width, height)
         if (error != null) {
             fallBack(error)
             return false
         }
-        sessionSize = "${width}x$height"
+        val (bw, bh) = DirectDisplay.bufferSize(width, height)
+        sessionSize = "${bw}x$bh"
         return true
     }
 
