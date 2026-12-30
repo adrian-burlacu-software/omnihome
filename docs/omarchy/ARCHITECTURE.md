@@ -31,9 +31,10 @@ Android Surface
 ```
 
 Input path is the reverse: Android touch/key → Xlorie → weston → Hyprland.
-Audio: Termux PulseAudio with `module-aaudio-sink`, published on
-`tcp:127.0.0.1:4715` (proot cannot pass the credential-bearing unix handshake);
-guest gets `PULSE_SERVER=tcp:127.0.0.1:4715`.
+Termux PulseAudio serves the guest at `PULSE_SERVER=tcp:127.0.0.1:4715`.
+The bundled OpenSL ES player suspends after five seconds without an active
+stream. Older prefixes can use AAudio. The TCP listener avoids the Unix
+socket credential handshake under PRoot.
 
 ## Precedent (proven, MIT)
 

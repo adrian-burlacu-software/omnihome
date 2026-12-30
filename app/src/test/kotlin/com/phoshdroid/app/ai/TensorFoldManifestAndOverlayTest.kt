@@ -67,18 +67,49 @@ class TensorFoldManifestAndOverlayTest {
         assertEquals("@style/Theme.TensorFold", tfActivity.getAttributeNS(androidNs, "theme"))
         assertEquals("@string/tensorfold_launcher_label", tfActivity.getAttributeNS(androidNs, "label"))
 
+        val home = activities.filter { activity ->
+            val categories = activity.getElementsByTagName("category")
+            (0 until categories.length).any {
+                (categories.item(it) as Element).getAttributeNS(androidNs, "name") == "android.intent.category.HOME"
+            }
+        }
+        if (packageName == "com.phoshdroid.home") {
+            assertEquals("com.phoshdroid.app.HomeActivity", home.single().getAttributeNS(androidNs, "name"))
+            assertEquals("true", home.single().getAttributeNS(androidNs, "exported"))
+            assertEquals("$packageName.home", home.single().getAttributeNS(androidNs, "taskAffinity"))
+            val entry = activities.single { it.getAttributeNS(androidNs, "name").endsWith(".WorkspaceEntryActivity") }
+            assertEquals("true", entry.getAttributeNS(androidNs, "exported"))
+            assertEquals("true", entry.getAttributeNS(androidNs, "noHistory"))
+            assertEquals("true", entry.getAttributeNS(androidNs, "excludeFromRecents"))
+            val bootstrap = activities.single { it.getAttributeNS(androidNs, "name") == "com.phoshdroid.app.LauncherActivity" }
+            val display = activities.single { it.getAttributeNS(androidNs, "name") == "com.termux.x11.MainActivity" }
+            assertEquals("$packageName.desktop", display.getAttributeNS(androidNs, "taskAffinity"))
+            assertEquals("@mipmap/ic_launcher_desktop", display.getAttributeNS(androidNs, "roundIcon"))
+            for (activity in listOf(entry, bootstrap, display)) {
+                assertEquals("@string/desktop_launcher_label", activity.getAttributeNS(androidNs, "label"))
+                assertEquals("@mipmap/ic_launcher_desktop", activity.getAttributeNS(androidNs, "icon"))
+            }
+            val window = activities.single { it.getAttributeNS(androidNs, "name").endsWith(".HomeWindowActivity") }
+            assertEquals("false", window.getAttributeNS(androidNs, "exported"))
+            assertEquals("intoExisting", window.getAttributeNS(androidNs, "documentLaunchMode"))
+            // The SurfaceView can accept text, but a return to Calculator is not a request to type.
+            assertEquals(setOf("stateHidden", "adjustResize"),
+                window.getAttributeNS(androidNs, "windowSoftInputMode").split('|').toSet())
+        } else assertTrue(home.isEmpty())
         when (packageName) {
-            "com.phoshdroid.app", "com.phoshdroid.fold" -> {
+            "com.phoshdroid.app", "com.phoshdroid.fold", "com.phoshdroid.pc", "com.phoshdroid.home" -> {
                 assertEquals("@style/Theme.Phoshdroid", appElement.getAttributeNS(androidNs, "theme"))
-                assertEquals(
-                    setOf("com.phoshdroid.app.WorkspaceEntryActivity"),
-                    launcherNames,
-                )
+                val expected = mutableSetOf("com.phoshdroid.app.WorkspaceEntryActivity")
+                if (packageName == "com.phoshdroid.home") expected.add("com.phoshdroid.app.HomeActivity")
+                assertEquals(expected, launcherNames)
                 val mainLauncher = activities.single { it.getAttributeNS(androidNs, "name") == "com.phoshdroid.app.LauncherActivity" }
                 assertEquals("singleTask", mainLauncher.getAttributeNS(androidNs, "launchMode"))
                 assertEquals("", mainLauncher.getAttributeNS(androidNs, "theme"))
                 assertEquals("$packageName.desktop", mainLauncher.getAttributeNS(androidNs, "taskAffinity"))
                 assertEquals("$packageName.tensorfold", tfActivity.getAttributeNS(androidNs, "taskAffinity"))
+                val workspace = activities.single { it.getAttributeNS(androidNs, "name").endsWith(".WorkspaceActivity") }
+                assertEquals("false", workspace.getAttributeNS(androidNs, "exported"))
+                assertEquals("$packageName.workspace", workspace.getAttributeNS(androidNs, "taskAffinity"))
                 val terminal = activities.single { it.getAttributeNS(androidNs, "name").endsWith("WorkspaceTerminalActivity") }
                 assertEquals("false", terminal.getAttributeNS(androidNs, "exported"))
                 assertEquals("$packageName.terminal", terminal.getAttributeNS(androidNs, "taskAffinity"))
@@ -88,6 +119,7 @@ class TensorFoldManifestAndOverlayTest {
                 assertEquals("@style/Theme.TensorFold", appElement.getAttributeNS(androidNs, "theme"))
                 assertEquals(setOf("com.phoshdroid.app.TensorFoldActivity"), launcherNames)
                 assertFalse("com.phoshdroid.app.LauncherActivity" in allActivityNames)
+                assertFalse("com.phoshdroid.app.WorkspaceActivity" in allActivityNames)
                 assertFalse("com.termux.x11.MainActivity" in allActivityNames)
                 assertEquals("com.phoshdroid.tensorfold.documents", documentsProvider.getAttributeNS(androidNs, "authorities"))
             }

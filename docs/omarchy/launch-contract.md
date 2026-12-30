@@ -76,11 +76,402 @@ this Hyprland build accepts.
 
 ## 5. Shared workspace and desktop startup
 
-The full app routes one launcher icon to Agent on phones and Samsung Fold panels,
-and to Desktop on tablets such as the Mi Pad 8 Pro. The standalone Agent retains
-its own launcher and headless image. The Fold preview is a separate installation
-(`-PfoldPreview=true`, `com.phoshdroid.fold`). It uses its own projects, models,
-document authority and guest. No files migrate across application IDs.
+The standard full app’s one launcher opens Desktop on phones, both Fold panels and
+tablets. Window size and peripherals determine the layout. No model selection
+or download is required for Desktop, Terminal or Games. The standalone Agent
+retains its own launcher and headless image.
+
+The local PC preview (`-PpcPreview=true`, `com.phoshdroid.pc`, arm64-v8a)
+has its own Linux root, document authority and model storage. Its Agent uses
+loopback ports 28080 and 28081 for the engine and proxy respectively. The
+Fold preview ID (`-PfoldPreview=true`, `com.phoshdroid.fold`) keeps 18080
+and 18081. Home uses 38080 and 38081. The three preview flags are mutually
+exclusive. These packages never migrate files across application IDs.
+
+### Android Home preview
+
+`-PhomePreview=true` builds `com.phoshdroid.home` for ARM64. Android's app drawer
+lists **Omdroid Home** and **Omarchy Desktop**. Only HomeActivity handles HOME.
+The Desktop icon uses WorkspaceEntryActivity to start or resume the same X11
+task as the Desktop tile in Home, without forwarding external extras. Home
+lists that tile once in All and includes it under Android and Linux.
+Selecting a default launcher remains a system choice.
+Listing apps, changing wallpaper, pinning and launching Android apps require no
+Linux setup. Android components come from LauncherApps, scoped by profile.
+The initial app list, eight palettes and ten wallpapers come from the Omarchy
+guest. Home stores its own appearance and grid preferences, carries over old
+wallpaper indexes, and leaves the guest desktop theme and Android default
+launcher alone. Generate the list from a fresh guest with
+its desktop environment and `python3 /etc/phoshdroid/complete/home-app.py --catalog`.
+
+The desktop service sets `OMDROID_HOME=1` for this app ID. After readiness the
+watcher asks Hyprland to publish `$XDG_RUNTIME_DIR/home-apps.json` atomically.
+It checks application directories every 15 seconds and refreshes every ten
+minutes to include in-place edits. Home reads that live file on resume and
+uses the bundled snapshot when unavailable. Entries contain `id`, `name`,
+`window`, `game`, an optional `steam` display hint and an optional base64 PNG
+icon up to 64 pixels per side.
+The host bounds input to 2 MiB and 512 entries. Names and icons are for
+display only. Desktop IDs outside the portable filename pattern use a stable
+`omdroid-index-<sha256>.desktop` alias. GIO must still find a visible, installed
+entry for these aliases. Visible Game entries and Steam run links are classified
+as games. When the managed ARM64 client is present or Steam is on the guest PATH, the helper also checks
+installed games in Steam's standard libraries and libraryfolders.vdf paths.
+A reserved `omdroid-steam-<id>.desktop` entry covers an installed game without a
+shortcut. On tap the helper checks the manifest again and asks Steam to run the
+numeric app ID. These entries carry no execution paths from their manifests.
+Steam Link is a separate Android streaming option. The image contains no Steam
+client or games downloaded from Steam.
+
+The Desktop tile and eligible installed Steam games can open X11 from the drawer.
+The Powder Toy, older Steam shortcuts, the explicit Desktop option and the full
+Linux game library prompt before opening Desktop.
+The 33 ordinary applications shipped in Home each have a separate launch path.
+Pins and search results use the same routing as the drawer. A missing dependency
+or failed app never triggers an automatic launch of X11.
+An explicit long-press choice or manual fallback can also open it. For an
+app launched inside Desktop, Home creates a single-use in-process ticket for the
+selected ID. Only after the X11 handover succeeds, the host redeems it and
+atomically writes the ID to `<prefix>/tmp/omarchy-runtime/open-home-app`.
+A later selection during bootstrap supersedes the first. The watcher claims
+the file by renaming it to `.home-app-<random-token>`. Only that token appears
+in the fixed helper invocation. A live Hyprland monitor permits dispatch after
+the host readiness fallback. The helper resolves ordinary IDs against GIO.
+The exported bootstrap never accepts a desktop ID or command from another app.
+
+**Steam Library in the Home preview.** The internal Android library can
+also issue `steam-library`, `steam-downloads`, `steam-properties:<appid>`
+or `steam-install:<appid>`
+through the same private ticket. Only a canonical decimal app ID in
+1..4294967295 is valid. Desktop alone maps these actions to fixed Steam
+links. It reuses the managed client, update loop and single-client lock.
+This review path leaves confirmation, sign-in and the queue with Steam. No
+guest-provided text, paths or URLs are used to construct a command.
+
+**Starting Steam from Android in Home Preview 11.9.** For a managed
+client, **Start Steam** on Downloads or on an eligible cached title starts
+a connection. Cancelling before this tap leaves the client and Desktop
+alone. Starting Steam may resume its existing downloads.
+
+If Desktop is closed, Home issues a one-use in-process ticket for the
+session only. The exported bootstrap receives only an opaque token. It
+starts the usual X server and guest, waits for readiness and completes
+the ticket before returning to Android without opening the X11 activity.
+The ticket cannot be published as a guest action. A superseding Home
+selection or a cancelled bootstrap cannot complete the original ticket.
+
+In the foreground Android refreshes the catalogue and Steam titles. For
+a game, it requires a new revision, the same display nickname, the same
+cached game ID and title, and no existing install, transfer or setup.
+A nickname cannot establish account identity. This step gives no
+permission to download a game. If the managed client is closed, Android
+can publish `steam-library` once through `open-home-app`. It waits for
+`controlReady` and stops the attempt after 120 seconds. If the observed
+client releases the launch lock before becoming ready, Android ends the
+attempt and offers a manual retry. **Stop waiting**
+leaves any started processes running. The attempt survives a display
+change in memory only. It never retries startup or submits an install.
+
+A separate Android dialog shows the last profile nickname and asks the
+user to confirm the download using the current scan. Android rechecks
+the revision, profile, game and queue at confirmation. The guest still
+checks the numeric profile and exact revision when forwarding the command.
+**Review in Steam** remains an explicit desktop handoff.
+
+**Home Preview 11.7 native requests.** After a foreground sync with a
+running client, an explicit Android tap can publish a separate private
+`steam-control` file by atomic rename. The wire format is 32 random lowercase
+hex digits, one space, and exactly one of `pause`, `resume` or
+`install:<appid>:<revision>`. There is no launch intent for these requests.
+The Home watcher only invokes the fixed `complete/steam_control.py` helper.
+It claims the request by rename under a nonblocking lock and reads at most
+96 bytes, rejecting links and nonregular files. It requires a managed client,
+a held wrapper lock, the client readiness checks below and a request
+no older than 12 seconds. It never writes the FIFO. It starts a
+second invocation with fixed arguments only, without retries or bootstrap.
+
+- Pause and resume request `+app_download_enable 0` or `1` for the entire queue.
+- Android confirms a default-library download before requesting `+app_install`
+  with one canonical app ID. The guest checks the profile, revision, title
+  membership and absence of an existing app manifest. The guest also
+  rejects a title already in active or stalled setup, including one queued
+  between the Android review and the final tap. A title is never a licence.
+  Steam alone decides eligibility and handles any additional prompts.
+- `steam-control-result` contains only the request `tag` and boolean `sent`.
+  A matching positive receipt means the forwarding invocation returned zero.
+  It cannot change game state. Android stops waiting after 22 seconds and
+  never replays commands. A command receipt does not confirm a transfer.
+  Per-game pause, resume, queue ordering and alternative install destinations
+  remain in Steam.
+
+The separate `steam-setup-ge` action takes no arguments. The Home UI requires
+confirmation of the 683 MB tool setup and 4 GB space requirement. An active
+Desktop can receive this fixed action directly through `open-home-app` without
+switching foreground apps. A cold Desktop uses the private Home ticket.
+Only a managed client is eligible. The guest serializes the pinned installer
+with a nonblocking runtime lock in `.omdroid-ge-setup`. A completed install
+while Steam is running creates `.omdroid-ge-restart`. A fresh client clears
+this flag and replaces `.omdroid-steam-start` to date its own session.
+Android never changes the selected compatibility tool.
+
+While the library or game details are visible and Desktop is running, Android creates
+`refresh-steam-shelf` in the session runtime and optionally creates
+`refresh-steam-titles` first on open or a manual refresh. The watcher
+dispatches the fixed `complete/steam_sync.py` command at most once per
+five seconds while requested. The worker serializes scans, publishes by
+atomic rename and clears the markers. No desktop is started for a poll.
+The status and title snapshots are regular, private files. The same
+runtime wipe as other Home requests removes them before the next session.
+
+- `steam-shelf.json` is bounded to 384 KiB. Version 1 carries managed and
+  running flags, the last profile display nickname or null, an optional
+  random revision and up to 512 download records. The client lock indicates
+  startup or operation, never account authentication. Preview 11.9 requires
+  the boolean `controlReady` to be true before enabling native requests.
+  The guest checks the display, managed client, lock, links, regular
+  launch stamp and command FIFO. The FIFO may survive a restart and must
+  not have a future timestamp. The guest never opens it. Steam must refresh
+  its regular `steam.pid` file between the launch and scan. The guest reads
+  only a decimal PID of up to ten digits with an optional newline and checks
+  for a live `steam` process with a direct live `steamwebhelper` child.
+  The updater alone creates the PID file and pipe before verification ends.
+  During forwarding, the
+  request timestamp replaces the scan time as the upper bound. Android treats
+  missing, malformed and closed-client reports as unavailable. The guest
+  repeats the checks when forwarding. Readiness cannot prove sign-in.
+  Download records carry a decimal string ID, name, phase, done and total. A zero total means
+  unknown. Checkpoints come from the ACF manifest. Installing uses staging
+  counts and verifying is indeterminate.
+  In Home Preview 11.10 the guest can refine ambiguous manifest flags 2
+  and 1026 using an explicit event for that app in the current managed
+  Steam launch. A complete content log tail of up to 256 KiB must include
+  the client version boundary. Phase hints expire after 90 seconds. They
+  select an existing phase and never provide a byte count or grant Play.
+  The saved transfer checkpoint stays intact, except that a verification
+  phase reports zero for both counters. The FEX tool (3127680) is excluded
+  from manifest-derived games and downloads.
+  Preview 11.7 can add a client-wide `rateKbps` and `rateAt` (Unix seconds)
+  from a positive Steam download rate reported within 90 seconds. A downloading
+  row may carry `growthBps` (disk bytes per second) and `observedAt` (Unix
+  seconds). The guest compares file length and allocated blocks on the same
+  staging files across polls 2–20 seconds apart. Sampling is capped at four
+  titles, 4,096 entries, 64 recent files per title and a shared 250 ms walk
+  budget. Only numbers cross to Android. No file contents are sampled. Disk
+  growth expires after 20 seconds and never contributes to a percentage.
+  Both rates require a live, synced Desktop and Steam.
+  Optional fields in Preview 11.6 are `ge` (missing, installing, failed,
+  restart or ready), `setup` (up to 32 objects with a canonical string
+  `id`, `phase` preparing or stalled, and `tool` standard, arm64 or other)
+  and `previous` (up to 32 app ID strings). A bounded read of the last
+  256 KiB of Steam’s content log pairs an explicit queue entry with a
+  missing dependency in the same launch. 90 seconds of log inactivity
+  can flag stalled setup. The live hint expires after 30 minutes. An old
+  standard Proton warning can be shown for a matching cached profile game
+  from the preceding launch for up to 24 hours. An existing manifest suppresses
+  these hints. No log lines, private paths or command strings cross the bridge.
+  Android separately remembers up to 12 pending install IDs for 15 minutes in
+  process memory. No tap, hint or elapsed timeout triggers a retry or grants Play.
+- `steam-titles.json` is bounded to 9 MiB. Only a matching 32-character
+  lowercase hex revision can supply its game ID to name map, capped at
+  20,000. The guest chooses one unambiguous most-recent user or a sole
+  user lacking the flag from `config/loginusers.vdf`. It joins that
+  profile's `userdata/<account>/config/librarycache/*.json` filenames,
+  positive play history in `config/localconfig.vdf` and user-tagged games
+  in `7/remote/sharedconfig.vdf` with game entries in appinfo v40, v41 or
+  the v42 shards. Only game IDs are retained from the two profile files,
+  limited to 8 MiB each. No JSON contents or account credentials are used. A guest-only scan
+  record remembers the numeric profile and revision for progress polls.
+  A profile change invalidates the previous titles. Shared installs
+  remain device-wide. Neither snapshot can authorize Direct Play.
+
+A managed, fully installed Steam game may have a `steamId` string, including
+when a Steam shortcut supplies its icon. This is a canonical nonzero decimal
+32-bit unsigned app ID. Its optional `steamBytes` reports positive
+`SizeOnDisk` from that manifest. For existing library rows only, Android
+can look up artwork in the selected guest's Steam `appcache/librarycache`
+using the canonical ID. Artwork is display-only. No network request or
+membership inference is made. Home rechecks the selected entry and ID against the
+local catalogue. Play uses the existing private single-use ticket. The file
+payload is `play:<appid>:<32 lowercase hex digits>:<auto|30|60>:<off|hud>`.
+Omitting both options means game defaults. No app name, launch string or
+account information crosses this channel. An empty `refresh-home-games`
+marker requests a catalogue refresh while Desktop is running. Publication
+clears the marker. Retries of the explicit trigger are rate limited.
+
+Only the desktop helper accepts direct play. It checks the managed client and
+installed app manifest before running `steam_arm64.py --direct`, which checks
+them again. The existing updater lock and active-client command pipe checks
+remain in effect. The client uses silent mode with the numeric game link.
+The explicit Steam Client action can ask an already running client to open
+Big Picture. Neither path writes the Steam command pipe itself.
+
+One observer holds the direct play lock in the session runtime. It publishes
+a short phase to `steam-direct-<tag>` by atomic replacement. Android bounds
+reads to 32 bytes and never follows links. Only `running` followed by
+`closed` can return a focused local display to Home. The observer distinguishes
+`waiting`, `prompt`, `transition`, `missing`, `busy`, `timeout`, `unavailable`,
+`failed` and `detached`. The host can create `steam-detach-<tag>` to stop
+observing without terminating any process. Leaving the game for another
+Android app never forces a task switch. The observer sends no window titles or account data
+to Android. Session preparation removes all these files.
+
+Optional DXVK choices are written to `omdroid-game-profile` as a bounded,
+per-session `<appid>:<auto|30|60>:<off|hud>` record. The Omdroid GE-Proton
+launcher checks the app ID and preserves explicit environment overrides.
+The observer removes the record when it stops. A direct launch may atomically
+refresh a known unmodified managed launcher. It never installs GE-Proton,
+replaces a custom wrapper, selects a compatibility tool or edits game files.
+
+The fixed `steam-arm64` request is accepted only for Desktop, after a separate
+Home confirmation. It opens `complete/steam_arm64.py` in a guest terminal.
+It carries no URL, account data, app ID or command parameters. The managed
+client revalidates game manifests before deriving a numeric run link for
+installed games. No Steam session data goes into the Home catalogue.
+Preview 11 uses a process-scoped IPC helper on kernels without SysV support
+and adds the Linux ARM64 SDK link without overwriting existing entries.
+The Desktop Games installer offers GE-Proton separately. It stages a verified
+AArch64 release and registers a compatibility tool in the managed Steam root.
+Selecting a tool for a title stays inside Steam. Android never passes a game
+executable, prefix, URL or command line to the compatibility tool.
+The built-in `vector-run` opens the bundled Qt game. Three other fixed IDs,
+`steam-1148350-auto`, `steam-1148350-software` and `steam-1148350-gles2`, invoke
+`complete/steam_play.py` with the literal value `auto`, `software` or `opengles2`.
+These IDs are allowed only for Desktop requests and cannot be supplied by a
+catalogue entry. Android prompts before sending one. The desktop Games library
+offers the same Auto option.
+
+[Local play](steam-play.md) downloads The Powder Toy's standalone Steam build
+and its private dependencies on demand. The helper atomically publishes
+`$XDG_RUNTIME_DIR/steam-play.json`. On resume with a running Desktop, Home reads
+at most 2 KiB from a regular file with no symlinks. For appid `1148350` it maps
+the phases `setup`, `starting`, `running`, `closed` and `failed`, and optional
+renderer `profile` (`software` or `opengles2`), to fixed status text. Session
+preparation clears the report. The confirmed renderer and saves persist
+separately under `~/.local/share/omdroid/games/1148350/`.
+
+The twelve fixed browser IDs map to Android-owned browser destinations.
+HomeWebApps matches the eleven web shortcuts to their original HTTPS URLs and
+maps chromium.desktop to the Android browser launcher. A private document
+identified by `omdroid://web/<ID>` requests a Custom Tab. The browser controls
+authentication, navigation and tab placement. A regular tab requires a prompt
+if Custom Tabs are unavailable. A guest name, icon or command cannot specify a URL.
+
+For [standalone windows](home-wayland.md), a private Android document activity
+starts a Wayland server per desktop ID. The task owns its foreground service
+client. `HomeWindowService` acquires the shared preparation gate, starts a
+private D-Bus session via `/usr/bin/dbus-run-session -- /usr/bin/bash /etc/phoshdroid/complete/home-window.sh ID`.
+The ID is one argument. Home reserves `vector-run.desktop` for the built-in
+game and keeps the previous `vector-run` pin and Desktop ticket ID. The
+`window` catalogue hint identifies ten optimized stock commands. Ordinary
+installed apps also use the window service without this hint.
+Only these private PRoot sessions bind `/dev/null`
+over `/usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service` to avoid
+starting unusable portal services. The helper uses a fixed argument list for
+known stock entries after checking desktop file hashes, XDG precedence and
+executable identity. Overrides and changed entries go through
+`home-app.py --window ID` for registry and visibility checks. Unknown IDs fail
+closed. GIO resolves launch arguments and terminal entries use Foot.
+The client stays inside its own D-Bus session until exit.
+
+Android asks the user to choose a file before starting imv, omaview, mpv,
+omasnap or omacut. The host copies up to 256 MiB into a new mode 0400 file
+at `$XDG_RUNTIME_DIR/input` in the private window runtime. The guest receives
+no provider URI or original filename. The helper detects the content and can
+add a known image suffix. Runtime cleanup removes the copy. The apps share a
+Linux account and user data. Per-window sessions do not provide separate UIDs.
+
+The helper reports pre-frame failures with exit statuses 72 (missing Docker
+client or service), 73 (missing V4L2 device), 74 (unsupported launch), 75
+(missing input) and 76 (unknown or hidden entry). Android interprets only
+the statuses that apply to that app and shows no guest stderr.
+
+A new task can share the same
+guest home as existing windows, Desktop, Agent and Terminal. A reset must
+wait for the last client to exit. The desktop remains available from Home and
+from each eligible app’s long-press menu.
+
+### Web links in the Android Home preview
+
+Home settings → **Web links** offers two independent switches. Both default
+to off. Apply saves them for this installation, outside layout backups.
+Home's twelve fixed Android browser shortcuts keep their original destinations.
+
+* **Receive links in Omarchy** enables the otherwise disabled Open in Omarchy
+  activity. Android can offer it for HTTP(S) VIEW intents and text/plain SEND
+  shares containing a single web address. Share works without changing the
+  default browser. The user must confirm the destination before starting or
+  resuming Desktop. Chromium runs without its browser sandbox under PRoot.
+  Cancel leaves the desktop alone.
+* **Open Linux links in Android** takes effect when starting Desktop, a Linux
+  app window or Phone Terminal. Reopen the session after turning it on.
+  Turning it off also stops Android launches from existing sessions. Only the
+  focused, unlocked Linux activity can launch a browser or supported Android
+  app. Android defaults are unchanged. Omdroid excludes itself when offering
+  external apps. Links followed inside a browser tab or by an app with its
+  own internal viewer stay there.
+
+The host validates an absolute HTTP(S) URI with a host and no credentials,
+whitespace or control characters. The limit is 8192 UTF-8 bytes. The first inbound handover or a
+client starting with outbound routing enabled creates a random abstract Unix
+socket. Its name lives in
+`$XDG_RUNTIME_DIR/omdroid-web`. The listener checks the Android UID of every
+peer. Each request uses a new connection and a 32-bit big-endian length.
+Closing the session shuts down the listener.
+
+A nonzero length precedes one outgoing web address. The listener replies with
+one byte, 1 for an Android launch or 0 to use the Linux browser. The guest
+does not retry an ambiguous timeout. With `omdroid-web-out` present, a runtime
+PATH directory supplies `xdg-open` and `omarchy-launch-browser`. Private and
+multi-argument browser launches and local file opens pass through unchanged.
+For GIO, the guest adds symlinks for `hyprland-mimeapps.list` and the hidden
+`omarchy-browser.desktop` only in vacant slots. It removes only its own links
+on the next launch with the option off. The ordinary `mimeapps.list` remains
+untouched. Existing custom handlers can take precedence.
+
+An incoming address stays in Android memory behind one opaque ticket for up
+to five minutes during startup. Successful X11 handover redeems the ticket
+and creates the empty `open-web-link` trigger in the desktop runtime. The
+watcher removes it and asks Hyprland to run a fixed command,
+`python3 /etc/phoshdroid/complete/web-links.py --receive`. A zero-length
+request from that desktop can collect the address once within 30 seconds as
+a length-prefixed UTF-8 reply. The helper passes it as one argument directly
+to `/usr/share/omarchy/bin/omarchy-launch-browser`, bypassing PATH routing.
+The bridge never embeds the URL in Lua, shell source, a request file or a log.
+If a link is pending, the user gets a message instead of overwriting it.
+
+Run `python3 -B docs/omarchy/tools/test_web_links.py -v` on Linux with GIO
+and xdg-utils, plus the normal Android unit tests with `-PhomePreview=true`.
+
+### Workspace actions
+
+The **Workspace** action in the desktop notification, the **Omdroid Workspace**
+Linux app and the Android long-press menu open a chooser. The chooser can start
+Terminal, Agent or Desktop independently. In **Games → Controller**, select a layout for
+a controller paired in Android. The layout starts off and lasts for the Android
+process. Both the X11 window and filtered key path use the same mapping while
+Desktop has focus. Changing layouts, leaving Desktop or losing focus releases
+all keys and mouse buttons and stops the pointer. Disconnecting a controller
+releases its controls. Games receive keyboard and mouse events. Games requiring
+Steam Input or a physical gamepad need a separate input path.
+
+* **Arrows** maps the left stick and D-pad to arrows, A to Enter, B to Escape,
+  X to Space and Start to P.
+* **WASD** maps the left stick to WASD, D-pad to arrows and right stick to the
+  mouse. RT or RB clicks and LT or LB right-clicks. A, B, X and Y send Space,
+  Escape, R and E respectively. L3 and R3 send Shift and C. Start sends Enter
+  and Select sends Tab.
+
+**Omdroid Games** runs as a Linux GTK application in the current desktop,
+with a bundled Qt Quick game and entries that GIO marks visible and categorizes
+as Game. GIO launches the selected entry. The overlay owns launchers only
+when their links point to its own files. The Android Games action starts or
+resumes Desktop, then creates an empty `open-games` file in the desktop
+runtime directory on handover. After readiness the monitor watcher removes
+the trigger and asks Hyprland to launch the fixed Games command once.
+No file contents, paths or arguments are taken from the request. Session
+preparation clears stale triggers. The Linux app menu works independently
+of this request. `OMDROID_COMPLETE_GAMES=0` and
+`OMDROID_COMPLETE_WORKSPACE=0` disable the two managed desktop shortcuts.
 
 Desktop, Agent and Phone Terminal have separate foreground service lifetimes.
 `WorkspaceResources.preparation` serializes first extraction and overlay selection
@@ -100,6 +491,7 @@ Each binds a different private directory under `<prefix>/tmp` at
 | Desktop | `omarchy-runtime` | Wayland, shell readiness, plugins and IME |
 | Agent | `omdroid-agent` | Proxy, llama-server and one-time run credential |
 | Terminal | `omdroid-terminal` | Private PTY attachment socket |
+| Home window | `home-<16 hex digits>` | Private `wayland-0` socket and per-client D-Bus |
 | Broker | `omdroid-work` | Workspace broker key |
 
 `TerminalService` owns a Termux emulator and a foreground PRoot shell.
@@ -135,7 +527,10 @@ Android process death ends both kinds of shell and never replays commands.
    the ready/resize watcher and the text-focus sensor (section 15), exec
    `dbus-run-session ... cage -- session-child.sh`.
 4. Guest `session-child.sh`: wait (bounded, no fixed sleep) until cage's window equals the X root,
-   then exec Hyprland. Hyprland's own config starts the shell.
+   then start Hyprland. When cage skips a lower X display number, the guest
+   reserves that number in its private tmp directory if the abstract socket
+   is already bound. Hyprland chooses its own free display. Its config
+   starts the shell.
 5. Guest watcher: write the ready marker; afterwards keep the layers in step with the monitor.
 6. Host: on the marker (or the fallback), bring `com.termux.x11.MainActivity` forward with the
    same padding it used for the prediction (extras `phoshdroid_top_padding_px` = 0,
@@ -499,7 +894,7 @@ The guest cannot end, restart or leave its own session in a way the host underst
 reach Android at all, so Omarchy's Logout, Reboot, Shutdown, Suspend and Lock (all of which need
 systemd or `uwsm`, absent here) are mapped onto one request channel.
 
-- **Request.** `omdroid-session <stop|restart|shutdown|home>` (guest `/etc/phoshdroid/complete/bin`,
+- **Request.** `omdroid-session <stop|restart|shutdown|home|workspace>` (guest `/etc/phoshdroid/complete/bin`,
   linked as `/usr/local/bin/omdroid-session`) writes one line, `<action> <unix-seconds>`, to
   `/tmp/omdroid-host/request` (host `<prefix>/tmp/omdroid-host/request`) by temp name plus rename. For
   `stop`, `restart` and `shutdown` it first closes the windows (`omarchy-hyprland-window-close-all`, as
@@ -509,9 +904,11 @@ systemd or `uwsm`, absent here) are mapped onto one request channel.
   notification and exits 1, so nothing fails silently) and acts. `SessionRequest.parse` drops an unknown
   action and any stamp more than 30 s from the host clock, so a leftover file cannot end a new session.
   A request is ignored when no session is running.
+- **Workspace.** `workspace` opens the chooser only if the desktop window has
+  focus. It leaves windows and jobs running. The user chooses the next action.
 - **Actions.** `stop` (Logout): end the guest, show the session-ended screen (exit 0). `restart`
   (Reboot): end the guest, then the launcher starts a fresh session (`session_restart` extra, the START
-  path of `LaunchDecision`). `shutdown` closes Desktop and returns to the phone when
+  path of `LaunchDecision`). `shutdown` closes Desktop and opens the workspace chooser when
   other jobs remain. With no phone jobs it removes the app tasks. `home` (Suspend, Lock): the Android home screen comes up, the session keeps
   running; Android owns locking and sleeping. None of them retries (`SessionExit.shouldRetry` is not
   consulted for a requested end). The guest ends itself once the host has acknowledged: `omdroid-session` calls Hyprland's exit dispatcher (`hyprctl dispatch 'hl.dsp.exit()'`; the orderly path; SIGTERM only when that fails. Hyprland also segfaults at exit now and then on either path, which the launcher reports as exit 139 on an exit from inside, see `r11-completeness.md`) and its own proot exits. It leaves the broker to the workspace. The host waits 10 s for the guest process to die, and only then signals it (SIGTERM, then SIGKILL, 3 s each): on the device a signal to the session proot did not end the guest, and the broker proot outlived SIGKILL. A request is finished exactly once, by the monitor thread or by the request thread, whichever sees the exit first. `OMDROID_SESSION_END=term` (session.env) skips the dispatcher. Log lines (tag `Phoshdroid`): `session: request <ACTION>`,
@@ -651,12 +1048,17 @@ after the quick-settings sheet dismisses itself, honouring the existing hardware
 suppression rule.
 
 **Audio output.** ProotService owns one native PulseAudio child, started through
-Android's linker with the bundled AAudio sink and a native protocol listener on
-127.0.0.1:4715. It stays in the foreground of that child process and is terminated
-with the session; a missing payload or failed bind is logged without stopping the
-desktop. Runtime, state and logs live in the app-private `files/audio` directory,
-outside the guest's shared tmp. The prefix payload must include PulseAudio and its
-AAudio/native-protocol modules; the bootstrap builder requests that package.
+Android's linker with a native protocol listener on 127.0.0.1:4715. The Home
+preview uses the bundled OpenSL ES sink at 48 kHz with a 20 ms buffer setting.
+It retains the name `AAudio_sink` for guest commands. After five seconds with no
+active audio, PulseAudio suspends the player and keeps the listener available.
+A client that continues streaming silence can keep the player active. Older
+prefixes missing either the OpenSL ES or idle module retain the previous AAudio
+behavior. The desktop stop waits off the main thread for the owned child to exit
+before a restart. A missing payload or failed bind is logged without stopping
+the desktop. Runtime, state and logs live in the app-private `files/audio`
+directory, outside the guest's shared tmp. The bootstrap builder requests
+PulseAudio including the native protocol and the fallback AAudio module.
 
 The guest exports PULSE_SERVER and installs `omarchy-proot-audio` on the shell's
 PATH. The desktop panel's existing status/volume/mute calls read Android's fresh

@@ -3,6 +3,7 @@ package com.phoshdroid.app.proot
 import android.content.Context
 import android.os.FileObserver
 import android.util.Log
+import com.phoshdroid.app.WebLinkBridge
 import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.launch.RootBrokerPolicy
 import com.phoshdroid.app.launch.SessionKind
@@ -17,6 +18,10 @@ import java.nio.file.attribute.PosixFilePermissions
 internal object WorkspaceResources {
     val preparation = Mutex()
     private val owners = mutableMapOf<Any, File>()
+    private val links = mutableMapOf<Any, WebLinkBridge>()
+
+    @Synchronized fun wakeBrowser() = links.values.firstNotNullOfOrNull { it.wake() }
+
     // Only the application context is stored and the last detach unregisters callbacks.
     @android.annotation.SuppressLint("StaticFieldLeak")
     private var environment: GuestEnvironmentSync? = null
@@ -31,7 +36,8 @@ internal object WorkspaceResources {
     val attached get() = synchronized(this) { owners.isNotEmpty() }
 
     @Synchronized
-    fun attach(context: Context, owner: Any, client: ProotCommandBuilder, share: Boolean, eager: Boolean) {
+    fun attach(context: Context, owner: Any, client: ProotCommandBuilder, share: Boolean, eager: Boolean,
+               windowId: String? = null) {
         if (owner in owners) return
         val app = context.applicationContext
         val guest = GuestRuntimeAccess.selectedRoot(app)
@@ -69,6 +75,13 @@ internal object WorkspaceResources {
         // Same secret in each private runtime. Recreating a client directory never
         // removes the broker's own token or changes a pending approval.
         RootBrokerAuth.installToken(File(client.runtimeDir), checkNotNull(token))
+        if (app.packageName == "com.phoshdroid.home" && File(client.runtimeDir).name != "omdroid-agent") {
+            val bridge = WebLinkBridge(app, File(client.runtimeDir), windowId)
+            runCatching { bridge.start() }.onSuccess { links[owner] = bridge }.onFailure {
+                bridge.close()
+                Log.w("Omdroid", "Web links unavailable for this session")
+            }
+        }
         if (eager) wake(directory)
     }
 
@@ -102,6 +115,7 @@ internal object WorkspaceResources {
     @Synchronized
     fun detach(context: Context, owner: Any) {
         val runtime = owners.remove(owner) ?: return
+        links.remove(owner)?.close()
         RootBrokerAuth.clearToken(runtime)
         if (owners.isNotEmpty()) return
         RootBrokerAuth.clearToken(File(context.filesDir, "usr/tmp/omdroid-work"))

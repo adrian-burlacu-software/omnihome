@@ -23,6 +23,7 @@ class ProotCommandBuilder(
     private val filesDir: String? = null,
     private val runtimeName: String = "omarchy-runtime",
     private val joining: Boolean = false,
+    private val homeLauncher: Boolean = false,
 ) {
     private val prootPath = "$nativeLibDir/libproot.so"
     private val rootfsDir get() = "$prefixDir/var/lib/proot-distro/installed-rootfs/$distroName"
@@ -47,6 +48,22 @@ class ProotCommandBuilder(
             program = listOf("/bin/bash", startupScript),
             bindSdcard = bindSdcard,
         )
+
+    internal fun buildWindowCommand(id: String, bindSdcard: Boolean = false): List<String> {
+        require(WINDOW_ID.matches(id)) { "Invalid Linux app ID" }
+        return buildCommand(
+            identityArgs = listOf("-i", "1000:1000"),
+            workDir = "/home/omarchy",
+            program = listOf(
+                "/usr/bin/dbus-run-session", "--", "/usr/bin/bash",
+                "/etc/phoshdroid/complete/home-window.sh", id,
+            ),
+            bindSdcard = bindSdcard,
+            // A private Wayland task has neither Desktop's portal backend nor a FUSE mount.
+            // Avoid starting that service tree on every GTK launch. Keep dconf and AT-SPI.
+            extraBinds = listOf("-b", "/dev/null:/usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service"),
+        )
+    }
 
     /** Last storage report produced by [prepareHeadlessStorage] or [buildHeadlessCommand]. */
     @Volatile
@@ -250,6 +267,7 @@ class ProotCommandBuilder(
                 // proot's ELF loader — must be executable (in nativeLibDir)
                 "PROOT_LOADER" to "$nativeLibDir/libproot-loader.so",
             )
+        if (homeLauncher) env["OMDROID_HOME"] = "1"
         if (joining) env["OMDROID_ATTACH"] = "1"
         env.putAll(gpuEnvironment(gpu, mesa))
         env["OMDROID_GPU"] = gpu.value
@@ -286,7 +304,24 @@ class ProotCommandBuilder(
         bindSdcard: Boolean = false,
         gpu: GpuMode = GpuMode.KGSL,
         gpuSource: String = GpuModeRule.SOURCE_SETTING,
-    ): Map<String, String> {
+    ): Map<String, String> = buildClientEnvironment(bindSdcard, gpu, gpuSource).apply {
+        val endpoints = com.phoshdroid.app.ai.TensorFoldEndpoints
+        put("OMDROID_PROXY_PORT", endpoints.proxyPort.toString())
+        put("OMDROID_ENGINE_PORT", endpoints.enginePort.toString())
+    }
+
+    /** The Android compositor consumes shared memory buffers, with one private socket per app. */
+    internal fun buildWindowEnvironment(bindSdcard: Boolean = false): Map<String, String> =
+        buildClientEnvironment(bindSdcard, GpuMode.SOFTWARE, GpuModeRule.SOURCE_SETTING).apply {
+            put("WAYLAND_DISPLAY", WINDOW_SOCKET)
+            put("XDG_SESSION_TYPE", "wayland")
+        }
+
+    private fun buildClientEnvironment(
+        bindSdcard: Boolean,
+        gpu: GpuMode,
+        gpuSource: String,
+    ): MutableMap<String, String> {
         val mesa = "/opt/omarchy-android/mesa"
         val env =
             mutableMapOf(
@@ -307,9 +342,6 @@ class ProotCommandBuilder(
                 "PROOT_LOADER" to "$nativeLibDir/libproot-loader.so",
             )
         env["PROOT_L2S_DIR"] = ProotLinkStorage.directory(File(rootfsDir)).path
-        val endpoints = com.phoshdroid.app.ai.TensorFoldEndpoints
-        env["OMDROID_PROXY_PORT"] = endpoints.proxyPort.toString()
-        env["OMDROID_ENGINE_PORT"] = endpoints.enginePort.toString()
         if (joining) env["OMDROID_ATTACH"] = "1"
         env.putAll(gpuEnvironment(gpu, mesa) - "HYPRLAND_ANDROID_DMABUF")
         env["OMDROID_GPU"] = gpu.value
@@ -354,6 +386,9 @@ class ProotCommandBuilder(
         }
 
     companion object {
+        internal const val WINDOW_SOCKET = "wayland-0"
+        internal val WINDOW_ID = Regex("""[A-Za-z0-9_+.-]{1,180}\.desktop""")
+
         /** The broker the rootfs overlay installs; ProotService runs it as the root proot's program. */
         const val BROKER_SCRIPT = "/etc/phoshdroid/omdroid-rootd.py"
 

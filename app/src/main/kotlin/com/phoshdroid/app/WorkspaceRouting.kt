@@ -28,8 +28,7 @@ import java.lang.ref.WeakReference
 class WorkspaceEntryActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val target = if (WorkspaceRouting.phone(this)) TensorFoldActivity::class.java else LauncherActivity::class.java
-        startActivity(Intent(this, target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        WorkspaceRouting.desktop(this)
         finish()
     }
 }
@@ -39,13 +38,54 @@ class WorkspaceEntryActivity : Activity() {
 internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
     private val handler = Handler(Looper.getMainLooper())
     private var foreground = WeakReference<Activity>(null)
+    fun linkSource(runtime: String, windowId: String?): Activity? {
+        val activity = foreground.get() ?: return null
+        if (!activity.hasWindowFocus() || activity.isFinishing || activity.isDestroyed ||
+            activity.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return null
+        return when {
+            runtime == "omarchy-runtime" && activity is MainActivity -> activity
+            runtime == "omdroid-terminal" && activity is WorkspaceTerminalActivity -> activity
+            windowId != null && activity is HomeWindowActivity &&
+                HomeWindowTasks.live.taskFor(windowId) == activity.taskId -> activity
+            else -> null
+        }
+    }
+
     private val activation = DockActivation()
     private const val OFFER = 81
+    const val GAMES = "com.phoshdroid.app.GAMES"
+
+    const val HOME_TICKET = "com.phoshdroid.app.HOME_TICKET"
+
+    fun play(activity: Activity, item: HomeItem) {
+        val appId = requireNotNull(item.steamId)
+        require(item.steam && item.route == HomeRoute.CONFIRM_DESKTOP && DirectGame.validAppId(appId))
+        val game = DirectGame(appId, item.name, GameGraphics.read(activity, appId))
+        startSelection(activity, HomeLibrary.request(game))
+    }
+
+    fun desktopApp(activity: Activity, id: String) = startSelection(activity, HomeLibrary.request(id))
+
+    fun startSession(activity: Activity, session: HomeLibrary.Session) =
+        startSelection(activity, HomeLibrary.request(session))
+
+    private fun startSelection(activity: Activity, ticket: String) {
+        activity.startActivity(Intent(activity, LauncherActivity::class.java)
+            .setAction(Intent.ACTION_MAIN)
+            .putExtra(HOME_TICKET, ticket)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    fun desktop(activity: Activity, games: Boolean = false) {
+        activity.startActivity(Intent(activity, LauncherActivity::class.java)
+            .setAction(if (games) GAMES else Intent.ACTION_MAIN)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
     private var requestedMode: String? = null
     private var sequence = 0
     private var widthDp = 0
     private val fold get() = WorkspacePolicy.fold(Build.MODEL)
-    fun phone(context: Context) = WorkspacePolicy.phoneFirst(fold, context.applicationContext.resources.configuration.smallestScreenWidthDp)
+    fun phone(context: Context) = WorkspacePolicy.phoneLayout(fold, context.applicationContext.resources.configuration.smallestScreenWidthDp)
     private fun prefs(context: Context) = context.getSharedPreferences("workspace", Context.MODE_PRIVATE)
     fun auto(context: Context) = prefs(context).getBoolean("auto", true)
     fun setAuto(context: Context, value: Boolean) {
@@ -185,6 +225,7 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityResumed(activity: Activity) {
         foreground = WeakReference(activity)
+        if (activity is MainActivity) DirectPlay.resume(activity)
         if (activity is TensorFoldActivity || activity is WorkspaceTerminalActivity || activity is MainActivity) {
             handler.postDelayed({
                 if (foreground.get() === activity) evaluate(activity, DockStatusReader.read(activity))
@@ -192,9 +233,13 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
         }
     }
     override fun onActivityPaused(activity: Activity) {
+        if (activity is MainActivity) DirectPlay.pause(activity)
         if (foreground.get() === activity) foreground.clear()
     }
     override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+    override fun onActivityPostCreated(activity: Activity, state: Bundle?) {
+        if (activity is MainActivity) DesktopController.install(activity)
+    }
     override fun onActivityStarted(activity: Activity) = Unit
     override fun onActivityStopped(activity: Activity) = Unit
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit

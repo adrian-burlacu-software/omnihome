@@ -54,6 +54,13 @@ if read -r fw fh < /tmp/omarchy-fit; then
     export OMARCHY_OUTPUT_WIDTH=$fw OMARCHY_OUTPUT_HEIGHT=$fh
 fi
 
+# A second app can own an abstract X socket without a matching lock
+# in our private /tmp. Keep the displays skipped by cage out of reach
+# of Hyprland if their abstract names are still occupied.
+if [[ ${OMARCHY_PROOT:-} == 1 && ${DISPLAY:-} =~ ^:([2-9]|[1-9][0-9])([.]0)?$ ]]; then
+    python3 /etc/phoshdroid/bin/omdroid-xwayland-locks.py
+fi
+
 HYPRLAND=/opt/omarchy-android/hyprland/bin/Hyprland
 HYPRLAND_CONFIG=/home/omarchy/.config/hypr/hyprland.lua
 

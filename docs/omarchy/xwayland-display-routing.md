@@ -74,3 +74,15 @@ identities, and the checksum-verified XWayland executable-mode preparation used
 by the older-image fixture. The extraction fix in this branch is validated separately.
 These results cover the display/cursor repair on the older runtime; no release
 has been made.
+
+## Concurrent Android apps
+
+Each Omdroid app has its own guest `/tmp`. Abstract X sockets can still be
+in use by another app. When cage chooses a number above 1,
+`session-child.sh` checks the lower numbers before starting Hyprland.
+The helper tries to bind each abstract name without connecting to a server.
+For a conflict it creates a private X lock with the session process ID.
+A stale, ordinary X lock can be reclaimed only if its recorded PID is gone.
+The helper skips live locks, symlinks and malformed files. Standard server
+startup reclaims a reservation when the session ends. The helper leaves
+display 0 alone and never writes a fixed display into the user configuration.

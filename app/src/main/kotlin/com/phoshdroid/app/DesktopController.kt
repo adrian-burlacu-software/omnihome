@@ -1,0 +1,273 @@
+package com.phoshdroid.app
+
+import android.hardware.input.InputManager
+import android.view.Choreographer
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Window
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import com.termux.x11.MainActivity
+import com.termux.x11.input.InputStub
+import kotlin.math.hypot
+
+private fun Int.hasSource(mask: Int) = this and mask == mask
+
+internal fun Int.isControllerSource() =
+    hasSource(InputDevice.SOURCE_GAMEPAD) || hasSource(InputDevice.SOURCE_JOYSTICK)
+
+internal fun isPhysicalController(sources: Int, isVirtual: Boolean) =
+    !isVirtual && sources.isControllerSource()
+
+internal fun InputDevice?.isPhysicalController() =
+    this != null && isPhysicalController(sources, isVirtual)
+
+/** Merge physical buttons, a digital hat and analogue stick without repeating key-downs. */
+internal class ControllerKeys(private val emit: (Int, Boolean) -> Unit) {
+    private val held = mutableMapOf<Pair<Int, Int>, Int>()
+
+    fun button(device: Int, control: Int, key: Int, down: Boolean) {
+        val source = device to control
+        if (down) {
+            if (source in held) return
+            if (key !in held.values) emit(key, true)
+            held[source] = key
+        } else {
+            val previous = held.remove(source) ?: return
+            if (previous !in held.values) emit(previous, false)
+        }
+    }
+
+    fun axis(device: Int, axis: Int, value: Float, negative: Int, positive: Int) {
+        // Negative control IDs keep axes distinct from Android key codes.
+        val low = -2 * axis - 1
+        val high = low - 1
+        val left = value <= if (device to low in held) -0.35f else -0.60f
+        val right = value >= if (device to high in held) 0.35f else 0.60f
+        if (!left) button(device, low, negative, false)
+        if (!right) button(device, high, positive, false)
+        if (left) button(device, low, negative, true)
+        if (right) button(device, high, positive, true)
+    }
+
+    fun release(device: Int? = null) {
+        for ((source, key) in held.toMap()) {
+            if (device == null || device == source.first) button(source.first, source.second, key, false)
+        }
+    }
+}
+
+/** Negative destinations are X mouse buttons, positive ones Android key codes. */
+internal enum class ControllerLayout {
+    OFF, ARROWS, WASD;
+
+    fun button(source: Int, controllerDevice: Boolean, code: Int): Int? {
+        if (this == OFF || !controllerDevice) return null
+        // Some controllers use SOURCE_DPAD for the hat and SOURCE_KEYBOARD
+        // for dedicated pad buttons. Leave ordinary keyboard arrows alone.
+        val padButton = source.hasSource(InputDevice.SOURCE_KEYBOARD) &&
+            code in KeyEvent.KEYCODE_BUTTON_A..KeyEvent.KEYCODE_BUTTON_MODE
+        if (!source.isControllerSource() && !source.hasSource(InputDevice.SOURCE_DPAD) && !padButton) return null
+        return when (code) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> code
+            KeyEvent.KEYCODE_DPAD_CENTER -> KeyEvent.KEYCODE_ENTER
+            KeyEvent.KEYCODE_BUTTON_B -> KeyEvent.KEYCODE_ESCAPE
+            KeyEvent.KEYCODE_BUTTON_A -> if (this == WASD) KeyEvent.KEYCODE_SPACE else KeyEvent.KEYCODE_ENTER
+            KeyEvent.KEYCODE_BUTTON_X -> if (this == WASD) KeyEvent.KEYCODE_R else KeyEvent.KEYCODE_SPACE
+            KeyEvent.KEYCODE_BUTTON_START -> if (this == WASD) KeyEvent.KEYCODE_ENTER else KeyEvent.KEYCODE_P
+            else -> if (this == WASD) when (code) {
+                KeyEvent.KEYCODE_BUTTON_Y -> KeyEvent.KEYCODE_E
+                KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_L2 -> -InputStub.BUTTON_RIGHT
+                KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2 -> -InputStub.BUTTON_LEFT
+                KeyEvent.KEYCODE_BUTTON_THUMBL -> KeyEvent.KEYCODE_SHIFT_LEFT
+                KeyEvent.KEYCODE_BUTTON_THUMBR -> KeyEvent.KEYCODE_C
+                KeyEvent.KEYCODE_BUTTON_SELECT -> KeyEvent.KEYCODE_TAB
+                else -> null
+            } else null
+        }
+    }
+
+    fun axes(keys: ControllerKeys, id: Int, read: (Int) -> Float) {
+        if (this == OFF) return
+        keys.axis(id, MotionEvent.AXIS_HAT_X, read(MotionEvent.AXIS_HAT_X),
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)
+        keys.axis(id, MotionEvent.AXIS_HAT_Y, read(MotionEvent.AXIS_HAT_Y),
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
+        if (this == ARROWS) {
+            keys.axis(id, MotionEvent.AXIS_X, read(MotionEvent.AXIS_X), KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)
+            keys.axis(id, MotionEvent.AXIS_Y, read(MotionEvent.AXIS_Y), KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
+            return
+        }
+        keys.axis(id, MotionEvent.AXIS_X, read(MotionEvent.AXIS_X), KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_D)
+        keys.axis(id, MotionEvent.AXIS_Y, read(MotionEvent.AXIS_Y), KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_S)
+        // Some pads expose both aliases and a digital button for each trigger.
+        fun trigger(axis: Int, alias: Int, button: Int) {
+            val pressure = maxOf(read(axis), read(alias)).coerceIn(0f, 1f)
+            keys.axis(id, axis, pressure, -button, -button)
+        }
+        trigger(MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE, InputStub.BUTTON_RIGHT)
+        trigger(MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS, InputStub.BUTTON_LEFT)
+    }
+}
+
+/** The right stick sends velocity. Keep moving even when Android stops reporting a steady axis. */
+internal class StickPointer {
+    private var owner: Int? = null
+    private var vx = 0f
+    private var vy = 0f
+    val moving get() = owner != null
+
+    fun aim(device: Int, x: Float, y: Float) {
+        val distance = hypot(x, y)
+        if (!distance.isFinite() || distance <= 0.20f) return release(device)
+        val strength = (distance.coerceAtMost(1f) - 0.20f) / 0.80f
+        val speed = strength * strength * 1400f / distance
+        vx = x * speed
+        vy = y * speed
+        owner = device
+    }
+
+    fun advance(seconds: Float, move: (Float, Float) -> Unit) {
+        if (!moving) return
+        val dt = seconds.coerceIn(0f, 0.032f)
+        move(vx * dt, vy * dt)
+    }
+
+    fun release(device: Int? = null) {
+        if (device == null || owner == device) owner = null
+    }
+}
+
+/** Session-only opt-in. Never intercept a keyboard, a mouse, or events in another activity. */
+internal object DesktopController {
+    var layout = ControllerLayout.OFF
+        set(value) {
+            if (field != value) active?.release()
+            field = value
+        }
+
+    private var active: Session? = null
+
+    fun filteredKey(activity: MainActivity, event: KeyEvent): Boolean =
+        active?.takeIf { it.activity === activity }?.button(event) == true
+
+    fun install(activity: MainActivity) {
+        val original = activity.window.callback ?: return
+        val manager = activity.getSystemService(InputManager::class.java) ?: return
+        val session = Session(activity, manager, original)
+        activity.lifecycle.addObserver(session)
+        activity.window.callback = session
+    }
+
+    private class Session(
+        val activity: MainActivity,
+        private val manager: InputManager,
+        private val original: Window.Callback,
+    ) : Window.Callback by original, DefaultLifecycleObserver, InputManager.InputDeviceListener, Choreographer.FrameCallback {
+        private val view get() = activity.lorieView?.takeIf { it.connected() }
+        private val keys = ControllerKeys { key, down ->
+            if (key < 0) view?.sendMouseEvent(0f, 0f, -key, down, true)
+            else view?.sendKeyEvent(0, key, down)
+        }
+        private val pointer = StickPointer()
+        private val choreographer = Choreographer.getInstance()
+        private var previousFrame = 0L
+        private var resumed = false
+        private val capturing get() = active === this && layout != ControllerLayout.OFF &&
+            activity.hasWindowFocus() && view != null
+
+        override fun onInputDeviceAdded(id: Int) = Unit
+        override fun onInputDeviceChanged(id: Int) = release(id)
+        override fun onInputDeviceRemoved(id: Int) = release(id)
+
+        fun release(id: Int? = null) {
+            keys.release(id)
+            pointer.release(id)
+            if (!pointer.moving) {
+                choreographer.removeFrameCallback(this)
+                previousFrame = 0L
+            }
+        }
+
+        private fun focus(hasFocus: Boolean) {
+            if (hasFocus && resumed) {
+                if (active === this) return
+                active?.focus(false)
+                active = this
+                manager.registerInputDeviceListener(this, null)
+            } else if (active === this) {
+                manager.unregisterInputDeviceListener(this)
+                release()
+                active = null
+            }
+        }
+
+        override fun onResume(owner: LifecycleOwner) {
+            resumed = true
+            focus(activity.hasWindowFocus())
+        }
+
+        override fun onPause(owner: LifecycleOwner) {
+            resumed = false
+            focus(false)
+        }
+
+        override fun onWindowFocusChanged(hasFocus: Boolean) {
+            focus(hasFocus)
+            original.onWindowFocusChanged(hasFocus)
+        }
+
+        fun button(event: KeyEvent): Boolean {
+            if (layout == ControllerLayout.OFF || active !== this) return false
+            val key = layout.button(event.source, event.device.isPhysicalController(), event.keyCode) ?: return false
+            if (!capturing) return false
+            keys.button(event.deviceId, event.keyCode, key, event.action == KeyEvent.ACTION_DOWN && !event.isCanceled)
+            return true
+        }
+
+        override fun dispatchKeyEvent(event: KeyEvent) = button(event) || original.dispatchKeyEvent(event)
+
+        override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+            if (!event.source.isControllerSource() || !capturing)
+                return original.dispatchGenericMotionEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                // The device may already have disappeared by the time cancellation arrives.
+                release(event.deviceId)
+                return true
+            }
+            val device = event.device
+            if (event.actionMasked != MotionEvent.ACTION_MOVE || !device.isPhysicalController())
+                return original.dispatchGenericMotionEvent(event)
+            for (i in 0 until event.historySize) {
+                layout.axes(keys, event.deviceId) { event.getHistoricalAxisValue(it, i) }
+            }
+            layout.axes(keys, event.deviceId) { event.getAxisValue(it) }
+            if (layout == ControllerLayout.WASD) {
+                val standard = device?.getMotionRange(MotionEvent.AXIS_Z) != null &&
+                    device.getMotionRange(MotionEvent.AXIS_RZ) != null
+                val moving = pointer.moving
+                pointer.aim(event.deviceId,
+                    event.getAxisValue(if (standard) MotionEvent.AXIS_Z else MotionEvent.AXIS_RX),
+                    event.getAxisValue(if (standard) MotionEvent.AXIS_RZ else MotionEvent.AXIS_RY))
+                if (!moving && pointer.moving) choreographer.postFrameCallback(this)
+                if (moving && !pointer.moving) {
+                    choreographer.removeFrameCallback(this)
+                    previousFrame = 0L
+                }
+            }
+            return true
+        }
+
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!capturing) return release()
+            val dt = if (previousFrame == 0L) 1f / 60f else (frameTimeNanos - previousFrame) / 1e9f
+            previousFrame = frameTimeNanos
+            pointer.advance(dt) { dx, dy ->
+                view?.sendMouseEvent(dx, dy, InputStub.BUTTON_UNDEFINED, false, true)
+            }
+            if (pointer.moving) choreographer.postFrameCallback(this)
+        }
+    }
+}

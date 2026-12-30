@@ -1,0 +1,23 @@
+<resources>
+    <style name="Theme.OmdroidLink" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+    <style name="Theme.OmdroidHome" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">#071720</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="colorPrimary">#65E6C2</item>
+    </style>
+    <string name="app_name">Omdroid Home</string>
+    <string name="desktop_launcher_label">Omarchy Desktop</string>
+    <string name="share_root_title">Omdroid Home</string>
+    <string name="share_root_summary">Linux home in Omdroid Home</string>
+    <string name="key_capture_label">Omdroid Home keyboard capture</string>
+    <string name="notification_title">Omarchy Desktop is running</string>
+    <string name="notification_text">Return to your Linux desktop</string>
+    <string name="tensorfold_launcher_label">Omarchy Agent</string>
+    <string name="tf_notification_title">Omarchy Agent is running</string>
+    <string name="extracting_rootfs">Installing Omarchy…\n\nYou can return to Home and open Android apps during setup.</string>
+</resources>

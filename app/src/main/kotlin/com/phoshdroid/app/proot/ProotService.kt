@@ -20,6 +20,7 @@ import com.phoshdroid.app.LauncherActivity
 import com.phoshdroid.app.PhoshdroidApp
 import com.phoshdroid.app.R
 import com.phoshdroid.app.TensorFoldActivity
+import com.phoshdroid.app.WorkspaceActivity
 import com.phoshdroid.app.ime.HardwareKeyboardUse
 import com.phoshdroid.app.ime.ImeAction
 import com.phoshdroid.app.ime.ImeFocusRule
@@ -372,7 +373,7 @@ open class ProotService : Service() {
     private val currentKind get() = if (active) slot.kind else null
     private var prootProcess: Process? = null
         set(value) { value?.let { slot.processes.add(it) }; field = value }
-    @Volatile private var nativeAudio: NativeAudio? = null
+    private var nativeAudio: NativeAudio? = null
     private var commandBuilder: ProotCommandBuilder? = null
     private var manager: ProotDistroManager? = null
     private var androidControls: AndroidControls? = null
@@ -427,6 +428,7 @@ open class ProotService : Service() {
                 distroName = GuestRuntimeAccess.selectedRoot(this).name,
                 runtimeName = slot.runtime,
                 joining = WorkspaceResources.attached,
+                homeLauncher = packageName == "com.phoshdroid.home",
             )
         commandBuilder = builder
         manager =
@@ -681,19 +683,15 @@ open class ProotService : Service() {
         // Start proot immediately; launch native PulseAudio concurrently so
         // asset parsing and daemon startup never block the guest boot path.
         startProot(gen)
+        val audio = NativeAudio(File(filesDir, "audio")) { android.util.Log.i("ProotService", it) }
+        nativeAudio = audio
         Thread({
             if (stopping || !coordinator.isCurrent(gen)) return@Thread
             try {
                 val hostManifest = assets.open(com.phoshdroid.app.launch.HostRuntimeUpdate.MANIFEST_ASSET)
                     .use(com.phoshdroid.app.launch.HostRuntimeUpdate.Manifest::read)
                 val hostRuntime = com.phoshdroid.app.launch.HostRuntimeUpdate(File(filesDir, "host-runtime")).installed(hostManifest)
-                val audio = NativeAudio(hostRuntime, File(filesDir, "audio")) { android.util.Log.i("ProotService", it) }
-                if (stopping || !coordinator.isCurrent(gen)) return@Thread
-                nativeAudio = audio
-                audio.start()
-                if (stopping || !coordinator.isCurrent(gen)) {
-                    audio.stop()
-                }
+                audio.start(hostRuntime)
             } catch (e: Exception) {
                 android.util.Log.w("ProotService", "session: native audio startup failed: ${e.message}")
             }
@@ -829,6 +827,15 @@ open class ProotService : Service() {
         android.util.Log.i("Phoshdroid", "session: request $action")
         when (action) {
             SessionAction.HOME -> handBackToAndroid()
+            SessionAction.WORKSPACE -> {
+                // A guest may only offer the chooser while this desktop has focus.
+                // Opening a terminal or starting inference still requires a user action.
+                val desktop = MainActivity.getInstance() ?: return
+                if (desktop.hasWindowFocus() && !desktop.isFinishing) {
+                    desktop.startActivity(Intent(desktop, WorkspaceActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
             else -> {
                 userRequest = action
                 val gen = coordinator.currentGeneration()
@@ -1206,7 +1213,7 @@ open class ProotService : Service() {
 
     /** Desktop shutdown cannot kill a running phone job. */
     private fun showPhone() {
-        startActivity(Intent(this, TensorFoldActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        startActivity(Intent(this, WorkspaceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun closeApp() {
@@ -1284,9 +1291,9 @@ open class ProotService : Service() {
         androidControls?.stop()
         androidControls = null
         WorkspaceResources.detach(this, this)
-        nativeAudio?.stop()
-        nativeAudio = null
         val processes = mutableListOf<NamedStoppable>()
+        nativeAudio?.let { processes += it.retire() }
+        nativeAudio = null
         prootProcess?.let { proc ->
             processes += NamedStoppable("GuestStop", JavaProcessStoppable(proc))
         }
@@ -1365,7 +1372,7 @@ open class ProotService : Service() {
             )
 
         val workspaceIntent = PendingIntent.getActivity(
-            this, 7, Intent(this, TensorFoldActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            this, 7, Intent(this, WorkspaceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE,
         )
         val settingsIntent =
@@ -1386,7 +1393,7 @@ open class ProotService : Service() {
                 .setSmallIcon(android.R.drawable.ic_menu_manage)
                 .setContentIntent(contentIntent)
                 .setOngoing(true)
-                .addAction(0, "Agent", workspaceIntent)
+                .addAction(0, "Workspace", workspaceIntent)
                 .addAction(0, getString(R.string.action_settings), settingsIntent)
                 .addAction(0, "Close Desktop", stopIntent)
         limitsNote?.let { note ->
@@ -1453,6 +1460,12 @@ open class ProotService : Service() {
                 killWaitMs = GUEST_STOP_WAIT_S * 1000,
                 dispatchToMain = { block -> Handler(Looper.getMainLooper()).post(block) },
                 onStopOutcome = { item, outcome ->
+                    if (item.process is NativeAudio) {
+                        val message = "audio: native output stopped ($outcome)"
+                        if (outcome == StopOutcome.SURVIVED) android.util.Log.w("ProotService", message)
+                        else android.util.Log.i("ProotService", message)
+                        return@SessionSwitchCoordinator
+                    }
                     val stoppable = item.process as? JavaProcessStoppable
                     when {
                         outcome == StopOutcome.SURVIVED ->
@@ -1502,7 +1515,7 @@ open class ProotService : Service() {
 
         fun isRunning() = desktop.active || phoneRunning()
 
-        fun phoneRunning() = agent.active || TerminalService.running
+        fun phoneRunning() = agent.active || TerminalService.running || HomeWindowService.running
 
         fun hasLiveProcesses() = desktop.busy() || agent.busy() || TerminalService.running ||
             WorkspaceResources.draining || WorkspaceResources.attached

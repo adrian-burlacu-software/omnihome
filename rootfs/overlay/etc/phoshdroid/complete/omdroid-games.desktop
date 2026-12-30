@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Omdroid Games
+Comment=Play Vector Run and installed Linux games
+Exec=python3 /etc/phoshdroid/complete/games.py
+Icon=applications-games
+Categories=Game;
+Keywords=Gaming;Arcade;Vector Run;

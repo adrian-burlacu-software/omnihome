@@ -14,17 +14,17 @@ class WorkspacePolicyTest {
     private fun status(panel: DisplayInfo, pointer: Boolean = true, keyboard: Boolean = true) =
         DockState.decide(listOf(panel), InputPresence(keyboard, pointer))
 
-    @Test fun `Fold cover beyond the old diagonal threshold stays on Agent`() {
+    @Test fun `Fold cover keeps the touch layout beyond the old diagonal threshold`() {
         assertTrue(DockState.diagonalInches(cover)!! > 6.5)
         assertTrue(WorkspacePolicy.fold("SM-F976B"))
-        assertTrue(WorkspacePolicy.phoneFirst(true, 820))
+        assertTrue(WorkspacePolicy.phoneLayout(true, 820))
         assertNull(WorkspacePolicy.target(status(cover), true, 384))
         assertNull(WorkspacePolicy.target(status(cover), true, 820))
     }
 
     @Test fun `Mi Pad stays desktop first and keeps touch and keyboard rules`() {
         val tablet = cover.copy(width = 3200, height = 1971, densityDpi = 320)
-        assertFalse(WorkspacePolicy.phoneFirst(false, 880))
+        assertFalse(WorkspacePolicy.phoneLayout(false, 880))
         assertFalse(WorkspacePolicy.fold("Xiaomi Pad 8 Pro"))
         assertNull(WorkspacePolicy.target(status(tablet), false, 880))
         assertEquals("mobile", UiModePolicy.mode(false, 11.2, 6.5))

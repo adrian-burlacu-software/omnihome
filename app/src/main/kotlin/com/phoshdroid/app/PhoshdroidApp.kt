@@ -20,6 +20,7 @@ class PhoshdroidApp : com.termux.x11.LorieApp() {
             // Dock edge (r7): a monitor appearing or disappearing writes the guest's
             // UI mode, hides the extra-key bar and re-launches the X activity on the
             // monitor when a session is already running.
+            WorkspaceActivity.publish(this)
             registerActivityLifecycleCallbacks(WorkspaceRouting)
             dockMonitor.register()
         } else {

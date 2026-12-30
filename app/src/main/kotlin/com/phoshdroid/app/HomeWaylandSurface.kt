@@ -1,0 +1,432 @@
+package com.phoshdroid.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.SystemClock
+import android.text.InputType
+import android.view.Display
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.ViewConfiguration
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.phoshdroid.app.ime.HardwareKeyboardUse
+import com.phoshdroid.app.ime.ImeAction
+import com.phoshdroid.app.ime.ImeFocusRule
+import com.phoshdroid.app.ime.TextFocus
+import com.phoshdroid.app.settings.PhoshdroidPreferences
+import com.termux.x11.utils.HardwareKeyWatch
+import dev.omalauncher.wayland.AXIS_SOURCE_FINGER
+import dev.omalauncher.wayland.AXIS_SOURCE_WHEEL
+import dev.omalauncher.wayland.BTN_LEFT
+import dev.omalauncher.wayland.BTN_MIDDLE
+import dev.omalauncher.wayland.BTN_RIGHT
+import dev.omalauncher.wayland.Keys
+import dev.omalauncher.wayland.OutputInfo
+import dev.omalauncher.wayland.SurfaceHit
+import dev.omalauncher.wayland.WindowRenderer
+import dev.omalauncher.wayland.XdgToplevel
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+/** One SurfaceView for the foreground toplevel, including its popup tree. */
+internal class HomeWaylandSurface(
+    context: Context,
+    private val controls: () -> Unit,
+    private val onDrawn: () -> Unit,
+) :
+    SurfaceView(context), SurfaceHolder.Callback {
+    private var active: XdgToplevel? = null
+    private val server get() = active?.client?.server
+    private var renderer: WindowRenderer? = null
+    private var bufferWidth = 0
+    private var bufferHeight = 0
+
+    init {
+        isFocusableInTouchMode = true
+        holder.addCallback(this)
+        contentDescription = "Linux application window"
+    }
+
+    fun show(next: XdgToplevel?) {
+        if (next === active) return
+        releaseInput()
+        active?.let { previous ->
+            val srv = previous.client.server
+            synchronized(srv) {
+                if (srv.input.keyboardFocus === previous.surface) srv.input.setKeyboardFocus(null)
+            }
+        }
+        if (autoShown && hasWindowFocus()) hideKeyboard()
+        autoShown = false
+        manualToggle = false
+        waitForTap = false
+        val old = renderer
+        active?.let { if (it.renderer === old) it.renderer = null }
+        old?.release()
+        active = next
+        renderer = null
+        if (next == null) return
+        val output = WindowRenderer(next.client.server, next, display = ::getDisplay, onFirstFrame = {
+            post { if (next === active) onDrawn() }
+        })
+        next.renderer = output
+        renderer = output
+        if (holder.surface.isValid && bufferWidth > 0) output.attach(holder.surface, bufferWidth, bufferHeight)
+        layoutClient()
+        requestFocus()
+        context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+    }
+
+    fun initialOutput(): OutputInfo {
+        val metrics = resources.displayMetrics
+        val w = bufferWidth.takeIf { it > 0 } ?: metrics.widthPixels
+        val h = bufferHeight.takeIf { it > 0 } ?: metrics.heightPixels
+        val scale = if (metrics.density >= 1.75f && w >= 720) 2 else 1
+        val mm = 25.4f / metrics.densityDpi.coerceAtLeast(1)
+        return OutputInfo(w, h, scale, (w * mm).roundToInt(), (h * mm).roundToInt())
+    }
+
+    private fun layoutClient() {
+        val window = active ?: return
+        val srv = window.client.server
+        val output = initialOutput()
+        val focused = hasWindowFocus() && isShown
+        synchronized(srv) {
+            if (window.surface.destroyed) return
+            srv.updateOutput(output)
+            window.configure(output.widthPx / output.scale, output.heightPx / output.scale, focused)
+            if (focused) {
+                srv.input.setKeyboardFocus(window.surface) {
+                    // The Wayland client commits under the server lock. Only the
+                    // UI thread may act on it, after checking focus again.
+                    removeCallbacks(updateIme)
+                    postOnAnimation(updateIme)
+                }
+            } else if (srv.input.keyboardFocus === window.surface) srv.input.setKeyboardFocus(null)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) {
+            releaseInput()
+            // A dialog (including our two-finger menu) causes leave/enter.
+            // Re-entering the same field must not undo a manual dismissal.
+            waitForTap = true
+        }
+        layoutClient()
+        if (hasWindowFocus && manualToggle) post { toggleKeyboard() }
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        bufferWidth = width
+        bufferHeight = height
+        renderer?.attach(holder.surface, width, height)
+        layoutClient()
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        bufferWidth = 0
+        bufferHeight = 0
+        renderer?.detach()
+    }
+
+    private val preferences = PhoshdroidPreferences(context)
+    private var autoShown = false
+    private var waitForTap = false
+    private var manualToggle = false
+    private var tap: SurfaceHit? = null
+    private val updateIme = Runnable {
+        val hit = tap
+        tap = null
+        val window = active ?: return@Runnable
+        if (!hasWindowFocus() || !isShown || !isAttachedToWindow) return@Runnable
+        val srv = window.client.server
+        val field = synchronized(srv) {
+            if (srv.input.keyboardFocus !== window.surface || window.surface.destroyed) return@Runnable
+            srv.input.textField(window.surface)
+        }
+        if (field == null) {
+            if (autoShown) hideKeyboard()
+            autoShown = false
+            return@Runnable
+        }
+        // Foot keeps a text input enabled even while displaying output. Wait
+        // for a tap there. Editors can ask for input with no cursor rectangle.
+        if (waitForTap || downHit != null || field.terminal && hit == null) return@Runnable
+        if (hit != null && hit.surface === window.surface && !field.acceptsTap(hit.y)) return@Runnable
+        if (keyboardVisible()) return@Runnable
+        val action = ImeFocusRule.decide(
+            TextFocus(field = true),
+            keyboardFollowsFocus = preferences.keyboardFollowsFocus,
+            hardwareKeyboard = HardwareKeyboardUse.inUse(
+                resources.configuration.keyboard, HardwareKeyWatch.lastKeyDownUptime(), SystemClock.uptimeMillis(),
+            ),
+            docked = display?.displayId != Display.DEFAULT_DISPLAY,
+        )
+        if (action == ImeAction.SHOW) {
+            showKeyboard()
+            autoShown = true
+        }
+    }
+
+    private fun keyboardVisible() =
+        ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+
+    private fun showKeyboard() {
+        requestFocus()
+        windowInsetsController?.show(android.view.WindowInsets.Type.ime())
+    }
+
+    private fun hideKeyboard() {
+        windowInsetsController?.hide(android.view.WindowInsets.Type.ime())
+    }
+
+    fun toggleKeyboard() {
+        if (active == null) return
+        // The menu can still own Android window focus when its action runs.
+        manualToggle = !hasWindowFocus()
+        if (manualToggle) return
+        autoShown = false
+        waitForTap = true
+        if (keyboardVisible()) hideKeyboard() else showKeyboard()
+    }
+
+    override fun onCheckIsTextEditor() = active != null
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val target = active ?: return null
+        val srv = target.client.server
+        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+            InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        return object : BaseInputConnection(this, false) {
+            private var composing = ""
+
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composing = text?.toString().orEmpty()
+                return true
+            }
+
+            override fun finishComposingText() = commitText(composing, 1)
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composing = ""
+                val committed = text?.toString().orEmpty()
+                if (active !== target) return false
+                if (committed.isNotEmpty()) srv.postInput { type(committed) }
+                return true
+            }
+
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                if (active !== target) return false
+                srv.postInput {
+                    repeat(beforeLength.coerceIn(0, 1024)) { tapKey(Keys.KEY_BACKSPACE) }
+                    repeat(afterLength.coerceIn(0, 1024)) { tapKey(111) }
+                }
+                return true
+            }
+
+            override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int) =
+                deleteSurroundingText(beforeLength, afterLength)
+
+            override fun performEditorAction(actionCode: Int): Boolean {
+                if (active !== target) return false
+                srv.postInput { tapKey(Keys.KEY_ENTER) }
+                return true
+            }
+
+            override fun sendKeyEvent(event: KeyEvent) = active === target && forwardKey(event)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun forwardKey(event: KeyEvent): Boolean {
+        val srv = server ?: return false
+        if (event.action == KeyEvent.ACTION_MULTIPLE) {
+            val text = event.characters ?: return false
+            srv.postInput { type(text) }
+            return true
+        }
+        val code = Keys.evdev(event) ?: return false
+        HardwareKeyWatch.note(event)
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val repeat = event.repeatCount > 0 && down && !Keys.isModifier(code)
+        srv.postInput {
+            if (repeat) key(code, false)
+            key(code, down)
+        }
+        return true
+    }
+
+    private var mouseButtons = 0
+    private val mouseCodes = listOf(
+        MotionEvent.BUTTON_PRIMARY to BTN_LEFT,
+        MotionEvent.BUTTON_SECONDARY to BTN_RIGHT,
+        MotionEvent.BUTTON_TERTIARY to BTN_MIDDLE,
+    )
+
+    private fun dismissedPopup(hit: SurfaceHit?): Boolean {
+        val window = active ?: return false
+        if (window.renderer?.hasPopups != true || hit?.inPopup == true) return false
+        val srv = window.client.server
+        synchronized(srv) {
+            srv.popups.asReversed().filter { srv.toplevelOf(it.surface) === window }.forEach { it.dismiss() }
+        }
+        return true
+    }
+
+    private fun mouse(event: MotionEvent): Boolean {
+        val srv = server ?: return false
+        val hit = renderer?.hitTest(event.x, event.y)
+        val old = mouseButtons
+        val buttons = if (event.actionMasked == MotionEvent.ACTION_CANCEL) 0 else event.buttonState
+        if (old == 0 && buttons != 0 && dismissedPopup(hit)) return true
+        mouseButtons = buttons
+        val exit = event.actionMasked == MotionEvent.ACTION_HOVER_EXIT
+        val dx = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+        val dy = -event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+        srv.postInput {
+            if (exit && old == 0) pointerMotion(null, 0f, 0f)
+            else if (hit != null && (old == 0 || pointerFocus === hit.surface)) pointerMotion(hit.surface, hit.x, hit.y)
+            for ((bit, code) in mouseCodes) {
+                if (((old xor buttons) and bit) != 0) pointerButton(code, buttons and bit != 0)
+            }
+            if (dx != 0f || dy != 0f) pointerAxis(dx * 15f, dy * 15f, AXIS_SOURCE_WHEEL, dy.roundToInt())
+        }
+        return true
+    }
+
+    override fun onHoverEvent(event: MotionEvent) = mouse(event) || super.onHoverEvent(event)
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL || event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
+            return mouse(event)
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downHit: SurfaceHit? = null
+    private var startX = 0f
+    private var startY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var direct = false
+    private var moved = false
+    private var held = false
+    private val contextClick = Runnable {
+        val hit = downHit ?: return@Runnable
+        held = true
+        server?.postInput {
+            pointerMotion(hit.surface, hit.x, hit.y)
+            pointerButton(BTN_RIGHT, true)
+            pointerButton(BTN_RIGHT, false)
+        }
+    }
+
+    private fun releaseInput() {
+        removeCallbacks(updateIme)
+        tap = null
+        removeCallbacks(contextClick)
+        val buttons = mouseButtons
+        mouseButtons = 0
+        val touch = downHit != null && direct
+        val swipe = downHit != null && !direct && moved
+        downHit = null
+        server?.postInput {
+            if (touch) cancelTouches()
+            if (swipe) pointerAxisStop()
+            for ((bit, code) in mouseCodes) if (buttons and bit != 0) pointerButton(code, false)
+            pointerMotion(null, 0f, 0f)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val srv = server ?: return false
+        if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) return mouse(event)
+        // Standalone clients only receive single-touch input. A second finger
+        // opens controls without reserving a permanent title bar or covering app UI.
+        if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            val show = event.pointerCount == 2 && !moved && !held &&
+                event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()
+            releaseInput()
+            if (show) controls()
+            return true
+        }
+        val x = event.x
+        val y = event.y
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            tap = null
+            requestFocus()
+            val hit = renderer?.hitTest(x, y)
+            if (dismissedPopup(hit) || hit == null) return true
+            downHit = hit
+            startX = x
+            startY = y
+            lastX = x
+            lastY = y
+            moved = false
+            held = false
+            direct = synchronized(srv) { srv.input.wantsTouch(hit.surface) }
+            if (direct) srv.postInput { touchDown(hit.surface, 0, hit.x, hit.y) }
+            else postDelayed(contextClick, ViewConfiguration.getLongPressTimeout().toLong())
+            return true
+        }
+        val hit = downHit ?: return true
+        val dx = x - startX
+        val dy = y - startY
+        if (!moved && hypot(dx, dy) > slop) {
+            moved = true
+            removeCallbacks(contextClick)
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                val scrollX = (lastX - x) / hit.scale
+                val scrollY = (lastY - y) / hit.scale
+                if (direct) srv.postInput { touchMotion(0, hit.x + dx / hit.scale, hit.y + dy / hit.scale) }
+                else if (moved && !held) srv.postInput {
+                    pointerMotion(hit.surface, hit.x, hit.y)
+                    pointerAxis(scrollX, scrollY, AXIS_SOURCE_FINGER)
+                }
+                lastX = x
+                lastY = y
+            }
+            MotionEvent.ACTION_CANCEL -> releaseInput()
+            MotionEvent.ACTION_UP -> {
+                removeCallbacks(contextClick)
+                downHit = null
+                when {
+                    direct -> srv.postInput { touchUp(0) }
+                    moved -> srv.postInput { pointerAxisStop() }
+                    !held -> srv.postInput {
+                        pointerMotion(hit.surface, hit.x, hit.y)
+                        pointerButton(BTN_LEFT, true)
+                        pointerButton(BTN_LEFT, false)
+                    }
+                }
+                if (!held && !moved && !hit.inPopup &&
+                    event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()) {
+                    // Tapping an already focused editor after Back may produce
+                    // no new Wayland event. A later enable still arrives separately.
+                    waitForTap = false
+                    tap = hit
+                    removeCallbacks(updateIme)
+                    postOnAnimation(updateIme)
+                }
+            }
+        }
+        return true
+    }
+}

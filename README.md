@@ -671,6 +671,10 @@ projects above.
 
 ## Licence
 
-The code in this repository is MIT licensed; see [`LICENSE`](LICENSE). The bundled
-guest images, the model and the Termux submodules keep their own licences (the
-agent's engine binaries ship with theirs beside them).
+Omdroid is source-available under the [MIT + No Capture License (MITNC-1.1)](LICENSE)
+(`LicenseRef-MITNC-1.1`). This licence covers the Omdroid code, documentation and
+assets owned by Phil Hauser.
+
+[`NOTICE`](NOTICE) preserves the MIT terms for earlier contributions by other
+authors. The [third-party components](#credits), including the Termux submodules,
+guest packages, models and inference engines, retain their own licences.

@@ -220,6 +220,7 @@ fi
 
 # Read the persistent UWSM opt-out before adopting or restoring the image launcher.
 bash /etc/phoshdroid/complete/omdroid-uwsm.sh
+source /etc/phoshdroid/complete/web-links.sh
 
 # Per-feature hooks, run after session.env so its switches apply: mem (memory and
 # software GPU), share (Android storage), complete (Omarchy features under

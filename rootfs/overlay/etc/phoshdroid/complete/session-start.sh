@@ -107,6 +107,8 @@ workspace_shortcut() {
         ln -sT "$source" "$link"
     fi
 }
+workspace_shortcut omdroid-workspace "${OMDROID_COMPLETE_WORKSPACE:-1}"
+workspace_shortcut omdroid-games "${OMDROID_COMPLETE_GAMES:-1}"
 workspace_shortcut omdroid-phone-terminal "${OMDROID_COMPLETE_TERMINAL:-1}"
 workspace_shortcut omdroid-follow-agent "${OMDROID_COMPLETE_AGENTS:-1}"
 

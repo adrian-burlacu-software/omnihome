@@ -164,6 +164,8 @@ host_loop &
 HOST=$!
 bash "$D/bin/omdroid-session" home; rc=$?
 check "home: a host that takes the request gets 'home <epoch>' and the script exits 0" "[ $rc = 0 ] && grep -qE '^home [0-9]+\$' $T/seen"
+bash "$D/bin/omdroid-session" workspace
+check "workspace opens the chooser without ending the session" "grep -q '^workspace ' $T/seen && [ ! -s $T/hyprctl.calls ] && [ ! -s $T/pkill.calls ]"
 bash "$D/bin/omdroid-session" lock
 check "lock is mapped to home" "[ \$(grep -c '^home ' $T/seen) = 2 ]"
 bash "$D/bin/omdroid-session" stop; bash "$D/bin/omdroid-session" restart; bash "$D/bin/omdroid-session" shutdown

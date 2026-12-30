@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Omdroid PC</string>
+    <string name="share_root_title">Omdroid PC</string>
+    <string name="share_root_summary">Linux home in the PC preview</string>
+    <string name="key_capture_label">Omdroid PC keyboard capture</string>
+    <string name="notification_title">Omdroid PC desktop is running</string>
+    <string name="notification_text">Open Workspace for Terminal, Agent and Games</string>
+    <string name="tensorfold_launcher_label">Omdroid PC Agent</string>
+    <string name="tf_notification_title">Omdroid PC Agent is running</string>
+    <string name="extracting_rootfs">Installing Omarchy…\n\nFor Terminal, Agent and Games, long-press the Omdroid PC icon or open Omdroid Workspace in Linux.</string>
+</resources>

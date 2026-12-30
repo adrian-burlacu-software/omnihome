@@ -196,13 +196,18 @@ class TensorFoldLaunchDecisionTest {
 
     @Test
     fun `chat bridge and engine stay on their own application ports`() {
-        val preview = com.phoshdroid.app.BuildConfig.APPLICATION_ID == "com.phoshdroid.fold"
-        val proxy = if (preview) 18081 else 8081
-        val engine = if (preview) 18080 else 8080
-        val otherProxy = if (preview) 8081 else 18081
+        val proxy = when (com.phoshdroid.app.BuildConfig.APPLICATION_ID) {
+            "com.phoshdroid.home" -> 38081
+            "com.phoshdroid.pc" -> 28081
+            "com.phoshdroid.fold" -> 18081
+            else -> 8081
+        }
+        val engine = proxy - 1
         assertEquals("http://127.0.0.1:$engine/v1/models", TensorFoldEndpoints.ENGINE_MODELS_URL)
         assertEquals("http://127.0.0.1:$proxy/api/status", TensorFoldEndpoints.CHAT_PROXY_STATUS_URL)
-        assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:$otherProxy/"))
+        for (otherProxy in listOf(8081, 18081, 28081) - proxy) {
+            assertFalse(TensorFoldEndpoints.isAllowedChatUrl("http://127.0.0.1:$otherProxy/"))
+        }
     }
 
     @Test

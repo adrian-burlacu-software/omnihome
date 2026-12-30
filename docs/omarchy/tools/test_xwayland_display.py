@@ -22,6 +22,63 @@ CONFIG = (b'-- user settings\nhl.config({ general = { gaps_in = 3 } })\n'
           b'hl.env("XCURSOR_THEME", "Adwaita")\n')
 
 
+class DisplayLocksTest(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("locks", OVERLAY / "bin/omdroid-xwayland-locks.py")
+        self.locks = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.locks)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.lock = self.folder / ".X1-lock"
+
+    def test_only_busy_lower_numbers_are_reserved_and_x0_is_untouched(self):
+        with patch.object(self.locks, "occupied", side_effect=lambda n: n == 1) as probe:
+            for value in (":1", ":0", "host:3", ":999", "", ":2 bad"):
+                self.locks.reserve(value, self.folder)
+            probe.assert_not_called()
+            self.locks.reserve(":3.0", self.folder)
+        self.assertEqual([self.lock], list(self.folder.iterdir()))
+        self.assertEqual(self.lock.read_bytes(), f"{os.getppid():10d}\n".encode())
+
+    def test_dead_hyprland_lock_is_reclaimed_only_for_an_occupied_number(self):
+        self.lock.write_bytes(b"0000004662\n")
+        with patch.object(self.locks, "occupied", return_value=False):
+            self.locks.reserve(":2", self.folder)
+        self.assertEqual(self.lock.read_bytes(), b"0000004662\n")
+        with patch.object(self.locks, "occupied", return_value=True), \
+                patch.object(os, "kill", side_effect=ProcessLookupError) as check:
+            self.locks.reserve(":2", self.folder)
+            check.assert_called_once_with(4662, 0)
+        self.assertEqual(self.lock.read_bytes(), f"{os.getppid():10d}\n".encode())
+
+    def test_live_locks_symlinks_and_nonstandard_files_survive(self):
+        with patch.object(self.locks, "occupied", return_value=True):
+            for data in (f"{os.getpid():10d}\n".encode(), b"not a lock\n", b"0000000000\n"):
+                self.lock.write_bytes(data)
+                self.locks.reserve(":2", self.folder)
+                self.assertEqual(data, self.lock.read_bytes())
+            self.lock.unlink()
+            other = self.folder / "other"
+            other.write_bytes(b"0000004662\n")
+            self.lock.symlink_to(other)
+            self.locks.reserve(":2", self.folder)
+            self.assertTrue(self.lock.is_symlink())
+            self.assertEqual(b"0000004662\n", other.read_bytes())
+
+    def test_abstract_bind_conflict_excludes_the_display_without_a_connection(self):
+        import socket
+        number = 1000000 + os.getpid()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as held:
+            held.bind(f"\0/tmp/.X11-unix/X{number}")
+            self.assertTrue(self.locks.occupied(number))
+        self.assertFalse(self.locks.occupied(number))
+
+    def test_cage_display_is_checked_before_hyprland(self):
+        script = (OVERLAY / "session-child.sh").read_text()
+        self.assertLess(script.index("omdroid-xwayland-locks.py"), script.index('"$HYPRLAND" --config'))
+
+
 class DisplayMigrationTest(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()

@@ -77,7 +77,9 @@ class SessionPrep(
             stale.add(File(tmpDir, ROOT_BROKER_RECLAIM))
             // `proot-<pid>` sockets and `proot-<pid>-*` directories from dead
             // sessions. `proot-exit.log` deliberately does not match.
-            tmpDir.listFiles()?.filter { PROOT_ENTRY.matches(it.name) }?.let { stale.addAll(it) }
+            tmpDir.listFiles()?.filter {
+                PROOT_ENTRY.matches(it.name) || (it.name != runtimeName && WINDOW_RUNTIME.matches(it.name))
+            }?.let { stale.addAll(it) }
         }
 
         stale.forEach { entry ->
@@ -87,6 +89,13 @@ class SessionPrep(
             }
         }
         return removed
+    }
+
+    /** Called only after the window process has exited, before detaching the workspace owner. */
+    internal fun removeWindowRuntime() {
+        require(WINDOW_RUNTIME.matches(runtimeName))
+        check(!Files.isSymbolicLink(tmpDir.toPath()))
+        removeTree(runtimeDir)
     }
 
     // Guest-created links can point at another workload or a project under $HOME.
@@ -100,6 +109,9 @@ class SessionPrep(
     }
 
     companion object {
+        private val WINDOW_RUNTIME = Regex("""home-[0-9a-f]{16}""")
+        internal fun newWindowRuntime() = "home-" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+
         private val PROOT_ENTRY = Regex("""proot-\d+(-.*)?""")
 
         /** The fake-root broker's socket under `<prefix>/tmp` (omdroid-rootd.py `DEFAULT_SOCKET`). */

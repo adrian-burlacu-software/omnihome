@@ -1,0 +1,340 @@
+package com.phoshdroid.app
+
+import android.annotation.SuppressLint
+import android.app.Dialog
+import android.app.WallpaperManager
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.Window
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.LinearLayout.LayoutParams
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.os.bundleOf
+import androidx.core.view.isVisible
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+/** A local draft keeps wallpaper, palette and layout changes together until Apply. */
+@SuppressLint("SetTextI18n")
+internal class HomeSettingsDialog(
+    private val host: AppCompatActivity,
+    original: HomeAppearance,
+    private val saved: Bundle?,
+    private val applySettings: (HomeAppearance, Boolean, WebLinkSettings) -> Unit,
+    private val shortcuts: List<Pair<String, () -> Unit>>,
+) : Dialog(host) {
+    private val Int.dp get() = (this * context.resources.displayMetrics.density).roundToInt()
+    private val wide get() = context.resources.configuration.screenWidthDp >= 600
+    @Suppress("DEPRECATION")
+    private var draft = saved?.let { state ->
+        HomeAppearance.read(state.keySet().associateWith { state.get(it) })
+    } ?: original
+    private val systemNight = host.resources.configuration.isNightModeActive
+    private val day get() = draft.isDay(systemNight)
+    private val theme get() = draft.palette(systemNight)
+    private var resetPins = saved?.getBoolean("resetPins") ?: false
+    private var links = WebLinkSettings(
+        saved?.getBoolean("toAndroid") ?: WebLinkSettings.sending(host),
+        saved?.getBoolean("toOmarchy") ?: WebLinkSettings.receiving(host),
+    )
+    private val scroll = ScrollView(context)
+    private val content = column()
+    private val updates = mutableListOf<() -> Unit>()
+    private val previews = mutableMapOf<String, MutableList<ImageView>>()
+    private var decode: Job? = null
+
+    fun draftState() = bundleOf(*draft.values().map { it.toPair() }.toTypedArray()).apply {
+        putBoolean("resetPins", resetPins)
+        putBoolean("toAndroid", links.toAndroid)
+        putBoolean("toOmarchy", links.toOmarchy)
+        putInt("scroll", scroll.scrollY)
+    }
+
+    private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private fun row() = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    private fun share(height: Int = -2) = LayoutParams(0, height, 1f)
+    private fun text(value: String, size: Float) = TextView(context).apply {
+        text = value
+        textSize = size
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        gravity = Gravity.CENTER
+        updates += { setTextColor(theme.foreground) }
+    }
+
+    private fun View.button(name: String, action: () -> Unit) {
+        contentDescription = name
+        isFocusable = true
+        isClickable = true
+        val ripple = context.homeRipple(theme.selection)
+        foreground = ripple
+        updates += { ripple.setColor(ColorStateList.valueOf(theme.selection)) }
+        setOnClickListener { action(); updates.forEach { it() } }
+    }
+
+    private fun section(name: String) {
+        content.addView(text(name, 13f).apply {
+            typeface = context.resources.getFont(R.font.jetbrains_mono_bold)
+            gravity = Gravity.START
+            setPadding(0, 20.dp, 0, 10.dp)
+            isAccessibilityHeading = true
+            updates += { setTextColor(theme.accent) }
+        })
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
+        window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        window?.setElevation(0f)
+        val root = column().apply {
+            setPadding(16.dp, 12.dp, 16.dp, 12.dp)
+            updates += { background = context.homeBox(theme.background, theme.accent) }
+        }
+        val header = row()
+        header.addView(ImageView(context).apply {
+            setImageResource(R.drawable.home_close)
+            scaleType = ImageView.ScaleType.CENTER
+            updates += { setColorFilter(theme.foreground) }
+            button("Cancel changes") { dismiss() }
+        }, 48.dp, 48.dp)
+        header.addView(text("Home settings", if (wide) 21f else 16f).apply {
+            typeface = resources.getFont(R.font.jetbrains_mono_bold)
+            isAccessibilityHeading = true
+            gravity = Gravity.START
+        }, share())
+        header.addView(text("Apply", 14f).apply {
+            typeface = resources.getFont(R.font.jetbrains_mono_bold)
+            button("Apply") { dismiss(); applySettings(draft, resetPins, links) }
+            updates += {
+                setTextColor(theme.background)
+                background = context.homeBox(theme.accent)
+            }
+        }, 82.dp, 48.dp)
+        root.addView(header, -1, -2)
+        scroll.isVerticalScrollBarEnabled = false
+        scroll.addView(content)
+        root.addView(scroll, LayoutParams(-1, 0, 1f))
+        section("Appearance")
+        choices(HomeMode.entries.map { it.label }, { draft.mode.ordinal }) {
+            draft = draft.copy(mode = HomeMode.entries[it])
+        }
+        papers()
+        themes()
+        section("Drawer icon size")
+        choices(DrawerDensity.entries.map { it.label }, { draft.density.ordinal }) {
+            draft = draft.copy(density = DrawerDensity.entries[it])
+        }
+        section("Clock & date")
+        choices(HomeClock.entries.map { it.label }, { draft.clock.ordinal }) {
+            draft = draft.copy(clock = HomeClock.entries[it])
+        }
+        section("Home & apps")
+        toggle("Show labels on Home", { draft.labels }) { draft = draft.copy(labels = !draft.labels) }
+        toggle("Swipe up to search", { draft.swipeSearch }) { draft = draft.copy(swipeSearch = !draft.swipeSearch) }
+        toggle("Preload Linux libraries", { draft.prewarm }) { draft = draft.copy(prewarm = !draft.prewarm) }
+        toggle("Reset Home apps on Apply", { resetPins }) { resetPins = !resetPins }
+        content.addView(text("Hold a Home item to move it. Drag a corner to resize. Use + for widgets and pages. Reset keeps widgets.", 13f).apply {
+            gravity = Gravity.START
+            setPadding(8.dp, 10.dp, 8.dp, 0)
+        })
+        section("Web links")
+        toggle("Open Linux links in Android", { links.toAndroid }) {
+            links = links.copy(toAndroid = !links.toAndroid)
+        }
+        toggle("Receive links in Omarchy", { links.toOmarchy }) {
+            links = links.copy(toOmarchy = !links.toOmarchy)
+        }
+        content.addView(text("Reopen Linux apps or restart Desktop to send links to Android. " +
+            "To send a web address the other way, choose Share → Open in Omarchy. " +
+            "You’ll confirm before the desktop browser opens.", 13f).apply {
+            gravity = Gravity.START
+            setPadding(8.dp, 8.dp, 8.dp, 0)
+        })
+        section("System")
+        shortcuts.forEach { (label, launch) ->
+            content.addView(text(label, 15f).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                minimumHeight = 52.dp
+                setPadding(12.dp, 8.dp, 12.dp, 8.dp)
+                button(label) {
+                    runCatching { launch() }.onFailure {
+                        Toast.makeText(host, "Unavailable on this device", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                updates += { background = context.homeBox(theme.panel) }
+            }, LayoutParams(-1, -2).apply { bottomMargin = 6.dp })
+        }
+        updates.forEach { it() }
+        setContentView(root)
+        val bounds = host.windowManager.currentWindowMetrics.bounds
+        window?.setLayout(minOf(600.dp, bounds.width() - 24.dp), minOf(800.dp, bounds.height() - 76.dp))
+        scroll.post { scroll.scrollTo(0, saved?.getInt("scroll") ?: 0) }
+        loadPreviews()
+    }
+
+    private fun preview(path: String) = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        if (path.isNotEmpty()) previews.getOrPut(path) { mutableListOf() }.add(this)
+        else updates += { setBackgroundColor(theme.background) }
+    }
+
+    private fun themes() {
+        section("Omarchy themes")
+        for (group in HomeAppearance.themes.chunked(if (wide) 4 else 2)) {
+            val strip = row()
+            for (palette in group) {
+                val card = column().apply {
+                    setPadding(6.dp, 6.dp, 6.dp, 9.dp)
+                    button(palette.name) { draft = draft.themed(palette) }
+                    updates += {
+                        val colors = palette.forDay(day)
+                        isSelected = palette.id == theme.id
+                        background = context.homeBox(colors.panel, if (isSelected) colors.accent else Color.TRANSPARENT)
+                    }
+                }
+                card.addView(preview(palette.wallpaper), -1, 58.dp)
+                card.addView(text(palette.name, 14f).apply {
+                    setPadding(0, 5.dp, 0, 6.dp)
+                    updates += { setTextColor(palette.forDay(day).foreground) }
+                })
+                val colors = row().apply { gravity = Gravity.CENTER }
+                palette.swatches.indices.forEach { index ->
+                    colors.addView(View(context).apply {
+                        updates += { setBackgroundColor(palette.forDay(day).swatches[index]) }
+                    },
+                        LayoutParams(18.dp, 7.dp).apply { marginStart = 2.dp; marginEnd = 2.dp })
+                }
+                card.addView(colors)
+                strip.addView(card, share().apply { marginStart = 3.dp; marginEnd = 3.dp })
+            }
+            content.addView(strip, LayoutParams(-1, -2).apply { bottomMargin = 6.dp })
+        }
+    }
+
+    private fun papers() {
+        section("Wallpaper")
+        val manager = host.getSystemService(WallpaperManager::class.java)
+        val supported = manager.isWallpaperSupported
+        if (supported || draft.systemWallpaper) {
+            choices(listOf("Omarchy", "System wallpaper"), { if (draft.systemWallpaper) 1 else 0 }) {
+                draft = draft.copy(systemWallpaper = it == 1)
+            }
+            val system = column().apply {
+                updates += { isVisible = draft.systemWallpaper }
+                setPadding(6.dp, 10.dp, 6.dp, 0)
+            }
+            system.addView(text(if (supported) "Home follows your Android wallpaper, including live wallpapers."
+                else "System wallpaper is unavailable. Home will show your last Omarchy wallpaper.", 13f).apply {
+                gravity = Gravity.START
+            })
+            if (supported && manager.isSetWallpaperAllowed) {
+                system.addView(text("Change Android wallpaper ↗", 15f).apply {
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    minimumHeight = 48.dp
+                    updates += { setTextColor(theme.accent) }
+                    button("Change Android wallpaper") {
+                        runCatching { host.startActivity(Intent(Intent.ACTION_SET_WALLPAPER)) }.onFailure {
+                            Toast.makeText(host, "Choose a wallpaper in Android settings.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                })
+            }
+            content.addView(system)
+        }
+        val strip = row()
+        val horizontal = HorizontalScrollView(context)
+        horizontal.isHorizontalScrollBarEnabled = false
+        updates += { horizontal.isVisible = !draft.systemWallpaper }
+        HomeAppearance.papers.forEach { (path, name) ->
+            val card = column().apply {
+                setPadding(5.dp, 5.dp, 5.dp, 6.dp)
+                button(name) { draft = draft.copy(wallpaper = path) }
+                updates += {
+                    val selected = !draft.systemWallpaper && path == draft.wallpaper
+                    val changed = isSelected != selected
+                    isSelected = selected
+                    background = context.homeBox(theme.panel, if (isSelected) theme.accent else Color.TRANSPARENT)
+                    if (changed && isSelected) post { horizontal.smoothScrollTo(left, 0) }
+                }
+            }
+            card.addView(preview(path), -1, 70.dp)
+            card.addView(text(name, 13f).apply { setPadding(0, 6.dp, 0, 0) })
+            strip.addView(card, LayoutParams(118.dp, -2).apply { marginEnd = 6.dp })
+        }
+        horizontal.addView(strip)
+        content.addView(horizontal, LayoutParams(-1, -2).apply { topMargin = 10.dp })
+    }
+
+    private fun choices(labels: List<String>, selected: () -> Int, change: (Int) -> Unit) {
+        val bar = row()
+        labels.forEachIndexed { index, name ->
+            bar.addView(text(name, 14f).apply {
+                if (labels.size >= 3) typeface = resources.getFont(R.font.jetbrains_mono_bold)
+                button(name) { change(index) }
+                updates += {
+                    isSelected = selected() == index
+                    setTextColor(if (isSelected) theme.background else theme.foreground)
+                    background = context.homeBox(if (isSelected) theme.accent else theme.panel)
+                }
+            }, share(48.dp).apply { marginStart = 2.dp; marginEnd = 2.dp })
+        }
+        content.addView(bar, -1, -2)
+    }
+
+    private fun toggle(label: String, enabled: () -> Boolean, change: () -> Unit) {
+        val line = row().apply {
+            setPadding(12.dp, 6.dp, 8.dp, 6.dp)
+            minimumHeight = 52.dp
+            button(label, change)
+        }
+        line.addView(text(label, 15f).apply { gravity = Gravity.START }, share())
+        line.addView(text("", 13f).apply {
+            typeface = resources.getFont(R.font.jetbrains_mono_bold)
+            updates += {
+                line.background = context.homeBox(theme.panel)
+                text = if (enabled()) "On" else "Off"
+                line.stateDescription = text
+                setTextColor(if (enabled()) theme.background else theme.foreground)
+                background = context.homeBox(if (enabled()) theme.accent else theme.background)
+            }
+        }, 54.dp, 34.dp)
+        content.addView(line, LayoutParams(-1, -2).apply { bottomMargin = 6.dp })
+    }
+
+    // Decode each wallpaper once, off the main thread, shared between both pickers.
+    private fun loadPreviews() {
+        decode = host.lifecycleScope.launch {
+            for ((path, images) in previews) {
+                val bitmap = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ImageDecoder.decodeBitmap(ImageDecoder.createSource(host.assets, path)) { decoder, info, _ ->
+                            decoder.setTargetSampleSize((info.size.width / 480).coerceAtLeast(1))
+                        }
+                    }.getOrNull()
+                }
+                images.forEach { it.setImageBitmap(bitmap) }
+            }
+        }
+    }
+
+    override fun onStop() {
+        decode?.cancel()
+        super.onStop()
+    }
+}

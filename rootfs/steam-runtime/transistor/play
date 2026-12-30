@@ -1,0 +1,148 @@
+#!/usr/bin/python3 -I
+"""Steam Launch Options bridge for the Linux build of Transistor on Omdroid."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+
+APP = "237930"
+BUILD = "19223368"
+BOX64 = "280f847c366ee73c59642d70d71f2644fe36c4ca8427efb337857cd3e8dbc218"
+MVEC = "f17388b58d07316cd20fd1c433378c932e9ccd54f796ba47e1016055e79a6546"
+PTHREAD = "85fcc4bd11592040e3089bc22d6c1e4b83e536ba4144049971297ee4eea221dd"
+PULSE = "20917cc98f32b46c65cbf110a2d4debc8ba05e7560ef66a17df17cada079908b"
+SCRIPT = "127680dcef2e9f25c9d116604458edc36fb5712aa6b0da11d2d550b1f8897354"
+ELF = "111185a7aaf34d971f3112342aa4cefcdcc6a9627d140782ee4d61e2a7957398"
+MESA = "/opt/omarchy-android/mesa/root/usr/lib"
+
+
+def check(path, digest):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size > 32 * 1024 * 1024:
+        raise ValueError("Unexpected file " + path.name)
+    with path.open("rb") as data:
+        if hashlib.file_digest(data, "sha256").hexdigest() != digest:
+            raise ValueError("Unrecognized version of " + path.name)
+
+
+def game_files(steam):
+    apps = steam / "steamapps"
+    game = apps / "common/Transistor"
+    manifest = apps / ("appmanifest_" + APP + ".acf")
+    if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size > 1024 * 1024:
+        raise ValueError("Expected the installed Steam manifest")
+    values = re.findall(r'(?m)^\s*"(appid|buildid)"\s+"([0-9]+)"\s*$', manifest.read_text())
+    if sorted(values) != [("appid", APP), ("buildid", BUILD)] or game.is_symlink():
+        raise ValueError("This profile requires the tested Transistor build")
+    check(game / "Transistor", SCRIPT)
+    check(game / "Transistor.bin.x86_64", ELF)
+    return game
+
+
+def steam_prefix(steam, game, cwd, args, env):
+    # Accept just the reviewed Linux stack. Never interpret Steam arguments as shell text.
+    if (env.get("SteamAppId") != APP or env.get("SteamGameId") != APP or cwd != game
+            or env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") not in (None, str(steam))):
+        raise ValueError("Use Play in Steam with Transistor installed in the default library")
+    prefix = [str(steam / "linuxarm64/steam-launch-wrapper"), "--",
+              str(steam / "steamrtarm64/reaper"), "SteamLaunch", "AppId=" + APP, "--"]
+    common = game.parent
+    expected = [str(common / "FEX-Emu/fex-compat-tool"), "waitforexitandrun", "--",
+                str(common / "SteamLinuxRuntime_soldier/_v2-entry-point"),
+                "--verb=waitforexitandrun", "--",
+                str(common / "SteamLinuxRuntime/scout-on-soldier-entry-point-v2"), "--",
+                str(game / "Transistor")]
+    if args != prefix + expected:
+        raise ValueError("Unexpected Linux launch command. Clear the Transistor launch option.")
+    return prefix
+
+
+def pulse_plugins(steam):
+    runtime = steam / "steamrtarm64/pv-runtime/steam-runtime-steamrt"
+    for folder in sorted(runtime.glob("steamrt*_platform_*/files/lib/aarch64-linux-gnu/alsa-lib"),
+                         reverse=True):
+        if all((folder / f"libasound_module_{kind}_pulse.so").is_file() for kind in ("pcm", "ctl")):
+            return folder
+    raise ValueError("Steam's ARM64 ALSA PulseAudio plug-ins are missing")
+
+
+def profile(home, steam, base):
+    # Old Steamworks looks for ~/.steam/sdk64. Isolate that one lookup here.
+    # Keep ordinary game paths pointing to the real user's data.
+    private = base / "profile"
+    for directory in (private, private / ".steam", private / ".local", private / ".local/share"):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError("Unexpected profile directory")
+    links = {name: home / name for name in (
+        ".config", ".cache", ".steam/steam", ".steam/root", ".steam/steam.pipe", ".steam/steam.pid")}
+    links.update({".steam/sdk64": steam / "linux64", ".local/share/Steam": steam})
+    for name, target in links.items():
+        link = private / name
+        if not os.path.lexists(link):
+            link.symlink_to(target)
+        if not link.is_symlink() or link.readlink() != target:
+            raise ValueError("Existing profile link left unchanged")
+    return private
+
+
+def game_environment(source, home, steam, game, base):
+    env = source.copy()
+    # The Steam UI uses software rendering. Restore the selected desktop driver for the game.
+    if env.pop("OMDROID_STEAM_SOFTWARE_UI", None) == "1":
+        for key in ("MESA_LOADER_DRIVER_OVERRIDE", "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER",
+                    "VK_ICD_FILENAMES", "FD_KGSL_ENABLE_DMABUF", "HYPRLAND_ANDROID_DMABUF",
+                    "LP_NUM_THREADS", "VK_DRIVER_FILES"):
+            original = env.pop("OMDROID_GAME_" + key, None)
+            if original is None:
+                env.pop(key, None)
+            else:
+                env[key] = original
+    env.update(
+        LD_LIBRARY_PATH=os.pathsep.join(filter(None, (MESA, env.get("LD_LIBRARY_PATH")))),
+        LD_PRELOAD=os.pathsep.join(filter(None, (str(base / "box64-pthread.so"), env.get("LD_PRELOAD")))),
+        BOX64_LD_LIBRARY_PATH=f"{game}/lib64:{base}:{steam}/linux64",
+        BOX64_EMULATED_LIBS="libmvec.so.1", BOX64_LOG="0",
+        # Mono writes executable code and pauses worker threads during garbage collection.
+        BOX64_DYNAREC_BIGBLOCK="0", BOX64_DYNAREC_STRONGMEM="3", BOX64_DYNAREC_SAFEFLAGS="2",
+        BOX64_DYNAREC_FORWARD="0", BOX64_DYNAREC_WAIT="0", BOX64_DYNAREC_NATIVEFLAGS="0",
+        BOX64_DYNAREC_INTERP_SIGNAL="1", MONO_GC_PARAMS="nursery-size=128m",
+        ALSA_PLUGIN_DIR=str(pulse_plugins(steam)), ALSA_CONFIG_PATH=str(base / "pulse.conf"),
+        PULSE_SERVER="tcp:127.0.0.1:4715", SDL_VIDEODRIVER="wayland", SDL_VIDEO_DRIVER="wayland",
+        HOME=str(profile(home, steam, base)),
+    )
+    env.setdefault("XDG_DATA_HOME", str(home / ".local/share"))
+    return env
+
+
+def launch():
+    os.umask(0o077)
+    home = Path.home()
+    steam = home / ".local/share/Steam"
+    base = home / ".local/share/omdroid/games" / APP
+    if base.is_symlink() or Path(__file__).resolve() != base / "play":
+        raise ValueError("Install this profile in Omdroid Home first")
+    game = game_files(steam)
+    prefix = steam_prefix(steam, game, Path.cwd(), sys.argv[1:], os.environ)
+    for name, digest in (("box64", BOX64), ("libmvec.so.1", MVEC),
+                         ("box64-pthread.so", PTHREAD), ("pulse.conf", PULSE)):
+        check(base / name, digest)
+    if not (steam / "linux64/steamclient.so").is_file():
+        raise ValueError("Steam's Linux x86-64 client library is missing")
+    for name in ("libstdc++.so.6", "libgcc_s.so.1"):
+        lib = base / name
+        if not lib.is_symlink() or not lib.is_file() or not lib.resolve().is_relative_to(
+                game.parent / "SteamLinuxRuntime_soldier"):
+            raise ValueError("Refresh the Transistor profile for the installed Soldier runtime")
+    env = game_environment(os.environ, home, steam, game, base)
+    cmd = prefix + [str(base / "box64"), str(game / "Transistor.bin.x86_64")]
+    os.execve(cmd[0], cmd, env)
+
+
+if __name__ == "__main__":
+    try:
+        launch()
+    except (OSError, ValueError) as exc:
+        sys.exit("Omdroid Transistor: " + str(exc))

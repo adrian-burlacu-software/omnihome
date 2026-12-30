@@ -182,9 +182,13 @@ object TensorFoldLaunchDecision {
 
 /** Local endpoints exposed by `/etc/phoshdroid/ai/omdroid-ai.sh` inside the guest. */
 object TensorFoldEndpoints {
-    private const val PREVIEW = com.phoshdroid.app.BuildConfig.APPLICATION_ID == "com.phoshdroid.fold"
-    val proxyPort = if (PREVIEW) 18081 else 8081
-    val enginePort = if (PREVIEW) 18080 else 8080
+    val enginePort = when (com.phoshdroid.app.BuildConfig.APPLICATION_ID) {
+        "com.phoshdroid.home" -> 38080
+        "com.phoshdroid.pc" -> 28080
+        "com.phoshdroid.fold" -> 18080
+        else -> 8080
+    }
+    val proxyPort = enginePort + 1
     val CHAT_UI_URL = "http://127.0.0.1:$proxyPort"
     val CHAT_PROXY_STATUS_URL = "$CHAT_UI_URL/api/status"
     val ENGINE_MODELS_URL = "http://127.0.0.1:$enginePort/v1/models"

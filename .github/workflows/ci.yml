@@ -78,6 +78,14 @@ jobs:
       - name: Lint (app only — submodules carry upstream warnings we don't own)
         run: ./gradlew :app:lintDebug
 
+      - name: Check project notices staged for both APKs
+        run: |
+          for flavor in omdroid tensorfold; do
+            for notice in LICENSE NOTICE; do
+              cmp "$notice" "app/build/generated/guestAssets/$flavor/$notice"
+            done
+          done
+
       - name: Unit tests
         run: ./gradlew :app:test
 

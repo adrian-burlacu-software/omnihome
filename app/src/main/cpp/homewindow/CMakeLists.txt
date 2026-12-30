@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(wlbridge C)
+add_library(wlbridge SHARED wlbridge.c)
+target_compile_options(wlbridge PRIVATE -O3 -Wall)
+target_link_options(wlbridge PRIVATE -Wl,-z,max-page-size=16384)
+target_link_libraries(wlbridge android log)

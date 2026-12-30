@@ -115,7 +115,7 @@ class LauncherActivity : AppCompatActivity() {
         }
 
         showLauncher()
-        if (intent.action == Intent.ACTION_MAIN) WorkspaceRouting.explicitDesktop(this)
+        if (intent.action == Intent.ACTION_MAIN || intent.action == WorkspaceRouting.GAMES) WorkspaceRouting.explicitDesktop(this)
 
         if (checkForDisplayShift("onCreate")) return
 
@@ -158,6 +158,11 @@ class LauncherActivity : AppCompatActivity() {
                 startBootstrap()
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) intent.getStringExtra(WebLinkActivity.TICKET)?.let(WebLinkActivity.inbox::cancel)
+        super.onDestroy()
     }
 
     private fun showSettings() {
@@ -212,12 +217,13 @@ class LauncherActivity : AppCompatActivity() {
         // LauncherActivity was already alive in the background. The same
         // decision as onCreate: forward if the desktop is up, wait if a
         // bootstrap is running, start otherwise (the previous session ended).
+        this.intent.getStringExtra(WebLinkActivity.TICKET)?.let(WebLinkActivity.inbox::cancel)
         setIntent(intent)
         if (intent.action == ACTION_SETTINGS) {
             showSettings()
             return
         }
-        if (intent.action == Intent.ACTION_MAIN) WorkspaceRouting.explicitDesktop(this)
+        if (intent.action == Intent.ACTION_MAIN || intent.action == WorkspaceRouting.GAMES) WorkspaceRouting.explicitDesktop(this)
         if (showingSettings) {
             showLauncher()
             if (checkForDisplayShift("settings return")) return
@@ -445,6 +451,15 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun forwardToMainActivity() {
+        if (isFinishing) return
+        // The X server and guest are already running. For an Android Steam
+        // connection return to the caller without opening an X11 surface.
+        if (HomeLibrary.completeSession(intent.getStringExtra(WorkspaceRouting.HOME_TICKET))) {
+            intent.removeExtra(WorkspaceRouting.HOME_TICKET)
+            logLaunch("desktop ready for Android")
+            finish()
+            return
+        }
         // A re-forward in this process (notification tap, onResume) may be the
         // first hand-over this activity instance sees; predict the geometry now
         // so the margins match the running X root.
@@ -472,6 +487,28 @@ class LauncherActivity : AppCompatActivity() {
                 true
             } else DisplayLaunch.start(this, waylandIntent, display)
             WorkspaceRouting.verify(this, if (onTarget) display ?: 0 else 0)
+            intent.getStringExtra(WebLinkActivity.TICKET)?.let { ticket ->
+                intent.removeExtra(WebLinkActivity.TICKET)
+                WebLinkBridge.deliver(this, ticket, WorkspaceResources::wakeBrowser)
+            }
+            val selection = HomeLibrary.consume(intent.getStringExtra(WorkspaceRouting.HOME_TICKET))
+            if (selection?.game == null) DirectPlay.leave(filesDir)
+            if (selection != null) {
+                intent.removeExtra(WorkspaceRouting.HOME_TICKET)
+                if (selection.game == null || !DirectPlay.rejoin(filesDir, selection.game)) {
+                    if (HomeLibrary.enqueue(filesDir, selection)) {
+                        selection.game?.let { DirectPlay.begin(filesDir, it) }
+                    } else {
+                        Toast.makeText(this, "Could not send the request. Try the desktop app menu.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            if (intent.action == WorkspaceRouting.GAMES) {
+                intent.action = Intent.ACTION_MAIN
+                if (!GameRequest.enqueue(filesDir)) {
+                    Toast.makeText(this, "Open Omdroid Games in the desktop app menu.", Toast.LENGTH_LONG).show()
+                }
+            }
             logLaunch("handover done display=${dock.launchDisplayId ?: "default"} on-target=$onTarget")
             finish()
             @Suppress("DEPRECATION")
@@ -1282,6 +1319,10 @@ class LauncherActivity : AppCompatActivity() {
         message: String,
         copyable: Boolean = false,
     ) {
+        intent.getStringExtra(WebLinkActivity.TICKET)?.let {
+            WebLinkActivity.inbox.cancel(it)
+            intent.removeExtra(WebLinkActivity.TICKET)
+        }
         statusText.visibility = View.GONE
         progressBar.visibility = View.GONE
         errorText.visibility = View.VISIBLE

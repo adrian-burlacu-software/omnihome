@@ -49,6 +49,9 @@ val guestImageOverlayNames: List<String> =
         .sortedBy { guestImageOverlayName.matchEntire(it.name)!!.groupValues[1].toLong() }
         .map { it.name }
 
+val homePreview = providers.gradleProperty("homePreview").orNull == "true"
+val pcPreview = providers.gradleProperty("pcPreview").orNull == "true"
+
 android {
     namespace = "com.phoshdroid.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -61,9 +64,20 @@ android {
 
     defaultConfig {
         // Xlorie also reads defaultConfig.applicationId when building its connection broadcast.
-        val preview = providers.gradleProperty("foldPreview").orNull == "true"
-        applicationId = if (preview) "com.phoshdroid.fold" else "com.phoshdroid.app"
-        manifestPlaceholders["workspaceLabel"] = if (preview) "Omdroid Fold" else "@string/app_name"
+        val fold = providers.gradleProperty("foldPreview").orNull == "true"
+        require(listOf(fold, pcPreview, homePreview).count { it } <= 1) { "Choose one preview package" }
+        applicationId = when {
+            homePreview -> "com.phoshdroid.home"
+            pcPreview -> "com.phoshdroid.pc"
+            fold -> "com.phoshdroid.fold"
+            else -> "com.phoshdroid.app"
+        }
+        manifestPlaceholders["workspaceLabel"] = when {
+            homePreview -> "Omdroid Home"
+            pcPreview -> "Omdroid PC"
+            fold -> "Omdroid Fold"
+            else -> "@string/app_name"
+        }
         minSdk = 31
         targetSdk = 35
         versionCode = 39
@@ -96,11 +110,20 @@ android {
 
     flavorDimensions += "product"
     productFlavors {
-        // Default Omdroid APK: desktop mode (LauncherActivity) plus headless TensorFold
-        // mode (TensorFoldActivity) as a second launcher entry.
+        // The Home preview also exposes a separate Android home screen.
         create("omdroid") {
             dimension = "product"
             isDefault = true
+            if (pcPreview || homePreview) {
+                // Only ARM64 carries the host PRoot binaries and matching Arch guest.
+                ndk.abiFilters.add("arm64-v8a")
+                if (homePreview) {
+                    versionCode = 61
+                    versionNameSuffix = "-home.11.10"
+                } else {
+                    versionNameSuffix = "-pc.1"
+                }
+            }
         }
         // Standalone TensorFold APK: own applicationId, adaptive icon and label, with
         // TensorFoldActivity as the sole launcher entry and desktop mode stripped.
@@ -121,6 +144,17 @@ android {
             buildConfigField("String", "GUEST_IMAGE_OVERLAYS", "\"\"")
         }
     }
+
+    if (homePreview) {
+        ndkVersion = "27.2.12479018"
+        externalNativeBuild.cmake.path = file("src/main/cpp/homewindow/CMakeLists.txt")
+        sourceSets.getByName("omdroid").apply {
+            manifest.srcFile("src/homePreview/AndroidManifest.xml")
+            res.directories.add("src/homePreview/res")
+            assets.directories.add("src/homePreview/assets")
+        }
+    }
+    if (pcPreview) sourceSets.getByName("omdroid").res.directories.add("src/pcPreview/res")
 
     androidResources {
         noCompress += listOf("zst", "gz", "tar", "bin")
@@ -272,9 +306,11 @@ val syncGuestOverlay =
 val desktopGuestImage = "rootfs.bin"
 val agentGuestImage = "rootfs-agent.bin"
 val stagedGuestAssetsRoot = layout.buildDirectory.dir("generated/guestAssets")
+val projectNotices = rootProject.files("LICENSE", "NOTICE")
 
 val stageOmdroidAssets =
     tasks.register<Sync>("stageOmdroidAssets") {
+        from(projectNotices)
         from(layout.projectDirectory.dir("src/main/assets")) {
             exclude(agentGuestImage)
         }
@@ -283,6 +319,7 @@ val stageOmdroidAssets =
 
 val stageTensorfoldAssets =
     tasks.register<Sync>("stageTensorfoldAssets") {
+        from(projectNotices)
         from(layout.projectDirectory.dir("src/main/assets")) {
             // The standalone agent carries its own guest-runtime.properties in
             // src/tensorfold/assets/ (cohort=none) instead of inheriting the
@@ -1195,6 +1232,7 @@ dependencies {
     implementation(project(":termux-x11-app"))
 
     testImplementation(libs.junit5.api)
+    testImplementation("org.json:json:20261213")
     testRuntimeOnly(libs.junit5.engine)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation(libs.mockk)

@@ -4,7 +4,7 @@ package com.phoshdroid.app.launch
 object WorkspacePolicy {
     fun fold(model: String) = model.startsWith("SM-F9", ignoreCase = true)
 
-    fun phoneFirst(fold: Boolean, smallestWidthDp: Int) = fold || smallestWidthDp < 600
+    fun phoneLayout(fold: Boolean, smallestWidthDp: Int) = fold || smallestWidthDp < 600
 
     fun innerPanel(panel: DisplayInfo?): Boolean {
         if (panel == null || panel.densityDpi <= 0) return false

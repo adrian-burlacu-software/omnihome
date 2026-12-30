@@ -1,5 +1,7 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:appComponentFactory="com.phoshdroid.app.DesktopComponentFactory"
+        tools:replace="android:appComponentFactory">
         <activity android:name=".WorkspaceEntryActivity" android:exported="true"
             android:noHistory="true" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.NoDisplay">
@@ -8,6 +10,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".WorkspaceActivity" android:exported="false"
+            android:theme="@style/Theme.Material3.DayNight.Dialog" android:noHistory="true"
+            android:excludeFromRecents="true" android:taskAffinity="${applicationId}.workspace" />
         <activity android:name=".WorkspaceTerminalActivity" android:exported="false"
             android:taskAffinity="${applicationId}.terminal" android:launchMode="singleTask"
             android:theme="@style/Theme.TensorFold" android:windowSoftInputMode="adjustResize"

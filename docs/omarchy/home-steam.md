@@ -1,0 +1,313 @@
+# Steam in Omdroid Home
+
+## Home Preview 11.10
+
+**Games → Steam Library** opens the native Android library. Long-press the
+banner and choose **Pin to Home** for a one-tap shortcut. Installed Steam
+games can be pinned individually. **Games → Downloads** opens the queue
+filter directly. Steam Store, Steam Link, The Powder Toy and Controller
+are separate actions.
+
+1. Choose **Connect Steam** on a new installation. Omdroid starts Omarchy
+   on the device and opens Valve’s ARM64 Linux client. Sign in only inside
+   Steam, approve any Steam Guard prompt and let the Library load. If Steam
+   is already set up, **Full library** opens the same client. There is no
+   second Android sign-in or requirement to install Valve’s mobile app.
+2. Return to Home and open Steam Library. With Desktop running, the screen
+   refreshes automatically. Search here is local. **Installed** lists
+   complete installs and their reported disk size. **Downloads** separates
+   Steam’s saved checkpoints from current activity. **All** includes cached
+   titles for the last identifiable Steam profile. Cover images come from
+   Steam’s local cache. A missing cover leaves the game icon in place.
+   Closing Desktop stops the downloads. The last snapshot can remain
+   visible until the next desktop session.
+3. Tap **Install** on a cached game while Steam is running and synced.
+   Choose **Install** in Android to request an immediate download into
+   Steam’s default library. **Review in Steam** lets you see the size and
+   choose a destination first. With Steam closed, tap **Start Steam** on
+   a cached game. Android waits for the client and asks for confirmation
+   again before requesting a download. Store-only games open in Steam.
+4. **Pause all** and **Resume all** request changes to the whole queue
+   without switching apps. For one title or to change the order, use
+   **Open Downloads**. A request can reach Steam and still have no effect.
+   Open the queue if nothing changes. Steam handles licences, account
+   prompts, purchases and any additional confirmation.
+5. **Play** launches a complete install with the existing graphics preference.
+   **Graphics** changes the next launch. **Manage** shows recovery actions,
+   settings before a first install and the **Open in Desktop** alternative
+   for installed games. **Dismiss local request** only clears the waiting
+   indicator.
+
+Once Steam is installed, **Games → Downloads → Start Steam** can start
+Desktop in the background and return to Android. Existing downloads may
+resume. **Stop waiting** dismisses the pending request. Steam may continue
+running. The queue buttons appear when the client and a web helper are
+running. Use **Full library** for sign-in. These checks do not confirm
+authentication, a visible window or progress on a transfer.
+
+The experimental queue controls and default-library install use fixed
+[Steam client commands](https://gist.github.com/Ne3tCode/afeb2e53171069d4a64329b64a637a94).
+A signed-in Xiaomi tablet on 11.9 completed an Android install of Transistor.
+Steam suspended and resumed the transfer from its saved byte count for both
+a required Linux runtime and the game. An individual request receipt still
+cannot prove a change. Check the queue to see what Steam did.
+
+**Reading progress**. The Mbps figure is Steam’s most recent report for the
+whole client. **Files growing** shows recent measured growth in this game’s
+staging files in MB/s. New files, overwrites and preallocation can be missed.
+An absent rate cannot prove a stall. **Saved** shows the last percentage
+Steam wrote to disk. It may lag behind either rate. Play requires a finished
+installation, even if the saved percentage has reached 100%.
+
+On 11.10, when a manifest only says an update is required or started,
+a recent event from the running Steam client can distinguish an install,
+download, verification or pause. A phase can revert to the saved state
+after 90 seconds without a fresh event. Steam’s FEX translation tool is
+excluded from game cards. These changes do not install an x86 Linux system
+for FEX or enable game execution on their own.
+
+**Full library** in the Steam client is authoritative. Android can only
+name profile titles for which Steam has written usable game metadata and
+at least one of a per-user cache entry, positive play history or a user tag. Cached titles can be missing or stale and
+do not prove ownership. Shared installations and transfers are device-wide.
+An ambiguous account selection clears profile titles. No profile is
+reported as signed in just because the Steam process is open.
+
+The preview keeps the existing PRoot installation and local game files.
+The Android UI is native. Steam runs inside the ARM64 Omarchy desktop.
+There is no experimental loader migration or cloud service.
+
+## Transistor on the Xiaomi tablet
+
+A separate [per-game profile](../../rootfs/steam-runtime/transistor/README.md)
+was verified with the Linux build 19223368 of Steam app 237930 on Home 11.10.
+It runs the shipped 64-bit Linux game through Box64, while keeping Steam's
+own launcher and process tracking. It is an optional local installation.
+The default FEX environment and other games are unchanged.
+
+On the tablet, **Games → Steam Library → Play · Transistor** reached the
+title screen in about a minute with the Adreno 830 and PulseAudio active.
+Testing stopped at **Press Any Key**. To revert, clear just this game's
+Launch Options field in its Steam properties before removing the profile.
+
+## When an install does not start
+
+**Waiting for Steam** means Android requested the install. Check Steam
+for confirmation and sign-in if a download does not appear. After 90 seconds without confirmation,
+**No transfer reported** offers a manual retry. These local reminders
+expire after 15 minutes or if the launcher process exits.
+
+**Preparing compatibility tools** means Steam queued the title and logged
+a missing dependency before writing a game manifest. **No setup progress**
+means the content log has been quiet for at least 90 seconds. A slow or
+unrelated job can affect this signal. The client lock alone cannot tell
+whether Steam is responsive. The first manifest takes precedence over
+these hints. Other early failures may still have no status.
+
+If Steam is frozen, save your other desktop work. Try exiting Steam normally.
+**Close Desktop** in the Omdroid notification also stops every other Linux
+app and download. From **Games → Steam Library → Manage**, open **Properties
+in Steam** and check **Compatibility**. If Steam chose standard Proton for
+a Windows game, try a tool explicitly labelled ARM64. If Properties does
+not open, use **Full library** and the game’s own Properties menu. Return
+to Android to retry after choosing the tool. The compatibility choice
+and success of an actual game install require a signed-in client.
+
+## Direct Play
+
+1. Choose **Play** or tap the installed game tile in Home. Omdroid opens the
+   same Linux session behind an Android launch screen. Steam starts silently
+   or receives the request in the running client. Steam handles authentication,
+   ownership, updates, launch options and compatibility. Valve’s Android app
+   is optional. It does not run the PC game.
+2. Complete any Steam or publisher prompts in their own windows. **Show Desktop**
+   hands control to you and stops automatic switching. **Back to Home** leaves
+   the session running. If the game does not appear, use **Open in Desktop**
+   to inspect missing dependencies, connection problems and launch dialogs.
+3. A matching game window gets fullscreen focus. Exiting the game normally
+   returns the foreground phone or tablet display to Omdroid Home after an
+   eight-second grace period for splash screens. Steam may stay alive for
+   downloads. Use the Steam Client action to bring it back. Other Android
+   apps keep focus if you switch away.
+
+**Graphics** stores a preference per installed Steam ID on Android. The
+default keeps the game's settings. Optional 30 or 60 FPS limits and the
+GPU, FPS, frame-time and compiler overlay apply on the next direct launch
+with Omdroid GE-Proton and DXVK. They do not select a GPU, benchmark a game,
+force a resolution or guarantee a frame rate. The software path uses
+WineD3D. Launch options already set for a game take priority. The launcher
+refreshes only earlier unmodified Omdroid GE-Proton wrappers identified by
+digest. Other tools and edited wrappers keep their own behaviour.
+
+Steam update and login windows may share the same generic title. Omdroid
+reveals the client when uncertain. Some launchers or games provide no usable
+Steam window identity. Use **Show Desktop** in that case. The desktop
+compositor, X11 surface and Steam services still run during play. No account
+credentials are requested in the Android UI.
+
+Run the offline checks with `python3 -B -m unittest discover -s docs/omarchy/tools -p "test_steam_*.py"`. Direct Play integration tests are in `tools/test_steam_direct.py` and
+`tools/test_steam_windows.py`. They use temporary manifests, local processes
+and simulated compositor responses. A real Steam game is a separate test.
+
+## Steam Client on this device
+
+In Home, select **Games → Steam Library → Connect Steam**.
+For Big Picture use **Steam Big Picture…** in Tools.
+You can also pin **Steam Client** from All apps or use the button in Desktop’s
+Games library. Confirm **Open in Desktop** for Big Picture. This starts Omarchy and
+runs Valve’s ARM64 Linux desktop client locally. The public Store, Steam Link
+and the standalone Powder Toy launcher are independent.
+
+Use Wi-Fi and leave at least 4 GB free in addition to the desktop and your games.
+First setup downloads roughly 500–600 MB, including a 123 MB installer package.
+Valve may change its download sizes. Keep Desktop open during setup. The installer
+checks the package and updater hashes before publishing a new Steam directory.
+Steam downloads, verifies and updates the rest of the client. If interrupted,
+open Steam Client again. Existing Linux Steam installations and conflicting
+library links are left alone. Do not delete your Steam folder to retry.
+
+Sign in only inside Valve’s Steam window and approve Steam Guard privately.
+Select a game you own from Library and review the download size before installing.
+For a Windows title, see the optional compatibility tool below. Steam may
+request additional game components. Driver
+support, Proton and game-specific requirements can prevent a launch. A Linux
+or Windows store tag alone says nothing about compatibility with this device.
+
+Your session and games live under `~/.local/share/Steam` in the Omarchy guest.
+Other apps in the same guest can access these files. Use a trusted guest and
+sign out of Steam before sharing it. Home never requests a password or Guard
+code. Steam's own log files may contain private account data. Keep those private.
+If setup fails, check the terminal message and `logs/bootstrap_log.txt` inside
+the Steam directory. To retry from a terminal in an active Desktop session run
+`python3 /etc/phoshdroid/complete/steam_arm64.py`.
+
+## Playing with a paired controller
+
+Pair the controller in Android. Home recognizes physical devices that report
+either gamepad or joystick capability, including D-pad events from the same pad. In **Home → Games → Controller**, check that it
+shows **Connected** and choose a layout. **Arrows** suits menu navigation and
+games with arrow keys. **WASD** maps the left stick to movement, the right
+stick to mouse movement, the triggers to mouse clicks, A to Space, B to
+Escape and Start to Enter. Rebind the game controls if needed. Return to
+Desktop to play. Switching apps releases held buttons. The layout resets
+when the Home process exits. Select **Off** to stop mapping immediately.
+
+Games must accept keyboard and mouse input. The mapping does not expose
+a virtual Xbox controller, vibration or native Steam Input.
+
+## Optional ARM64 tool for Windows games
+
+1. Let Steam Client finish updating. Choose **Games → Steam Library → Manage →
+   Set up GE-Proton ARM64** and review the size before confirming. With
+   Desktop already running you can stay on Android and watch setup status.
+   The same option is available in the Linux game library.
+   This downloads the [GE-Proton11-20 AArch64 release](https://github.com/GloriousEggroll/proton-ge-custom/releases/tag/GE-Proton11-20)
+   from GitHub (683 MB). Allow 4 GB for setup plus space for your game and
+   Windows prefix. Keep Desktop open while it checks and unpacks the download.
+2. Fully exit Steam and reopen the ARM64 client. In Steam Library, open the
+   Windows game's **Properties → Compatibility**. Enable the per-game tool
+   override and choose **Omdroid GE-Proton 11-20 ARM64**. Install or play
+   through Steam. To revert, turn off the override in the same menu.
+3. A game shortcut in Home or Desktop uses the managed client and checks the
+   current install manifest before asking Steam to run the numeric game ID.
+   A stale shortcut cannot supply a custom command or launch an uninstalled game.
+
+The installer verifies the archive against a fixed size and SHA-256, stages
+the tool in the guest, and publishes it under
+`~/.local/share/Steam/compatibilitytools.d/omdroid-ge-11-20-arm64`. It leaves
+other tools, account settings, saves and prefixes alone. The compatibility tool
+launches the bundled Wine and FEX through GE-Proton in the existing ARM64 guest.
+It uses wineserver synchronization and disables Wine's hardware device probes
+by default. Use Omdroid's keyboard and mouse controller mapping for games that
+accept those controls. Software graphics defaults to WineD3D. The Adreno
+profile leaves DXVK available. This tool is experimental. An authenticated
+session, per-game compatibility and GPU rendering need separate verification.
+
+Run `python3 -B docs/omarchy/tools/test_steam_proton.py` for offline setup,
+manifest, shortcut and process launch checks using a disposable tool fixture.
+
+## Browse
+
+- **Store** lists Steam deals, top sellers, new releases and upcoming titles. Scroll the category row for more filters. **Linux** filters the current results using Steam's platform metadata.
+- Enter a title and tap the magnifying glass or press Enter. **All results** opens the complete search on Steam. Steam returns a limited selection of apps to the native search. Packages and bundles are excluded because their identifiers belong to different catalogues.
+- From Home, type `>steam portal` and activate the result. The Games shelf also offers a search row below local matches. Home does not send keystrokes, installed titles or local file search results to Steam.
+- Tap an entry to see its description, developer, release date, platform and controller information when available. On wide displays the listing stays beside the results. Ctrl+K focuses Store search. Back and Escape dismiss the detail view.
+- **Save** keeps up to 100 bookmarks on this Android device. **Saved** is separate from your Steam wishlist. Saved names remain available offline, but covers and current prices need a connection. Unsave removes a bookmark. These bookmarks are excluded from Home's portable layout backup.
+
+## Account and play
+
+**Account** offers the client and links to Steam's own account page, games, wishlist, cart and store. **View on Steam** opens a game page. The web options use HTTPS. Sign-in, Steam Guard, purchases, downloads and account changes stay with Steam. Omdroid does not ask for credentials, collect tokens or hold a Steam Web API key. Prices in Home use the device locale's country code, falling back to US when unavailable. Steam's final price and availability can differ. The public listing does not include personal account preferences or ownership.
+
+**Library** combines local installs, transfers and the last profile’s cached game list. The Powder Toy uses the [existing reviewed Linux build and renderer selector](steam-play.md). It needs Desktop and downloads dependencies on first use. Linux Steam shortcuts and installed games come from the guest catalogue published by Desktop. Open Steam and return to the library for a fresh scan. A working guest Steam client and the correct licence are required for client-managed games. Home rechecks the local catalogue on selection. Managed games offer direct Play and a separate Desktop option. A Linux label on Steam alone cannot enable a local launch.
+
+**Steam Link** launches Valve's Android app, or offers its Google Play listing if missing. Pair with a PC running Steam and select the game there. Steam Link is independent of the local client and needs a paired PC.
+
+## Implementation
+
+The Home-only manifest registers the internal SteamActivity without exported intents or new permissions. SteamClient reads Steam's public featuredcategories, storesearch and appdetails JSON over HTTPS. It makes no request until the user opens Steam or activates a Steam search. Live availability and response formats may change. A failed read exposes retry and the official site. Search responses stay in the activity. Featured feeds stay in process memory for up to five minutes. The in-memory artwork cache is limited to 8 MiB.
+
+SteamStore normalises titles and validates numeric app IDs. Artwork must belong to that app on a recognised Steam CDN. Response sizes, decoded image dimensions and concurrency are bounded. Redirects are disabled for data fetches. Store strings are rendered as text. External destinations come from fixed URLs, decimal app IDs or encoded queries. An explicit install tap accepts only a numeric game ID. Store pages cannot supply guest commands. The Steam Client action uses the reserved `steam-arm64` Desktop request. The managed guest overlay implements it.
+
+
+## Guest integration
+
+The guest seeds one file from Valve's `steam_client_linuxarm64` build 1797911173.
+The SHA-256 hashes cover the archive and the exact updater member. No Steam
+packages, Proton, account files or games are bundled in the APK. The updater
+owns its installation after first setup. Its restart code 42 triggers up to
+three retries. The launcher sources missing GTK 2, libnm and IBus libraries
+from the client's own ARM64 Steam Runtime for this process only. The
+`-cef-disable-gpu` flag affects the client web UI. The desktop GPU selection
+remains unchanged.
+
+Run `python3 -B docs/omarchy/tools/test_steam_arm64.py` and
+`python3 -B docs/omarchy/tools/test_steam_library.py` for the offline checks.
+They use disposable directories and simulated downloads. A successful check
+does not verify a signed-in session or Windows game compatibility.
+
+## Fold startup status after Preview 10
+
+The release APK alone waited before the first update log. On the test Fold,
+Android returned ENOSYS for Linux SysV semaphores and shared memory. A
+temporary [IPC compatibility library](../../rootfs/steam-runtime/README.md)
+allowed the update to complete and verify. The three installed ARM64 executables
+and libraries checked against the original packages matched. Steam then exited
+with SIGSEGV in steamclient.so before sign-in. The temporary files were removed.
+Reinstalling the client is unlikely to help. No game or Proton download was tried
+on the phone.
+
+Preview 11 includes an experimental follow-up for systems missing SysV
+IPC. The launcher now prepares the ARM64 SDK link for Proton, checks the helper
+hash, loads Xrandr and the helper for the affected client process tree, and
+leaves the guest library search path unchanged for other desktop applications.
+A per-user lock covers the updater and the running client so tapping again
+during launch cannot create a second updater. Installed game requests can
+still go to the client once its command pipe exists. A passed probe alone
+does not establish that a signed-in game works on a specific Android device.
+
+
+## Preview 11.2 startup repair
+
+The Fold returned ENOSYS when Steam asked for the current thread’s robust
+futex list. The compatibility library now uses the ARM64 guest’s glibc list
+for that case in Steam, its web helper and Valve’s native client library
+inside Proton. See the
+[implementation and test](../../rootfs/steam-runtime/README.md).
+
+For Android IPC sessions using the KGSL profile, the client uses software
+graphics. This leaves the desktop profile intact. The Omdroid GE-Proton
+launcher included here restores the previous driver variables for a game.
+At that point installed copies of the Proton launcher stayed unchanged. Direct Play now refreshes known stock copies.
+
+The Fold ran the client and seven web helpers using the new library in a
+temporary session. The restricted ARM64 lab also reached a Steam window.
+Account sign-in, a game launched by Steam and a physical controller require
+a separate check on the phone.
+
+A running client and web helpers alone do not prove that the interface
+works. The ARM64 lab also displayed Steam error 0x3008 because the client
+could not find `lsof`. With Valve's runtime tool, Steam Big Picture rendered
+the empty sign-in form. The same form rendered when the lab forced the
+[app-local socket listing](../../rootfs/steam-runtime/README.md) used on
+Android guests without a readable system TCP table. The lab ran offline.
+No account was used. The Fold needs a separate test with the installed update.

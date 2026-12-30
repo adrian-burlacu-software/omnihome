@@ -1,0 +1,18 @@
+85fcc4bd11592040e3089bc22d6c1e4b83e536ba4144049971297ee4eea221dd  box64-pthread.so
+Kernel 7.3.9-0-virt aarch64
+With helper /native/box64 0
+PASS /native/box64 robust-list mode=0 in two threads
+With helper /native/box64 1
+PASS /native/box64 robust-list mode=1 in two threads
+With helper /native/unrelated 38
+PASS /native/unrelated robust-list mode=38 in two threads
+Control /bin/restrict 38 /bin/box64 /query 38
+PASS x86-64 libc & direct syscall with two real pthreads expected-error=38
+With helper /bin/box64 /query 0
+PASS x86-64 libc & direct syscall with two real pthreads expected-error=0
+With helper /bin/restrict 38 /bin/box64 /query 0
+PASS x86-64 libc & direct syscall with two real pthreads expected-error=0
+With helper /bin/restrict 1 /bin/box64 /query 1
+PASS x86-64 libc & direct syscall with two real pthreads expected-error=1
+ALL-ROBUST-PASS
+[    1.517176] reboot: Power down
