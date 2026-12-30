@@ -804,7 +804,10 @@ Item {
           height: dockAppsButton.height * 0.8
           width: height
           icon: "󰍜"
-          onTapped: Quickshell.execDetached(["omarchy-menu"])
+          // Summon, never toggle: a tap handled twice (the button blinks twice) toggled the menu
+          // open and shut again, and it seemed not to open at all. Omarchy lets only its own
+          // plugins control the menu from inside the shell, so this goes through the command.
+          onTapped: Quickshell.execDetached(["omarchy-menu", "summon", "root"])
         }
 
         // Omnihome: recent apps (omamobile.switcher), right of the apps button.
