@@ -44,7 +44,7 @@ vendor="$etc/omamobile"
 
 plugin_ids="omamobile.bar omamobile.home omamobile.quicksettings omamobile.launcher omamobile.back omamobile.switcher omnihome.windows"
 panel_ids="omamobile.home omamobile.quicksettings omamobile.launcher omamobile.back omamobile.switcher omnihome.windows"
-helper_names="omamobile-launch omamobile-home omamobile-widget omamobile-browser-setup omamobile-cell-watch omamobile-call-watch"
+helper_names="omamobile-launch omamobile-home omamobile-widget omamobile-browser-setup omamobile-call-watch"
 
 # The touch-sized theme pass, as section/key/value: a 44 logical px bar, 16 px
 # base type, 44 px control rows. All are shell.toml keys the shell documents
@@ -459,12 +459,11 @@ link_store() {
 link_plugins() {
   local id src dst
   mkdir -p "$plugin_dir"
-  # Shared QML has no manifest and is not itself a plugin. Keep its relative
-  # import beside the five user-directory links (QML resolves their URLs).
-  src="$vendor/plugins/omdroid.android"
+  # Omnihome removed Omdroid's shared Android QML (omdroid.android): its link
+  # from earlier versions would now point nowhere.
   dst="$plugin_dir/omdroid.android"
-  if [ -d "$src" ] && { [ ! -e "$dst" ] || [ -L "$dst" ]; }; then
-    ln -sfn "$src" "$dst"
+  if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$vendor/plugins/omdroid.android" ]; then
+    rm "$dst"
   fi
   for id in $plugin_ids; do
     src="$vendor/plugins/$id"
@@ -506,6 +505,10 @@ link_helpers() {
   if ! mkdir -p "$local_bin" 2>/dev/null; then
     log "cannot create $local_bin"
     return 0
+  fi
+  # Omnihome removed the carrier watcher with Omdroid's Android status; its old link points nowhere.
+  if [ "$(readlink "$local_bin/omamobile-cell-watch" 2>/dev/null)" = "$vendor/bin/omamobile-cell-watch" ]; then
+    rm -f "$local_bin/omamobile-cell-watch"
   fi
   for name in $helper_names; do
     src="$vendor/bin/$name"
@@ -685,7 +688,7 @@ ui_cache_digest() {
       printf 'MISS:%s\n' "$looknfeel"
     fi
 
-    for p in "$toggles/screensaver-off" "$vendor/plugins/omdroid.android" "$plugin_dir/omdroid.android" \
+    for p in "$toggles/screensaver-off" \
              "$vendor/plugins/omdroid.store/manifest.json" "$plugin_dir/omdroid.store" \
              "$apps_dir/omdroid-store.desktop" "$home/.local/share/icons/hicolor/scalable/apps/omdroid-store.svg"; do
       if [ -L "$p" ]; then

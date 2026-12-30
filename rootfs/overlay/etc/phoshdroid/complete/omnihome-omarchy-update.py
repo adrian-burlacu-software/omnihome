@@ -12,8 +12,8 @@ the app's desktop payload is prepared, and leaves it next to the running one:
   3. Omnihome's Android patches (omarchy-live/patches), in order, with `git apply`. If one does
      not apply, nothing changes: the running Omarchy stays until an Omnihome update brings
      patches for the new release.
-  4. The rest of the payload build (rootfs/package-desktop.py): the Android bridge plugin, the
-     QML import preparation, the release files.
+  4. The rest of the payload build (rootfs/package-desktop.py): the QML import preparation, the
+     release files.
 
 The finished tree goes to /usr/share/.omnihome-live-stage. The app swaps it in on the next
 start, before the desktop runs (launch/DesktopUpdate.kt applyLive), and puts the old one back if
@@ -45,9 +45,6 @@ REJECTED = os.path.join(SHARE, ".omnihome-live-rejected")
 KEPT = os.path.join(SHARE, ".omnihome-live-kept")
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATCHES = os.environ.get("OMNIHOME_LIVE_PATCHES", os.path.join(HERE, "omarchy-live/patches"))
-ANDROID_PLUGIN = os.environ.get(
-    "OMNIHOME_LIVE_ANDROID_PLUGIN", os.path.join(os.path.dirname(HERE), "omamobile/plugins/omdroid.android")
-)
 SYNC_DIR = os.environ.get("OMNIHOME_PACMAN_SYNC_DIR", "/var/lib/pacman/sync")
 PACMAN_CONF = os.environ.get("OMNIHOME_PACMAN_CONF", "/etc/pacman.conf")
 PACMAN_KEY = os.environ.get("OMNIHOME_PACMAN_KEY", "pacman-key")
@@ -275,8 +272,6 @@ def apply_patches(tree, patches):
 
 def finish_tree(tree, version, series, source_sha256, live_release):
     """What package-desktop.py adds after the patches, and the live update's own marks."""
-    shutil.copytree(ANDROID_PLUGIN, os.path.join(tree, "shell/Android"),
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     imports = read_json(os.path.join(LIVE, "omdroid-qml-imports.json"))
     qt = imports.get("qtquick_version", "6.11")
     prepared = prepare_qtquick_imports(Path(tree))

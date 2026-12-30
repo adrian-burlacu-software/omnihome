@@ -332,10 +332,9 @@ ln -sfn /etc/phoshdroid/complete/omnihome-post-update.sh "$HOME/.config/omarchy/
 # phone's facts for every agent (omnihome-agents.sh says what each part does).
 bash /etc/phoshdroid/complete/omnihome-agents.sh || echo "omnihome-agents rc=$?"
 
-# Fast-path audio symlink to avoid spawning bash when already linked.
-if [ "$(readlink /usr/local/bin/omarchy-proot-audio 2>/dev/null || true)" != "/etc/phoshdroid/audio/omarchy-proot-audio.py" ]; then
-    ln -sfn /etc/phoshdroid/audio/omarchy-proot-audio.py /usr/local/bin/omarchy-proot-audio
-fi
+# Omnihome: Omdroid's Android volume bridge is gone; take its command's link away on phones that
+# still have it.
+if [ -L /usr/local/bin/omarchy-proot-audio ]; then rm -f /usr/local/bin/omarchy-proot-audio; fi
 for hook in /etc/phoshdroid/mem/session-start.sh /etc/phoshdroid/share/session-start.sh /etc/phoshdroid/complete/session-start.sh; do
     if [ -f "$hook" ]; then
         bash "$hook" || echo "hook $hook rc=$?"

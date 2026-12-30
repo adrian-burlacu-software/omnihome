@@ -62,11 +62,8 @@ class LiveUpdate(unittest.TestCase):
         self.repo = os.path.join(t, "repo")
         self.sync = os.path.join(t, "sync")
         self.patches = os.path.join(t, "patches")
-        self.plugin = os.path.join(t, "omdroid.android")
-        for d in (self.repo, self.sync, self.patches, self.plugin):
+        for d in (self.repo, self.sync, self.patches):
             os.makedirs(d)
-        with open(os.path.join(self.plugin, "AndroidState.qml"), "w") as fh:
-            fh.write("import QtQuick\nItem {}\n")
         with open(os.path.join(self.patches, "0001-android.patch"), "w") as fh:
             fh.write(PATCH)
         self.conf = os.path.join(t, "pacman.conf")
@@ -117,7 +114,7 @@ class LiveUpdate(unittest.TestCase):
 
     def run_update(self):
         env = dict(os.environ, OMNIHOME_LIVE_SHARE=self.share, OMNIHOME_LIVE_PATCHES=self.patches,
-                   OMNIHOME_LIVE_ANDROID_PLUGIN=self.plugin, OMNIHOME_PACMAN_SYNC_DIR=self.sync,
+                   OMNIHOME_PACMAN_SYNC_DIR=self.sync,
                    OMNIHOME_PACMAN_CONF=self.conf, OMNIHOME_PACMAN_KEY=self.key,
                    OMNIHOME_LIVE_SOURCE_URL=self.source_url)
         p = subprocess.run([sys.executable, UPDATER], env=env, capture_output=True, text=True, timeout=60)
@@ -137,7 +134,8 @@ class LiveUpdate(unittest.TestCase):
         self.assertIn("Omarchy 4.6.3 is ready", out)
         self.assertEqual(self.read(self.stage, "bin/omarchy-update"), "#!/bin/bash\necho android update\n")
         self.assertEqual(self.read(self.stage, "shell/shell.qml"), "import QtQuick 6.11\nItem {}\n")
-        self.assertTrue(os.path.isfile(os.path.join(self.stage, "shell/Android/AndroidState.qml")))
+        # Omdroid's Android bridge plugin is gone: nothing is copied into shell/Android.
+        self.assertFalse(os.path.exists(os.path.join(self.stage, "shell/Android")))
         # Built on this APK's desktop, so the app swaps it in (DesktopUpdate.applyLive).
         self.assertEqual(self.read(self.stage, ".omdroid-desktop-id"), "apkdesktop\n")
         version, series = self.read(self.stage, ".omnihome-live").split()
@@ -204,7 +202,7 @@ class LiveUpdate(unittest.TestCase):
 
     def run_update_args(self, *args):
         env = dict(os.environ, OMNIHOME_LIVE_SHARE=self.share, OMNIHOME_LIVE_PATCHES=self.patches,
-                   OMNIHOME_LIVE_ANDROID_PLUGIN=self.plugin, OMNIHOME_PACMAN_SYNC_DIR=self.sync,
+                   OMNIHOME_PACMAN_SYNC_DIR=self.sync,
                    OMNIHOME_PACMAN_CONF=self.conf, OMNIHOME_PACMAN_KEY=self.key,
                    OMNIHOME_LIVE_SOURCE_URL=self.source_url)
         p = subprocess.run([sys.executable, UPDATER, *args], env=env, capture_output=True, text=True, timeout=60)

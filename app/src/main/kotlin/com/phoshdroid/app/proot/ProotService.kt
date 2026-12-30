@@ -39,7 +39,6 @@ import com.phoshdroid.app.launch.SessionAction
 import com.phoshdroid.app.launch.SessionKind
 import com.phoshdroid.app.launch.SessionRequest
 import com.phoshdroid.app.launch.UiScale
-import com.phoshdroid.app.settings.AndroidControls
 import com.phoshdroid.app.settings.PhoshdroidPreferences
 import com.phoshdroid.app.storage.ShareRule
 import com.termux.x11.MainActivity
@@ -381,7 +380,6 @@ class ProotService : Service() {
         set(value) { value?.let { managedProcesses.add(it) }; field = value }
     private var commandBuilder: ProotCommandBuilder? = null
     private var manager: ProotDistroManager? = null
-    private var androidControls: AndroidControls? = null
     // Omnihome: `omarchy update` in the guest also updates this app (update/AppUpdateWatcher.kt).
     private var appUpdates: com.phoshdroid.app.update.AppUpdateWatcher? = null
     private var androidApps: com.phoshdroid.app.androidapps.AndroidAppsBridge? = null
@@ -721,8 +719,6 @@ class ProotService : Service() {
         if (com.phoshdroid.app.direct.DirectDisplayMode.active) {
             com.phoshdroid.app.direct.DirectClipboard.start(applicationContext, File(commandBuilder!!.runtimeDir))
         }
-        androidControls =
-            AndroidControls(applicationContext, File(prefixDir), sessionDisplayId).also { it.start() }
         appUpdates =
             com.phoshdroid.app.update.AppUpdateWatcher(applicationContext, File(prefixDir)).also { it.start() }
         // Android apps in Omarchy's launcher, opened full screen on request (androidapps/).
@@ -1611,8 +1607,6 @@ class ProotService : Service() {
         stopTextFocusWatcher()
         imeBridge?.stop()
         imeBridge = null
-        androidControls?.stop()
-        androidControls = null
         appUpdates?.stop()
         appUpdates = null
         androidApps?.stop()

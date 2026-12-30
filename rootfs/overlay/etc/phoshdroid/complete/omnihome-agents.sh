@@ -24,14 +24,13 @@
 #      folio, and bookmark the phone's Camera, Pictures and Download folders in Nautilus's sidebar.
 #   6. Omarchy's image picker (Style > Background and Theme) fitted to the phone's screen
 #      (omnihome-picker-fit.py).
-#   7. A tap on the search field of Omarchy's menus brings up Android's keyboard
-#      (omnihome-menu-keyboard.py, issue #12).
+#   7. Omarchy's menu search field as Omarchy ships it: the old edit that made a tap bring up
+#      Android's keyboard (issue #12) is taken back once (omnihome-menu-keyboard.py).
 #   8. Basecamp, Discord, Docker and HEY taken out of the app list, and Docker uninstalled, once
 #      (omnihome-remove-apps.py).
 #   9. The lists of Omarchy's menu (its app list among them) stay where a finger scrolled them
 #      (omnihome-menu-scroll.py, issue #13).
-#  10. The Apps page (the dock's app grid) scrolls by touch, and a tap on its search bar brings
-#      up the keyboard (omnihome-appgrid.py, issue #13).
+#  10. The Apps page (the dock's app grid) scrolls by touch (omnihome-appgrid.py, issue #13).
 set -u
 D=${OMNIHOME_COMPLETE_DIR:-/etc/phoshdroid/complete}
 BIN=${OMNIHOME_LOCAL_BIN:-/usr/local/bin}
@@ -169,12 +168,12 @@ if [ -d "$phone" ]; then
 fi
 # ---- 6. the image picker on a phone screen
 python3 "$D/omnihome-picker-fit.py" "$OMARCHY/shell/plugins/image-picker/ImagePicker.qml"
-# ---- 7. a tap on a menu's search field brings up Android's keyboard (issue #12)
+# ---- 7. the old keyboard edit on the menus' search field, taken back (issue #12)
 python3 "$D/omnihome-menu-keyboard.py" "$OMARCHY/shell/Ui/FilterInput.qml"
 # ---- 8. Omarchy's default apps that have no use on the phone
 python3 "$D/omnihome-remove-apps.py"
 # ---- 9. the menu's lists scroll by touch
 python3 "$D/omnihome-menu-scroll.py" "$OMARCHY/shell/plugins/menu/Menu.qml"
-# ---- 10. the Apps page: touch scrolling and the keyboard
+# ---- 10. the Apps page scrolls by touch
 python3 "$D/omnihome-appgrid.py" "$OMARCHY/shell/plugins/dock/AppGrid.qml"
 exit 0

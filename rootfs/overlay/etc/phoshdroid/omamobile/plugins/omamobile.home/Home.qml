@@ -15,7 +15,6 @@ import "owl/catalog.js" as OwlCatalog
 import "owl/phone.js" as OwlPhone
 import "owl" as Owl
 import "Readable.js" as Readable
-import "../omdroid.android" as Android
 
 // Home screens, after Android launchers (Omalauncher, Pixel Launcher): pages
 // of app shortcuts and widgets on the wallpaper, swiped sideways, with page
@@ -43,13 +42,8 @@ import "../omdroid.android" as Android
 Item {
   id: root
 
-  // Shared Android host state for PRoot-hosted Omdroid sessions, paused while
-  // an app covers the home screen.
-  Android.AndroidState { id: androidState; active: root.homeShown }
-  readonly property var android: androidState
-
   // Queued Process spawner: Quickshell.execDetached can silently drop launches
-  // under PRoot on 0.3.x runtimes, so Omdroid routes home launches here.
+  // under PRoot on 0.3.x runtimes, so every home launch goes through here.
   property var pendingSpawns: []
   function startNextSpawn() {
     if (homeSpawner.running || pendingSpawns.length === 0) return
@@ -58,7 +52,6 @@ Item {
   }
   function spawnCommand(argv) {
     if (!argv || !argv.length) return
-    if (!android.hosted) { Quickshell.execDetached(argv); return }
     pendingSpawns.push(argv)
     startNextSpawn()
   }
@@ -472,13 +465,11 @@ Item {
   // ---------------------------------------------------------------- OWL widgets
 
   // Widgets in OWL, the language of the Omalauncher widget store, run by our
-  // own runtime (owl/, docs/WIDGET-INTEROP-PLAN.md). Behind a flag that is
-  // off by default: ~/.config/omamobile/features.json {"owlWidgets": true}.
+  // own runtime (owl/, docs/WIDGET-INTEROP-PLAN.md). On unless
+  // ~/.config/omamobile/features.json says {"owlWidgets": false}.
   // A folder with a widget.owl is listed by the scan; it runs once the user
   // has approved its exact list of commands, URLs and files.
-  // Enabled by default on Omdroid (android.hosted); users can still override in
-  // ~/.config/omamobile/features.json {"owlWidgets": false}.
-  property bool owlEnabled: android.hosted
+  property bool owlEnabled: true
   FileView {
     path: root.configDir + "/features.json"
     watchChanges: true
@@ -487,9 +478,9 @@ Item {
     onLoaded: {
       let features = {}
       try { features = JSON.parse(text() || "{}") || {} } catch (e) { features = {} }
-      root.owlEnabled = features.owlWidgets !== undefined ? features.owlWidgets === true : root.android.hosted
+      root.owlEnabled = features.owlWidgets !== false
     }
-    onLoadFailed: root.owlEnabled = root.android.hosted
+    onLoadFailed: root.owlEnabled = true
   }
 
   readonly property string homeDir: Quickshell.env("HOME")
@@ -806,9 +797,8 @@ Item {
   // ---------- the Store tab (omamobile-owl-widgets, plan §5.1)
 
   // The package's index, and what "Check the store now" downloaded, if anything.
-  // Bundled overlay OWL store reaches fresh and existing Omdroid installs alike.
-  readonly property string owlStoreDir: Quickshell.env("OMAMOBILE_OWL_STORE")
-    || (android.hosted ? "/etc/phoshdroid/omamobile/owl-widgets" : "/usr/share/omamobile/owl-widgets")
+  // The OWL store bundled in the overlay.
+  readonly property string owlStoreDir: Quickshell.env("OMAMOBILE_OWL_STORE") || "/etc/phoshdroid/omamobile/owl-widgets"
   readonly property string owlStoreCache: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/omamobile/owl-store"
   property var owlStoreIndex: ({ widgets: [] })
   property var owlStoreFetched: ({ widgets: [] })

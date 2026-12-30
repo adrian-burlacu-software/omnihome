@@ -2,27 +2,23 @@
 import QtQuick
 import Qt.labs.folderlistmodel
 import Quickshell
-import Quickshell.Bluetooth
 import Quickshell.Io
-import Quickshell.Networking
-import Quickshell.Services.UPower
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import "StatusModel.js" as StatusModel
-import "../omdroid.android" as Android
 
 // Phone status bar, a full `bar` option that replaces omarchy.bar.
 //
 // The phone has no window list, tray or workspaces to show, so this bar only
 // reports state: the clock and the unread notifications on the left,
-// connectivity, do-not-disturb and battery on the right. The middle stays empty for the camera cutout. The
-// whole strip is one touch target: a tap or a downward pull opens the quick
+// do-not-disturb on the right. The middle stays empty for the camera cutout.
+// Omnihome: no connectivity or battery icons; Android's own status bar shows
+// those (and under PRoot there is no UPower, NetworkManager or BlueZ to read).
+// The whole strip is one touch target: a tap or a downward pull opens the quick
 // settings sheet.
 Item {
   id: root
-
-  Android.AndroidState { id: android }
 
   // Injected by the host (see shell.qml configureBar).
   property string omarchyPath: Quickshell.env("OMARCHY_PATH")
@@ -31,15 +27,6 @@ Item {
   property var barWidgetRegistry: null
   property var pluginRegistry: null
   property var barConfig: ({})
-
-  // setup-user runs before the compositor. Retry its once-only browser fit
-  // here, where live monitor geometry also resolves computed/auto Lua scales.
-  // Under Omdroid (android.hosted), omamobile-browser-setup is a no-op stub,
-  // so skip the startup fork.
-  Process {
-    command: ["omamobile-browser-setup"]
-    running: !android.hosted
-  }
 
   // Scalar bar state the host mirrors to other plugins (notifications and the
   // OSD place themselves clear of the bar with these).
@@ -58,25 +45,15 @@ Item {
   readonly property color background: Commons.Color.bar.background
   readonly property color urgent: Commons.Color.bar.active
 
-  function toggleStatusCard(card) {
-    if (android.hosted) root.toggleQuickSettings()
-    else if (card) card.toggle()
-  }
-
   function setting(name, fallback) {
     var value = barConfig ? barConfig[name] : undefined
     return value === undefined || value === null || value === "" ? fallback : value
   }
 
   readonly property string clockFormat: String(setting("clockFormat", "HH:mm"))
-  // shell.json bar.batteryStyle and bar.statusIcons (StatusModel.batteryStyle
-  // and iconShown). The shell hands a new barConfig on
-  // `omarchy-shell shell reloadConfig`.
-  readonly property string batteryStyle: StatusModel.batteryStyle(barConfig)
-  readonly property bool showBluetooth: StatusModel.iconShown(barConfig, "bluetooth")
-  readonly property bool showWifi: StatusModel.iconShown(barConfig, "wifi")
-  readonly property bool showCell: StatusModel.iconShown(barConfig, "cell")
-  // bar.cardsOnTap (off by default): a tap on an item opens its card, as a
+  // shell.json bar.statusIcons (StatusModel.iconShown). The shell hands a new
+  // barConfig on `omarchy-shell shell reloadConfig`.
+  // bar.cardsOnTap (off by default): a tap on the clock opens its card, as a
   // click does in Omarchy's bar, and only a pull opens quick settings. Off,
   // the whole strip toggles quick settings on a tap, as before.
   readonly property bool cardsOnTap: setting("cardsOnTap", false) === true
@@ -97,62 +74,10 @@ Item {
     precision: SystemClock.Minutes
   }
 
-  readonly property var networkDevices: Networking.devices ? Networking.devices.values : []
-  readonly property var wifiDevice: StatusModel.findDevice(networkDevices, DeviceType.Wifi)
-  readonly property var wiredDevice: StatusModel.findDevice(networkDevices, DeviceType.Wired)
-  readonly property var wifiNetwork: StatusModel.connectedNetwork(wifiDevice && wifiDevice.networks ? wifiDevice.networks.values : [])
-  readonly property string networkKind: {
-    if (android.hosted) {
-      if (android.value("wifiEnabled") === undefined) return "unknown"
-      if (android.value("wifiEnabled") === false) return "off"
-      return android.value("wifiConnected") === true ? "wifi" : "disconnected"
-    }
-    if (wiredDevice && wiredDevice.connected) return "ethernet"
-    if (wifiNetwork) return "wifi"
-    return wifiDevice && !Networking.wifiEnabled ? "off" : "disconnected"
-  }
-  // Android exports connection state, not a signal-strength reading.
-  readonly property string networkIcon: networkKind === "unknown" ? "" : android.hosted && networkKind === "wifi" ? "󰤨" : StatusModel.networkIcon(networkKind,
-    wifiNetwork ? Math.round((wifiNetwork.signalStrength || 0) * 100) : -1)
-
-  // The mobile network, from ModemManager's API through
-  // bin/omamobile-cell-watch (omamobile-mmd serves it on the Pixel 7 Pro).
-  // No modem, no icon. With the icon hidden (bar.statusIcons.cell false)
-  // the watcher is not run, and neither is it run while the modem plugin it
-  // streams for (omamobile.mobilenetwork) is not vendored: the Omdroid stub
-  // exits at once, and upstream's restart-on-exit then forked it every 5 s
-  // for the life of the session (R11 S2 steady-state count).
-  property var cell: null
-  readonly property string cellGlyph: StatusModel.cellGlyph(cell)
-  readonly property string cellText: StatusModel.cellText(cell)
-  readonly property bool cellPlugin: {
-    // registryRevision in the binding: installedPlugins is a plain object, so
-    // reading its key does not re-fire when the registry finishes loading.
-    var revision = pluginRegistry ? pluginRegistry.registryRevision : 0
-    return root.pluginPresent("omamobile.mobilenetwork")
-  }
-
   function pluginPresent(id) {
     var plugins = pluginRegistry ? pluginRegistry.installedPlugins : null
     return !!(plugins && plugins[String(id)])
   }
-
-  Process {
-    id: cellWatch
-    command: ["omamobile-cell-watch"]
-    // Driven from showCell below, not bound: the restart timer sets
-    // running, which would break a binding.
-    stdout: SplitParser {
-      onRead: function(line) {
-        var c = StatusModel.parseCell(line)
-        if (c) root.cell = c
-      }
-    }
-    onExited: { root.cell = null; if (root.showCell && root.cellPlugin) cellRestart.restart() }
-  }
-  Timer { id: cellRestart; interval: 5000; onTriggered: if (root.showCell && root.cellPlugin) cellWatch.running = true }
-  onShowCellChanged: { if (!showCell) cellRestart.stop(); cellWatch.running = showCell && cellPlugin }
-  Component.onCompleted: cellWatch.running = showCell && cellPlugin
 
   // A call in progress: a chip with its time beside the clock. omatel's
   // agent through bin/omamobile-call-watch --observe (the call card runs
@@ -265,23 +190,9 @@ Item {
     onFileChanged: reload()
   }
 
-  readonly property var btAdapter: Bluetooth.defaultAdapter
-  readonly property bool bluetoothConnected: {
-    var devices = Bluetooth.devices ? Bluetooth.devices.values : []
-    for (var i = 0; i < devices.length; i++)
-      if (devices[i] && devices[i].connected) return true
-    return false
-  }
-
-  readonly property var battery: UPower.displayDevice
-  readonly property bool hasBattery: android.hosted ? android.value("batteryPercent") !== undefined : !!battery && battery.isPresent === true
-  readonly property int batteryPercent: android.hosted ? (android.value("batteryPercent") ?? -1) : hasBattery ? Math.round(battery.percentage * 100) : -1
-  readonly property bool charging: android.hosted ? android.value("charging") === true : hasBattery && battery.state === UPowerDeviceState.Charging
-
-  // ------------------------------------------------- Omarchy's power panel
-  // A tap on the battery opens Omarchy's own power panel (plugins/panels/power,
-  // the popup omarchy.bar opens on a click on its battery icon), loaded from
-  // Omarchy's shell, with the few bar calls its popup makes answered here.
+  // ------------------------------------------------- Omarchy's panel parts
+  // The clock's card (TimePanel.qml) is built from Omarchy's own panel parts;
+  // the few bar calls its popup makes are answered here.
   readonly property color barForeground: foreground
   property var activePopout: null
   property var clickTargets: []
@@ -471,11 +382,8 @@ Item {
           }
 
           // Notifications not yet seen in the quick-settings shade: a count in
-          // an accent pill, beside the clock (after the call chip). Not in the
-          // right-hand row: that row grows leftwards with every glyph, and on a
-          // phone with Bluetooth, a modem, Wi-Fi and the battery's percentage
-          // its first item ended under the camera cutout. The strip's tap
-          // opens the shade.
+          // an accent pill, beside the clock (after the call chip), clear of the
+          // camera cutout. The strip's tap opens the shade.
           Rectangle {
             objectName: "unreadNotifications"
             visible: root.showUnread && root.unread > 0
@@ -508,189 +416,6 @@ Item {
             StatusGlyph {
               visible: root.showDnd && root.doNotDisturb
               text: "󰂛"
-            }
-
-            Item {
-              visible: root.showBluetooth && (android.hosted ? android.value("bluetoothEnabled") === true : !!root.btAdapter && root.btAdapter.enabled)
-              anchors.verticalCenter: parent.verticalCenter
-              implicitWidth: bluetoothGlyph.implicitWidth
-              implicitHeight: barWindow.height
-
-              StatusGlyph {
-                id: bluetoothGlyph
-                text: root.bluetoothConnected ? "󰂱" : "󰂯"
-              }
-
-              // Omarchy's bluetooth panel, unseen but for its popup.
-              Loader {
-                id: bluetoothPanel
-                anchors.fill: parent
-                active: root.cardsOnTap && !android.hosted
-                source: "file://" + root.omarchyPath + "/shell/plugins/panels/bluetooth/Panel.qml"
-                onLoaded: { item.bar = root; item.opacity = 0 }
-              }
-
-              // With bar.cardsOnTap, a tap opens the card; a pull opens quick settings.
-              MouseArea {
-                anchors.fill: parent
-                anchors.leftMargin: -Style.space(8)
-                anchors.rightMargin: -Style.space(8)
-                enabled: root.cardsOnTap
-                property real pressY: 0
-                property bool pulled: false
-                onPressed: function(mouse) { pressY = mouse.y; pulled = false }
-                onPositionChanged: function(mouse) {
-                  if (!pulled && mouse.y - pressY > Style.space(14)) { pulled = true; root.openQuickSettings() }
-                }
-                onClicked: if (!pulled) root.toggleStatusCard(bluetoothPanel.item)
-                function triggerPress(button) { root.toggleStatusCard(bluetoothPanel.item) }
-                Component.onCompleted: root.clickTargets = root.clickTargets.concat([this])
-                Component.onDestruction: root.clickTargets = root.clickTargets.filter(function(t) { return t !== this }, this)
-              }
-            }
-
-            Item {
-              visible: root.showCell && root.cellGlyph !== ""
-              anchors.verticalCenter: parent.verticalCenter
-              implicitWidth: cellRow.implicitWidth
-              implicitHeight: barWindow.height
-
-              Row {
-                id: cellRow
-                spacing: Style.spacing.xs
-                anchors.verticalCenter: parent.verticalCenter
-                opacity: root.cell && root.cell.state === "searching" ? 0.55 : 1
-
-                StatusGlyph { text: root.cellGlyph }
-                Text {
-                  visible: text !== ""
-                  anchors.verticalCenter: parent.verticalCenter
-                  textFormat: Text.PlainText
-                  text: root.cellText
-                  color: root.foreground
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.body
-                  font.bold: true
-                }
-              }
-
-              // The mobile network card (CellularPanel.qml), unseen but for its popup.
-              Loader {
-                id: cellCard
-                anchors.fill: parent
-                active: root.cardsOnTap
-                sourceComponent: CellularPanel { bar: root; glyph: root.cellGlyph; opacity: 0 }
-              }
-
-              // With bar.cardsOnTap, a tap opens the card; a pull opens quick settings.
-              MouseArea {
-                anchors.fill: parent
-                anchors.leftMargin: -Style.space(8)
-                anchors.rightMargin: -Style.space(8)
-                enabled: root.cardsOnTap
-                property real pressY: 0
-                property bool pulled: false
-                onPressed: function(mouse) { pressY = mouse.y; pulled = false }
-                onPositionChanged: function(mouse) {
-                  if (!pulled && mouse.y - pressY > Style.space(14)) { pulled = true; root.openQuickSettings() }
-                }
-                onClicked: if (!pulled && cellCard.item) cellCard.item.toggle()
-                function triggerPress(button) { if (cellCard.item) cellCard.item.toggle() }
-                Component.onCompleted: root.clickTargets = root.clickTargets.concat([this])
-                Component.onDestruction: root.clickTargets = root.clickTargets.filter(function(t) { return t !== this }, this)
-              }
-            }
-
-            Item {
-              visible: root.showWifi && root.networkIcon !== ""
-              anchors.verticalCenter: parent.verticalCenter
-              implicitWidth: networkGlyph.implicitWidth
-              implicitHeight: barWindow.height
-
-              StatusGlyph {
-                id: networkGlyph
-                text: root.networkIcon
-                opacity: root.networkKind === "off" || root.networkKind === "disconnected" ? 0.55 : 1
-              }
-
-              // Omarchy's network panel, unseen but for its popup.
-              Loader {
-                id: networkPanel
-                anchors.fill: parent
-                active: root.cardsOnTap && !android.hosted
-                source: "file://" + root.omarchyPath + "/shell/plugins/panels/network/Panel.qml"
-                onLoaded: { item.bar = root; item.opacity = 0 }
-              }
-
-              // With bar.cardsOnTap, a tap opens the card; a pull opens quick settings.
-              MouseArea {
-                anchors.fill: parent
-                anchors.leftMargin: -Style.space(8)
-                anchors.rightMargin: -Style.space(8)
-                enabled: root.cardsOnTap
-                property real pressY: 0
-                property bool pulled: false
-                onPressed: function(mouse) { pressY = mouse.y; pulled = false }
-                onPositionChanged: function(mouse) {
-                  if (!pulled && mouse.y - pressY > Style.space(14)) { pulled = true; root.openQuickSettings() }
-                }
-                onClicked: if (!pulled) root.toggleStatusCard(networkPanel.item)
-                function triggerPress(button) { root.toggleStatusCard(networkPanel.item) }
-                Component.onCompleted: root.clickTargets = root.clickTargets.concat([this])
-                Component.onDestruction: root.clickTargets = root.clickTargets.filter(function(t) { return t !== this }, this)
-              }
-            }
-
-            Item {
-              visible: root.hasBattery
-              anchors.verticalCenter: parent.verticalCenter
-              implicitWidth: batteryItem.implicitWidth
-              implicitHeight: barWindow.height
-
-              // The charging bolt shows in every style (BatteryIndicator).
-              BatteryIndicator {
-                id: batteryItem
-                objectName: "battery"
-                anchors.verticalCenter: parent.verticalCenter
-                style: root.batteryStyle
-                percent: root.batteryPercent
-                charging: root.charging
-                full: android.hosted ? android.value("full") === true : root.hasBattery && root.battery.state === UPowerDeviceState.FullyCharged
-                foreground: root.foreground
-                background: root.background
-                urgent: root.urgent
-                fontFamily: root.fontFamily
-                iconPx: Style.font.iconLarge
-                textPx: Style.font.body
-                barSize: root.barSize
-              }
-
-              // Omarchy's power panel, unseen but for its popup.
-              Loader {
-                id: powerPanel
-                anchors.fill: parent
-                active: root.cardsOnTap && !android.hosted
-                source: "file://" + root.omarchyPath + "/shell/plugins/panels/power/Panel.qml"
-                onLoaded: { item.bar = root; item.opacity = 0 }
-              }
-
-              // With bar.cardsOnTap, a tap opens the card; a pull opens quick settings.
-              MouseArea {
-                anchors.fill: parent
-                anchors.leftMargin: -Style.space(8)
-                anchors.rightMargin: -Style.space(8)
-                enabled: root.cardsOnTap
-                property real pressY: 0
-                property bool pulled: false
-                onPressed: function(mouse) { pressY = mouse.y; pulled = false }
-                onPositionChanged: function(mouse) {
-                  if (!pulled && mouse.y - pressY > Style.space(14)) { pulled = true; root.openQuickSettings() }
-                }
-                onClicked: if (!pulled) root.toggleStatusCard(powerPanel.item)
-                function triggerPress(button) { root.toggleStatusCard(powerPanel.item) }
-                Component.onCompleted: root.clickTargets = root.clickTargets.concat([this])
-                Component.onDestruction: root.clickTargets = root.clickTargets.filter(function(t) { return t !== this }, this)
-              }
             }
           }
         }

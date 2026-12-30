@@ -1,68 +1,56 @@
 #!/usr/bin/env python3
-"""Host checks for Android-backed mobile quick-settings controls and request parity."""
-import importlib.util
+"""Host checks for the mobile quick settings: no Android feed, tiles model rules, helpers via PATH."""
+import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
-import tempfile
 import unittest
-from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[3]
-ANDROID_DIR = ROOT / "rootfs/overlay/etc/phoshdroid/omamobile/plugins/omdroid.android"
-QS_QML = ROOT / "rootfs/overlay/etc/phoshdroid/omamobile/plugins/omamobile.quicksettings/QuickSettings.qml"
-REQUESTS_KT = ROOT / "app/src/main/kotlin/com/phoshdroid/app/settings/AndroidControlRequests.kt"
-
-spec = importlib.util.spec_from_file_location("android_control", ANDROID_DIR / "android-control.py")
-android_control = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(android_control)
-
-
-def parse_kotlin_actions(path: Path) -> set[str]:
-    text = path.read_text()
-    match = re.search(r"val actions\s*=\s*setOf\((.*?)\)", text, re.S)
-    assert match, "Could not find AndroidControlRequests.actions"
-    return set(re.findall(r'"([^"]+)"', match.group(1)))
+QS_DIR = ROOT / "rootfs/overlay/etc/phoshdroid/omamobile/plugins/omamobile.quicksettings"
+QS_QML = QS_DIR / "QuickSettings.qml"
 
 
 class MobileQuickSettingsTest(unittest.TestCase):
-    def test_android_control_actions_match_host_allowlist(self):
-        host_actions = parse_kotlin_actions(REQUESTS_KT)
-        self.assertEqual(host_actions, set(android_control.ACTIONS))
-        for required in ("torch-on", "torch-off", "keyboard", "rotation-lock", "rotation-auto"):
-            self.assertIn(required, host_actions)
+    def test_no_android_feed(self):
+        # Omnihome dropped Omdroid's Android controls (omdroid.android, omarchy-proot-audio):
+        # the sheet keeps only the desktop's own tiles.
+        for source in QS_DIR.iterdir():
+            if not source.is_file():
+                continue
+            text = source.read_text()
+            for gone in ("omdroid.android", "omarchy-proot-audio", "android.", "Android.AndroidState", "android-control"):
+                self.assertNotIn(gone, text, f"{source.name} still uses {gone}")
 
-    def test_android_control_writes_valid_requests_and_rejects_invalid(self):
-        with tempfile.TemporaryDirectory() as directory:
-            req_dir = Path(directory) / "requests"
-            req_dir.mkdir()
-            for action in ("torch-on", "torch-off", "keyboard"):
-                with patch.object(android_control, "Path", return_value=req_dir), \
-                        patch.object(sys, "argv", ["android-control.py", action]):
-                    self.assertEqual(0, android_control.main())
-            files = sorted(req_dir.glob("*.request"))
-            self.assertEqual(3, len(files))
-            self.assertEqual({"torch-on\n", "torch-off\n", "keyboard\n"}, {f.read_text() for f in files})
-            self.assertEqual([], list(req_dir.glob("*.new")))
-
-            for bad in ("torch-toggle", "torch", "evil;cmd", ""):
-                with patch.object(sys, "argv", ["android-control.py", bad]):
-                    self.assertEqual(2, android_control.main())
-
-    def test_quicksettings_wires_android_volume_torch_keyboard_and_skips_linux_probes(self):
+    def test_every_tile_has_a_backend(self):
         qml = QS_QML.read_text()
-        self.assertIn('android.wifiDetails.networkName || android.t("connected")', qml)
-        self.assertIn('android.open(pendingValue ? "torch-on" : "torch-off")', qml)
-        self.assertIn('android.open("keyboard")', qml)
-        self.assertIn('omarchy-proot-audio", "volume"', qml)
-        self.assertIn('omarchy-proot-audio", "mute-toggle"', qml)
-        self.assertIn('visible: android.hosted && root.expanded && !audio.available', qml)
-        self.assertIn('visible: root.expanded && (!android.hosted || audio.available)', qml)
-        self.assertIn('PwObjectTracker { objects: !android.hosted && audio.sink ? [audio.sink] : [] }', qml)
-        self.assertIn('PwObjectTracker { objects: !android.hosted && mic.source ? [mic.source] : [] }', qml)
-        # All Linux-only hardware probes must short-circuit under android.hosted.
-        self.assertGreaterEqual(qml.count("if (android.hosted) return"), 7)
+        backends = re.search(r"readonly property var backends: \(\{(.*?)\}\)", qml, re.S).group(1)
+        ids = set(re.findall(r'"([a-z-]+)":', backends))
+        model = (QS_DIR / "TilesModel.js").read_text()
+        catalog = set(re.findall(r'\{ id: "([a-z-]+)"', model))
+        self.assertEqual(catalog, ids)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_tiles_model_drops_removed_tiles(self):
+        script = """
+const m = require(process.argv[1]);
+console.log(JSON.stringify({
+  gone: m.parseConfig(JSON.stringify({version: 1, tiles: ["wifi", "bluetooth", "torch"]})),
+  mixed: m.parseConfig(JSON.stringify({version: 1, tiles: ["wifi", "dnd"]})),
+  empty: m.parseConfig(JSON.stringify({version: 1, tiles: []})),
+  defaults: m.defaults(),
+  unknownDefaults: m.defaults().filter(id => !m.known(id)),
+}));
+"""
+        out = json.loads(subprocess.run(["node", "-e", script, str(QS_DIR / "TilesModel.js")],
+                                        check=True, capture_output=True, text=True).stdout)
+        self.assertEqual(out["defaults"], out["gone"])  # nothing left of a saved layout: the default
+        self.assertEqual(["dnd"], out["mixed"])
+        self.assertEqual([], out["empty"])  # the user removed every tile: stays empty
+        self.assertEqual([], out["unknownDefaults"])
 
     def test_omamobile_plugins_resolve_helpers_via_path_not_usr_bin(self):
         omamobile_plugins = QS_QML.parents[1]

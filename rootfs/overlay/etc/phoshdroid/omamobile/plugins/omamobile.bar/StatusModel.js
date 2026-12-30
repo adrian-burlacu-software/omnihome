@@ -1,82 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Pure helpers for the phone status bar. The glyph sets match Omarchy's own
-// network (panels/network/Model.js) and power (panels/power/Model.js) panels,
-// so the phone reads the same as the desktop bar.
-
-function findDevice(devices, type) {
-  var list = devices || []
-  var fallback = null
-  for (var i = 0; i < list.length; i++) {
-    var device = list[i]
-    if (!device || device.type !== type) continue
-    if (device.connected) return device
-    if (!fallback) fallback = device
-  }
-  return fallback
-}
-
-function connectedNetwork(networks) {
-  var list = networks || []
-  for (var i = 0; i < list.length; i++)
-    if (list[i] && list[i].connected) return list[i]
-  return null
-}
-
-function wifiIcon(strength) {
-  var icons = ["󰤯", "󰤟", "󰤢", "󰤥", "󰤨"]
-  var index = Math.max(0, Math.min(4, Math.ceil(strength / 20) - 1))
-  return icons[index]
-}
-
-// kind: "wifi" | "ethernet" | "off" | "disconnected"
-function networkIcon(kind, strength) {
-  if (kind === "wifi") return wifiIcon(strength)
-  if (kind === "ethernet") return "󰈀"
-  if (kind === "off") return "󰤭"
-  return "󰤮"
-}
-
-function cellularIcon(strength) {
-  if (strength < 0) return "󰞃"
-  var icons = ["󰢿", "󰢼", "󰢽", "󰢾"]
-  return icons[Math.max(0, Math.min(3, Math.floor(strength / 25.01)))]
-}
-
-// The mobile network, from bin/omamobile-cell-watch's line: "" hides it.
-// Strength -1 (registered, no reading yet) is the empty bars, not "off".
-function cellGlyph(cell) {
-  if (!cell || !cell.modem || cell.state === "none") return ""
-  switch (cell.state) {
-  case "off": return String.fromCodePoint(0xF001D)
-  case "no-sim": case "locked": case "failed": return String.fromCodePoint(0xF0783)
-  case "searching": return String.fromCodePoint(0xF08BF)
-  }
-  // Mobile data off: the crossed-out bars, as quick settings' Mobile data
-  // tile shows it (calls and texts still work; the card says so).
-  if (cell.data === false) return String.fromCodePoint(0xF0783)
-  if (cell.strength < 0) return String.fromCodePoint(0xF08BF)
-  return cellularIcon(cell.strength)
-}
-
-// The words beside it: the SIM's trouble, or the network type (and "R"
-// when roaming) once registered.
-function cellText(cell) {
-  if (!cell || !cell.modem) return ""
-  if (cell.state === "no-sim") return "No SIM"
-  if (cell.state === "locked") return "SIM locked"
-  if (cell.state === "registered" || cell.state === "connected")
-    return (cell.tech || "") + (cell.roaming ? (cell.tech ? " R" : "R") : "")
-  return ""
-}
-
-function parseCell(line) {
-  var v
-  try { v = JSON.parse(String(line || "")) } catch (e) { return null }
-  if (!v || typeof v !== "object") return null
-  return { modem: v.modem === true, state: String(v.state || "none"), strength: Number(v.strength),
-           tech: String(v.tech || ""), roaming: v.roaming === true,
-           data: v.data === true ? true : (v.data === false ? false : null) }
-}
+// Pure helpers for the phone status bar: the call chip and the unread count.
 
 // The call chip: the elapsed time of the call in progress, "" for none.
 // Calls as bin/omamobile-call-watch reports them.
@@ -140,28 +63,8 @@ function unreadStored(text, seen) {
   return count
 }
 
-function batteryIcon(percent, charging, full) {
-  if (percent < 0) return ""
-  if (full) return "󰁹"
-  var chargingIcons = ["󰢜", "󰂆", "󰂇", "󰂈", "󰢝", "󰂉", "󰢞", "󰂊", "󰂋", "󰂅"]
-  var defaultIcons = ["󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"]
-  var index = Math.max(0, Math.min(9, Math.floor(percent / 10)))
-  return charging ? chargingIcons[index] : defaultIcons[index]
-}
-
-// The bar's own keys in shell.json's bar object (batteryStyle, statusIcons).
-var BATTERY_STYLES = ["icon", "percent", "icon-percent", "horizontal", "horizontal-percent"]
-var STATUS_ICONS = ["bluetooth", "wifi", "cell", "dnd", "unread"]
-
-// bar.batteryStyle, one of BATTERY_STYLES. Without one (or an unknown one)
-// the older bar.showBatteryPercent decides, as it did before: false is the
-// icon alone, anything else the icon and the number.
-function batteryStyle(config) {
-  var c = config && typeof config === "object" ? config : {}
-  var s = c.batteryStyle
-  if (typeof s === "string" && BATTERY_STYLES.indexOf(s) >= 0) return s
-  return c.showBatteryPercent === false ? "icon" : "icon-percent"
-}
+// The bar's own keys in shell.json's bar object (statusIcons).
+var STATUS_ICONS = ["dnd", "unread"]
 
 // bar.statusIcons.<name>: only an explicit false hides an icon.
 function iconShown(config, name) {
@@ -170,21 +73,9 @@ function iconShown(config, name) {
   return icons[name] !== false
 }
 
-// The bolt shown beside the styles whose glyph has none (BatteryIndicator:
-// the icon styles use the charging glyphs, which carry one).
-function boltGlyph() { return String.fromCodePoint(0xF140B) }
-
-function batteryLow(percent, charging) {
-  return percent >= 0 && percent <= 10 && charging !== true
-}
-
 if (typeof module !== "undefined") {
   module.exports = {
-    findDevice: findDevice, connectedNetwork: connectedNetwork, wifiIcon: wifiIcon, networkIcon: networkIcon,
-    cellularIcon: cellularIcon, cellGlyph: cellGlyph, cellText: cellText, parseCell: parseCell,
-    callChip: callChip, elapsed: elapsed, batteryIcon: batteryIcon,
-    batteryStyle: batteryStyle, iconShown: iconShown, boltGlyph: boltGlyph, batteryLow: batteryLow,
-    BATTERY_STYLES: BATTERY_STYLES, STATUS_ICONS: STATUS_ICONS,
+    callChip: callChip, elapsed: elapsed, iconShown: iconShown, STATUS_ICONS: STATUS_ICONS,
     stampOf: stampOf, parseStamp: parseStamp, unreadCount: unreadCount, unreadStored: unreadStored
   }
 }

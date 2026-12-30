@@ -2,8 +2,8 @@
 
 `../../desktop.lock.json` pins Omarchy **4.6.0**, resolved commit
 `1b37ae97a9c2f52ed8ad156182f6b6505175d10e`, and its source archive checksum.
-`package-desktop.py` applies these patches with `git apply --check`, copies the
-maintained Android bridge from the overlay, and builds a deterministic payload.
+`package-desktop.py` applies these patches with `git apply --check` and builds a
+deterministic payload.
 Neither a moving branch nor `latest` selects the desktop source.
 
 The patch retains the upstream UI and command behavior while adapting:
@@ -11,8 +11,8 @@ The patch retains the upstream UI and command behavior while adapting:
 - Shell launch, application launch and IPC to a guest without user systemd.
 - Plugin discovery to the prebuilt, length-framed index. First-party adapters
   live inside their original source directories, preserving upstream trust checks.
-- Wi-Fi, Bluetooth and audio to the existing Android bridge, using native
-  Omarchy panel components and retaining Android's permission/confirmation flow.
+- Omnihome removed the Wi-Fi, Bluetooth and audio adaptations to Omdroid's Android
+  bridge: those panels are as Omarchy ships them, and find no hardware under PRoot.
 - Display controls to the nested output, and services without guest hardware.
 - Codex launch to Omdroid's existing explicit consent wrapper.
 - Version reporting and desktop updates to the APK's pinned release.

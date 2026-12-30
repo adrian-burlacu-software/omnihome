@@ -11,42 +11,6 @@ want=${2:-}
 case $want in on | off) ;; *) echo "usage: tile-action.sh TILE on|off" >&2; exit 2 ;; esac
 
 case $tile in
-  airplane)
-    # Wi-Fi, Bluetooth and WWAN switches only: NFC keeps its own tile, as on
-    # Android. Turning airplane mode off unblocks what was on before it, so a
-    # radio the user had switched off stays off.
-    restore="$state_dir/airplane-restore"
-    if [ "$want" = on ]; then
-      mkdir -p "$state_dir"
-      rfkill -rn -o TYPE,SOFT | awk '($1 == "wlan" || $1 == "bluetooth" || $1 == "wwan") && $2 == "unblocked" { print $1 }' \
-        | sort -u >"$restore"
-      for type in wlan bluetooth wwan; do rfkill block "$type" 2>/dev/null; done
-    else
-      types=$(cat "$restore" 2>/dev/null)
-      [ -n "$types" ] || types="wlan bluetooth"
-      for type in $types; do rfkill unblock "$type" 2>/dev/null; done
-      rm -f "$restore"
-    fi
-    exit 0
-    ;;
-  hotspot)
-    # NetworkManager makes (or reuses) a connection named "Hotspot" with a
-    # generated password; the Wi-Fi client link drops while it is up.
-    if [ "$want" = on ]; then
-      nmcli radio wifi on
-      exec nmcli device wifi hotspot con-name Hotspot
-    else
-      exec nmcli connection down Hotspot
-    fi
-    ;;
-  battery-saver)
-    # Through Omarchy's setter, which remembers the choice for AC or battery.
-    if [ "$want" = on ]; then
-      exec omarchy-powerprofiles-set autodetect power-saver
-    else
-      exec omarchy-powerprofiles-set autodetect balanced
-    fi
-    ;;
   dark-theme)
     # Swap between the user's last light and last dark Omarchy theme. The
     # theme being left is remembered as that mode's choice, so picking a
@@ -72,9 +36,6 @@ case $tile in
       exec omarchy-toggle-nightlight
     fi
     exit 0
-    ;;
-  stay-awake)
-    if [ "$want" = on ]; then exec omarchy-toggle-idle stay-awake; else exec omarchy-toggle-idle allow-idle; fi
     ;;
   screen-record)
     # omamobile-screenrecord: Omarchy's gpu-screen-recorder can't drive the

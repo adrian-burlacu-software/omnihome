@@ -46,10 +46,6 @@ def build(cache, output, install_to=None):
         for patch in sorted((rootfs / "patches/omarchy").glob("*.patch")):
             subprocess.run(["git", "apply", "--check", str(patch)], cwd=tree, check=True)
             subprocess.run(["git", "apply", str(patch)], cwd=tree, check=True)
-        # Shared with the legacy runtime adapters, so Android's protocol has
-        # one maintained implementation across both desktop generations.
-        shutil.copytree(rootfs / "overlay/etc/phoshdroid/omamobile/plugins/omdroid.android",
-                        tree / "shell/Android", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         prepared = prepare_qtquick_imports(tree)
         (tree / "omdroid-qml-imports.json").write_text(json.dumps({
             "format": 1, "qtquick_version": "6.11", "files": prepared,

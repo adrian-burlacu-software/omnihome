@@ -12,30 +12,16 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <!-- The rotation tile's auto-rotate switch. An app-op permission: declaring it puts the app
-         on Settings' Special access page ("Modify system settings"), and install.sh grants it
-         over adb (`appops set io.github.adrianburlacusoftware.omnihome WRITE_SETTINGS allow`). Without the grant the
-         write throws SecurityException and the tile stays on the confirmed state. -->
-    <uses-permission android:name="android.permission.WRITE_SETTINGS"
-        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Recent apps on the desktop list the Android apps used lately (androidapps/AndroidRecents).
          Granted by the user under Settings > Usage access; without it the list is just empty. -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
-    <!-- Read radio state for the guest UI; Android Settings owns connection changes. -->
+    <!-- The network state for downloads and the guest's resolver; the Wi-Fi state for the
+         base pack download's Wi-Fi lock. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <!-- Optional: Android protects the connected SSID as location data. Requested together,
-         only from the network panel; approximate location alone cannot reveal the name. -->
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <!-- Optional Nearby devices access, requested only by the Bluetooth panel. -->
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
-    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
-    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
     <!-- Broad access to /storage/emulated/0 so phosh/Nautilus can see the phone's
@@ -88,9 +74,6 @@
         android:theme="@style/Theme.Phoshdroid"
         android:extractNativeLibs="true"
         tools:replace="android:theme">
-        <activity android:name=".settings.WifiJoinActivity" android:exported="false"
-            android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
         <!-- Omnihome as the Home app: shows nothing, opens the Omarchy desktop (HomeActivity.kt).
              Its own task, so pressing Home from the desktop never ends or reorders the desktop. -->
         <activity

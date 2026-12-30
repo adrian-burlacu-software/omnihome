@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: MIT
 import QtQuick
 import Quickshell
-import Quickshell.Bluetooth
 import Quickshell.Io
-import Quickshell.Networking
 import Quickshell.Services.Pipewire
-import Quickshell.Services.UPower
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -14,15 +11,19 @@ import "TilesModel.js" as TilesModel
 import "NotificationsModel.js" as NotificationsModel
 import "Readable.js" as Readable
 import "MediaModel.js" as MediaModel
-import "../omdroid.android" as Android
 
 // Pull-down quick settings for the phone. The sheet drops from the top edge
-// over the status bar, collapsed as on Android: a clock header, the first
-// four tiles and brightness. A pull down on the sheet (or a tap on its
-// handle) expands it to every tile, a page of eight at a time with a
-// sideways swipe between pages, and volume. Tap outside it, swipe it up, or
-// press Escape to put it away. The Wi-Fi and Bluetooth tiles' chevrons (or a
-// long-press) open the panels in WifiPanel.qml and BluetoothPanel.qml.
+// over the status bar, collapsed as on Android: a clock header and the first
+// four tiles. A pull down on the sheet (or a tap on its handle) expands it to
+// every tile, a page of eight at a time with a sideways swipe between pages.
+// Tap outside it, swipe it up, or press Escape to put it away.
+//
+// Omnihome: the desktop runs inside Android, under PRoot, so the phone's own
+// switches (Wi-Fi, Bluetooth, airplane mode, torch, rotation, battery saver,
+// brightness, volume and the like) are Android's, in Android's own quick
+// settings. The sheet keeps the desktop's: do not disturb, theme, night
+// light, the microphone, screenshots, screen recording, clipboard history,
+// dictation and mobile data.
 //
 // Under the sheet, a second card is the notification shade: Omarchy's
 // notification history, newest first, with Clear all (NotificationsModel.js);
@@ -40,16 +41,12 @@ import "../omdroid.android" as Android
 // of the width with the shade beside it, the tile grids take as many
 // columns as fit 180 px each, and a sheet taller than the screen scrolls.
 //
-// Backends are the same ones Omarchy's desktop panels drive: Quickshell's
-// NetworkManager and BlueZ services, omarchy-bluetooth-power, PipeWire, the
-// notification service's do-not-disturb, and brightnessctl for the panel
-// backlight. Tiles with no backend on this device render dimmed and do
-// nothing; see the STUB notes below.
+// Backends are the same ones Omarchy's desktop drives: PipeWire, the
+// notification service's do-not-disturb, Omarchy's theme and night-light
+// commands. Tiles with no backend on this device render dimmed and do
+// nothing.
 Item {
   id: root
-
-  Android.AndroidState { id: android; active: root.opened }
-  function openAndroid(page) { android.open(page); root.dismiss() }
 
   // Injected by the host.
   property var shell: null
@@ -60,19 +57,12 @@ Item {
 
   // ---------------------------------------------------------------- lifecycle
 
-  // A payload of {"page": "wifi"} or {"page": "bluetooth"} opens that panel
-  // instead of the sheet.
+  // A payload of {"expanded": true} opens the sheet expanded, {"page":
+  // "edit"} in edit mode.
   function open(payloadJson) {
     var payload = {}
     try { payload = JSON.parse(payloadJson || "{}") || {} } catch (error) {}
-    if (payload.page === "wifi" || payload.page === "bluetooth") {
-      openPage(payload.page)
-      // Let the host finish delivering this open before it hears a hide.
-      Qt.callLater(root.dismiss)
-      return
-    }
-    if (wifiPickerLoader.item) wifiPickerLoader.item.close()
-    if (bluetoothPanelLoader.item) bluetoothPanelLoader.item.close()
+    if (recordPanelLoader.item) recordPanelLoader.item.close()
     if (editing) finishEditing()
     expanded = payload.expanded === true
     if (payload.page === "edit") startEditing()
@@ -104,29 +94,14 @@ Item {
 
   function runOpenRefresh() {
     if (!opened || openRefreshMoving || openRefreshIndex < 0) return
-    while (openRefreshIndex < 11) {
-      var index = openRefreshIndex++
-      // Under android.hosted, hardware/Linux-only steps (2,4,5,6,7,8,9) are
-      // no-ops handled by AndroidState; skip them immediately instead of
-      // paying 48 ms of timer latency per no-op step.
-      if (android.hosted && (index === 2 || (index >= 4 && index <= 9))) continue
-      switch (index) {
-        // Prioritize what is visible immediately on the first screen.
-        case 0: refreshNotifications(); break
-        case 1: refreshDnd(); break
-        case 2: brightness.refresh(); break
-        case 3: refreshProbe(); break
-        case 4: torch.refresh(); break
-        case 5: rotationLock.refresh(); break
-        case 6: location.refresh(); break
-        case 7: nfc.refresh(); break
-        case 8: fingerprint.refresh(); break
-        case 9: keyboard.refresh(); break
-        case 10: clockFormatFile.reload(); break
-      }
-      break
+    switch (openRefreshIndex++) {
+      // Prioritize what is visible immediately on the first screen.
+      case 0: refreshNotifications(); break
+      case 1: refreshDnd(); break
+      case 2: refreshProbe(); break
+      case 3: clockFormatFile.reload(); break
     }
-    if (openRefreshIndex >= 11) openRefreshIndex = -1
+    if (openRefreshIndex >= 4) openRefreshIndex = -1
     else resumeOpenRefresh()
   }
 
@@ -158,14 +133,7 @@ Item {
       expanded: expanded,
       editing: editing,
       tiles: layout,
-      wifi: wifi.enabled,
-      bluetooth: bluetooth.enabled,
       doNotDisturb: dnd.enabled,
-      torch: torch.available ? torch.enabled : null,
-      brightness: brightness.available ? brightness.percent : null,
-      volume: audio.available ? Math.round(audio.volume * 100) : null,
-      wifiPanel: wifiPickerLoader.item ? wifiPickerLoader.item.opened : false,
-      bluetoothPanel: bluetoothPanelLoader.item ? bluetoothPanelLoader.item.opened : false,
       notifications: notifications.length,
       media: media.player ? { app: MediaModel.appName(media.player), title: String(media.player.trackTitle || ""),
                               playing: MediaModel.playing(media.player) } : null
@@ -195,33 +163,8 @@ Item {
   // `shell call omamobile.quicksettings openSettings ''`: the header's gear.
   function openSettings() {
     root.dismiss()
-    if (android.hosted) android.open("settings")
-    else Quickshell.execDetached(["omarchy-menu", "summon", "root"])
+    Quickshell.execDetached(["omarchy-menu", "summon", "root"])
     return "ok"
-  }
-
-  // `shell call omamobile.quicksettings openBluetooth ''`: the same as the
-  // Bluetooth tile's chevron. `bluetoothPanel ''` returns its state as JSON.
-  function openBluetooth() {
-    if (!bluetooth.available) return "unavailable"
-    openBluetoothPanel()
-    return bluetoothPanelLoader.item ? bluetoothPanelLoader.item.snapshot() : ({})
-  }
-
-  function bluetoothPanel() {
-    return bluetoothPanelLoader.item ? bluetoothPanelLoader.item.snapshot() : ({})
-  }
-
-  // `shell call omamobile.quicksettings openWifi ''`: the same as the tile's
-  // chevron. `wifiPanel ''` returns the picker's state as JSON.
-  function openWifi() {
-    if (!wifi.available) return "unavailable"
-    openWifiPanel()
-    return wifiPickerLoader.item ? wifiPickerLoader.item.snapshot() : ({})
-  }
-
-  function wifiPanel() {
-    return wifiPickerLoader.item ? wifiPickerLoader.item.snapshot() : ({})
   }
 
   // `shell call omamobile.quicksettings toggleTile <name>`: the same
@@ -236,7 +179,7 @@ Item {
   }
 
   // `shell call omamobile.quicksettings tiles ''` lists every tile with its
-  // state; `setTiles 'wifi torch dnd'` saves a layout (space-separated ids,
+  // state; `setTiles 'dnd mic clipboard'` saves a layout (space-separated ids,
   // since qs ipc splits its arguments on commas; unknown ids are dropped),
   // `resetTiles ''` the default.
   function tiles() {
@@ -275,12 +218,9 @@ Item {
   // status, icon and toggle(); details (a chevron and a page) or longPress
   // (related settings) come with openDetails().
   readonly property var backends: ({
-    "wifi": wifi, "bluetooth": bluetooth, "mobile-data": mobileData, "airplane": airplane,
-    "hotspot": hotspot, "dnd": dnd, "torch": torch, "rotation-lock": rotationLock,
-    "location": location, "nfc": nfc, "battery-saver": batterySaver, "dark-theme": darkTheme,
-    "night-light": nightLight, "stay-awake": stayAwake, "mic": mic, "screenshot": screenshot,
-    "screen-record": screenRecord, "fingerprint": fingerprint, "keyboard": keyboard,
-    "clipboard": clipboard, "dictation": dictation
+    "dnd": dnd, "mobile-data": mobileData, "dark-theme": darkTheme, "night-light": nightLight,
+    "mic": mic, "screenshot": screenshot, "screen-record": screenRecord, "clipboard": clipboard,
+    "dictation": dictation
   })
 
   // ---------------------------------------------------------------- layout
@@ -487,45 +427,6 @@ Item {
     onTriggered: { root.optimistic = ({}); root.refreshProbe() }
   }
 
-  // Airplane mode: Wi-Fi, Bluetooth and WWAN rfkill switches together.
-  // The modem's own radio (omamobile-sit radio) is not touched: turning it
-  // back on needs a reboot today.
-  QtObject {
-    id: airplane
-    readonly property bool available: android.hosted || root.probedHas("airplane")
-    // Under proot a reading can be missing or stale, and unknown is not off: the tile takes no
-    // fill and no glyph rather than the off one (contract section 13).
-    readonly property var enabled: android.hosted ? android.value("airplaneMode") : available && root.probedOn("airplane", "airplane")
-    readonly property string icon: enabled === undefined ? "" : enabled ? "󰀝" : "󰀞"
-    readonly property string status: android.hosted ? android.status("airplaneMode") : !available ? "No radios" : enabled ? "On" : "Off"
-    function toggle() { if (android.hosted) root.openAndroid("airplane"); else if (available) root.runTileAction("airplane", !enabled) }
-  }
-
-  // A Wi-Fi hotspot through NetworkManager. Long-press opens the Wi-Fi panel.
-  QtObject {
-    id: hotspot
-    readonly property bool available: wifi.backendAvailable && !!wifi.device && root.probedHas("hotspot")
-    readonly property bool enabled: available && root.probedOn("hotspot", "hotspot")
-    readonly property string icon: "󰀂"
-    readonly property string status: !available ? "No Wi-Fi radio" : enabled ? "On" : "Off"
-    readonly property bool longPress: true
-    function toggle() { if (available) root.runTileAction("hotspot", !enabled) }
-    function openDetails() { root.openWifiPanel() }
-  }
-
-  // Battery saver: power-profiles-daemon's power-saver profile.
-  QtObject {
-    id: batterySaver
-    readonly property bool available: android.hosted || root.probedHas("powerprofile")
-    readonly property var enabled: android.hosted ? android.value("powerSave") : available && (root.optimistic["battery-saver"] !== undefined
-      ? root.optimistic["battery-saver"] : root.probed.powerprofile === "power-saver")
-    readonly property string icon: enabled === undefined ? "" : enabled ? "󰂃" : "󰁹"
-    readonly property string status: android.hosted ? android.status("powerSave") : !available ? "No power profiles"
-      : root.optimistic["battery-saver"] !== undefined ? (enabled ? "On" : "Off")
-      : TilesModel.powerStatus(root.probed.powerprofile)
-    function toggle() { if (android.hosted) root.openAndroid("battery"); else if (available) root.runTileAction("battery-saver", !enabled) }
-  }
-
   // Dark theme: swaps between the last light and last dark Omarchy theme.
   // Long-press opens Omarchy's theme picker.
   QtObject {
@@ -553,37 +454,6 @@ Item {
     function toggle() { if (available) root.runTileAction("night-light", !enabled) }
   }
 
-  // Stay awake: in Omnihome, Android's screen (Omnihome Settings > Keep screen on, issue #8): on,
-  // the screen stays on while the desktop is in front; off, the phone sleeps on Android's timeout.
-  // Elsewhere, Omarchy's idle indicator, which keeps the screen on and the phone out of sleep
-  // (omamobile-sleepd refuses while it is on).
-  QtObject {
-    id: stayAwake
-    readonly property bool available: android.hosted ? android.known("keepScreenOn") : root.probedHas("stayawake")
-    readonly property bool enabled: available && (android.hosted ? android.value("keepScreenOn") === true : root.probedOn("stay-awake", "stayawake"))
-    property var pendingValue: null
-    readonly property bool busy: pendingValue !== null
-    readonly property string icon: "󰅶"
-    readonly property string status: busy ? qsTr("Changing…") : android.hosted && !available ? qsTr("Unavailable") : enabled ? "Screen stays on" : "Off"
-    function toggle() {
-      if (android.hosted) {
-        if (!available || busy) return
-        pendingValue = !enabled
-        android.open(pendingValue ? "screen-on" : "screen-auto")
-        stayAwakePendingTimeout.restart()
-        return
-      }
-      if (available) root.runTileAction("stay-awake", !enabled)
-    }
-  }
-  Timer {
-    id: stayAwakePendingTimeout
-    // As for rotation lock: the host republishes on change, so no answer in two seconds means
-    // the tile falls back to what Android holds.
-    interval: 2000
-    onTriggered: stayAwake.pendingValue = null
-  }
-
   // The default microphone's mute, through PipeWire.
   QtObject {
     id: mic
@@ -595,7 +465,7 @@ Item {
     function toggle() { if (available) source.audio.muted = !source.audio.muted }
   }
 
-  PwObjectTracker { objects: !android.hosted && mic.source ? [mic.source] : [] }
+  PwObjectTracker { objects: mic.source ? [mic.source] : [] }
 
   // Screenshot: the sheet slides away first so it isn't in the picture.
   QtObject {
@@ -672,7 +542,7 @@ Item {
     readonly property string icon: enabled ? "󰍬" : "󰍭"
     readonly property string status: root.optimistic["dictation"] !== undefined
       ? (enabled ? "Listening" : "Off") : TilesModel.dictationStatus(probe)
-    // The chevron (and a long press, as on Wi-Fi and Bluetooth): the voice
+    // The chevron (and a long press): the voice
     // settings (omamobile.voice), through the CLI, since a plugin only
     // summons its own panels. A tap on the body opens or finishes the bar.
     readonly property bool details: true
@@ -712,85 +582,12 @@ Item {
     precision: SystemClock.Minutes
   }
 
-  readonly property var battery: UPower.displayDevice
-  readonly property bool hasBattery: android.hosted ? android.value("batteryPercent") !== undefined : !!battery && battery.isPresent === true
-  readonly property int batteryPercent: android.hosted ? (android.value("batteryPercent") ?? -1) : hasBattery ? Math.round(battery.percentage * 100) : -1
-  readonly property bool batteryCharging: android.hosted ? android.value("charging") === true : hasBattery && battery.state === UPowerDeviceState.Charging
-
-  // ---------------------------------------------------------------- Wi-Fi
-
-  QtObject {
-    id: wifi
-
-    readonly property bool backendAvailable: Networking.backend === NetworkBackendType.NetworkManager
-    readonly property var devices: Networking.devices ? Networking.devices.values : []
-    readonly property var device: {
-      for (var i = 0; i < devices.length; i++)
-        if (devices[i] && devices[i].type === DeviceType.Wifi) return devices[i]
-      return null
-    }
-    readonly property var network: {
-      var networks = device && device.networks ? device.networks.values : []
-      for (var i = 0; i < networks.length; i++)
-        if (networks[i] && networks[i].connected) return networks[i]
-      return null
-    }
-    readonly property bool available: android.hosted || (backendAvailable && !!device && Networking.wifiHardwareEnabled !== false)
-    readonly property var enabled: android.hosted ? android.value("wifiEnabled") : available && Networking.wifiEnabled
-    readonly property string icon: enabled === undefined ? "" : enabled ? "󰤨" : "󰤭"
-    readonly property bool details: true
-    function openDetails() { root.openWifiPanel() }
-    readonly property string status: {
-      if (android.hosted) {
-        if (android.value("wifiEnabled") !== true) return android.status("wifiEnabled")
-        if (android.value("wifiConnected") !== true) return android.t("on")
-        return android.wifiDetails.networkName || android.t("connected")
-      }
-      if (!backendAvailable) return "NetworkManager not running"
-      if (!device) return "No Wi-Fi radio"
-      if (!Networking.wifiEnabled) return "Off"
-      return network ? network.name : "Not connected"
-    }
-
-    function toggle() {
-      if (android.hosted) { root.openAndroid("wifi"); return }
-      if (available) Networking.wifiEnabled = !Networking.wifiEnabled
-    }
-  }
-
-  // The picker behind the tile's chevron or a long-press. It is its own
-  // window, so the sheet goes away and the picker stays up on its own; its
-  // back glyph brings the sheet back.
-  function openWifiPanel() {
-    if (android.hosted) { root.openAndroid("wifi"); return }
-    openPage("wifi")
-    root.dismiss()
-  }
-
-  function openBluetoothPanel() {
-    if (android.hosted) { root.openAndroid("bluetooth"); return }
-    openPage("bluetooth")
-    root.dismiss()
-  }
-
-  // One page at a time. Under proot the Android pages go through openAndroid, which dismisses
-  // the sheet first (a page opened under a live sheet on the built-in display is out of sight).
-  // Subpanels stay unloaded until opened so mobile startup pays zero memory for unused pages.
+  // The sheet's one page, Screen record: its own window, loaded only when
+  // opened so startup pays no memory for it.
   function openPage(page) {
-    if (android.hosted && (page === "wifi" || page === "bluetooth")) { root.openAndroid(page); return }
-    if (page !== "wifi" && wifiPickerLoader.item) wifiPickerLoader.item.close()
-    if (page !== "bluetooth" && bluetoothPanelLoader.item) bluetoothPanelLoader.item.close()
-    if (page !== "record" && recordPanelLoader.item) recordPanelLoader.item.close()
-    if (page === "wifi") {
-      wifiPickerLoader.active = true
-      if (wifiPickerLoader.item) wifiPickerLoader.item.open()
-    } else if (page === "bluetooth") {
-      bluetoothPanelLoader.active = true
-      if (bluetoothPanelLoader.item) bluetoothPanelLoader.item.open()
-    } else if (page === "record") {
-      recordPanelLoader.active = true
-      if (recordPanelLoader.item) recordPanelLoader.item.open()
-    }
+    if (page !== "record") return
+    recordPanelLoader.active = true
+    if (recordPanelLoader.item) recordPanelLoader.item.open()
   }
 
   Loader {
@@ -810,81 +607,6 @@ Item {
     if (page) page.close()
     var summoned = root.shell && typeof root.shell.summon === "function" && root.shell.summon(root.pluginId, "{}")
     if (!summoned) root.open("{}")
-  }
-
-  Loader {
-    id: wifiPickerLoader
-    active: false
-    sourceComponent: Component {
-      WifiPanel {
-        id: wifiPanel
-        device: wifi.device
-        onBackRequested: root.backToSheet(wifiPanel)
-      }
-    }
-  }
-
-  // ---------------------------------------------------------------- Bluetooth
-
-  QtObject {
-    id: bluetooth
-
-    readonly property var adapter: Bluetooth.defaultAdapter
-    readonly property bool available: android.hosted || !!adapter
-    readonly property var enabled: android.hosted ? android.value("bluetoothEnabled") : available && adapter.enabled
-    property bool pending: false
-    readonly property bool busy: pending
-    readonly property string icon: enabled === undefined ? "" : enabled ? (connected ? "󰂱" : "󰂯") : "󰂲"
-    readonly property bool details: true
-    function openDetails() { root.openBluetoothPanel() }
-    readonly property var connected: {
-      var devices = Bluetooth.devices ? Bluetooth.devices.values : []
-      for (var i = 0; i < devices.length; i++)
-        if (devices[i] && devices[i].connected) return devices[i]
-      return null
-    }
-    readonly property string status: {
-      if (android.hosted) return android.status("bluetoothEnabled")
-      if (!available) return "No adapter"
-      if (pending) return enabled ? "Turning off…" : "Turning on…"
-      if (!enabled) return "Off"
-      return connected ? (connected.name || "Connected") : "On"
-    }
-
-    onEnabledChanged: pending = false
-
-    // Same path as Omarchy's Bluetooth panel: the rfkill block persists across
-    // reboots, BlueZ's Powered does not. Ask for a direction, not a toggle, so
-    // a second tap while BlueZ catches up cannot undo the first.
-    function toggle() {
-      if (android.hosted) { root.openAndroid("bluetooth"); return }
-      if (!available || pending) return
-      pending = true
-      bluetoothPendingTimeout.restart()
-      Quickshell.execDetached(["omarchy-bluetooth-power", enabled ? "off" : "on"])
-    }
-  }
-
-  // The panel behind the Bluetooth tile's chevron or a long-press; its own
-  // window, like the Wi-Fi picker. Loaded lazily so it costs nothing when unused.
-  Loader {
-    id: bluetoothPanelLoader
-    active: false
-    sourceComponent: Component {
-      BluetoothPanel {
-        id: bluetoothPanel
-        adapter: bluetooth.adapter
-        powerPending: bluetooth.pending
-        onBackRequested: root.backToSheet(bluetoothPanel)
-        onPowerToggleRequested: bluetooth.toggle()
-      }
-    }
-  }
-
-  Timer {
-    id: bluetoothPendingTimeout
-    interval: 6000
-    onTriggered: bluetooth.pending = false
   }
 
   // ---------------------------------------------------------------- do not disturb
@@ -1167,448 +889,6 @@ Item {
     }
   }
 
-  // Android locks the embedded activity through its persisted orientation preference.
-  // Elsewhere rotation lock uses omamobile-autorotate (omamobile-sensors): it rotates
-  // the screen while the sensor proxy has an accelerometer, unless
-  // ~/.local/state/omamobile/rotation-lock exists. Turning the lock off also
-  // enables the service, so auto-rotate stays on after a reboot.
-  QtObject {
-    id: rotationLock
-
-    property bool linuxAvailable: false
-    readonly property bool available: android.hosted ? android.known("rotationLocked") : linuxAvailable
-    property bool linuxEnabled: false
-    readonly property var enabled: android.hosted ? android.value("rotationLocked") : linuxEnabled
-    readonly property string icon: android.hosted && !available ? "" : "󰑵"
-    property var pendingValue: null
-    readonly property bool busy: pendingValue !== null
-    readonly property string status: busy ? qsTr("Changing…") : android.hosted && !available ? qsTr("Unavailable") : !available ? "No sensor" : enabled ? "Locked" : "Auto-rotate"
-
-    function refresh() {
-      if (android.hosted) return
-      if (!rotationRead.running) rotationRead.running = true
-    }
-
-    function toggle() {
-      if (android.hosted) {
-        if (!available || busy) return
-        pendingValue = !enabled
-        android.open(pendingValue ? "rotation-lock" : "rotation-auto")
-        rotationPendingTimeout.restart()
-        return
-      }
-      if (!available || rotationWrite.running) return
-      rotationWrite.command = enabled
-        ? ["sh", "-c", "rm -f \"$HOME/.local/state/omamobile/rotation-lock\"; systemctl --user enable --now omamobile-autorotate.service"]
-        : ["sh", "-c", "mkdir -p \"$HOME/.local/state/omamobile\" && touch \"$HOME/.local/state/omamobile/rotation-lock\""]
-      rotationWrite.running = true
-    }
-  }
-
-  Connections {
-    target: android
-    function onSnapshotChanged() {
-      if (rotationLock.busy && android.value("rotationLocked") === rotationLock.pendingValue) {
-        rotationLock.pendingValue = null
-        rotationPendingTimeout.stop()
-      }
-      if (torch.busy && (android.value("torchEnabled") === torch.pendingValue || android.value("torchAvailable") !== true)) {
-        torch.pendingValue = null
-        torchPendingTimeout.stop()
-      }
-      if (stayAwake.busy && android.value("keepScreenOn") === stayAwake.pendingValue) {
-        stayAwake.pendingValue = null
-        stayAwakePendingTimeout.stop()
-      }
-    }
-  }
-  Timer {
-    id: rotationPendingTimeout
-    // The host republishes the confirmed switch on change, so a real confirmation arrives in well
-    // under a second. Two seconds without one means the write was refused or ignored: drop the
-    // in-flight indication and let the tile fall back to the state Android actually holds.
-    interval: 2000
-    onTriggered: rotationLock.pendingValue = null
-  }
-
-  Process {
-    id: rotationRead
-    // none: no accelerometer; locked: the lock file, or the service is off
-    command: ["sh", "-c",
-      "busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy net.hadess.SensorProxy HasAccelerometer 2>/dev/null | grep -q true || { echo none; exit 0; }; "
-      + "[ -e \"$HOME/.local/state/omamobile/rotation-lock\" ] && { echo locked; exit 0; }; "
-      + "systemctl --user is-active --quiet omamobile-autorotate.service && echo auto || echo locked"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var value = String(text || "").trim()
-        rotationLock.linuxAvailable = value === "auto" || value === "locked"
-        rotationLock.linuxEnabled = value === "locked"
-      }
-    }
-  }
-
-  Process {
-    id: rotationWrite
-    onExited: rotationLock.refresh()
-  }
-
-  // Location over omamobile-gnss (package omamobile-gnss): on lets apps ask
-  // GeoClue for positions and runs the receiver only while one does; off
-  // stops it and lets nothing start it. As the user, on/off go through
-  // polkit. "No GNSS" when the command or the vendor files are missing.
-  QtObject {
-    id: location
-
-    property bool available: false
-    property bool enabled: false
-    property bool running: false
-    readonly property string icon: enabled ? "󰍎" : "󰍐"
-    readonly property string status: !available ? "No GNSS" : !enabled ? "Off" : running ? "In use" : "On"
-
-    function refresh() {
-      if (android.hosted) return
-      if (!locationRead.running) locationRead.running = true
-    }
-
-    function toggle() {
-      if (!available || locationWrite.running) return
-      locationWrite.command = ["omamobile-gnss", enabled ? "off" : "on"]
-      enabled = !enabled
-      locationWrite.running = true
-    }
-  }
-
-  Process {
-    id: locationRead
-    command: ["omamobile-gnss", "status", "--json"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var info = null
-        try { info = JSON.parse(String(text || "").trim()) } catch (error) {}
-        location.available = !!info && info.installed === true
-        location.enabled = !!info && info.location === "on"
-        location.running = !!info && info.running === "yes"
-      }
-    }
-    onExited: function(exitCode) { if (exitCode !== 0) location.available = false }
-  }
-
-  Process {
-    id: locationWrite
-    onExited: location.refresh()
-  }
-
-  // NFC through its rfkill switch, which the kernel's NFC core registers for
-  // each controller (type "nfc"); the session may write /dev/rfkill. "No NFC"
-  // until a controller has probed.
-  QtObject {
-    id: nfc
-
-    property bool available: false
-    property bool enabled: false
-    readonly property string icon: "󰎖"
-    readonly property string status: !available ? "No NFC" : enabled ? "On" : "Off"
-
-    function refresh() {
-      if (android.hosted) return
-      if (!nfcRead.running) nfcRead.running = true
-    }
-
-    function toggle() {
-      if (!available || nfcWrite.running) return
-      nfcWrite.command = ["rfkill", enabled ? "block" : "unblock", "nfc"]
-      enabled = !enabled
-      nfcWrite.running = true
-    }
-  }
-
-  Process {
-    id: nfcRead
-    command: ["rfkill", "-rn", "-o", "TYPE,SOFT"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var lines = String(text || "").trim().split("\n").filter(function(line) { return /^nfc\s/.test(line) })
-        nfc.available = lines.length > 0
-        nfc.enabled = lines.length > 0 && lines.every(function(line) { return /\sunblocked$/.test(line) })
-      }
-    }
-    onExited: function(exitCode) { if (exitCode !== 0) nfc.available = false }
-  }
-
-  Process {
-    id: nfcWrite
-    onExited: nfc.refresh()
-  }
-
-  // Fingerprint unlock (omamobile-fingerprint + fprintd): the tile opens the
-  // enrollment screen of omamobile.fingerprint; its status counts this
-  // user's fingerprints through fprintd (omamobile-fp-enroll list).
-  QtObject {
-    id: fingerprint
-
-    property bool available: false
-    property int count: 0
-    readonly property bool enabled: available && count > 0
-    readonly property string icon: "󰈷"
-    readonly property string status: !available ? "No sensor"
-      : count === 0 ? "Set up" : count === 1 ? "1 added" : count + " added"
-
-    function refresh() {
-      if (android.hosted) return
-      if (!fingerprintRead.running) fingerprintRead.running = true
-    }
-
-    function toggle() {
-      if (!available) return
-      root.dismiss()
-      // Through the CLI, like the launcher's switcher: a plugin may only
-      // summon panels it owns.
-      Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.fingerprint", "{\"page\":\"enroll\"}"])
-    }
-  }
-
-  Process {
-    id: fingerprintRead
-    command: ["omamobile-fp-enroll", "list"]
-    stdout: SplitParser {
-      onRead: function(line) {
-        try {
-          var ev = JSON.parse(line)
-          if (ev && ev.event === "fingers") {
-            fingerprint.available = true
-            fingerprint.count = Array.isArray(ev.fingers) ? ev.fingers.length : 0
-          }
-        } catch (error) {}
-      }
-    }
-    onExited: function(exitCode) { if (exitCode !== 0) fingerprint.available = false }
-  }
-
-  // The on-screen keyboard: Android's IME under proot, or squeekboard
-  // (sm.puri.OSK0 on the session bus) on native Linux. Showing closes the
-  // sheet first so the overlay does not hold focus when the keyboard rises.
-  QtObject {
-    id: keyboard
-
-    property bool linuxAvailable: false
-    property bool linuxEnabled: false
-    readonly property bool available: android.hosted ? true : linuxAvailable
-    readonly property bool enabled: android.hosted ? false : linuxEnabled
-    readonly property string icon: "󰌌"
-    readonly property string status: android.hosted ? android.t("showKeyboard") : !available ? "No keyboard" : enabled ? "Shown" : "Hidden"
-
-    function refresh() {
-      if (android.hosted) return
-      if (!keyboardRead.running) keyboardRead.running = true
-    }
-
-    function toggle() {
-      if (android.hosted) {
-        root.dismiss()
-        keyboardLater.restart()
-        return
-      }
-      if (!available) return
-      var show = !enabled
-      Quickshell.execDetached(["busctl", "--user", "call", "sm.puri.OSK0", "/sm/puri/OSK0",
-                               "sm.puri.OSK0", "SetVisible", "b", show ? "true" : "false"])
-      linuxEnabled = show
-      if (show) root.dismiss()
-    }
-  }
-
-  Timer {
-    id: keyboardLater
-    interval: 250
-    onTriggered: android.open("keyboard")
-  }
-
-  Process {
-    id: keyboardRead
-    command: ["busctl", "--user", "get-property", "sm.puri.OSK0", "/sm/puri/OSK0", "sm.puri.OSK0", "Visible"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var t = String(text || "").trim()
-        keyboard.linuxAvailable = t.indexOf("b ") === 0
-        keyboard.linuxEnabled = t === "b true"
-      }
-    }
-    onExited: function(exitCode) { if (exitCode !== 0) keyboard.linuxAvailable = false }
-  }
-
-  // The rear flash LED in torch mode: CameraManager under Android, or
-  // brightnessctl (leds-lm3644, white:torch) on native Linux.
-  QtObject {
-    id: torch
-
-    property bool linuxAvailable: false
-    property bool linuxEnabled: false
-    property var pendingValue: null
-    readonly property bool busy: pendingValue !== null
-    readonly property bool available: android.hosted
-      ? android.value("torchAvailable") === true && android.known("torchEnabled")
-      : linuxAvailable
-    readonly property var enabled: android.hosted ? android.value("torchEnabled") : linuxEnabled
-    readonly property string icon: android.hosted && !available && android.value("torchAvailable") !== false ? "" : "󰉄"
-    readonly property string status: busy ? qsTr("Changing…")
-      : android.hosted ? (!available ? (android.value("torchAvailable") === false ? qsTr("No flash LED") : qsTr("Unavailable"))
-        : enabled ? android.t("on") : android.t("off"))
-      : !available ? "No flash LED" : enabled ? "On" : "Off"
-
-    function refresh() {
-      if (android.hosted) return
-      if (!torchRead.running) torchRead.running = true
-    }
-
-    function toggle() {
-      if (android.hosted) {
-        if (!available || busy) return
-        pendingValue = !enabled
-        android.open(pendingValue ? "torch-on" : "torch-off")
-        torchPendingTimeout.restart()
-        return
-      }
-      if (!available || torchWrite.running) return
-      torchWrite.command = ["brightnessctl", "--device=white:torch", "--quiet", "set", enabled ? "0" : "100%"]
-      torchWrite.running = true
-    }
-  }
-
-  Timer {
-    id: torchPendingTimeout
-    interval: 2000
-    onTriggered: torch.pendingValue = null
-  }
-
-  Process {
-    id: torchRead
-    command: ["brightnessctl", "--device=white:torch", "--machine-readable", "info"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        // device,class,current,percent%,max
-        var parts = String(text || "").trim().split(",")
-        var current = parts.length >= 3 ? parseInt(parts[2], 10) : NaN
-        torch.linuxAvailable = isFinite(current)
-        torch.linuxEnabled = isFinite(current) && current > 0
-      }
-    }
-    onExited: function(exitCode) { if (exitCode !== 0) torch.linuxAvailable = false }
-  }
-
-  Process {
-    id: torchWrite
-    onExited: torch.refresh()
-  }
-
-  // ---------------------------------------------------------------- brightness
-
-  // The panel backlight through brightnessctl's backlight class, the device
-  // a phone actually has. No backlight (a desktop with only external
-  // monitors) leaves the row dimmed.
-  QtObject {
-    id: brightness
-
-    property bool available: false
-    property int percent: 0
-    property int pendingPercent: -1
-
-    function refresh() {
-      if (android.hosted) return
-      if (!brightnessRead.running) brightnessRead.running = true
-    }
-
-    function set(fraction) {
-      percent = Math.max(1, Math.round(fraction * 100))
-      pendingPercent = percent
-      if (!brightnessWrite.running) flush()
-    }
-
-    function flush() {
-      if (pendingPercent < 0) return
-      brightnessWrite.command = ["brightnessctl", "--class=backlight", "--quiet", "set", pendingPercent + "%"]
-      pendingPercent = -1
-      brightnessWrite.running = true
-    }
-  }
-
-  Process {
-    id: brightnessRead
-    command: ["brightnessctl", "--class=backlight", "--machine-readable", "info"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        // device,class,current,percent%,max
-        var parts = String(text || "").trim().split(",")
-        var value = parts.length >= 4 ? parseInt(parts[3], 10) : NaN
-        brightness.available = isFinite(value)
-        if (isFinite(value)) brightness.percent = value
-      }
-    }
-    onExited: function(exitCode) { if (exitCode !== 0) brightness.available = false }
-  }
-
-  Process {
-    id: brightnessWrite
-    onExited: brightness.flush()
-  }
-
-  // ---------------------------------------------------------------- volume
-
-  QtObject {
-    id: audio
-
-    // PipeWire names no default sink until something uses one (a volume key
-    // through wpctl did), which left the row "No audio output" after boot.
-    // Fall back to the first audio sink until it does. Under Android proot,
-    // the host publishes STREAM_MUSIC state and applies omarchy-proot-audio requests.
-    readonly property var sink: android.hosted ? null : (Pipewire.defaultAudioSink || firstSink())
-    readonly property bool prootAvailable: android.known("mediaVolume") && android.known("mediaMuted") && android.value("mediaVolumeFixed") === false
-
-    function firstSink() {
-      var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
-      for (var i = 0; i < nodes.length; i++) {
-        var node = nodes[i]
-        if (node && node.isSink && !node.isStream && node.audio) return node
-      }
-      return null
-    }
-    readonly property bool available: android.hosted ? prootAvailable : (!!sink && !!sink.audio)
-    readonly property real volume: android.hosted ? (android.value("mediaVolume") || 0) / 100 : (available ? Math.min(1, sink.audio.volume) : 0)
-    readonly property bool muted: android.hosted ? android.value("mediaMuted") === true : (available ? sink.audio.muted : false)
-    readonly property string icon: {
-      if (!available) return "󰖁"
-      if (muted) return "󰖁"
-      if (volume >= 0.67) return "󰕾"
-      if (volume >= 0.34) return "󰖀"
-      return "󰕿"
-    }
-
-    function setVolume(value) {
-      if (android.hosted) {
-        if (prootAvailable) Quickshell.execDetached(["omarchy-proot-audio", "volume", String(Math.round(Math.max(0, Math.min(1, value)) * 100))])
-        return
-      }
-      if (!available) return
-      sink.audio.volume = Math.max(0, Math.min(1, value))
-      if (sink.audio.muted && value > 0) sink.audio.muted = false
-    }
-
-    function toggleMute() {
-      if (android.hosted) {
-        if (prootAvailable) Quickshell.execDetached(["omarchy-proot-audio", "mute-toggle"])
-        return
-      }
-      if (available) sink.audio.muted = !sink.audio.muted
-    }
-  }
-
-  PwObjectTracker { objects: !android.hosted && audio.sink ? [audio.sink] : [] }
-
   // ---------------------------------------------------------------- surface
 
   // 0 = tucked above the screen, 1 = fully down. Driving the window's
@@ -1763,11 +1043,11 @@ Item {
             }
           }
 
-          // ---------- Header: time and date, battery on the right
+          // ---------- Header: time and date, the settings gear on the right
           Item {
             visible: !root.editing
             width: parent.width
-            implicitHeight: visible ? Math.max(headerClock.implicitHeight, headerBattery.implicitHeight, settingsButton.height) : 0
+            implicitHeight: visible ? Math.max(headerClock.implicitHeight, settingsButton.height) : 0
 
             Column {
               id: headerClock
@@ -1791,21 +1071,6 @@ Item {
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body
               }
-            }
-
-            Text {
-              id: headerBattery
-              visible: root.hasBattery
-              anchors.right: settingsButton.left
-              anchors.rightMargin: Style.spacing.md
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: root.hasBattery
-                ? (root.batteryCharging ? "󰂄 " : "󰁹 ") + root.batteryPercent + "%"
-                : ""
-              color: root.foreground
-              font.family: Style.font.family
-              font.pixelSize: Style.font.title
             }
 
             // Omarchy's menu at its root: Setup, Style, Install and the rest
@@ -2104,51 +1369,6 @@ Item {
               }
             }
           }
-
-          PanelSeparator { foreground: root.foreground; visible: !root.editing }
-
-          // ---------- Sliders: brightness always, volume when expanded
-          Column {
-            visible: !root.editing
-            width: parent.width
-            spacing: Style.spacing.sm
-
-            SheetButton {
-              visible: android.hosted
-              width: parent.width
-              label: android.t("displaySettings")
-              onTapped: root.openAndroid("display")
-            }
-
-            SheetButton {
-              visible: android.hosted && root.expanded && !audio.available
-              width: parent.width
-              label: android.t("volumeSettings")
-              onTapped: root.openAndroid("volume")
-            }
-
-            SliderRow {
-              visible: !android.hosted
-              width: parent.width
-              icon: "󰃠"
-              value: brightness.percent / 100
-              available: brightness.available
-              unavailableText: "No backlight"
-              onMoved: function(value) { brightness.set(value) }
-            }
-
-            SliderRow {
-              visible: root.expanded && (!android.hosted || audio.available)
-              width: parent.width
-              icon: audio.icon
-              value: audio.volume
-              available: audio.available
-              unavailableText: "No audio output"
-              onMoved: function(value) { audio.setVolume(value) }
-              onIconClicked: audio.toggleMute()
-            }
-          }
-
         }
       }
 

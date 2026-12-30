@@ -343,7 +343,7 @@ else
     python3 "$SCRIPT_DIR/package-desktop.py" --prepare-overlay "$WORK/stage"
     mkdir -p "$WORK/stage/usr/local/bin"
     for helper in omamobile-launch omamobile-home omamobile-widget omamobile-browser-setup \
-        omamobile-cell-watch omamobile-call-watch; do
+        omamobile-call-watch; do
         ln -sfn "/etc/phoshdroid/omamobile/bin/$helper" "$WORK/stage/usr/local/bin/$helper"
     done
     # sudo: its image-time link is made by install_root_broker above; start.sh

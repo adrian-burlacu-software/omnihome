@@ -172,8 +172,9 @@ class DesktopUpdateTest {
         assertTrue(update.install(manifest) { payload.inputStream() })
         assertTrue(File(live, "bin/omarchy").canExecute())
         assertTrue(File(live, "omdroid-release.json").readText().contains(manifest.commit))
-        assertTrue(File(live, "shell/plugins/panels/network/Panel.qml").readText().contains("Android.AndroidNetworks"))
-        assertTrue(File(live, "shell/Android/AndroidState.qml").isFile)
+        // Omdroid's Android bridge is gone: the panels are Omarchy's own, and no shell/Android.
+        assertFalse(File(live, "shell/plugins/panels/network/Panel.qml").readText().contains("Android"))
+        assertFalse(File(live, "shell/Android").exists())
         assertEquals(manifest.sha256, File(live, DesktopUpdate.ID_FILE).readText().trim())
         update.confirmBoot()
     }

@@ -83,34 +83,6 @@ manifests=(
       emit_manifest firstparty "$manifest"
       continue
     fi
-    # The bundled desktop widget calls every PRoot connection Ethernet. Reuse
-    # Android's observed Wi-Fi link in a runtime copy of Omarchy's own panel.
-    if [[ ${OMARCHY_PROOT:-0} == 1 && ( $manifest == "$plugin_root/panels/network/manifest.json" || $manifest == "$plugin_root/panels/speedtest/manifest.json" ) ]]; then
-      patcher="${BASH_SOURCE[0]%/*}/complete/network-panel-override.py"
-      if [[ -f $patcher ]]; then
-        panel_dir="${manifest%/*}"
-        override=$(python3 "$patcher" "$panel_dir" "$runtime/omdroid-${panel_dir##*/}-panel") || override=""
-        [[ -n $override && -f $override ]] && manifest="$override"
-      fi
-    fi
-    # The bundled Bluetooth panel reads Android's own device list instead.
-    if [[ ${OMARCHY_PROOT:-0} == 1 && $manifest == "$plugin_root/panels/bluetooth/manifest.json" ]]; then
-      patcher="${BASH_SOURCE[0]%/*}/complete/bluetooth-panel-override.py"
-      if [[ -f $patcher ]]; then
-        override=$(python3 "$patcher" "${manifest%/*}" "$runtime/omdroid-bluetooth-panel") || override=""
-        [[ -n $override && -f $override ]] && manifest="$override"
-      fi
-    fi
-    # The bundled proot audio panel still gates its slider on a PipeWire sink.
-    # Index a corrected runtime copy while retaining its id, IPC and translations.
-    # A newer panel that has already fixed the guard is used directly.
-    if [[ $manifest == "$plugin_root/panels/audio/manifest.json" ]]; then
-      patcher="${BASH_SOURCE[0]%/*}/audio/panel-override.py"
-      if [[ -f $patcher ]]; then
-        override=$(python3 "$patcher" "${manifest%/*}" "$runtime/omdroid-audio-panel") || override=""
-        [[ -n $override && -f $override ]] && manifest="$override"
-      fi
-    fi
     emit_manifest firstparty "$manifest"
   done
 

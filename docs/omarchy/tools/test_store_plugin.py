@@ -108,7 +108,6 @@ class StorePluginTest(unittest.TestCase):
                 pdir_src.mkdir(parents=True)
                 shutil.copy(OVERLAY / "omamobile/plugins" / pid / "manifest.json", pdir_src / "manifest.json")
             shutil.copytree(STORE_DIR, vendor / "plugins/omdroid.store")
-            (vendor / "plugins/omdroid.android").mkdir(parents=True)
             (vendor / "bin").mkdir(parents=True)
             for helper in ("omamobile-launch", "omamobile-home", "omamobile-widget"):
                 (vendor / "bin" / helper).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")

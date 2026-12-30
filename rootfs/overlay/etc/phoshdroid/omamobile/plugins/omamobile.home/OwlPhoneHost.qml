@@ -159,30 +159,6 @@ QtObject {
   // volume from wpctl, media from playerctl (MPRIS), modes from the torch LED
   // and mako's modes, system from /proc and df.
   function android(widget, kind, done) {
-    const a = host.home && host.home.android && host.home.android.hosted ? host.home.android : null
-    if (a) {
-      if (kind === "battery") {
-        const pct = a.value("batteryPercent")
-        const chg = a.value("charging") === true
-        const fl = a.value("full") === true
-        done({ value: pct === undefined ? null : { level: Number(pct), charging: chg, plugged: chg || fl, full: fl } })
-        return
-      }
-      if (kind === "volume") {
-        const vol = a.value("mediaVolume")
-        done({ value: vol === undefined ? null : { media: Number(vol), muted: a.value("mediaMuted") === true } })
-        return
-      }
-      if (kind === "modes") {
-        done({ value: {
-          torch: a.value("torchEnabled") === true,
-          powerSave: a.value("powerSave") === true,
-          airplane: a.value("airplaneMode") === true,
-          dnd: false
-        } })
-        return
-      }
-    }
     const fromCommand = function(text, parse) {
       return host.command(widget, text, 5, function(r) { done({ value: parse(String(r.out || "")) }) })
     }
@@ -243,24 +219,9 @@ QtObject {
         if (widget) widget.report(name + ": not allowed for this widget")
         return
       }
-      if (name === "torch" && host.home && host.home.android && host.home.android.hosted) {
-        const want = s(0).toLowerCase()
-        const on = want === "on" || want === "true" || want === "1"
-          || (want !== "off" && want !== "false" && want !== "0" && host.home.android.value("torchEnabled") !== true)
-        host.home.android.open(on ? "torch-on" : "torch-off")
-        return
-      }
       host.execute(Phone.actionArgv(name, a))
       return
-    case "volume":
-      if (host.home && host.home.android && host.home.android.hosted) {
-        if (s(0) === "mute" || s(0) === "toggle") host.execute(["omarchy-proot-audio", "mute-toggle"])
-        else if (s(0) !== "") host.execute(["omarchy-proot-audio", "volume", s(0)])
-        return
-      }
-      host.execute(Phone.actionArgv(name, a))
-      return
-    case "notify": case "copy": case "media":
+    case "volume": case "notify": case "copy": case "media":
       host.execute(Phone.actionArgv(name, a))
       return
     case "share":

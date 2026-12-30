@@ -40,25 +40,22 @@ class MobileWidgetsTest(unittest.TestCase):
         home_qml = (HOME_PLUGIN / "Home.qml").read_text()
         self.assertIn("inotifyCheck", home_qml)
         self.assertIn("if (root.hasInotify) widgetWatcherRestart.restart()", home_qml)
-        self.assertIn("property bool owlEnabled: android.hosted", home_qml)
+        self.assertIn("property bool owlEnabled: true", home_qml)
         self.assertIn("function spawnCommand(argv)", home_qml)
         self.assertIn("Math.min(600,", home_qml)
         self.assertNotIn("Turn the phone upright to edit", home_qml)
         self.assertIn('Quickshell.env("OMDROID_LOW_MEM") !== "1"', home_qml)
 
-        battery_qml = (HOME_PLUGIN / "BatteryWidget.qml").read_text()
-        self.assertIn('android.value("batteryPercent")', battery_qml)
-        toggles_qml = (HOME_PLUGIN / "TogglesWidget.qml").read_text()
-        self.assertIn('android.value("wifiEnabled")', toggles_qml)
-        self.assertIn('android.value("bluetoothEnabled")', toggles_qml)
+        # Omnihome: Omdroid's Android status feed is gone; nothing in the home plugin reads it.
+        self.assertFalse((HOME_PLUGIN / "BatteryWidget.qml").exists())
+        self.assertFalse((HOME_PLUGIN / "TogglesWidget.qml").exists())
         weather_qml = (HOME_PLUGIN / "WeatherWidget.qml").read_text()
         self.assertIn('proot ? config.useLocation === true', weather_qml)
-        owl_host_qml = (HOME_PLUGIN / "OwlPhoneHost.qml").read_text()
-        self.assertIn('android.open(on ? "torch-on" : "torch-off")', owl_host_qml)
-        self.assertIn('omarchy-proot-audio', owl_host_qml)
 
         for qml in HOME_PLUGIN.rglob("*.qml"):
             text = qml.read_text()
+            for feed in ("omdroid.android", "AndroidState", "omarchy-proot-audio"):
+                self.assertNotIn(feed, text, f"Omdroid's Android feed is gone: {qml}")
             self.assertNotIn("ScreencopyView", text, f"ScreencopyView crashes Quickshell under PRoot: {qml}")
             self.assertNotIn("/usr/bin/omamobile-", text, f"Must use PATH helper lookup: {qml}")
 
@@ -142,7 +139,9 @@ global.__loadQmlJs = function(file) {
 const homeModel = global.__loadQmlJs(path.join(homeDir, 'HomeModel.js'));
 const layout = homeModel.defaultLayout();
 assert.ok(layout.pages.length >= 1);
-const added = homeModel.addWidget(layout, 0, 'battery', null);
+assert.equal(homeModel.widgetSpec('battery'), null);
+assert.equal(homeModel.widgetSpec('toggles'), null);
+const added = homeModel.addWidget(layout, 0, 'media', null);
 assert.ok(added && added.placed);
 const transposed = homeModel.transposeLayout(added, null, { portrait: [480, 900], landscape: [900, 480] });
 assert.equal(transposed.grid.columns, added.grid.rows);
@@ -190,7 +189,6 @@ console.log('PASS: HomeModel + all ' + compiled + ' bundled OWL widgets compiled
                 pdir = vendor / "plugins" / pid
                 pdir.mkdir(parents=True)
                 shutil.copy(OMAMOBILE / "plugins" / pid / "manifest.json", pdir / "manifest.json")
-            (vendor / "plugins/omdroid.android").mkdir(parents=True)
             (vendor / "bin").mkdir(parents=True)
             for helper in ("omamobile-launch", "omamobile-home", "omamobile-widget"):
                 (vendor / "bin" / helper).write_text("#!/bin/sh\nexit 0\n")

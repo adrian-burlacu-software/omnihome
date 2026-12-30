@@ -14,14 +14,9 @@
 # bar, dock and back strips did not map until the pass exited (measured, R11 S2:
 # tile-state.sh 2.5 s -> 9.6 s, the mobile layers 9.5-9.6 s).
 #
-#   airplane      on when every Wi-Fi, Bluetooth and WWAN rfkill switch is
-#                 soft-blocked (none without such a switch)
-#   hotspot       on while NetworkManager's "Hotspot" connection is up
-#   powerprofile  power-profiles-daemon's active profile
 #   theme_mode    light or dark, as Omarchy resolves the current theme
 #   theme_name    the current theme's directory name
 #   nightlight    on while hyprsunset runs warmer than identity
-#   stayawake     on while Omarchy's stay-awake indicator exists
 #   record        on while omamobile-screenrecord (wf-recorder) records
 #   data          on while omamobile-sit-data.service is active; none
 #                 without omamobile-sitd running
@@ -40,11 +35,6 @@
 #                 when idle; down when its user service isn't running, none
 #                 without voxtype (in the root image; Remove > Dictation
 #                 takes it out)
-#
-# Under OMARCHY_PROOT=1 the airplane and powerprofile probes are answered as
-# "none" without being run: those two tiles read Android's own state there
-# (omdroid.android), so the rfkill and power-profiles-daemon passes would cost
-# a shell start for an answer nothing reads.
 
 cache="${OMAMOBILE_TILE_STATE_CACHE:-$HOME/.cache/omamobile/tile-state}"
 dir=$(mktemp -d "${TMPDIR:-/tmp}/omamobile-tile-state.XXXXXX") || dir=
@@ -56,36 +46,6 @@ trap 'rm -rf "$dir"' EXIT INT TERM
 
 t() { timeout 3 "$@" 2>/dev/null; }
 have() { command -v "$1" >/dev/null 2>&1; }
-
-# airplane
-p_airplane() {
-    if have rfkill; then
-        t rfkill -rn -o TYPE,SOFT | awk '
-            $1 == "wlan" || $1 == "bluetooth" || $1 == "wwan" { n++; if ($2 == "blocked") b++ }
-            END { print "airplane=" (n == 0 ? "none" : (b == n ? "on" : "off")) }'
-    else
-        echo "airplane=none"
-    fi
-}
-
-# hotspot
-p_hotspot() {
-    if have nmcli; then
-        if t nmcli -t -f NAME connection show --active | grep -cx Hotspot >/dev/null; then
-            echo "hotspot=on"
-        else
-            echo "hotspot=off"
-        fi
-    else
-        echo "hotspot=none"
-    fi
-}
-
-# powerprofile
-p_powerprofile() {
-    profile=$(have powerprofilesctl && t powerprofilesctl get)
-    echo "powerprofile=${profile:-none}"
-}
 
 # theme
 p_theme() {
@@ -105,15 +65,6 @@ p_nightlight() {
         esac
     else
         echo "nightlight=none"
-    fi
-}
-
-# stayawake
-p_stayawake() {
-    if [ -e "$HOME/.local/state/omarchy/indicators/stay-awake" ]; then
-        echo "stayawake=on"
-    else
-        echo "stayawake=off"
     fi
 }
 
@@ -205,31 +156,22 @@ sys.exit(0 if isinstance(s, dict) and s.get("available") and not s.get("running"
     fi
 }
 
-# Under proot, airplane-mode and battery-saver read Android's own state
-# (omdroid.android), and there is no NetworkManager AP hotspot, systemd
-# dictation unit, or cellular modem inside the guest. Skip those probes to
-# avoid spawning five doomed subshells on startup and every sheet open.
+# Under proot there is no systemd dictation unit or cellular modem inside the
+# guest: skip those probes rather than spawn doomed subshells on startup and
+# every sheet open.
 if [ "${OMARCHY_PROOT:-}" = "1" ]; then
-    echo "airplane=none" > "$dir/10-airplane"
-    echo "hotspot=none" > "$dir/20-hotspot"
-    echo "powerprofile=none" > "$dir/30-powerprofile"
     echo "dictation=none" > "$dir/80-dictation"
     echo "data=none" > "$dir/90-data"
 else
-    p_airplane > "$dir/10-airplane" &
-    p_hotspot > "$dir/20-hotspot" &
-    p_powerprofile > "$dir/30-powerprofile" &
     p_dictation > "$dir/80-dictation" &
     p_data > "$dir/90-data" &
 fi
 p_theme > "$dir/40-theme" &
 p_nightlight > "$dir/50-nightlight" &
-p_stayawake > "$dir/60-stayawake" &
 p_record > "$dir/70-record" &
 wait
 
-cat "$dir/10-airplane" "$dir/20-hotspot" "$dir/30-powerprofile" "$dir/40-theme" \
-    "$dir/50-nightlight" "$dir/60-stayawake" "$dir/70-record" "$dir/80-dictation" \
+cat "$dir/40-theme" "$dir/50-nightlight" "$dir/70-record" "$dir/80-dictation" \
     "$dir/90-data" > "$dir/all" 2>/dev/null
 cat "$dir/all"
 case $cache in

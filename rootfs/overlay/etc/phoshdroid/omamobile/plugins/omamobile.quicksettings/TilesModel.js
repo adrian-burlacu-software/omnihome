@@ -5,46 +5,34 @@
 // Node can test the rules in test/tiles-model.js through module.exports.
 //
 // The layout is per user, in ~/.config/omamobile/quicksettings.json:
-//   { "version": 1, "tiles": ["wifi", "bluetooth", ...] }
+//   { "version": 1, "tiles": ["dnd", "dark-theme", ...] }
 // Unknown ids (a tile a later version dropped) and duplicates are skipped;
-// a missing or unreadable file means the default layout.
+// a missing or unreadable file means the default layout, and so does a saved
+// layout none of whose tiles exist any more (Omnihome dropped the tiles that
+// were Android's own switches: Wi-Fi, Bluetooth, airplane mode, torch...).
 
 var VERSION = 1
 
 // Every tile the sheet knows, in the order the "available" list shows them.
 var CATALOG = [
-  { id: "wifi", label: "Wi-Fi" },
-  { id: "bluetooth", label: "Bluetooth" },
   { id: "mobile-data", label: "Mobile data" },
-  { id: "airplane", label: "Airplane mode" },
-  { id: "hotspot", label: "Hotspot" },
   { id: "dnd", label: "Do not disturb" },
-  { id: "torch", label: "Torch" },
-  { id: "rotation-lock", label: "Rotation lock" },
-  { id: "location", label: "Location" },
-  { id: "nfc", label: "NFC" },
-  { id: "battery-saver", label: "Battery saver" },
   { id: "dark-theme", label: "Dark theme" },
   { id: "night-light", label: "Night light" },
-  { id: "stay-awake", label: "Stay awake" },
   { id: "mic", label: "Microphone" },
   { id: "screenshot", label: "Screenshot" },
   { id: "screen-record", label: "Screen record" },
-  { id: "fingerprint", label: "Fingerprint" },
-  { id: "keyboard", label: "Keyboard" },
   { id: "clipboard", label: "Clipboard" },
   { id: "dictation", label: "Dictation" }
 ]
 
 // The first four are the collapsed sheet's row, as on Android: the toggles
-// reached for most. Clipboard and Dictation close the second page: Omarchy
-// reaches them only by keyboard shortcut, so a tile is their touch path
-// (TOUCH-PLAN 1.12), and appending them leaves the first page as it was.
+// reached for most. Clipboard and Dictation are here because Omarchy reaches
+// them only by keyboard shortcut, so a tile is their touch path
+// (TOUCH-PLAN 1.12).
 var DEFAULT_LAYOUT = [
-  "wifi", "bluetooth", "dnd", "torch",
-  "mobile-data", "rotation-lock", "airplane", "location",
-  "battery-saver", "dark-theme", "night-light", "nfc",
-  "fingerprint", "keyboard", "clipboard", "dictation"
+  "dnd", "dark-theme", "night-light", "screenshot",
+  "clipboard", "dictation", "mic", "screen-record"
 ]
 
 var QUICK_COUNT = 4
@@ -86,7 +74,8 @@ function parseConfig(text) {
   var data = null
   try { data = JSON.parse(String(text || "")) } catch (error) { return defaults() }
   if (!data || typeof data !== "object" || !Array.isArray(data.tiles)) return defaults()
-  return sanitize(data.tiles)
+  var tiles = sanitize(data.tiles)
+  return tiles.length === 0 && data.tiles.length > 0 ? defaults() : tiles
 }
 
 // A layout from the command line: a JSON array, or ids separated by spaces
@@ -188,13 +177,6 @@ function parseProbe(text) {
 }
 
 // Status lines for the probed tiles, from parseProbe's object.
-function powerStatus(profile) {
-  if (profile === "power-saver") return "On"
-  if (profile === "performance") return "Off · performance"
-  if (profile === "balanced") return "Off"
-  return "No power profiles"
-}
-
 // The Dictation tile's status from tile-state.sh's dictation key: voxtype
 // missing, installed but its daemon not running, idle, recording, or
 // transcribing what was recorded.
@@ -212,9 +194,8 @@ function themeName(name) {
 }
 
 // The Mobile data tile's icon: signal bars from tile-state.sh's data_signal
-// (0-100 while registered, -1 or missing with no network), the same glyphs
-// as the bar's StatusModel.cellularIcon, where 0 is the empty bars
-// (registered, no reading yet). Crossed out only with no modem, mobile data
+// (0-100 while registered, -1 or missing with no network), where 0 is the
+// empty bars (registered, no reading yet). Crossed out only with no modem, mobile data
 // off, or no network.
 function dataSignal(value) {
   var text = String(value === undefined || value === null ? "" : value).trim()
@@ -254,7 +235,6 @@ if (typeof module !== "undefined") {
     quickRow: quickRow,
     pages: pages,
     parseProbe: parseProbe,
-    powerStatus: powerStatus,
     dictationStatus: dictationStatus,
     themeName: themeName,
     dataSignal: dataSignal,
