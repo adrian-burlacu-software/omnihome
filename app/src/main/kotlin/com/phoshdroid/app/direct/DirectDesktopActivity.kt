@@ -268,6 +268,13 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         super.onPause()
     }
 
+    // Android lets the app read its clipboard only while one of its windows has focus: what was
+    // copied in another app reaches the desktop when the desktop comes back.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) DirectClipboard.fromAndroid()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_HOME,

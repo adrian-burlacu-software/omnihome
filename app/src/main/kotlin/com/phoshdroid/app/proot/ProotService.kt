@@ -717,6 +717,10 @@ class ProotService : Service() {
         startTextFocusWatcher()
         imeBridge = ImeBridge(File(commandBuilder!!.runtimeDir)).also { it.start() }
         startReservedPublisher()
+        // Omnihome: on direct display Android's clipboard meets the desktop's through the runtime dir.
+        if (com.phoshdroid.app.direct.DirectDisplayMode.active) {
+            com.phoshdroid.app.direct.DirectClipboard.start(applicationContext, File(commandBuilder!!.runtimeDir))
+        }
         androidControls =
             AndroidControls(applicationContext, File(prefixDir), sessionDisplayId).also { it.start() }
         appUpdates =
@@ -836,6 +840,7 @@ class ProotService : Service() {
     }
 
     private fun stopTextFocusWatcher() {
+        com.phoshdroid.app.direct.DirectClipboard.stop()
         lastTextFocus = null
         com.termux.x11.utils.DesktopUnderBars.listener = null
         textFocusWatcher?.stop()

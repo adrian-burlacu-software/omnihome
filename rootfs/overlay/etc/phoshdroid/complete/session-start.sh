@@ -54,7 +54,13 @@ clipboard=${OMDROID_COMPLETE_CLIPBOARD:-1}
 # omdroid-clipboard.py owns CLIPBOARD on :0 for text copied in the guest and copies
 # back whatever someone else puts there. Text only, 1 MiB cap, no images.
 cb_pid=$STATE/clipboard.pid
-cb_cmd=${OMDROID_COMPLETE_CLIPBOARD_CMD:-$D/omdroid-clipboard.py}
+# Omnihome direct display: no X server in the app, so the clipboard meets Android through two
+# files in the runtime dir instead (omnihome-clipboard.py).
+if [ "${OMNIHOME_DISPLAY_PATH:-x11}" = direct ]; then
+    cb_cmd=${OMDROID_COMPLETE_CLIPBOARD_CMD:-$D/omnihome-clipboard.py}
+else
+    cb_cmd=${OMDROID_COMPLETE_CLIPBOARD_CMD:-$D/omdroid-clipboard.py}
+fi
 stop_bridge() {
     local old p pid
     local -a process_args=()
