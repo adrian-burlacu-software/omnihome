@@ -72,6 +72,17 @@ The live series is `rootfs/patches/omarchy/` rebased onto 4.6.3 with git's three
 panels, which upstream rewrote, and the update check, which moved from the bar widget to the
 `system-update` service. Each new Omarchy release that breaks a patch needs the same rebase.
 
+## Watching upstream (daily)
+
+`.github/workflows/upstream-watch.yml` runs `docs/omarchy/tools/upstream_watch.py` every day and
+asks what a phone's `omarchy update` would meet: a newer Omarchy that the live series no longer
+applies to (applied as `complete/omnihome-omarchy-update.py` applies it), and packages the
+tripwire holds back (the real guard on the guest image's package database and Omarchy's current
+repositories). It opens an issue (label `upstream-watch`) only when someone has to act: a rebase of
+the series, or graphics built for a held package. The issue's text is edited without a comment
+while the finding changes, and the issue is closed once it is gone. A new Omarchy the patches apply
+to raises nothing, since phones take it by themselves.
+
 ## Stage 3: graphics builds for held packages (later)
 
 A held package moves once there are graphics built against its new version: a new

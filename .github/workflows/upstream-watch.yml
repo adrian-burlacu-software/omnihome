@@ -1,0 +1,66 @@
+name: Upstream watch
+
+# Daily: does an upstream change need someone to act? (docs/omarchy/tools/upstream_watch.py)
+# A new Omarchy that Omnihome's live patches no longer apply to, or a package that `pacman -Syu`
+# holds back for the graphics. An issue (label upstream-watch) is opened only then, edited
+# silently while the finding changes and closed once it is gone; what phones handle by
+# themselves raises nothing, and an unreachable upstream is tried again the next day.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    # Arch for pacman and vercmp: the tripwire previews the upgrade with the real pacman.
+    container: archlinux:latest
+    steps:
+      - name: Tools
+        run: pacman -Syu --noconfirm --needed git python zstd github-cli
+
+      - uses: actions/checkout@v4
+
+      - name: Base image key
+        id: base
+        run: |
+          tag=$(grep '^tag=' rootfs/base-pack.properties | cut -d= -f2)
+          sha=$(grep '^rootfs.bin.sha256=' rootfs/base-pack.properties | cut -d= -f2)
+          echo "key=guest-pacman-db-$tag-$sha" >> "$GITHUB_OUTPUT"
+
+      # The guest image's package database and graphics, unpacked once per base image.
+      - uses: actions/cache@v4
+        id: image
+        with:
+          path: guest-image
+          key: ${{ steps.base.outputs.key }}
+
+      - name: Unpack the guest image's package database
+        if: steps.image.outputs.cache-hit != 'true'
+        run: |
+          prop() { grep "^$1=" rootfs/base-pack.properties | cut -d= -f2; }
+          curl -fsSL --retry 3 -o rootfs.bin \
+            "https://github.com/$(prop repository)/releases/download/$(prop tag)/rootfs.bin"
+          echo "$(prop rootfs.bin.sha256)  rootfs.bin" | sha256sum -c --quiet -
+          mkdir -p guest-image
+          zstd -dc --long=31 rootfs.bin | tar -x -C guest-image --wildcards 'var/lib/pacman/local/*' 'opt/omarchy-android/*'
+          rm rootfs.bin
+
+      - name: Watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 docs/omarchy/tools/upstream_watch.py --image guest-image --issues \
+            --report upstream-watch.json \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          cat upstream-watch.json
