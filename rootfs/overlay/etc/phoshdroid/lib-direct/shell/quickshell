@@ -6,8 +6,13 @@
 # puts this directory first in PATH), this replaces those with the GPU renderer and the threaded
 # loop, then runs the real quickshell. Drawing on the CPU took long and uneven times per frame, and
 # drags stuttered; on the GPU frames come at an even pace. Any Omarchy tree works unchanged.
+#
+# Mesa presents in mailbox mode. In FIFO mode it waits, without a timeout, for Hyprland to show
+# the shell's previous frame (wp_fifo), and Hyprland draws only when something changed: when
+# the shell's next frame was that change, both waited and the desktop froze until something
+# else (Android's keyboard) made Hyprland draw. Qt still paces the shell by frame callbacks.
 if [ -n "${OMNIHOME_SHELL_RHI:-}" ]; then
     unset QT_QUICK_BACKEND
-    export QSG_RHI_BACKEND="$OMNIHOME_SHELL_RHI" QSG_RENDER_LOOP=threaded
+    export QSG_RHI_BACKEND="$OMNIHOME_SHELL_RHI" QSG_RENDER_LOOP=threaded MESA_VK_WSI_PRESENT_MODE=mailbox
 fi
 exec /usr/bin/quickshell "$@"
