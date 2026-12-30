@@ -110,8 +110,7 @@ app and download. From **Games → Steam Library → Manage**, open **Properties
 in Steam** and check **Compatibility**. If Steam chose standard Proton for
 a Windows game, try a tool explicitly labelled ARM64. If Properties does
 not open, use **Full library** and the game’s own Properties menu. Return
-to Android to retry after choosing the tool. The compatibility choice
-and success of an actual game install require a signed-in client.
+to Android to retry after choosing the tool. Steam requires a signed-in client to install the game.
 
 ## Playing in a game window
 
@@ -162,10 +161,33 @@ WineD3D. Launch options already set for a game take priority. The launcher
 refreshes only earlier unmodified Omdroid GE-Proton wrappers identified by
 digest. Other tools and edited wrappers keep their own behaviour.
 
+### The Witcher 3 setup after an install or update
+
+With **Graphics → Windows launch → Automatic**, choose **Play** from
+Home. For the reviewed game build on Adreno graphics, Home checks for
+Omdroid GE-Proton and the game's Steam compatibility setting before it
+starts the client. This also works on an existing guest after an APK upgrade.
+
+- **Select GE-Proton and play** reuses the installed tool. An older,
+  unmodified Home launcher is refreshed from the APK.
+- **Install GE-Proton and play** downloads the pinned ARM64 archive
+  (683 MB) only when the tool is absent. Allow 4 GB for installation plus
+  room for the Windows prefix and game. The download is verified before use.
+- **Use Steam settings** skips setup for this launch. Choose **Standard**
+  under **Windows launch** to skip setup and the automatic fixes on later
+  launches.
+
+Steam remembers the selection for this title. To undo it, open The
+Witcher 3 in Steam, choose **Properties → Compatibility** and switch back
+to Default. Home leaves any explicit selection of another tool alone. If
+the game already has such a selection, change it in Steam to **Omdroid
+GE-Proton 11-20 ARM64** to use the Home profile. A custom or incomplete
+Omdroid tool needs review in Desktop. Home never overwrites it during setup.
+
 ### Windows launch profiles
 
-Choose **Graphics → Windows launch** for a game that already uses Omdroid
-GE-Proton ARM64 on an Adreno device. Home remembers the setting for this
+Choose **Graphics → Windows launch** for a game using Omdroid GE-Proton
+ARM64 on an Adreno device. Home remembers the setting for this
 Steam app ID. These settings leave the native Linux path and Desktop unchanged.
 
 | Choice | Effect on the next Play |

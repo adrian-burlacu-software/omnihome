@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 import steam_arm64
 
@@ -53,13 +54,38 @@ MANIFEST = '''"manifest"
 '''
 
 
-def download(path):
-    subprocess.run([
+class SetupCancelled(Exception):
+    pass
+
+
+def _run(command, timeout, cancelled):
+    if cancelled is None:
+        return subprocess.run(command, check=True, timeout=timeout)
+    # Only the private game window can request a cancellation. Stop just
+    # our own downloader or unpacker before removing its staging directory.
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(command) as process:
+        try:
+            while process.poll() is None:
+                if cancelled():
+                    raise SetupCancelled
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                time.sleep(0.25)
+            if process.returncode:
+                raise subprocess.CalledProcessError(process.returncode, command)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def download(path, cancelled=None):
+    _run([
         "/usr/bin/curl", "-q", "--ipv4", "--fail", "--show-error", "--progress-bar",
         "--location", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "4",
         "--connect-timeout", "20", "--max-time", "1800", "--retry", "1",
         "--max-filesize", str(SIZE), "--output", str(path), URL,
-    ], check=True, timeout=3650)
+    ], 3650, cancelled)
 
 
 def valid_runtime(runtime):
@@ -142,7 +168,7 @@ def refresh_launcher(root):
             os.replace(copy, launcher)
 
 
-def install(root, runtime_dir=None):
+def install(root, runtime_dir=None, *, cancelled=None):
     if not steam_arm64.managed(root):
         raise ValueError("Open Steam Client in Omdroid first and let it finish updating.")
     tools = root / "compatibilitytools.d"
@@ -165,14 +191,19 @@ def install(root, runtime_dir=None):
         with tempfile.TemporaryDirectory(dir=root, prefix=".omdroid-ge-") as temp:
             archive = Path(temp) / "download"
             print("Downloading GE-Proton for ARM64 from GitHub…", flush=True)
-            download(archive)
+            if cancelled is None:
+                download(archive)
+            else:
+                download(archive, cancelled)
             print("Checking GE-Proton…", flush=True)
             steam_arm64.verify(archive, SIZE, SHA256)
             stage = Path(temp) / "tool"
             stage.mkdir()
             print("Unpacking Wine and FEX. Keep Desktop open…", flush=True)
-            subprocess.run(["/usr/bin/bsdtar", "-xzf", str(archive), "--no-same-owner",
-                            "--no-same-permissions", "-C", str(stage), PACKAGE], check=True, timeout=1800)
+            if cancelled and cancelled():
+                raise SetupCancelled
+            _run(["/usr/bin/bsdtar", "-xzf", str(archive), "--no-same-owner",
+                  "--no-same-permissions", "-C", str(stage), PACKAGE], 1800, cancelled)
             runtime = stage / PACKAGE
             if not valid_runtime(runtime):
                 raise ValueError("Incomplete GE-Proton runtime. No tool installed.")
@@ -189,6 +220,8 @@ def install(root, runtime_dir=None):
                 notice = runtime_dir / steam_arm64.GE_RESTART
                 if client_open(root) and not steam_arm64.regular(notice):
                     notice.touch(mode=0o600, exist_ok=False)
+            if cancelled and cancelled():
+                raise SetupCancelled
             stage.rename(target)
 
 

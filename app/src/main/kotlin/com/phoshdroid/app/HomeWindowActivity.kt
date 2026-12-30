@@ -148,18 +148,19 @@ class HomeWindowActivity : AppCompatActivity() {
             else WorkspaceRouting.desktopApp(this, if (id == "vector-run.desktop") "vector-run" else id)
             finishAndRemoveTask()
         }
-        if (appId != null) {
+        val artwork = appId?.let { steamId ->
             val cover = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 visibility = View.GONE
             }
             panel.addView(cover, 168.dp, 108.dp)
             lifecycleScope.launch {
-                SteamArtwork.load(applicationContext, appId)?.let {
+                SteamArtwork.load(applicationContext, steamId)?.let {
                     cover.setImageBitmap(it)
-                    cover.visibility = View.VISIBLE
+                    if (session.state.value.gePrompt == null) cover.visibility = View.VISIBLE
                 }
             }
+            cover
         }
         panel.addView(progress)
         panel.addView(text(label, 20f))
@@ -169,6 +170,13 @@ class HomeWindowActivity : AppCompatActivity() {
             setTextColor(0xffaeb7ca.toInt())
         }
         panel.addView(hint)
+        val geActions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        panel.addView(geActions)
+        var offered: SteamWindow.GePrompt? = null
         if (choose != null) panel.addView(choose)
         val requested = intent.getLongExtra(STARTED, 0L)
         var first = savedInstanceState == null
@@ -260,14 +268,31 @@ class HomeWindowActivity : AppCompatActivity() {
                     surface.show(visible)
                 }
                 val choosing = !session.started && media != null
+                val prompt = state.gePrompt?.takeUnless { state.closing }
+                if (prompt !== offered) {
+                    offered = prompt
+                    geActions.removeAllViews()
+                    if (prompt != null) {
+                        geActions.addView(action(prompt.action) { session.answerGe(prompt, accept = true) })
+                        geActions.addView(action("Use Steam settings") { session.answerGe(prompt, accept = false) })
+                    }
+                    geActions.visibility = if (prompt != null) View.VISIBLE else View.GONE
+                    artwork?.let { it.visibility = if (prompt == null && it.drawable != null) View.VISIBLE else View.GONE }
+                }
                 choose?.visibility = if (choosing) View.VISIBLE else View.GONE
-                hint.visibility = if (!choosing && state.error == null && !state.waiting) View.VISIBLE else View.GONE
-                progress.visibility = if (!choosing && state.error == null) View.VISIBLE else View.GONE
+                hint.visibility = if (!choosing && state.error == null && !state.waiting && prompt == null) View.VISIBLE else View.GONE
+                progress.visibility = if (!choosing && state.error == null && prompt == null) View.VISIBLE else View.GONE
                 status.text = when {
                     state.error != null -> state.error
                     choosing -> "${media.explanation}\n\n${HomeMediaInput.NOTICE}"
                     state.waiting -> "Still waiting for the app. You can try it in Desktop instead."
                     state.closing -> "Waiting for the game to close…"
+                    prompt != null -> {
+                        val retryMessage = if (state.geReplyFailed) "Could not send your choice. Try again.\n\n" else ""
+                        retryMessage + prompt.phase.message + "\n\nTo skip setup for this launch only, use Steam settings."
+                    }
+                    state.phase == SteamWindow.Phase.GE_SELECT || state.phase == SteamWindow.Phase.GE_INSTALL ->
+                        "Preparing to launch…"
                     id == SteamWindow.POWDER && state.phase == SteamWindow.Phase.WAITING -> "Preparing The Powder Toy…"
                     state.phase != null && !state.preparing -> state.phase.message
                     state.preparing && media != null -> "Preparing Linux and copying your selection…"

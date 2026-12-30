@@ -329,7 +329,7 @@ to Android. Session preparation removes all these files.
 Optional DXVK choices are written to `omdroid-game-profile` as a bounded,
 per-session `<appid>:<auto|30|60>:<off|hud>` record. The Omdroid GE-Proton
 launcher checks the app ID and preserves explicit environment overrides.
-The observer removes the record when it stops. A direct launch may atomically
+The observer removes the record when it stops. A Desktop direct launch may atomically
 refresh a known unmodified managed launcher. It never installs GE-Proton,
 replaces a custom wrapper, selects a compatibility tool or edits game files.
 
@@ -342,7 +342,7 @@ Preview 11 uses a process-scoped IPC helper on kernels without SysV support
 and adds the Linux ARM64 SDK link without overwriting existing entries.
 The Desktop Games installer offers GE-Proton separately. It stages a verified
 AArch64 release and registers a compatibility tool in the managed Steam root.
-Selecting a tool for a title stays inside Steam. Android never passes a game
+On Desktop, the user selects a tool inside Steam. Android never passes a game
 executable, prefix, URL or command line to the compatibility tool.
 The built-in `vector-run` opens the bundled Qt game. Three other fixed IDs,
 `steam-1148350-auto`, `steam-1148350-software` and `steam-1148350-gles2`, invoke
@@ -423,6 +423,30 @@ with `<appid> <auto|30|60> <off|hud> [standard|portable|wayland]` or
 selects automatic profiles. It sets `OMDROID_GAME_WINDOW=1`,
 `WAYLAND_DISPLAY=wayland-0` and `XDG_RUNTIME_DIR=/run/user/1000`. Each
 private runtime supplies its own `tmp` directory for `/tmp` and `/dev/shm`.
+Before starting the private compositor, Home 11.14 checks the dependencies
+of Steam app 292030 in Automatic mode on Adreno. The guest requires the
+managed Steam root and the reviewed build, default library, DirectX 12
+executable and portable reader. Other games, explicit alternate tools and
+Desktop launches keep their existing routes.
+
+The private `steam-contained` phases `ge-select` and `ge-install` ask Android
+to confirm use of the installed tool or installation and selection respectively.
+Only the matching task may return the corresponding empty `steam-ge-select`
+or `steam-ge-install` file. An empty `steam-ge-skip` keeps the Steam route
+for this attempt. `steam-close` cancels. Stale, ambiguous and mismatched
+answers never authorize setup. The `ge-download` and `ge-setup` phases keep
+the surface covered. No new arguments, paths or account fields cross to Android.
+
+After confirmation the guest may run the existing verified GE installer.
+It holds the exclusive display lock, rechecks for a live client and applies
+a single missing per-game entry in Steam's `config/config.vdf` by atomic
+replacement. It checks the file identity and contents again before publication.
+It preserves launch options, other settings, game files and prefixes. New
+exit codes 81, 82 and 83 report setup failure, unsafe selection and a
+custom or incomplete tool respectively. A subsequent launch with a complete
+selected tool proceeds without a prompt. A later cancellation does not
+remove a verified installation or undo a selection already saved.
+
 The guest starts Hyprland with `steam_contained.lua` and no desktop shell.
 It checks the inner Wayland and Xwayland sockets, IPC signature and sole
 1280×720 monitor before launching. X display 0 stays reserved for Desktop.
@@ -441,7 +465,7 @@ Powder uses the reviewed Box64 installer, its own file lock and its
 existing working directory.
 
 The guest atomically replaces `steam-contained` in the private runtime with
-one of `starting`, `waiting`, `standard`, `compat`, `profile`, `option`,
+one of the setup phases above or `starting`, `waiting`, `standard`, `compat`, `profile`, `option`,
 `prompt`, `running`, `transition` or `closing`. The four additional startup
 values identify standard GE-Proton, an opt-in portable reader, the
 matching Witcher 3 profile or the earlier tablet launch option. None

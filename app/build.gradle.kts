@@ -118,8 +118,8 @@ android {
                 // Only ARM64 carries the host PRoot binaries and matching Arch guest.
                 ndk.abiFilters.add("arm64-v8a")
                 if (homePreview) {
-                    versionCode = 64
-                    versionNameSuffix = "-home.11.13"
+                    versionCode = 65
+                    versionNameSuffix = "-home.11.14"
                 } else {
                     versionNameSuffix = "-pc.1"
                 }

@@ -90,19 +90,26 @@ class SteamWindowTest {
     @Test fun `the launch panel exposes only prompts and real games and never follows links`(@TempDir temp: File) {
         val dir = File(temp, "runtime").apply { mkdir() }
         val status = File(dir, "steam-contained")
+        val witcher = SteamWindow.key("292030")
         for (phase in SteamWindow.Phase.entries) {
             status.writeText(phase.wire)
-            assertEquals(phase, SteamWindow.read(dir))
+            assertEquals(phase, SteamWindow.read(dir, witcher))
             assertEquals(phase.wire in listOf("running", "prompt"), phase.reveal)
+            for (other in listOf("steam:42", "steam:2920300", SteamWindow.POWDER)) {
+                assertEquals(phase.takeUnless { it.wire.startsWith("ge-") }, SteamWindow.read(dir, other))
+                assertNull(SteamWindow.GePrompt.forPhase(dir, other, phase))
+            }
+            assertEquals(phase.wire in listOf("ge-select", "ge-install"),
+                SteamWindow.GePrompt.forPhase(dir, witcher, phase) != null)
         }
         for (bad in listOf("", "running\n", "unknown", "waiting".repeat(20))) {
             status.writeText(bad)
-            assertNull(SteamWindow.read(dir))
+            assertNull(SteamWindow.read(dir, witcher))
         }
         status.delete()
         val other = File(temp, "other").apply { writeText("running") }
         Files.createSymbolicLink(status.toPath(), other.toPath())
-        assertNull(SteamWindow.read(dir))
+        assertNull(SteamWindow.read(dir, witcher))
         val marker = File(dir, "steam-close")
         Files.createSymbolicLink(marker.toPath(), other.toPath())
         assertFalse(SteamWindow.requestClose(dir))
@@ -113,12 +120,58 @@ class SteamWindowTest {
         assertEquals(0L, marker.length())
     }
 
+    @Test fun `both GE prompts allow exactly one empty reply in this launch`(@TempDir temp: File) {
+        for (phase in listOf(SteamWindow.Phase.GE_SELECT, SteamWindow.Phase.GE_INSTALL)) {
+            for (accept in listOf(true, false)) {
+                val dir = File(temp, "${phase.wire}-$accept").apply { mkdir() }
+                File(dir, "steam-contained").writeText(phase.wire)
+                val prompt = checkNotNull(SteamWindow.GePrompt.forPhase(dir, SteamWindow.key("292030"), phase))
+                val marker = if (accept) "steam-${phase.wire}" else "steam-ge-skip"
+                assertTrue(prompt.answer(accept))
+                assertEquals(setOf("steam-contained", marker), dir.list()!!.toSet())
+                val reply = File(dir, marker)
+                assertTrue(reply.isFile)
+                assertEquals(0L, reply.length())
+                assertTrue(reply.delete())
+                // The guest consumed the marker. A stale Activity still cannot send a second choice.
+                assertFalse(prompt.answer(!accept))
+                assertEquals(listOf("steam-contained"), dir.list()!!.toList())
+            }
+        }
+    }
+
+    @Test fun `GE replies reject changed prompts and pending close or prior decisions`(@TempDir dir: File) {
+        val status = File(dir, "steam-contained")
+        val prompt = checkNotNull(SteamWindow.GePrompt.forPhase(dir, "steam:292030", SteamWindow.Phase.GE_SELECT))
+        for (value in listOf("ge-install", "ge-download", "ge-select\n", "waiting", "prompt")) {
+            status.writeText(value)
+            assertFalse(prompt.answer(true))
+            assertFalse(prompt.answer(false))
+            assertEquals(listOf("steam-contained"), dir.list()!!.toList())
+        }
+        status.writeText("ge-select")
+        for (name in listOf("steam-close", "steam-ge-install", "steam-ge-skip", "steam-ge-select")) {
+            val other = File(dir, name)
+            Files.createSymbolicLink(other.toPath(), File(dir, "absent").toPath())
+            assertFalse(prompt.answer(true))
+            assertFalse(prompt.answer(false))
+            assertTrue(other.delete())
+        }
+        assertTrue(SteamWindow.requestClose(dir))
+        assertFalse(prompt.answer(true))
+        assertEquals(setOf("steam-contained", "steam-close"), dir.list()!!.toSet())
+    }
+
     @Test fun `errors after a compositor frame still give a meaningful fallback`() {
         val key = SteamWindow.key("42")
         assertNull(windowExitReason(key, 0, true))
         assertTrue(windowExitReason(key, 77, true)!!.contains("already in use"))
         assertTrue(windowExitReason(key, 76, false)!!.contains("installed"))
         assertTrue(windowExitReason(key, 78, false)!!.contains("display"))
+        val witcher = SteamWindow.key("292030")
+        assertTrue(windowExitReason(witcher, 81, false)!!.contains("4 GB"))
+        assertTrue(windowExitReason(witcher, 82, true)!!.contains("Properties → Compatibility"))
+        assertTrue(windowExitReason(witcher, 83, true)!!.contains("untouched"))
         assertFalse(windowExitReason("omacalc.desktop", 77, true)!!.contains("Steam"))
         assertEquals(0.6f, GameGraphics.Upscaling(true, 60).sharpness)
         assertEquals(1f, GameGraphics.Upscaling(true, 160).sharpness)

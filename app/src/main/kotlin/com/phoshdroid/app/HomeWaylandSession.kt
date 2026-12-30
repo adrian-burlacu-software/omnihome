@@ -32,6 +32,8 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
         val error: String? = null,
         val ended: Boolean = false,
         val phase: SteamWindow.Phase? = null,
+        val gePrompt: SteamWindow.GePrompt? = null,
+        val geReplyFailed: Boolean = false,
         val closing: Boolean = false,
     )
 
@@ -81,7 +83,7 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
                 process = handle
                 state.value = state.value.copy(preparing = false)
                 if (game) {
-                    watchGame(checkNotNull(gameDirectory))
+                    watchGame(checkNotNull(gameDirectory), id)
                     return@launch
                 }
                 delay(25_000)
@@ -108,15 +110,33 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
 
     // The outer compositor can draw black long before Steam creates a game.
     // A prompt must be operable even if a game has never been visible.
-    private suspend fun watchGame(directory: File) {
+    private suspend fun watchGame(directory: File, id: String) {
         while (!stopped && gameDirectory === directory) {
-            val next = withContext(Dispatchers.IO) { SteamWindow.read(directory) }
+            val next = withContext(Dispatchers.IO) { SteamWindow.read(directory, id) }
             if (stopped || gameDirectory !== directory) return
             if (next != null && next != state.value.phase) {
-                state.value = state.value.copy(phase = next)
+                state.value = state.value.copy(
+                    phase = next,
+                    gePrompt = SteamWindow.GePrompt.forPhase(directory, id, next),
+                    geReplyFailed = false,
+                )
                 if (presented && next.reveal) owner?.presented()
             }
             delay(if (next == SteamWindow.Phase.RUNNING) 900 else 300)
+        }
+    }
+
+    fun answerGe(prompt: SteamWindow.GePrompt, accept: Boolean) {
+        val current = state.value
+        val directory = gameDirectory ?: return
+        if (stopped || current.closing || current.gePrompt !== prompt) return
+        // Clear both actions before the first suspension, including across rotation.
+        state.value = current.copy(gePrompt = null, geReplyFailed = false)
+        viewModelScope.launch {
+            val sent = withContext(Dispatchers.IO) { prompt.answer(accept) }
+            if (!sent && !stopped && gameDirectory === directory && state.value.phase == current.phase) {
+                state.value = state.value.copy(gePrompt = prompt, geReplyFailed = true)
+            }
         }
     }
 

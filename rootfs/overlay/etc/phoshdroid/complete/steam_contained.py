@@ -14,6 +14,7 @@ import threading
 import time
 
 import steam_arm64
+import steam_game_setup
 import steam_library
 import steam_play
 import steam_sync
@@ -298,6 +299,10 @@ def launch(runtime, root, appid, cap, hud, mode="auto"):
         return BUSY
     if steam_arm64.regular(runtime / "steam-close"):
         return 0
+    if root is not None:
+        result = steam_game_setup.prepare(root, runtime, appid, mode, lambda: other_client(root))
+        if result is not None:
+            return result
     publish(status, "starting")
     reserve_x(TMP)
     os.environ.pop("DISPLAY", None)

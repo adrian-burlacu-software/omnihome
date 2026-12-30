@@ -26,36 +26,45 @@ def _fields(path, root):
             data = src.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             return {}
-        text = data.decode("utf-8-sig").strip()
-        stack = [{}]
-        key = None
-        pos = 0
-        while pos < len(text):
-            token = TOKEN.match(text, pos)
-            if not token:
-                return {}
-            pos = token.end()
-            value, bracket = token.groups()
-            if bracket == "{":
-                if key is None or len(stack) > 8:
-                    return {}
-                stack[-1][key] = child = {}
-                stack.append(child)
-                key = None
-            elif bracket == "}":
-                if key is not None or len(stack) == 1:
-                    return {}
-                stack.pop()
-            elif key is None:
-                key = value.lower()
-            else:
-                stack[-1][key] = re.sub(r'\\(["\\])', r'\1', value)
-                key = None
-        result = stack[0].get(root)
-        if len(stack) == 1 and key is None and isinstance(result, dict):
-            return result
+        return parse_fields(data.decode("utf-8-sig").strip(), root)
     except (ValueError, OSError):
         pass
+    return {}
+
+
+def parse_fields(text, root, openings=None):
+    """For a surgical config insertion also track opening braces and reject duplicate keys."""
+    stack = [{}]
+    key = None
+    pos = 0
+    while pos < len(text):
+        token = TOKEN.match(text, pos)
+        if not token:
+            return {}
+        pos = token.end()
+        value, bracket = token.groups()
+        if bracket == "{":
+            if key is None or len(stack) > 8:
+                return {}
+            stack[-1][key] = child = {}
+            if openings is not None:
+                openings[id(child)] = pos
+            stack.append(child)
+            key = None
+        elif bracket == "}":
+            if key is not None or len(stack) == 1:
+                return {}
+            stack.pop()
+        elif key is None:
+            key = value.lower()
+            if openings is not None and key in stack[-1]:
+                return {}  # Never edit a file with ambiguous keys.
+        else:
+            stack[-1][key] = re.sub(r'\\(["\\])', r'\1', value)
+            key = None
+    result = stack[0].get(root)
+    if len(stack) == 1 and key is None and isinstance(result, dict):
+        return result
     return {}
 
 
