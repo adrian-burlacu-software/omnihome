@@ -9,7 +9,6 @@ import re
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -126,7 +125,7 @@ class Client(threading.Thread):
         # process signal, write to the command FIFO or start another updater.
         if not self.is_alive() or not steam_sync.control_ready(runtime, self.root):
             return False
-        with tempfile.TemporaryDirectory(prefix="omdroid-exit-") as tmp:
+        with steam_arm64.client_tempdir() as tmp:
             env = steam_arm64.environment(self.root, Path(tmp))
             if not self.is_alive() or not steam_sync.control_ready(runtime, self.root):
                 return False

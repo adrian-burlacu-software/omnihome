@@ -148,6 +148,27 @@ class SteamContained(unittest.TestCase):
         with steam.display_lock(self.root):
             pass
 
+    def test_android_can_discover_web_helper_sockets_on_launch_and_shutdown(self):
+        # PRoot translates the guest /tmp bind before calling bind(2). If the
+        # result is too long, the socket disappears from the owner-* listing.
+        android_tmp = Path("/data/user/0/com.phoshdroid.home/files/usr/tmp/home-0123456789abcdef/tmp")
+        client = game.Client(self.root, "123")
+        with (patch.object(steam, "needs_ipc", return_value=True),
+              patch.object(steam, "tcp_table_available", return_value=False),
+              patch.object(steam_sync, "control_ready", return_value=True),
+              patch.object(client, "is_alive", return_value=True),
+              patch.object(subprocess, "run", return_value=Mock(returncode=0)) as run):
+            steam.launch(self.root, "123", direct=True)
+            self.assertTrue(client.shutdown(self.runtime))
+        self.assertEqual(run.call_count, 2)
+        for call in run.call_args_list:
+            owners = Path(call.kwargs["env"]["OMDROID_STEAM_OWNERS"])
+            relative = owners.relative_to(tempfile.gettempdir())
+            # Largest Linux PID and last retry in steam-runtime/loopback.c.
+            path = android_tmp / relative / "owner-4194304-31"
+            self.assertLess(len(os.fsencode(path)), 108, str(path))
+            self.assertFalse(owners.parent.exists())
+
     def test_explicit_close_targets_only_the_presented_foreground_game_and_preserves_cloud_prompt(self):
         self.close.touch()
         watch = Mock(running=True, presented={("0xabc", 215, "id")})

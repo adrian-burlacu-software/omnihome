@@ -337,6 +337,14 @@ def _run(root, appid, direct, action, exclusive):
         launch(root, appid)
 
 
+def client_tempdir():
+    # A game window adds home-<16 hex>/tmp to the Android path for /tmp.
+    # PRoot relocates overlong Unix socket names, hiding ipc/owner-* from
+    # steam_sockets.py. Keep the full random suffix and a private directory.
+    prefix = "s-" if os.getenv("OMDROID_GAME_WINDOW") == "1" else "omdroid-steam-"
+    return tempfile.TemporaryDirectory(prefix=prefix)
+
+
 def launch(root, appid, *, direct=False, reopen=False, action=None):
     print("Starting Steam. Keep Desktop open while Steam updates. Sign in only if the Steam window appears.", flush=True)
     args = [str(root / UPDATER)]
@@ -354,7 +362,7 @@ def launch(root, appid, *, direct=False, reopen=False, action=None):
     for _ in range(4):
         if not managed(root):
             raise ValueError("Steam updater unavailable. Check your Steam installation.")
-        with tempfile.TemporaryDirectory(prefix="omdroid-steam-") as libs:
+        with client_tempdir() as libs:
             code = subprocess.run(args, cwd=root, env=environment(root, Path(libs)),
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL).returncode
