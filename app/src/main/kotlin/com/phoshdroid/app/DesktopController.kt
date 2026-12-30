@@ -59,8 +59,8 @@ internal class ControllerKeys(private val emit: (Int, Boolean) -> Unit) {
 }
 
 /** Negative destinations are X mouse buttons, positive ones Android key codes. */
-internal enum class ControllerLayout {
-    OFF, ARROWS, WASD;
+internal enum class ControllerLayout(val label: String) {
+    OFF("Off"), ARROWS("Arrows"), WASD("WASD");
 
     fun button(source: Int, controllerDevice: Boolean, code: Int): Int? {
         if (this == OFF || !controllerDevice) return null

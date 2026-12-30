@@ -99,6 +99,9 @@ internal class HomeWaylandSurface(
     val apexActive get() = renderer?.apexActive == true
 
     init {
+        // Android's focus highlight tints the entire game, including its black bars.
+        // Keep input focus so the D-pad, sticks and keyboard still reach the guest.
+        if (game) defaultFocusHighlightEnabled = false
         isFocusableInTouchMode = true
         holder.addCallback(this)
         contentDescription = if (game) "Steam game window" else "Linux application window"

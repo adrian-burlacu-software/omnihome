@@ -344,6 +344,10 @@ class HomeWindowActivity : AppCompatActivity() {
             backToLaunch?.let { actions += "Back to launch" to it }
             val mode = if (surface.apexActive) "Apex SR 2" else "Standard scaling"
             actions += "Graphics · 720p · $mode" to { graphics(appId) }
+            actions += "Controller · ${DesktopController.layout.label}" to {
+                startActivity(Intent(this, WorkspaceActivity::class.java)
+                    .setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
         actions += "Toggle keyboard" to { surface.post { surface.toggleKeyboard() } }
         if (state.count > 1) actions += "Next window" to { session.cycle() }

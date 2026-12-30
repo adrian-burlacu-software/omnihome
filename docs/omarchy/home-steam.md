@@ -254,8 +254,13 @@ the Steam directory. To retry from a terminal in an active Desktop session run
 ## Playing with a paired controller
 
 Pair the controller in Android. Home recognizes physical devices that report
-either gamepad or joystick capability, including D-pad events from the same pad. In **Home → Games → Controller**, check that it
-shows **Connected** and choose a layout. **Arrows** suits menu navigation and
+either gamepad or joystick capability, including D-pad events from the same pad.
+Tap the game with two fingers and choose **Controller**. The menu shows the
+current mapping. **Off** means Home is ignoring gamepad input even if the pad
+is connected. You can also open **Home → Games → Controller**.
+
+Check for **Connected**, choose a layout and press Back to return.
+**Arrows** suits menu navigation and
 games with arrow keys. **WASD** maps the left stick to movement, the right
 stick to mouse movement, the triggers to mouse clicks, A to Space, B to
 Escape and Start to Enter. Rebind the game controls if needed. Return to the game window or Desktop to play. The right stick controls a bounded pointer in game windows. Switching apps releases held buttons. The layout resets

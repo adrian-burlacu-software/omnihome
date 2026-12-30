@@ -90,11 +90,10 @@ class WorkspaceActivity : AppCompatActivity() {
         watchControllers(status)
         val help = text("", 12f, grey).apply { setPadding(8.dp, 0, 0, 8.dp) }
         val layouts = RadioGroup(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for ((layout, label) in listOf(ControllerLayout.OFF to "Off", ControllerLayout.ARROWS to "Arrows",
-                ControllerLayout.WASD to "WASD")) {
+        for (layout in ControllerLayout.entries) {
             val choice = RadioButton(this).apply {
                 id = View.generateViewId()
-                text = label
+                text = layout.label
                 setTextColor(Color.WHITE)
                 minHeight = 48.dp
                 buttonTintList = ColorStateList.valueOf(green)
