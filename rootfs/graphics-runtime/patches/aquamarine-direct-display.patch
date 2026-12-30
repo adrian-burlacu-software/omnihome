@@ -306,10 +306,10 @@ index ef3d6f5..3396a86 100644
          lastAcquired = options.length - 1;
 diff --git i/src/backend/Android.cpp w/src/backend/Android.cpp
 new file mode 100644
-index 0000000..8b8e291
+index 0000000..0198247
 --- /dev/null
 +++ w/src/backend/Android.cpp
-@@ -0,0 +1,689 @@
+@@ -0,0 +1,701 @@
 +// Omnihome direct display backend: see include/aquamarine/backend/Android.hpp.
 +#include <aquamarine/backend/Android.hpp>
 +#include <algorithm>
@@ -320,8 +320,10 @@ index 0000000..8b8e291
 +#include <dirent.h>
 +#include <drm_fourcc.h>
 +#include <fcntl.h>
++#include <linux/dma-buf.h>
 +#include <poll.h>
 +#include <sys/epoll.h>
++#include <sys/ioctl.h>
 +#include <sys/socket.h>
 +#include <sys/timerfd.h>
 +#include <sys/un.h>
@@ -486,6 +488,16 @@ index 0000000..8b8e291
 +            return false;
 +        }
 +        const int fence = (st.committed & COutputState::AQ_OUTPUT_STATE_EXPLICIT_IN_FENCE) ? st.explicitInFence : -1;
++        // No fence: the frame was drawn on the CPU (llvmpipe; Hyprland has waited for it). Its
++        // last writes may still sit in the CPU's caches, where Android's display does not look:
++        // without this it shows pieces of older frames for a frame or two after a change. The
++        // GPU's frames come with a fence and go to memory as they are drawn.
++        if (const int fd = (*it)->dmabuf().fds[0]; fence < 0 && fd >= 0) {
++            dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE};
++            ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
++            sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
++            ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
++        }
 +        // Back to Android: the swapchain skips it until Android lends it again.
 +        (*it)->lent = false;
 +        (*it)->lock();
