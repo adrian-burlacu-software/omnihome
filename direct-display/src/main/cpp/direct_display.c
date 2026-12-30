@@ -72,14 +72,15 @@ typedef void (*set_buffer_with_release_fn)(ASurfaceTransaction *, ASurfaceContro
 // surface that is not there yet (its acquire fence in kept_fd); HELD: a finished frame waiting
 // for Android to take the one before it (its acquire fence in held_fd).
 enum { FREE, LENT, QUEUED, KEPT, HELD };
-struct buffer { AHardwareBuffer *ahb; int state; int release_fd; int64_t requested_ns, done_ns; };
+// shows counts the times the buffer went up; a release names the showing it ends (gen).
+struct buffer { AHardwareBuffer *ahb; int state; int release_fd; int64_t requested_ns, done_ns; uint32_t shows; };
 
 // What Android's callbacks need, kept apart from the session: a callback can still arrive
 // after the session has ended, and then finds `dead` set. Never freed (a few bytes a session).
 struct mailbox { pthread_mutex_t mu; int fd; int dead; };
 enum { EV_RELEASED = 1, EV_COMPLETED, EV_STOP, EV_ATTACH, EV_DETACH, EV_COMMITTED, EV_TOUCH_DOWN };
 struct event { int type, idx, fd; int64_t t_ns; void *ptr; };
-struct callback_ctx { struct mailbox *box; int idx; };
+struct callback_ctx { struct mailbox *box; int idx; uint32_t gen; };
 
 struct session {
     ANativeWindow *window;
@@ -148,7 +149,7 @@ static void post(struct mailbox *box, struct event ev) {
 // Android: this buffer may be reused once release_fd signals (Android 16+, any thread).
 static void on_release(void *context, int release_fd) {
     struct callback_ctx *c = context;
-    post(c->box, (struct event){EV_RELEASED, c->idx, release_fd, 0, NULL});
+    post(c->box, (struct event){EV_RELEASED, c->idx, release_fd, c->gen, NULL});
     free(c);
 }
 
@@ -294,9 +295,10 @@ static void show(struct session *s, int idx, int acquire_fd) {
     struct buffer *b = &s->buf[idx];
     ASurfaceTransaction *t = ASurfaceTransaction_create();
     struct callback_ctx *rel = malloc(sizeof *rel), *done = malloc(sizeof *done), *commit = malloc(sizeof *commit);
-    *rel = (struct callback_ctx){s->box, idx};
-    *done = (struct callback_ctx){s->box, idx};
-    *commit = (struct callback_ctx){s->box, idx};
+    b->shows++;
+    *rel = (struct callback_ctx){s->box, idx, b->shows};
+    *done = (struct callback_ctx){s->box, idx, b->shows};
+    *commit = (struct callback_ctx){s->box, idx, b->shows};
     set_buffer_with_release(t, s->sc, b->ahb, acquire_fd, rel, on_release);
     ASurfaceTransaction_setVisibility(t, s->sc, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
     ASurfaceTransaction_setCrop(t, s->sc, &(ARect){0, 0, s->width, s->height});
@@ -474,6 +476,14 @@ static int on_wake(int fd, int events, void *data) {
             detach(s);
         } else if (ev.type == EV_RELEASED && ev.idx >= 0 && ev.idx < NBUF) {
             struct buffer *b = &s->buf[ev.idx];
+            // A release from a surface that is gone can come after the buffer went up again on
+            // the new one (Home pressed in quick succession): it must not free the frame on
+            // screen, or the next return finds none to show and stays black until the desktop
+            // draws again.
+            if ((uint32_t) ev.t_ns != b->shows) {
+                if (ev.fd >= 0) close(ev.fd);
+                continue;
+            }
             if (b->release_fd >= 0) close(b->release_fd);
             b->release_fd = ev.fd;
             if (b->state == QUEUED) b->state = FREE; // a KEPT one stays kept
