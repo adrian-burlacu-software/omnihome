@@ -199,6 +199,40 @@ class SteamContained(unittest.TestCase):
         self.client.shutdown.assert_called_once()
         self.assertFalse(self.close.exists())
 
+    def test_proton_start_is_not_gameplay_and_prompts_take_priority(self):
+        (self.runtime / "steam-compat").write_text("profile")
+        phases = []
+        watch = Mock(running=False)
+        watch.poll.side_effect = ["waiting", "prompt", "waiting"]
+        def tick(_):
+            phases.append(self.status.read_text())
+            if len(phases) == 3:
+                self.client.is_alive.return_value = False
+        self.client.join.side_effect = tick
+        self.assertEqual(game.monitor(self.runtime, self.compositor, self.client, watch), game.FAILED)
+        self.assertEqual(phases, ["profile", "prompt", "profile"])
+        self.client.shutdown.assert_not_called()
+
+    def test_private_compatibility_is_scoped_to_the_launch_and_cleared_after_failure(self):
+        self.bind(self.runtime / "wayland-0")
+        def monitor(runtime, compositor, client, watch):
+            self.assertTrue(watch.contained)
+            self.assertEqual(self.profile.read_text(), f"123:60:hud:{mode}")
+            (runtime / "steam-compat").write_text("compat")
+            client.join(timeout=2)
+            return game.FAILED
+        with patch.object(game, "reserve_x"), patch.object(game, "nested_display", return_value=True), \
+                patch.object(subprocess, "Popen", return_value=self.compositor), \
+                patch.object(steam, "launch"), patch.object(game, "monitor", side_effect=monitor), \
+                patch.object(windows, "_clients", return_value={}):
+            for mode in ("standard", "portable", "wayland"):
+                os.environ.update(WAYLAND_DISPLAY="wayland-0", DISPLAY=":1")
+                self.assertEqual(game.main([*self.args, mode]), game.FAILED)
+                self.assertFalse(self.profile.exists())
+                self.assertFalse((self.runtime / "steam-compat").exists())
+            for mode in ("auto", "--display", "portable;id", "wayland\n"):
+                self.assertEqual(game.main([*self.args, mode]), game.MISSING)
+
     def test_startup_timeout_and_ipc_loss_request_a_graceful_shutdown_but_never_report_success(self):
         for phase, expected in (("waiting", game.TIMEOUT), ("unavailable", game.DISPLAY_FAILED)):
             self.client.is_alive.return_value = True

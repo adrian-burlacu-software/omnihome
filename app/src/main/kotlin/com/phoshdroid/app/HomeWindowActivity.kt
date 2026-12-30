@@ -37,6 +37,13 @@ import dev.omalauncher.wayland.XdgToplevel
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+internal fun canShowSteam(id: String, phase: SteamWindow.Phase?) =
+    id != SteamWindow.POWDER && SteamWindow.appId(id) != null && when (phase) {
+        SteamWindow.Phase.WAITING, SteamWindow.Phase.TRANSITION,
+        SteamWindow.Phase.COMPAT, SteamWindow.Phase.PROFILE, SteamWindow.Phase.STANDARD, SteamWindow.Phase.OPTION -> true
+        else -> false
+    }
+
 /** The document URI identifies the Linux application, never a command line. */
 class HomeWindowActivity : AppCompatActivity() {
     private lateinit var surface: HomeWaylandSurface
@@ -44,6 +51,7 @@ class HomeWindowActivity : AppCompatActivity() {
     private val Int.dp get() = (this * resources.displayMetrics.density).roundToInt()
     private var menu: AlertDialog? = null
     private var gameId: String? = null
+    private var backToLaunch: (() -> Unit)? = null
     private val dark = Color.rgb(14, 18, 23)
     private val accent = Color.rgb(108, 230, 174)
 
@@ -77,6 +85,7 @@ class HomeWindowActivity : AppCompatActivity() {
             }
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            if (game && ::surface.isInitialized) surface.keyboardVisibility(insets.isVisible(WindowInsetsCompat.Type.ime()))
             val safe = insets.getInsets(
                 (if (game) 0 else WindowInsetsCompat.Type.systemBars()) or WindowInsetsCompat.Type.ime() or
                     WindowInsetsCompat.Type.displayCutout(),
@@ -161,6 +170,19 @@ class HomeWindowActivity : AppCompatActivity() {
         }
         panel.addView(hint)
         if (choose != null) panel.addView(choose)
+        val requested = intent.getLongExtra(STARTED, 0L)
+        var first = savedInstanceState == null
+        val retry = action("Retry") {
+            if (game && session.state.value.error != null) {
+                first = false
+                session.retry(application, id, taskId, surface.initialOutput())
+            }
+        }.apply { visibility = View.GONE }
+        val settings = action("Launch settings") {
+            if (appId != null && session.state.value.error != null) graphics(appId)
+        }.apply { visibility = View.GONE }
+        panel.addView(retry)
+        panel.addView(settings)
         panel.addView(fallback)
         val close = action("Close") {
             val state = session.state.value
@@ -172,15 +194,32 @@ class HomeWindowActivity : AppCompatActivity() {
         }
         panel.addView(close)
         loading.addView(panel)
-        val requested = intent.getLongExtra(STARTED, 0L)
-        var first = savedInstanceState == null
+        lateinit var showSteam: TextView
+        var preview: SteamWindow.Phase? = null
         var drawn = false
         fun reveal(state: HomeWaylandSession.State) {
-            val ready = drawn && state.active != null && state.phase?.reveal != false && state.error == null
-            surface.gameInputEnabled = ready
+            val available = drawn && state.active != null && state.error == null
+            val canPreview = available && !state.closing && canShowSteam(id, state.phase)
+            if (!canPreview || state.phase != preview) preview = null
+            showSteam.visibility = if (canPreview) View.VISIBLE else View.GONE
+            backToLaunch = if (preview == null) null else {
+                {
+                    preview = null
+                    reveal(session.state.value)
+                }
+            }
+            val ready = available && (state.phase?.reveal != false || preview != null)
+            if (game) surface.gameDisplay(ready, state.phase == SteamWindow.Phase.RUNNING)
             loading.visibility = if (ready) View.GONE else View.VISIBLE
             if (game) surface.keepScreenOn = ready
         }
+        // Only uncover this game's existing surface. Never launch a second Steam client.
+        showSteam = action("Show Steam") {
+            val state = session.state.value
+            preview = state.phase
+            reveal(state)
+        }.apply { visibility = View.GONE }
+        panel.addView(showSteam, panel.indexOfChild(close))
         surface = HomeWaylandSurface(this, ::controls, game = game) {
             if (first && requested > 0) {
                 Log.i(TAG, "First Linux frame in ${SystemClock.elapsedRealtime() - requested} ms")
@@ -191,7 +230,6 @@ class HomeWindowActivity : AppCompatActivity() {
             reveal(session.state.value)
         }
         if (appId != null) {
-            surface.gameInputEnabled = false
             applyScaling(GameGraphics.upscaling(this, appId))
         }
         ViewCompat.addAccessibilityAction(surface, "Window controls") { _, _ ->
@@ -238,6 +276,8 @@ class HomeWindowActivity : AppCompatActivity() {
                 }
                 fallback.visibility = if (!choosing && (state.error != null || state.waiting)) View.VISIBLE else View.GONE
                 if (game) {
+                    retry.visibility = if (state.error != null) View.VISIBLE else View.GONE
+                    settings.visibility = if (id != SteamWindow.POWDER && state.error != null) View.VISIBLE else View.GONE
                     close.isEnabled = !state.closing
                     close.text = if (state.error == null) "Cancel launch" else "Close"
                     if (state.phase == SteamWindow.Phase.CLOSING || state.phase == SteamWindow.Phase.TRANSITION) {
@@ -256,6 +296,13 @@ class HomeWindowActivity : AppCompatActivity() {
         surface.sharpness = settings.sharpness
     }
 
+    private fun graphics(appId: String) {
+        val colors = HomeAppearance.read(getSharedPreferences("home", MODE_PRIVATE).all)
+            .palette(resources.configuration.isNightModeActive)
+        menu = GameGraphics.show(this, appId, title.toString(), colors,
+            showDxvk = intent.data?.lastPathSegment != SteamWindow.POWDER, onSaved = ::applyScaling)
+    }
+
     override fun onResume() {
         super.onResume()
         if (::surface.isInitialized) gameId?.let { applyScaling(GameGraphics.upscaling(this, it)) }
@@ -269,13 +316,9 @@ class HomeWindowActivity : AppCompatActivity() {
         if (appId != null && !surface.gameInputEnabled) return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (appId != null) {
+            backToLaunch?.let { actions += "Back to launch" to it }
             val mode = if (surface.apexActive) "Apex SR 2" else "Standard scaling"
-            actions += "Graphics · 720p · $mode" to {
-                val colors = HomeAppearance.read(getSharedPreferences("home", MODE_PRIVATE).all)
-                    .palette(resources.configuration.isNightModeActive)
-                menu = GameGraphics.show(this, appId, title.toString(), colors,
-                    showDxvk = intent.data?.lastPathSegment != SteamWindow.POWDER, onSaved = ::applyScaling)
-            }
+            actions += "Graphics · 720p · $mode" to { graphics(appId) }
         }
         actions += "Toggle keyboard" to { surface.post { surface.toggleKeyboard() } }
         if (state.count > 1) actions += "Next window" to { session.cycle() }

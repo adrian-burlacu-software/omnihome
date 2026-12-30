@@ -1,5 +1,6 @@
 package com.phoshdroid.app.proot
 
+import com.phoshdroid.app.GameGraphics
 import com.phoshdroid.app.GameRenderer
 import com.phoshdroid.app.DirectGame
 import com.phoshdroid.app.SteamWindow
@@ -69,9 +70,13 @@ class ProotCommandBuilder(
     }
 
     /** Fixed argv and a task-private X socket directory. No Steam URL or Exec field crosses Android. */
-    internal fun buildGameCommand(appId: String, graphics: DirectGame.Graphics, share: Boolean): List<String> {
+    internal fun buildGameCommand(
+        appId: String, graphics: DirectGame.Graphics, share: Boolean,
+        mode: GameGraphics.Compatibility = GameGraphics.Compatibility.AUTO,
+    ): List<String> {
         require(DirectGame.validAppId(appId))
-        return privateDisplay(listOf(appId, graphics.cap, if (graphics.hud) "hud" else "off"), share)
+        val args = listOf(appId, graphics.cap, if (graphics.hud) "hud" else "off")
+        return privateDisplay(if (mode == GameGraphics.Compatibility.AUTO) args else args + mode.wire, share)
     }
 
     internal fun buildPowderCommand(renderer: GameRenderer, share: Boolean) =

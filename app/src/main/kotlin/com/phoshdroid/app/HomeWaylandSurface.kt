@@ -51,17 +51,41 @@ internal class HomeWaylandSurface(
     private var bufferWidth = 0
     private var bufferHeight = 0
     private val gameInput = if (game) GameWindowInput(context.getSystemService(InputManager::class.java)) else null
-    var gameInputEnabled = true
+    @Volatile private var editorGeneration = 0
+    private var mode = if (game) GameInputMode.HIDDEN else GameInputMode.PROMPT
         set(value) {
             if (!game || field == value) return
+            val old = field
             field = value
-            if (!value) releaseInput()
-            layoutClient()
-            if (value) {
-                requestFocus()
-                context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+            releaseInput()
+            // The requested keyboard has appeared. Keep its existing connection.
+            if (old == GameInputMode.REQUESTED && value == GameInputMode.TYPING) return
+            editorGeneration++
+            manualToggle = false
+            autoShown = false
+            if (!value.editor && hasWindowFocus()) hideKeyboard()
+            // A key pressed in a text field may be released only after the
+            // game takes over. Clear the editor's held keys and modifiers.
+            if (old.editor && value == GameInputMode.PLAY) active?.let { window ->
+                val srv = window.client.server
+                synchronized(srv) {
+                    if (srv.input.keyboardFocus === window.surface) srv.input.setKeyboardFocus(null)
+                }
             }
+            layoutClient()
+            if (gameInputEnabled) requestFocus()
+            context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
         }
+    val gameInputEnabled get() = mode != GameInputMode.HIDDEN
+
+    fun gameDisplay(visible: Boolean, playing: Boolean) {
+        mode = mode.display(visible, playing)
+    }
+
+    fun keyboardVisibility(visible: Boolean) {
+        mode = mode.keyboard(visible)
+    }
+
     var apexEnabled = true
         set(value) {
             field = value
@@ -82,6 +106,7 @@ internal class HomeWaylandSurface(
 
     fun show(next: XdgToplevel?) {
         if (next === active) return
+        if (game) mode = GameInputMode.HIDDEN
         releaseInput()
         gameInput?.focus(null)
         active?.let { previous ->
@@ -155,7 +180,7 @@ internal class HomeWaylandSurface(
             waitForTap = true
         }
         layoutClient()
-        if (hasWindowFocus && manualToggle) post { toggleKeyboard() }
+        if (hasWindowFocus && manualToggle) post { if (manualToggle) toggleKeyboard() }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) = Unit
@@ -186,7 +211,7 @@ internal class HomeWaylandSurface(
         val hit = tap
         tap = null
         val window = active ?: return@Runnable
-        if (!hasWindowFocus() || !isShown || !isAttachedToWindow) return@Runnable
+        if (!hasWindowFocus() || !isShown || !isAttachedToWindow || mode != GameInputMode.PROMPT) return@Runnable
         val srv = window.client.server
         val field = synchronized(srv) {
             if (srv.input.keyboardFocus !== window.surface || window.surface.destroyed) return@Runnable
@@ -229,29 +254,39 @@ internal class HomeWaylandSurface(
     }
 
     fun toggleKeyboard() {
-        if (active == null) return
+        if (active == null || !gameInputEnabled) return
         // The menu can still own Android window focus when its action runs.
         manualToggle = !hasWindowFocus()
         if (manualToggle) return
         autoShown = false
         waitForTap = true
-        if (keyboardVisible()) hideKeyboard() else showKeyboard()
+        when (mode) {
+            GameInputMode.PLAY -> {
+                mode = GameInputMode.REQUESTED
+                showKeyboard()
+            }
+            GameInputMode.TYPING, GameInputMode.REQUESTED -> mode = GameInputMode.PLAY
+            else -> if (keyboardVisible()) hideKeyboard() else showKeyboard()
+        }
     }
 
-    override fun onCheckIsTextEditor() = active != null && gameInputEnabled
+    override fun onCheckIsTextEditor() = active != null && mode.editor
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-        if (!gameInputEnabled) return null
+        if (!mode.editor) return null
         val target = active ?: return null
         val srv = target.client.server
+        val generation = editorGeneration
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
             InputType.TYPE_TEXT_FLAG_MULTI_LINE
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         return object : BaseInputConnection(this, false) {
             private var composing = ""
+            private fun current() = active === target && generation == editorGeneration
 
             override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                if (!current()) return false
                 composing = text?.toString().orEmpty()
                 return true
             }
@@ -261,14 +296,15 @@ internal class HomeWaylandSurface(
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 composing = ""
                 val committed = text?.toString().orEmpty()
-                if (active !== target || !gameInputEnabled) return false
-                if (committed.isNotEmpty()) srv.postInput { type(committed) }
+                if (!current()) return false
+                if (committed.isNotEmpty()) srv.postInput { if (generation == editorGeneration) type(committed) }
                 return true
             }
 
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                if (active !== target || !gameInputEnabled) return false
+                if (!current()) return false
                 srv.postInput {
+                    if (generation != editorGeneration) return@postInput
                     repeat(beforeLength.coerceIn(0, 1024)) { tapKey(Keys.KEY_BACKSPACE) }
                     repeat(afterLength.coerceIn(0, 1024)) { tapKey(111) }
                 }
@@ -279,13 +315,24 @@ internal class HomeWaylandSurface(
                 deleteSurroundingText(beforeLength, afterLength)
 
             override fun performEditorAction(actionCode: Int): Boolean {
-                if (active !== target || !gameInputEnabled) return false
-                srv.postInput { tapKey(Keys.KEY_ENTER) }
+                if (!current()) return false
+                srv.postInput { if (generation == editorGeneration) tapKey(Keys.KEY_ENTER) }
                 return true
             }
 
-            override fun sendKeyEvent(event: KeyEvent) = active === target && forwardKey(event)
+            override fun sendKeyEvent(event: KeyEvent) = current() && forwardKey(event)
         }
+    }
+
+    // A keyboard IME can consume a plain letter before Activity.dispatchKeyEvent
+    // and send committed text instead. Only intercept mapped keys during play.
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+        if (mode.rawKeys && hasWindowFocus() && hasFocus() &&
+            event.isFromSource(InputDevice.SOURCE_KEYBOARD) &&
+            (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) &&
+            !(keyCode == KeyEvent.KEYCODE_SPACE && event.isCtrlPressed && event.isAltPressed) &&
+            forwardKey(event)) return true
+        return super.onKeyPreIme(keyCode, event)
     }
 
     @Suppress("DEPRECATION")
@@ -306,6 +353,7 @@ internal class HomeWaylandSurface(
         }
         val code = Keys.evdev(event) ?: return false
         HardwareKeyWatch.note(event)
+        if (mode.rawKeys) return gameInput?.keyboard(event) == true
         val down = event.action == KeyEvent.ACTION_DOWN
         val repeat = event.repeatCount > 0 && down && !Keys.isModifier(code)
         srv.postInput {

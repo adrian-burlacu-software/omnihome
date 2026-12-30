@@ -14,6 +14,33 @@ import dev.omalauncher.wayland.XdgToplevel
 /** The nested compositor sees one fixed output, independent of Android density and rotation. */
 internal val gameOutput = OutputInfo(SteamWindow.WIDTH, SteamWindow.HEIGHT, 1, 280, 158)
 
+/** The game and Steam share the same Android surface. Revoke the text connection on handoff. */
+internal enum class GameInputMode(val editor: Boolean = false) {
+    HIDDEN, PROMPT(true), PLAY, REQUESTED(true), TYPING(true);
+
+    // With a hardware keyboard attached Android may never show the requested IME.
+    val rawKeys get() = this == PLAY || this == REQUESTED
+
+    fun display(visible: Boolean, playing: Boolean) = when {
+        !visible -> HIDDEN
+        !playing -> PROMPT
+        this == REQUESTED || this == TYPING -> this
+        else -> PLAY
+    }
+
+    // Insets can still report hidden between the explicit request and the IME animation.
+    fun keyboard(visible: Boolean) = when {
+        this == REQUESTED && visible -> TYPING
+        this == TYPING && !visible -> PLAY
+        else -> this
+    }
+}
+
+/** Android repeats must neither release a held key nor start a new press after focus loss. */
+internal fun ControllerKeys.gameKey(device: Int, key: Int, down: Boolean, repeatCount: Int) {
+    if (!down || repeatCount == 0) button(device, key, key, down)
+}
+
 /** The three input methods share a pointer in guest pixels, including button ownership. */
 internal class GamePointer(
     private val move: (Float, Float) -> Unit,
@@ -135,6 +162,15 @@ internal class GameWindowInput(private val manager: InputManager?) :
         val code = DesktopController.layout.button(event.source, event.device.isPhysicalController(),
             event.keyCode) ?: return false
         keys.button(event.deviceId, event.keyCode, code, event.action == KeyEvent.ACTION_DOWN && !event.isCanceled)
+        return true
+    }
+
+    fun keyboard(event: KeyEvent): Boolean {
+        if (target == null) return false
+        // Use the same held-key set as gamepad mappings. Releasing a controller's
+        // left stick while holding W on a keyboard must not stop movement.
+        keys.gameKey(event.deviceId, event.keyCode,
+            event.action == KeyEvent.ACTION_DOWN && !event.isCanceled, event.repeatCount)
         return true
     }
 

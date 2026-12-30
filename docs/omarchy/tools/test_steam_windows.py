@@ -164,6 +164,164 @@ class SteamWindows(unittest.TestCase):
         self.assertEqual(watch.poll(), "transition")
         self.assertEqual(len(self.sent), 1)
 
+    def private_game(self):
+        watch = windows.Watch("311560", contained=True)
+        self.rows = [window()]
+        self.assertEqual(watch.poll(), "waiting")
+        self.now += windows.GAME_STABLE
+        self.assertEqual(watch.poll(), "running")
+        return watch
+
+    def test_hide_generic_steam_during_cold_start_but_reveal_named_login_and_bound_the_wait(self):
+        watch = windows.Watch("311560", contained=True)
+        # The signed-out ARM64 client shows an updater, then a distinct login.
+        self.rows = [window("steam", title="Steam", size=[480, 176])]
+        self.assertEqual(watch.poll(), "waiting")
+        self.now += 35
+        self.assertEqual(watch.poll(), "waiting")
+        self.rows = [window("steam", title="Sign in to Steam", pid=1069)]
+        self.assertEqual(watch.poll(), "prompt")
+        self.now += 600
+        self.assertEqual(watch.poll(), "prompt")
+        self.rows = [window("steamwebhelper", title="Steam")]
+        self.assertEqual(watch.poll(), "waiting")
+        self.now += windows.PRIVATE_STEAM_GRACE
+        self.assertEqual(watch.poll(), "prompt")
+        self.assertEqual(self.sent, [])
+
+    def test_native_game_can_recover_one_failed_app_id_read_without_persistent_polling(self):
+        watch = windows.Watch("311560", contained=True)
+        self.open.side_effect = [PermissionError, io.BytesIO(b"SteamGameId=311560\0")]
+        self.rows = [window("my-native-game")]
+        self.assertEqual(watch.poll(), "prompt")
+        self.assertEqual(watch.poll(), "waiting")
+        self.now += windows.GAME_STABLE
+        self.assertEqual(watch.poll(), "running")
+        self.assertEqual(watch.poll(), "running")
+        self.assertEqual(self.open.call_count, 2)
+        self.rows = [window("unknown", address="0xbb")]
+        self.open.side_effect = PermissionError
+        for _ in range(10):
+            self.assertEqual(watch.poll(), "prompt")
+        self.assertEqual(self.open.call_count, 4)
+
+    def test_launcher_then_splash_then_slow_game_does_not_request_early_shutdown(self):
+        watch = windows.Watch("311560", contained=True)
+        for title in ["REDprelauncher.exe", "Game Launcher", "EULA", "License Agreement"]:
+            self.rows = [window(title=title)]
+            self.assertEqual(watch.poll(), "prompt")
+        self.rows = [window(acceptsInput=False)]
+        self.assertEqual(watch.poll(), "waiting")
+        self.now += 10
+        self.rows = [window()]
+        self.assertEqual(watch.poll(), "waiting")
+        self.now += windows.GAME_STABLE / 2
+        self.rows = []
+        self.assertEqual(watch.poll(), "waiting")
+        self.now += 90
+        self.assertEqual(watch.poll(), "waiting")
+        self.assertFalse(watch.running)
+        self.assertEqual(self.sent, [])
+        self.rows = [window(pid=201, stableId="game")]
+        self.assertEqual(watch.poll(), "waiting")
+        self.now += windows.GAME_STABLE
+        self.assertEqual(watch.poll(), "running")
+        self.assertEqual(watch.presented, {("0xabc", 201, "game")})
+        self.assertEqual(len(self.sent), 1)
+
+    def test_game_behind_steam_requires_focus_confirmation_and_never_writes_through_a_prompt(self):
+        watch = windows.Watch("311560", contained=True)
+        self.rows = [window("steam", title="Steam", address="0xb"), window(focusHistoryID=1)]
+        self.assertEqual(watch.poll(), "waiting")
+        self.now += windows.GAME_STABLE
+        self.assertEqual(watch.poll(), "waiting")
+        self.assertFalse(watch.presented)
+        self.assertIn('a.address == "0xb"', self.sent[0])
+        self.rows[0]["title"] = "Steam Cloud"
+        self.now += windows.GAME_STABLE
+        self.assertEqual(watch.poll(), "prompt")
+        self.assertEqual(len(self.sent), 1)
+        self.rows = [window()]
+        self.assertEqual(watch.poll(), "waiting")
+        self.now += windows.GAME_STABLE
+        self.assertEqual(watch.poll(), "running")
+
+    def test_dialog_handoff_stays_interactive_across_long_delays(self):
+        watch = self.private_game()
+        self.rows = []
+        self.assertEqual(watch.poll(), "transition")
+        for name, title in [("steam", "Steam Cloud"), ("steam_app_311560", "Cloud conflict"),
+                            ("upc.exe", "Login"), ("unknown", "Choose a profile"),
+                            ("steam_app_311561", "Different game")]:
+            self.rows = [window(name, title=title, address="0xb", pid=100)]
+            self.assertEqual(watch.poll(), "prompt")
+            self.now += 250
+            self.assertEqual(watch.poll(), "prompt")
+            self.assertFalse(watch.presented)
+        self.rows = []
+        self.assertEqual(watch.poll(), "transition")
+        self.now += windows.CLOSE_GRACE
+        self.assertEqual(watch.poll(), "closed")
+        self.assertEqual(len(self.sent), 1)
+
+    def test_allow_slow_proton_remap_only_while_same_process_still_reports_this_game(self):
+        watch = self.private_game()
+        self.rows = []
+        self.assertEqual(watch.poll(), "transition")
+        self.now += 90
+        self.open.side_effect = [io.BytesIO(b"SteamAppId=311560\0"), io.BytesIO(b"SteamAppId=311561\0")]
+        self.assertEqual(watch.poll(), "transition")
+        self.open.assert_called_once_with("/proc/42/environ", "rb")
+        self.rows = [window(stableId="replaced")]
+        self.assertEqual(watch.poll(), "transition")
+        self.now += windows.GAME_STABLE
+        self.assertEqual(watch.poll(), "running")
+        self.assertEqual(len(self.sent), 2)
+        self.rows = []
+        self.assertEqual(watch.poll(), "transition")
+        self.now += windows.CLOSE_GRACE
+        self.assertEqual(watch.poll(), "closed")
+
+    def test_lingering_game_process_cannot_hold_a_windowless_task_indefinitely(self):
+        watch = self.private_game()
+        self.rows = []
+        self.assertEqual(watch.poll(), "transition")
+        self.now += windows.REMAP_GRACE
+        self.assertEqual(watch.poll(), "closed")
+
+    def test_minimized_game_survives_but_an_unseen_helper_does_not_hold_the_task(self):
+        watch = self.private_game()
+        self.rows = [window(hidden=True, visible=False),
+                     window(hidden=True, visible=False, address="0xbb", pid=901, size=[16, 16])]
+        self.assertEqual(watch.poll(), "running")
+        self.now += 300
+        self.rows.append(window("steam", title="Steam", address="0xc", pid=31))
+        self.assertEqual(watch.poll(), "prompt")
+        self.rows.pop(0)
+        self.assertEqual(watch.poll(), "transition")
+        self.now += windows.CLOSE_GRACE
+        self.assertEqual(watch.poll(), "closed")
+        self.assertEqual(len(self.sent), 1)
+
+    def test_private_invalid_snapshots_reset_start_and_close_evidence(self):
+        watch = windows.Watch("311560", contained=True)
+        self.rows = [window()]
+        self.assertEqual(watch.poll(), "waiting")
+        self.rows = [window(visible="yes")]
+        self.assertEqual(watch.poll(), "unavailable")
+        self.now += 60
+        self.rows = [window()]
+        self.assertEqual(watch.poll(), "waiting")
+        self.now += windows.GAME_STABLE
+        self.assertEqual(watch.poll(), "running")
+        self.rows = []
+        self.assertEqual(watch.poll(), "transition")
+        self.rows = [window("steam", focusHistoryID=None)]
+        self.assertEqual(watch.poll(), "unavailable")
+        self.now += 60
+        self.rows = []
+        self.assertEqual(watch.poll(), "transition")
+
     def test_rejects_invalid_ids_before_ipc(self):
         for appid in ("", "0", "001", "99\n", "1;cmd", "１２", "4294967296", "12345678901"):
             with self.assertRaises(ValueError):

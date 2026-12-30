@@ -65,6 +65,26 @@ class SteamControlTest {
             assertNull(SteamControl.install(shelf.copy(titles = mapOf(bad to "Test")), bad))
     }
 
+    @Test fun `exit for Play needs a managed ready client without transfers or pending setup`(@TempDir dir: Path) {
+        val files = dir.toFile()
+        val stamp = Files.createDirectories(dir.resolve("usr/tmp/omarchy-runtime")).resolve(".omdroid-steam-instance")
+        assertNull(HomeLibrary.steamInstance(files))
+        Files.writeString(stamp, revision)
+        val action = checkNotNull(SteamControl.exitForPlay(HomeLibrary.steamInstance(files), shelf))
+        assertTrue(action.wire.endsWith(" exit:$revision"))
+        assertFalse(HomeLibrary.validId(action.wire))
+        for (bad in listOf(shelf.copy(running = false), shelf.copy(controlReady = false), shelf.copy(managed = false),
+            shelf.copy(setup = mapOf("7" to SteamSetup(InstallStep.PREPARING))),
+            shelf.copy(downloads = mapOf("7" to SteamDownload("7", "Other", "Downloading", 1, 9))))) {
+            assertNull(SteamControl.exitForPlay(revision, bad))
+        }
+        for (stampValue in listOf(null, "", "01", revision + "\n", "f".repeat(31) + ";"))
+            assertNull(SteamControl.exitForPlay(stampValue, shelf))
+        Files.delete(stamp)
+        Files.createSymbolicLink(stamp, Files.writeString(dir.resolve("stale"), revision))
+        assertNull(HomeLibrary.steamInstance(files))
+    }
+
     @Test fun `one control at a time with matching receipt only`(@TempDir dir: Path) {
         val root = dir.toFile()
         val pause = SteamControl.pause()

@@ -48,21 +48,33 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
     @Volatile private var stopped = false
     @Volatile private var listener: WaylandServer? = null
 
+    /** A finished attempt has already released its process, socket and task owner.
+     * A second tap must not start a second client or reuse an old runtime. */
+    fun retry(app: Application, id: String, taskId: Int, output: OutputInfo) {
+        if (!stopped || state.value.error == null || SteamWindow.appId(id) == null) return
+        gameDirectory = null
+        presented = false
+        stopped = false
+        started = false
+        start(app, id, taskId, output)
+    }
+
     fun start(app: Application, id: String, taskId: Int, output: OutputInfo, input: Uri? = null) {
         if (started) return
         started = true
         val game = SteamWindow.appId(id) != null
         state.value = State(preparing = true, phase = if (game) SteamWindow.Phase.STARTING else null)
-        owner = HomeWindowTasks.live.start(id, taskId)
+        val attempt = HomeWindowTasks.live.start(id, taskId)
+        owner = attempt
         viewModelScope.launch {
             try {
                 val handle = HomeWindowService.open(
                     app, id, { socket ->
                         if (game) gameDirectory = socket.parentFile
                         bind(socket, app.cacheDir, output, game)
-                    }, ::exited, input, { presented },
+                    }, { if (owner === attempt) exited(it) }, input, { presented },
                 )
-                if (stopped) {
+                if (stopped || owner !== attempt) {
                     handle.close()
                     return@launch
                 }
@@ -97,9 +109,9 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
     // The outer compositor can draw black long before Steam creates a game.
     // A prompt must be operable even if a game has never been visible.
     private suspend fun watchGame(directory: File) {
-        while (!stopped) {
+        while (!stopped && gameDirectory === directory) {
             val next = withContext(Dispatchers.IO) { SteamWindow.read(directory) }
-            if (stopped) return
+            if (stopped || gameDirectory !== directory) return
             if (next != null && next != state.value.phase) {
                 state.value = state.value.copy(phase = next)
                 if (presented && next.reveal) owner?.presented()
@@ -116,7 +128,7 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
             // Ask the guest to close its game window. Leave any save prompts usable.
             val sent = withContext(Dispatchers.IO) { SteamWindow.requestClose(directory) }
             if (sent) delay(8_000)
-            if (!stopped) state.value = state.value.copy(closing = false)
+            if (!stopped && gameDirectory === directory) state.value = state.value.copy(closing = false)
         }
     }
 
@@ -163,7 +175,7 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
 
     override fun toplevelCreated(toplevel: XdgToplevel) {
         main.post {
-            if (stopped || toplevel.surface.destroyed || toplevel in windows) return@post
+            if (stopped || toplevel.client.server !== listener || toplevel.surface.destroyed || toplevel in windows) return@post
             footClose = false
             windows.add(toplevel)
             activate(toplevel)

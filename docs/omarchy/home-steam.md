@@ -1,6 +1,6 @@
 # Steam in Omdroid Home
 
-## Home Preview 11.11
+## Home Preview 11.13
 
 **Games → Steam Library** opens the native Android library. Long-press the
 banner and choose **Pin to Home** for a one-tap shortcut. Installed Steam
@@ -115,16 +115,22 @@ and success of an actual game install require a signed-in client.
 
 ## Playing in a game window
 
-1. Finish downloads and exit Steam from its own menu in Desktop. The desktop
-   itself can stay open. Only one managed client can use the shared Steam
-   library at a time. A busy client is left alone.
+1. Finish downloads. If Steam is idle in Desktop, choose **Exit Steam and
+   play** in Android to switch displays. Desktop stays open. A game, prompt,
+   pending setup or ambiguous transfer can block the switch. Resolve it
+   before trying again. **Stop waiting** cancels the automatic game launch.
+   Steam can still finish an exit request it has already received.
 2. Choose **Play** in Steam Library or tap an installed game pinned to Home.
    As with Calculator, the game has its own entry in Android Recents. Steam
    runs in this task and handles ownership, sign-in, updates, Cloud decisions
-   and compatibility tools. Complete any prompts inside the game window.
+   and compatibility tools. Home covers the ordinary Steam window while
+   starting. Complete prompts inside the game task. **Show Steam** reveals
+   this same display on demand. If a launch fails, use **Launch settings**
+   or **Retry** in the same task. Retry starts a fresh display.
 3. Tap with two fingers or press **Ctrl+Alt+Space** for **Graphics**,
    **Toggle keyboard**, **Hide game** and **Request close**. Tap or drag to
-   use the mouse. **Back** hides the task. **Resume** or Recents returns to
+   use the mouse. Held movement keys go directly to the game. Use **Toggle
+   keyboard** when typing in the game. **Back** hides the task. **Resume** or Recents returns to
    it while Android keeps it alive. A hidden game can continue to run.
 4. Save and quit in the game. **Request close** asks the focused game window
    to close. Respond to any prompts and give Steam time to finish syncing.
@@ -148,13 +154,40 @@ changes how a game is displayed and controlled. Game and driver compatibility
 still depend on the installed runtime.
 
 **Graphics** stores a preference per installed Steam ID on Android. The
-default DXVK frame cap follows the game. Optional 30 or 60 FPS limits and the
-GPU, FPS, frame-time and compiler overlay apply on the next direct launch
-with Omdroid GE-Proton and DXVK. They do not select a GPU, benchmark a game,
+optional 30 or 60 FPS limits apply to DXVK and to VKD3D in the private
+game window. The GPU, FPS, frame-time and compiler overlay requires DXVK.
+These changes apply on the next launch with Omdroid GE-Proton. They do not select a GPU, benchmark a game,
 force a resolution or guarantee a frame rate. The software path uses
 WineD3D. Launch options already set for a game take priority. The launcher
 refreshes only earlier unmodified Omdroid GE-Proton wrappers identified by
 digest. Other tools and edited wrappers keep their own behaviour.
+
+### Windows launch profiles
+
+Choose **Graphics → Windows launch** for a game that already uses Omdroid
+GE-Proton ARM64 on an Adreno device. Home remembers the setting for this
+Steam app ID. These settings leave the native Linux path and Desktop unchanged.
+
+| Choice | Effect on the next Play |
+| --- | --- |
+| Automatic | Use the game-specific fix when every check matches. Otherwise keep the standard command. |
+| Standard | Skip the additional Home profile. Existing Steam options still run. |
+| Portable file reader | Ask Wine to copy private PE sections on Android storage. Try this for startup failures. |
+| Portable file reader + Wayland | Also request Wine's Wayland driver. Try this if the game has display problems. |
+
+The first automatic profile is Steam app 292030, The Witcher 3 build
+26940956 in the default library. Only the default REDprelauncher command
+and the checked DirectX 12 executable qualify. Home keeps Steam's session,
+launch wrapper and prefix, uses Wayland and the [portable reader](../../rootfs/steam-runtime/portable/README.md),
+disables Wine's blocked network interface query for this game and defaults
+to a 60 FPS limit. A different build, path, command or edited tool can take
+the standard route. These checks do not guarantee that a title will play.
+
+The Xiaomi test used an earlier custom Steam Launch Options entry. That
+entry still runs first and Home identifies it during startup. To test the
+built-in route on that installation, save the old entry and clear only
+`python3 ~/omtw3vkq.py %command%` in that game's Properties. Leave any
+other launch options alone. No script entry is necessary on a clean setup.
 
 If a launcher fails to identify its game window, try **Open in Desktop**.
 The Desktop fallback can reuse the running Desktop Steam client. The old

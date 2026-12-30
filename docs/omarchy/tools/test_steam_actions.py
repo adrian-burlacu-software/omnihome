@@ -142,6 +142,29 @@ if os.path.exists('update'):
             execute.assert_not_called()
             bootstrap.assert_not_called()
 
+    def test_desktop_switch_address_belongs_only_to_the_client_holding_the_lock(self):
+        marker = self.work / ".omdroid-steam-instance"
+        (self.work / ".steam").mkdir()
+        os.mkfifo(self.work / ".steam/steam.pipe")
+        instances = []
+        def launch(root, appid, **options):
+            self.assertEqual(root, self.root)
+            current = marker.read_text()
+            self.assertRegex(current, r"^[0-9a-f]{32}$")
+            if options.get("reopen"):
+                self.assertEqual(current, instances[-1])
+                return
+            instances.append(current)
+            client.run(self.root)
+            self.assertEqual(current, marker.read_text())
+            raise RuntimeError("Simulated Steam exit")
+        with patch.object(client, "launch", side_effect=launch):
+            for _ in range(2):
+                with self.assertRaisesRegex(RuntimeError, "Simulated Steam exit"):
+                    client.run(self.root)
+                self.assertFalse(marker.exists())
+        self.assertNotEqual(*instances)
+
     def test_only_a_new_client_clears_the_tool_restart_notice(self):
         notice = self.work / client.GE_RESTART
         notice.touch()
@@ -155,6 +178,7 @@ if os.path.exists('update'):
             self.assertFalse((self.work / ".omdroid-steam-start").exists())
         self.dispatch("steam-library")
         self.assertEqual((self.work / ".omdroid-steam-start").read_bytes(), b"")
+        self.assertFalse((self.work / ".omdroid-steam-instance").exists())
         self.assertFalse(notice.exists())
 
     def test_failure_without_terminal_gives_fixed_recovery_message(self):

@@ -9,10 +9,12 @@ import subprocess
 import tempfile
 import time
 
+import steam_activity
 import steam_arm64 as client
 import steam_library
 import steam_setup_status
 import steam_sync as sync
+import steam_windows
 
 
 def read(path, limit):
@@ -27,7 +29,42 @@ def read(path, limit):
         return data.decode(), info.st_mtime_ns
 
 
+def idle_desktop(action, runtime, root):
+    # Never forward a reviewed exit request to a replacement client. A
+    # private task holds the exclusive display lock, even when hidden.
+    stamp = read(runtime / ".omdroid-steam-instance", 32)[0]
+    if not re.fullmatch("[0-9a-f]{32}", stamp) or action != "exit:" + stamp:
+        return False
+    windows = steam_windows._clients()
+    if windows is None or len(windows) > 128:
+        return False
+    checked = set()
+    for window in windows.values():
+        cls = window["class"].lower()
+        if cls.startswith("steam_app_") or set(window.get("tags", ())) & {"game", "steam-game"}:
+            return False
+        if cls in steam_windows.STEAM:
+            if steam_windows._prompt(window, contained=True):
+                return False
+        elif window["pid"] not in checked:
+            if steam_windows._steam_id(window["pid"]) is not False:
+                return False
+            checked.add(window["pid"])
+    phases, _ = steam_activity.client_activity(root, runtime)
+    # An update-only checkpoint can also be an active download whose
+    # progress hint expired. Allow only a complete install or a known pause.
+    if any(row["phase"] != "paused" for row in steam_library.downloads(phases=phases)):
+        return False
+    account = sync.profile(root)
+    pending, _ = steam_setup_status.scan(root, runtime, True, account[0] if account else None)
+    return not pending
+
+
 def command(action, runtime, root):
+    if action.startswith("exit:"):
+        if not idle_desktop(action, runtime, root):
+            raise ValueError("Desktop is in use")
+        return ["-shutdown"]
     if action in ("pause", "resume"):
         return ["+app_download_enable", "0" if action == "pause" else "1"]
     match = re.fullmatch("install:([1-9][0-9]{0,9}):([0-9a-f]{32})", action)
@@ -66,13 +103,25 @@ def _forward(runtime, action, created, root):
         env = client.environment(root, Path(tmp))
         # This is only a second invocation. Never bootstrap, retry an updater,
         # write Steam's pipe, or keep a request for the next session.
+        if args == ["-shutdown"] and not idle_desktop(action, runtime, root):
+            return False
         if (not sync.control_ready(runtime, root, created)
                 or not 0 <= time.time_ns() - created <= 12_000_000_000):
             return False
         result = subprocess.run([str(root / client.UPDATER), *args], cwd=root, env=env,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=8)
-        return result.returncode == 0
+        if result.returncode != 0:
+            return False
+        if args == ["-shutdown"]:
+            # The updater returning 0 is only a request. A Cloud prompt
+            # can keep Steam open. Never kill it or retry in the background.
+            for _ in range(48):
+                if not sync.client_open(root):
+                    return True
+                time.sleep(0.25)
+            return False
+        return True
 
 
 def run(runtime):

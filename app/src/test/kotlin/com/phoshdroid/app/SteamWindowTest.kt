@@ -74,6 +74,19 @@ class SteamWindowTest {
         assertNull(builder.buildWindowEnvironment()["OMDROID_GAME_WINDOW"])
     }
 
+    @Test fun `compatibility selects only fixed per game arguments and leaves Desktop alone`() {
+        val graphics = DirectGame.Graphics("30", true)
+        val normal = builder.buildGameCommand("292030", graphics, false)
+        for (mode in GameGraphics.Compatibility.entries) {
+            assertEquals(mode, GameGraphics.Compatibility.saved(mode.wire))
+            val command = builder.buildGameCommand("292030", graphics, false, mode)
+            assertEquals(if (mode.wire == "auto") normal else normal + mode.wire, command)
+        }
+        for (value in listOf(null, "", "wayland;cmd", "portable\n", "WAYLAND", "--display"))
+            assertEquals(GameGraphics.Compatibility.AUTO, GameGraphics.Compatibility.saved(value))
+        assertTrue(DirectGame("292030", "Game", graphics).request.endsWith(":30:hud"))
+    }
+
     @Test fun `the launch panel exposes only prompts and real games and never follows links`(@TempDir temp: File) {
         val dir = File(temp, "runtime").apply { mkdir() }
         val status = File(dir, "steam-contained")

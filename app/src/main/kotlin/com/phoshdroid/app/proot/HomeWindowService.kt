@@ -141,7 +141,8 @@ class HomeWindowService : Service() {
                 val argv = if (client.id == SteamWindow.POWDER) {
                     val mode = getSharedPreferences("home", MODE_PRIVATE).getString(GameRenderer.PREFERENCE, null)
                     builder.buildPowderCommand(GameRenderer.saved(mode), share)
-                } else builder.buildGameCommand(appId, GameGraphics.read(this, appId), share)
+                } else builder.buildGameCommand(appId, GameGraphics.read(this, appId), share,
+                    GameGraphics.compatibility(this, appId))
                 argv to builder.buildGameEnvironment(share, gpu, GpuModeRule.source(preference))
             }
             val process = ProcessBuilder(command).apply {

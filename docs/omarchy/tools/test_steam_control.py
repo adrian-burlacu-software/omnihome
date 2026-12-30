@@ -1,6 +1,7 @@
 """Native Home commands exercised against an offline recording Steam executable."""
 import fcntl
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -172,6 +173,59 @@ with open("commands", "a") as out:
         self.assertEqual([json.loads(s) for s in self.log.read_text().splitlines()],
                          [["+app_download_enable", "0"], ["+app_download_enable", "1"], ["+app_install", "292030"]])
         self.assertFalse((self.root / "steamapps").exists())
+
+    def test_exit_requires_the_same_desktop_instance_and_an_observed_shutdown(self):
+        instance = self.run / ".omdroid-steam-instance"
+        action = "exit:" + self.revision
+        instance.write_text(self.revision)
+        with patch.object(control.steam_windows, "_clients", return_value={}), patch.object(control.time, "sleep"):
+            self.send("exit")
+            self.send("exit:" + self.tag)
+            self.send(action + ";id")
+            self.send(action, when=time.time() - 14)
+            with control.client.display_lock(self.root, exclusive=True):
+                self.send(action)
+            self.assertFalse(self.log.exists())
+            self.send(action)  # Updater accepted the command, Steam still owns its lock.
+            with patch.object(control.time, "sleep", side_effect=lambda _: fcntl.flock(self.lock, fcntl.LOCK_UN)):
+                self.send(action, True)
+            self.send(action)  # Cannot restart a closed client.
+            self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()],
+                             [["-shutdown"], ["-shutdown"]])
+
+    def test_check_untagged_native_windows_for_game_ids_and_ignore_unrelated_browser_titles(self):
+        (self.run / ".omdroid-steam-instance").write_text(self.revision)
+        action = "exit:" + self.revision
+        row = {"class": "Transistor", "pid": 51, "title": "Transistor"}
+        with patch.object(control.steam_windows, "_clients", return_value={1: row}):
+            for data in (b"SteamAppId=237930\0", b"Z=1\0SteamGameId=123\0", b"X" * 131073):
+                with patch("builtins.open", return_value=io.BytesIO(data)):
+                    self.assertFalse(control.idle_desktop(action, self.run, self.root))
+            with patch("builtins.open", side_effect=PermissionError):
+                self.assertFalse(control.idle_desktop(action, self.run, self.root))
+            row.update({"class": "chromium", "title": "My Login Page"})
+            with patch("builtins.open", return_value=io.BytesIO(b"SteamAppId=0\0")):
+                self.assertTrue(control.idle_desktop(action, self.run, self.root))
+
+    def test_no_exit_over_a_game_prompt_or_new_transfer(self):
+        instance = self.run / ".omdroid-steam-instance"
+        instance.write_text(self.revision)
+        action = "exit:" + self.revision
+        with patch.object(control.steam_windows, "_clients") as windows:
+            for snapshot in (None, {1: {"class": "steam_app_21", "title": "Playing"}},
+                             {1: {"class": "steam", "title": "Steam Cloud"}},
+                             {1: {"class": "wine", "title": "Quest", "tags": ["game"]}}):
+                windows.return_value = snapshot
+                self.send(action)
+            windows.return_value = {}
+            with patch.object(control.steam_library, "downloads", side_effect=[[], [{"phase": "downloading"}]]):
+                self.send(action)
+            with patch.object(control.steam_setup_status, "scan", return_value=([{"id": "55"}], [])):
+                self.send(action)
+            with patch.object(control.steam_library, "_manifests",
+                              return_value=[(self.root, "44", "Playing", {"stateflags": "260"})]):
+                self.send(action)
+            self.assertFalse(self.log.exists())
 
     def test_malformed_and_stale_requests_and_links(self):
         for action in ["", "pause:292030", "resume\n", "+app_install 1", self.install + ";id",

@@ -8,6 +8,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -300,6 +301,7 @@ def _run(root, appid, direct, action, exclusive):
     # Keep this separate from the setup lock so tool installation stays available.
     fd = os.open(root.parent / ".omdroid-client.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+") as client:
+        instance = None
         try:
             fcntl.flock(client, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -328,13 +330,24 @@ def _run(root, appid, direct, action, exclusive):
                     with tempfile.NamedTemporaryFile(dir=runtime, delete=False) as stamp:
                         pass
                     os.replace(stamp.name, Path(runtime) / ".omdroid-steam-start")
+                    if not exclusive:
+                        instance = Path(runtime) / ".omdroid-steam-instance"
+                        with tempfile.NamedTemporaryFile(dir=runtime, delete=False) as live:
+                            live.write(secrets.token_hex(16).encode("ascii"))
+                        os.replace(live.name, instance)
                 except OSError:
                     pass
-        if action is not None:
-            return launch(root, None, action=action)
-        if direct:
-            return launch(root, appid, direct=True)
-        launch(root, appid)
+        try:
+            if action is not None:
+                return launch(root, None, action=action)
+            if direct:
+                return launch(root, appid, direct=True)
+            launch(root, appid)
+        finally:
+            # Only the original client owns this record. Clear it before
+            # releasing the lock, even when a launch failed or Steam crashed.
+            if instance is not None:
+                instance.unlink(missing_ok=True)
 
 
 def client_tempdir():

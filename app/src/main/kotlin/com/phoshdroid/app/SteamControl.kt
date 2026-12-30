@@ -30,6 +30,13 @@ internal class SteamControl private constructor(
     }
 
     companion object {
+        fun exitForPlay(instance: String?, shelf: SteamShelf): SteamControl? {
+            if (instance == null || !instance.matches(Regex("[a-f0-9]{32}")) ||
+                !shelf.managed || !shelf.running || !shelf.controlReady || shelf.setup.isNotEmpty() ||
+                shelf.downloads.values.any { it.phase != "Paused" }) return null
+            return SteamControl("Exit Steam", "exit:$instance")
+        }
+
         fun pause() = SteamControl("Pause all", "pause")
         fun resume() = SteamControl("Resume all", "resume")
 

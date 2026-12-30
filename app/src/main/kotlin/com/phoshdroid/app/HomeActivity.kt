@@ -47,10 +47,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.phoshdroid.app.launch.PhoneGuest
+import com.phoshdroid.app.proot.ProotService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 @SuppressLint("SetTextI18n")
@@ -284,7 +287,7 @@ class HomeActivity : AppCompatActivity() {
                 settings.getString("alias/${item.key}", null)?.let { item.copy(name = it) } ?: item
             }
             catalogReady = true
-            val status = if (com.phoshdroid.app.proot.ProotService.isDesktopRunning()) {
+            val status = if (ProotService.isDesktopRunning()) {
                 withContext(workers) { HomeGames.status(filesDir) }
             } else null
             gameStatus.text = if (SteamWindow.POWDER in running) "Running" else status ?: "Game window  ·  ${renderer().title}"
@@ -1267,10 +1270,78 @@ class HomeActivity : AppCompatActivity() {
                 desktop || game.steamId == null -> confirmDesktop(game.name) {
                     WorkspaceRouting.desktopApp(this@HomeActivity, game.desktopId)
                 }
-                else -> runCatching { HomeWindowActivity.play(this@HomeActivity, game) }
-                    .onFailure { note("Could not start the game. Try Open in Desktop.") }
+                else -> openSteamGame(game)
             }
         }
+    }
+
+    private suspend fun openSteamGame(game: HomeItem) {
+        val id = requireNotNull(game.steamId)
+        val key = SteamWindow.key(id)
+        fun play() {
+            runCatching { HomeWindowActivity.play(this, game) }
+                .onFailure { note("Could not start the game. Try Open in Desktop.") }
+        }
+        if (HomeWindowTasks.live.taskFor(key) != null || !ProotService.isDesktopRunning()) return play()
+        // A background download can leave Steam on Desktop. Ask before
+        // switching displays and only target the exact client reviewed here.
+        val instance = withContext(catalogWorker) { HomeLibrary.steamInstance(filesDir) } ?: return play()
+        dialog?.dismiss()
+        val checking = AlertDialog.Builder(this)
+            .setMessage("Checking Steam for active downloads…")
+            .setNegativeButton("Cancel") { _, _ -> pendingGame?.cancel() }
+            .showHome(game.name, palette)
+        checking.setOnCancelListener { pendingGame?.cancel() }
+        dialog = checking
+        // Pinned games can launch long after Android last viewed the library.
+        val exit = try {
+            withTimeoutOrNull(8_000L) {
+                withContext(catalogWorker) {
+                    if (!HomeLibrary.requestSteam(filesDir, titles = false)) return@withContext null
+                    while (HomeLibrary.steamPending(filesDir)) delay(200)
+                    val shelf = SteamShelf.parse(HomeLibrary.steamStatus(filesDir)) { null }
+                    if (instance == HomeLibrary.steamInstance(filesDir)) SteamControl.exitForPlay(instance, shelf)
+                    else null
+                }
+            }
+        } finally {
+            checking.dismiss()
+        } ?: return play()
+        dialog = AlertDialog.Builder(this)
+            .setMessage("Steam is open in Desktop. Exit Steam to play ${game.name} in its own window. " +
+                "Save any running games first. Desktop will stay open.")
+            .setNeutralButton("Play in Desktop") { _, _ -> selectGame(game.key, id, desktop = true) }
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Exit Steam and play") { _, _ ->
+                pendingGame?.cancel()
+                pendingGame = lifecycleScope.launch {
+                    val progress = AlertDialog.Builder(this@HomeActivity)
+                        .setMessage("Waiting for Steam to finish syncing and close…")
+                        .setNegativeButton("Stop waiting") { _, _ -> pendingGame?.cancel() }
+                        .showHome("Opening ${game.name}", palette)
+                    progress.setOnCancelListener { pendingGame?.cancel() }
+                    dialog = progress
+                    val ready = try {
+                        withTimeoutOrNull(25_000L) {
+                            withContext(catalogWorker) {
+                                if (!ProotService.isDesktopRunning() || instance != HomeLibrary.steamInstance(filesDir) ||
+                                    !HomeLibrary.control(filesDir, exit))
+                                    return@withContext false
+                                var sent: Boolean? = null
+                                while (sent == null) {
+                                    delay(300)
+                                    sent = exit.delivered(HomeLibrary.receipt(filesDir))
+                                }
+                                sent && SteamStore.selected(apps.read(false), game.key, id) != null
+                            }
+                        } == true
+                    } finally {
+                        progress.dismiss()
+                    }
+                    if (ready && !hidden(game.key)) play()
+                    else note("Couldn’t switch Steam. Finish any game, prompt or download, then retry.")
+                }
+            }.showHome("Switch Steam to this game?", palette)
     }
 
     private fun confirmSteamClient() {

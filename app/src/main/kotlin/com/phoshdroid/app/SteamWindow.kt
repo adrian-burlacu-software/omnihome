@@ -34,6 +34,10 @@ internal object SteamWindow {
     enum class Phase(val wire: String, val message: String, val reveal: Boolean = false) {
         STARTING("starting", "Preparing the 720p display…"),
         WAITING("waiting", "Waiting for Steam to open the game…"),
+        OPTION("option", "Using the existing Steam launch option…"),
+        STANDARD("standard", "Starting the game with GE-Proton…"),
+        COMPAT("compat", "Starting GE-Proton with the portable file reader…"),
+        PROFILE("profile", "Starting The Witcher 3 in DirectX 12…"),
         PROMPT("prompt", "Steam needs your attention", true),
         RUNNING("running", "Playing", true),
         TRANSITION("transition", "Waiting for the next window…"),
@@ -65,7 +69,7 @@ internal object SteamWindow {
         76 -> "This game is no longer installed. Refresh your Steam Library."
         77 -> "Steam is already in use. Exit Steam in Desktop or finish the other game first."
         78 -> "The private game display could not start. Try opening the game in Desktop."
-        79 -> "Steam did not open a game window in time. Check the game in Desktop."
-        else -> "Steam could not start or keep the game running. Check its compatibility settings in Desktop."
+        79 -> "No game window appeared. Retry and choose Show Steam to check for a prompt."
+        else -> "Steam or the game exited unexpectedly. Retry or change launch settings."
     }
 }

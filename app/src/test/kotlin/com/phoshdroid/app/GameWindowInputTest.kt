@@ -1,8 +1,11 @@
 package com.phoshdroid.app
 
+import android.view.KeyEvent
+import android.view.MotionEvent
 import dev.omalauncher.wayland.BTN_LEFT
 import dev.omalauncher.wayland.BTN_RIGHT
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -12,6 +15,69 @@ class GameWindowInputTest {
         move = { x, y -> events += "at $x,$y" },
         button = { code, down -> events += "$code $down" },
     )
+
+    @Test fun `a Steam prompt accepts text and drops its editor as soon as the game takes over`() {
+        val prompt = GameInputMode.HIDDEN.display(visible = true, playing = false)
+        assertTrue(prompt.editor)
+        assertFalse(prompt.rawKeys)
+        assertEquals(prompt, prompt.keyboard(visible = false))
+        val playing = prompt.display(visible = true, playing = true)
+        assertEquals(GameInputMode.PLAY, playing)
+        assertFalse(playing.editor)
+        assertTrue(playing.rawKeys)
+        assertEquals(playing, playing.keyboard(visible = true))
+        assertEquals(prompt, playing.display(visible = true, playing = false))
+    }
+
+    @Test fun `manual keyboard survives opening animation and restores raw keys on dismissal`() {
+        val request = GameInputMode.REQUESTED.keyboard(visible = false)
+        assertTrue(request.editor)
+        assertTrue(request.rawKeys)
+        val typing = request.keyboard(visible = true)
+        assertEquals(GameInputMode.TYPING, typing)
+        assertFalse(typing.rawKeys)
+        assertEquals(typing, typing.display(visible = true, playing = true))
+        assertEquals(GameInputMode.PLAY, typing.keyboard(visible = false))
+        for (mode in GameInputMode.entries) {
+            val hidden = mode.display(visible = false, playing = false)
+            assertFalse(hidden.editor)
+            assertEquals(GameInputMode.PLAY, hidden.display(visible = true, playing = true))
+        }
+    }
+
+    @Test fun `holding plain W produces one press and one release despite Android repeats`() {
+        val keys = ControllerKeys { code, down -> events += "$code $down" }
+        val w = KeyEvent.KEYCODE_W
+        repeat(20) { keys.gameKey(3, w, down = true, repeatCount = it) }
+        keys.gameKey(3, w, down = false, repeatCount = 20)
+        keys.gameKey(3, w, down = false, repeatCount = 0)
+        assertEquals(listOf("$w true", "$w false"), events)
+    }
+
+    @Test fun `disconnect and focus loss release held keyboard keys and ignore stale repeats`() {
+        val keys = ControllerKeys { code, down -> events += "$code $down" }
+        val w = KeyEvent.KEYCODE_W
+        val d = KeyEvent.KEYCODE_D
+        keys.gameKey(2, w, down = true, repeatCount = 0)
+        keys.gameKey(5, d, down = true, repeatCount = 0)
+        keys.release(2)
+        keys.gameKey(2, w, down = true, repeatCount = 4)
+        keys.release()
+        keys.gameKey(5, d, down = true, repeatCount = 3)
+        keys.gameKey(5, d, down = false, repeatCount = 0)
+        assertEquals(listOf("$w true", "$d true", "$w false", "$d false"), events)
+    }
+
+    @Test fun `a controller and keyboard can hold W independently`() {
+        val keys = ControllerKeys { code, down -> events += "$code $down" }
+        val w = KeyEvent.KEYCODE_W
+        keys.gameKey(1, w, down = true, repeatCount = 0)
+        ControllerLayout.WASD.axes(keys, 2) { if (it == MotionEvent.AXIS_Y) -1f else 0f }
+        keys.gameKey(1, w, down = false, repeatCount = 0)
+        assertEquals(listOf("$w true"), events)
+        keys.release(2)
+        assertEquals(listOf("$w true", "$w false"), events)
+    }
 
     @Test fun `the first pad click aims at the centre of a single scale 720p screen`() {
         assertEquals(1280, gameOutput.widthPx)

@@ -159,6 +159,7 @@ internal object HomeLibrary {
     }
 
     fun control(files: File, request: SteamControl) = publish(files, "steam-control", request.wire)
+    fun steamInstance(files: File) = readRuntime(files, ".omdroid-steam-instance", 32)
     fun receipt(files: File) = readRuntime(files, "steam-control-result", 128)
 
     @Synchronized private fun publish(files: File, name: String, id: String): Boolean {

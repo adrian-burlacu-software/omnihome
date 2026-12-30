@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -148,9 +149,25 @@ def close_game(watch):
     # newly focused launcher, sign-in or save dialog needs the user's input.
     for key, window in (steam_windows._clients() or {}).items():
         if (key in watch.presented and window.get("focusHistoryID") == 0
-                and window.get("visible") and not steam_windows._prompt(window)):
+                and window.get("visible") and not steam_windows._prompt(window, contained=True)):
             close_window(window)
             return
+
+
+def launch_progress(runtime):
+    # The managed Proton tool can confirm launch before a window is mapped.
+    # This signal must never count as a game frame or hide an interactive prompt.
+    try:
+        fd = os.open(runtime / "steam-compat", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return "waiting"
+            mode = stream.read(12)
+        if mode in (b"profile", b"compat", b"standard", b"option"):
+            return mode.decode("ascii")
+    except OSError:
+        pass
+    return "waiting"
 
 
 def monitor(runtime, compositor, client, watch):
@@ -174,9 +191,10 @@ def monitor(runtime, compositor, client, watch):
                 break
             if phase == "prompt":
                 started = now  # Sign-in and Steam Guard have no countdown.
-            if phase != prior:
-                publish(status, phase)
-                prior = phase
+            message = launch_progress(runtime) if phase == "waiting" else phase
+            if message != prior:
+                publish(status, message)
+                prior = message
             if steam_arm64.regular(close):
                 close.unlink()
                 if not watch.running:
@@ -271,7 +289,7 @@ def powder(runtime, compositor, renderer):
         return FAILED
 
 
-def launch(runtime, root, appid, cap, hud):
+def launch(runtime, root, appid, cap, hud, mode="auto"):
     status = runtime / "steam-contained"
     parent = os.environ["WAYLAND_DISPLAY"]
     if not re.fullmatch(r"wayland-[0-9]{1,3}", parent) or not (runtime / parent).is_socket():
@@ -304,13 +322,15 @@ def launch(runtime, root, appid, cap, hud):
             publish(status, "waiting")
             if appid == "powder":
                 return powder(runtime, compositor, cap)
-            publish(profile, f"{appid}:{cap}:{hud}")
-            watch = steam_windows.Watch(appid)
+            suffix = "" if mode == "auto" else ":" + mode
+            publish(profile, f"{appid}:{cap}:{hud}{suffix}")
+            watch = steam_windows.Watch(appid, contained=True)
             client = Client(root, appid)
             client.start()
             return monitor(runtime, compositor, client, watch)
         finally:
             profile.unlink(missing_ok=True)
+            (runtime / "steam-compat").unlink(missing_ok=True)
             # This PRoot tree belongs only to this document. Never look up
             # other compositors by name, PID file, or another runtime folder.
             if compositor.poll() is None:
@@ -332,7 +352,8 @@ def main(args):
             return 0
         if len(args) == 3 and args[0] == "powder" and args[1] in steam_play.RENDERERS and args[2] == "off":
             return launch(RUNTIME, None, *args)
-        if (len(args) != 3 or not re.fullmatch(r"[1-9][0-9]{0,9}", args[0]) or int(args[0]) > 0xffffffff
+        if (len(args) not in (3, 4) or (len(args) == 4 and args[3] not in ("standard", "portable", "wayland"))
+                or not re.fullmatch(r"[1-9][0-9]{0,9}", args[0]) or int(args[0]) > 0xffffffff
                 or args[1] not in ("auto", "30", "60") or args[2] not in ("hud", "off")):
             return MISSING
         root = steam_arm64.destination()

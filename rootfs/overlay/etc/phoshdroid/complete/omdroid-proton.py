@@ -7,7 +7,7 @@ import stat
 import sys
 
 
-def apply_profile(env):
+def read_profile(env):
     # Steam may already have been running before the user tapped Play.
     # Only read this session's short record for this specific game.
     runtime = Path(env.get("XDG_RUNTIME_DIR", ""))
@@ -24,11 +24,20 @@ def apply_profile(env):
             os.close(fd)
     except OSError:
         return
-    match = re.fullmatch(rb"([1-9][0-9]{0,9}):(auto|30|60):(hud|off)", raw)
+    match = re.fullmatch(rb"([1-9][0-9]{0,9}):(auto|30|60):(hud|off)(?::(standard|portable|wayland))?", raw)
     if not match or match[1].decode() != appid:
+        return
+    return match
+
+
+def apply_profile(env):
+    match = read_profile(env)
+    if not match:
         return
     if match[2] != b"auto":
         env.setdefault("DXVK_FRAME_RATE", match[2].decode())
+        if env.get("OMDROID_GAME_WINDOW") == "1":
+            env.setdefault("VKD3D_FRAME_RATE", match[2].decode())
     if match[3] == b"hud":
         env.setdefault("DXVK_HUD", "devinfo,fps,frametimes,compiler")
 
@@ -57,9 +66,29 @@ def game_environment(source):
     return env
 
 
+def launch(tool, args, source):
+    env = game_environment(source)
+    match = read_profile(env) if env.get("OMDROID_GAME_WINDOW") == "1" else None
+    if match:
+        # Installed wrappers live outside the overlay. Load the current
+        # reviewed profiles from the APK, never from the game directory.
+        sys.path.insert(0, "/etc/phoshdroid/complete")
+        try:
+            import steam_compat
+            mode = (match[4] or b"auto").decode()
+            command, settings, cwd, phase = steam_compat.prepare(tool, args, env, mode)
+            if cwd is not None:
+                os.chdir(cwd)
+            args, env = command, settings
+            if phase:
+                steam_compat.report(phase)
+        except (ImportError, OSError, ValueError, RuntimeError):
+            pass  # Older overlays and unrecognised builds keep Steam's own route.
+    proton = str(tool / "runtime/proton")
+    os.execve(proton, [proton, *args], env)
+
+
 if __name__ == "__main__":
     if not os.getenv("STEAM_COMPAT_DATA_PATH") or not os.getenv("STEAM_COMPAT_CLIENT_INSTALL_PATH"):
         sys.exit("Select Omdroid GE-Proton in the game’s Steam Compatibility settings.")
-    # Steam owns the prefix, working directory, game command line and session.
-    proton = str(Path(__file__).resolve().parent / "runtime/proton")
-    os.execve(proton, [proton, *sys.argv[1:]], game_environment(os.environ))
+    launch(Path(__file__).resolve().parent, sys.argv[1:], os.environ)

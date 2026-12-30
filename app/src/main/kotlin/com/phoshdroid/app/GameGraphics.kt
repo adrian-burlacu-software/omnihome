@@ -15,6 +15,20 @@ import com.phoshdroid.app.DirectGame.Graphics
 internal object GameGraphics {
     private fun prefs(context: Context) = context.getSharedPreferences("steam-graphics", Context.MODE_PRIVATE)
 
+    enum class Compatibility(val wire: String, val label: String) {
+        AUTO("auto", "Automatic · use matching game fixes"),
+        STANDARD("standard", "Standard · skip Home fixes"),
+        PORTABLE("portable", "Portable file reader"),
+        WAYLAND("wayland", "Portable file reader + Wayland");
+
+        companion object {
+            fun saved(raw: String?) = entries.firstOrNull { it.wire == raw } ?: AUTO
+        }
+    }
+
+    fun compatibility(context: Context, id: String) =
+        Compatibility.saved(prefs(context).getString("compat/$id", null))
+
     fun read(context: Context, id: String): Graphics {
         val prefs = prefs(context)
         return Graphics(prefs.getString("cap/$id", null)?.takeIf { it in Graphics.caps } ?: "auto",
@@ -44,18 +58,28 @@ internal object GameGraphics {
         for ((index, cap) in Graphics.caps.withIndex()) {
             caps.addView(RadioButton(context).apply {
                 this.id = index + 1
-                text = if (cap == "auto") "Game default" else "$cap FPS"
+                text = if (cap == "auto") "Automatic" else "$cap FPS"
                 setTextColor(colors.foreground)
                 minHeight = pad * 3
             })
         }
         caps.check(Graphics.caps.indexOf(saved.cap) + 1)
         val hud = CheckBox(context).apply {
-            text = "Show GPU, FPS and frame times"
+            text = "Show GPU, FPS and frame times in DXVK"
             setTextColor(colors.foreground)
             isChecked = saved.hud
             minHeight = pad * 3
         }
+        val modes = RadioGroup(context)
+        for (option in Compatibility.entries) {
+            modes.addView(RadioButton(context).apply {
+                this.id = option.ordinal + 100
+                text = option.label
+                setTextColor(colors.foreground)
+                minHeight = pad * 3
+            })
+        }
+        modes.check(compatibility(context, id).ordinal + 100)
         val scaling = upscaling(context, id)
         val apex = CheckBox(context).apply {
             text = "Apex SR 2 · Spatial"
@@ -99,14 +123,27 @@ internal object GameGraphics {
             })
             if (!showDxvk) return@apply
             addView(TextView(context).apply {
-                text = "DXVK frame limit"
+                text = "Windows launch · next Play"
+                setTextColor(colors.accent)
+            })
+            addView(modes)
+            addView(TextView(context).apply {
+                text = "Requires Omdroid GE-Proton ARM64 selected in Steam and Adreno graphics. " +
+                    "Try the portable reader if startup stalls, or Wayland for display issues. " +
+                    "Steam launch options still apply." +
+                    if (id == "292030") "\n\nAutomatic starts the matching Witcher 3 build in DirectX 12 " +
+                        "with a 60 FPS limit. An existing Steam launcher takes priority." else ""
+                setTextColor(colors.foreground)
+                setPadding(0, 0, 0, pad)
+            })
+            addView(TextView(context).apply {
+                text = "DXVK and DirectX 12 frame limit"
                 setTextColor(colors.accent)
             })
             addView(caps)
             addView(hud)
             addView(TextView(context).apply {
-                text = "Applies on the next Play with Omdroid GE-Proton and DXVK. " +
-                    "Steam launch options take priority. Software rendering uses WineD3D."
+                text = "Applies on the next Play with Omdroid GE-Proton. Software rendering uses WineD3D."
                 setTextColor(colors.foreground)
             })
         }
@@ -116,6 +153,7 @@ internal object GameGraphics {
             .setPositiveButton("Save") { _, _ ->
                 prefs(context).edit {
                     if (showDxvk) {
+                        putString("compat/$id", Compatibility.entries[modes.checkedRadioButtonId - 100].wire)
                         putString("cap/$id", Graphics.caps[caps.checkedRadioButtonId - 1])
                         putBoolean("hud/$id", hud.isChecked)
                     }

@@ -181,8 +181,8 @@ checks the numeric profile and exact revision when forwarding the command.
 **Home Preview 11.7 native requests.** After a foreground sync with a
 running client, an explicit Android tap can publish a separate private
 `steam-control` file by atomic rename. The wire format is 32 random lowercase
-hex digits, one space, and exactly one of `pause`, `resume` or
-`install:<appid>:<revision>`. There is no launch intent for these requests.
+hex digits, one space, and exactly one of `pause`, `resume`,
+`install:<appid>:<revision>` or `exit:<instance>`. There is no launch intent for these requests.
 The Home watcher only invokes the fixed `complete/steam_control.py` helper.
 It claims the request by rename under a nonblocking lock and reads at most
 96 bytes, rejecting links and nonregular files. It requires a managed client,
@@ -197,9 +197,19 @@ second invocation with fixed arguments only, without retries or bootstrap.
   rejects a title already in active or stalled setup, including one queued
   between the Android review and the final tap. A title is never a licence.
   Steam alone decides eligibility and handles any additional prompts.
+- A new Desktop client publishes a random 32-character lowercase hex
+  `.omdroid-steam-instance` until the managed client exits. The foreground
+  Play action checks the current shelf and instance before offering **Exit
+  Steam and play**. Only a confirmation can request `-shutdown`. The guest
+  rechecks the instance, display lock, client, window list, active setup
+  and transfers. A game window, unreadable window identity, Steam prompt
+  or ambiguous transfer blocks the switch. A positive exit receipt also
+  requires observing the client lock released within 12 seconds. Android
+  waits up to 25 seconds, then revalidates the selected title before Play.
+  Cancellation stops the wait. It cannot recall a request already sent.
 - `steam-control-result` contains only the request `tag` and boolean `sent`.
   A matching positive receipt means the forwarding invocation returned zero.
-  It cannot change game state. Android stops waiting after 22 seconds and
+  For queue actions Android stops waiting after 22 seconds and
   never replays commands. A command receipt does not confirm a transfer.
   Per-game pause, resume, queue ordering and alternative install destinations
   remain in Steam.
@@ -391,7 +401,7 @@ guest home as existing windows, Desktop, Agent and Terminal. A reset must
 wait for the last client to exit. The desktop remains available from Home and
 from each eligible app’s long-press menu.
 
-### Steam game documents in Home Preview 11.11
+### Steam game documents in Home Preview 11.13
 
 Each managed game uses a private `omdroid://window` document with one
 encoded `steam:<appid>` segment. Pinned tiles and the Library use the same
@@ -402,11 +412,15 @@ and resizes. The Android renderer fits it to the surface and applies optional
 Apex SR 2 spatial upscaling. Pointer hit testing uses the same viewport.
 The game seat advertises keyboard and pointer. Android translates taps and
 drags to mouse events and sends motion immediately after pointer entry.
-Ordinary app seats retain direct Wayland touch.
+During gameplay, Android forwards mapped hardware keys before the input
+method and tracks holds together with controller buttons. Steam prompts
+support text input. The user can explicitly request the keyboard during
+play. Ordinary app seats retain direct Wayland touch.
 
 The host runs `dbus-run-session -- /usr/bin/python3 /etc/phoshdroid/complete/steam_contained.py`
-with three arguments, either `<appid> <auto|30|60> <off|hud>` or
-`powder <auto|software|opengles2> off`. It sets `OMDROID_GAME_WINDOW=1`,
+with `<appid> <auto|30|60> <off|hud> [standard|portable|wayland]` or
+`powder <auto|software|opengles2> off`. Omitting the fourth argument
+selects automatic profiles. It sets `OMDROID_GAME_WINDOW=1`,
 `WAYLAND_DISPLAY=wayland-0` and `XDG_RUNTIME_DIR=/run/user/1000`. Each
 private runtime supplies its own `tmp` directory for `/tmp` and `/dev/shm`.
 The guest starts Hyprland with `steam_contained.lua` and no desktop shell.
@@ -417,17 +431,34 @@ For managed titles the guest rechecks the app ID, complete manifest and
 managed Steam installation. A private session holds an exclusive display
 lock. Desktop requests take a shared lock and cannot forward to a private
 client. A busy client stays on its original display. The private profile
-file uses the same DXVK record as Desktop. Powder uses the reviewed Box64
-installer, its own file lock and its existing working directory.
+file extends Desktop's DXVK record with the optional fourth argument
+after a colon. The managed GE-Proton entry point also applies explicit
+frame limits to VKD3D. It checks the Steam ID, matching private display,
+installed tool and bounded profile before applying any per-game fix.
+`steam-compat` is the wrapper's progress marker for the supervisor.
+The wrapper never selects a compatibility tool or changes Steam properties.
+Powder uses the reviewed Box64 installer, its own file lock and its
+existing working directory.
 
 The guest atomically replaces `steam-contained` in the private runtime with
-one of `starting`, `waiting`, `prompt`, `running`, `transition` or `closing`.
-Home reveals the first drawn frame only in `prompt` or `running`. The host
+one of `starting`, `waiting`, `standard`, `compat`, `profile`, `option`,
+`prompt`, `running`, `transition` or `closing`. The four additional startup
+values identify standard GE-Proton, an opt-in portable reader, the
+matching Witcher 3 profile or the earlier tablet launch option. None
+counts as a running game. Automatic reveal occurs only in `prompt` or
+`running`. **Show Steam** can temporarily uncover the existing private
+surface while waiting or switching windows. A named prompt appears
+immediately. A generic Steam window appears after 40 seconds if still in
+front during startup. A candidate must persist for 1.5 seconds and gain
+focus before the supervisor records gameplay. A confirmed game's normal
+exit grace is 8 seconds, extended to at most 120 seconds when the same
+process still carries the game ID and could be remapping its window. The host
 creates an empty `steam-close` file to request cancellation or a normal
 window close. The supervisor leaves save and Steam prompts interactive
 and requests Steam shutdown once the game exits. Exit 0 ends the task.
 Exit 76 means missing install, 77 busy, 78 display failure, 79 timeout and
-80 launch failure. The service removes this runtime on exit. Steam data,
+80 launch failure. The service removes this runtime on exit. Retry requires
+a failed, stopped attempt and gets a fresh runtime in the same document. Steam data,
 game files and the Linux account are shared across sessions.
 
 ### Web links in the Android Home preview
