@@ -170,7 +170,7 @@ print(env.DISPLAY .. "|" .. env.PHOSHDROID_XDISPLAY)
         self.run_migration()
         self.assertEqual(":7|:0", reload(":2"))
 
-    def test_startup_runs_migration_before_ui_and_keeps_outer_display_for_helpers(self):
+    def test_startup_runs_migration_before_ui_and_leaves_the_caller_display_alone(self):
         start = (OVERLAY / "start.sh").read_text()
         preflight = OVERLAY / "bin/omdroid-preflight.py"
         migration = start.index('python3 /etc/phoshdroid/bin/omdroid-preflight.py')
@@ -187,9 +187,8 @@ print(env.DISPLAY .. "|" .. env.PHOSHDROID_XDISPLAY)
                                          env=os.environ | {"DISPLAY": ":0", "HOME": str(self.root)}, text=True)
         self.assertIn("display=:0", result)
         self.assertEqual(CONFIG.replace(STOCK, b""), self.config.read_bytes())
-        self.assertIn('export DISPLAY=:0', start)
-        self.assertIn('fit-x11.py "$DISPLAY"', start)
-        self.assertIn('export PHOSHDROID_XDISPLAY="$DISPLAY"', start)
+        # No outer X display any more: the session's only X server is Hyprland's XWayland.
+        self.assertNotIn('export DISPLAY=:0', start)
 
 
 if __name__ == "__main__":

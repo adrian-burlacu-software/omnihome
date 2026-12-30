@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Run Omdroid pre-cage guest setup checks in a single Python process.
+"""Run Omdroid pre-Hyprland guest setup checks in a single Python process.
 
 Running omdroid-net-prep, omdroid-migrate-xwayland, and omdroid-session-portals
 as three separate python3 invocations costs three PRoot interpreter startups on
-the critical path before cage/Hyprland launches. This entrypoint executes the
+the critical path before Hyprland launches. This entrypoint executes the
 exact same helpers in one process while preserving each standalone script and
 non-fatal logging semantics.
 """

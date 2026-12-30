@@ -119,14 +119,14 @@ class GuestOverlayTest {
     @Test
     fun `leaves an identical file alone`() {
         val content = "print('fit')\n".toByteArray()
-        val target = File(guestRoot, "etc/phoshdroid/fit-x11.py").apply {
+        val target = File(guestRoot, "etc/phoshdroid/omarchy-watch.py").apply {
             parentFile!!.mkdirs()
             writeBytes(content)
             setExecutable(true)
             setLastModified(1_700_000_000_000L)
         }
 
-        val changed = GuestOverlay.sync(mapOf("etc/phoshdroid/fit-x11.py" to content), guestRoot)
+        val changed = GuestOverlay.sync(mapOf("etc/phoshdroid/omarchy-watch.py" to content), guestRoot)
 
         assertTrue(changed.isEmpty())
         assertEquals(1_700_000_000_000L, target.lastModified())
@@ -154,17 +154,15 @@ class GuestOverlayTest {
         GuestOverlay.sync(
             mapOf(
                 "etc/phoshdroid/start.sh" to "#!/bin/sh\n".toByteArray(),
-                "etc/phoshdroid/fit-x11.py" to "print(1)\n".toByteArray(),
+                "etc/phoshdroid/omarchy-watch.py" to "print(1)\n".toByteArray(),
                 "etc/phoshdroid/ai/bin/vulkan_tf" to byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()),
-                "etc/phoshdroid/bin/omdroid-ime-type" to byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()),
             ),
             guestRoot,
         )
 
         assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/start.sh")))
-        assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/fit-x11.py")))
+        assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/omarchy-watch.py")))
         assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/ai/bin/vulkan_tf")))
-        assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/bin/omdroid-ime-type")))
     }
 
     @Test

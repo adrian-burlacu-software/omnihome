@@ -1,6 +1,5 @@
 package com.phoshdroid.app.androidapps
 
-import com.phoshdroid.app.LauncherActivity
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -154,12 +153,5 @@ class AndroidAppIndexTest {
         } finally {
             box.deleteRecursively()
         }
-    }
-
-    @Test
-    fun `the special-keys bar has SUPER`() {
-        assertTrue(LauncherActivity.OMNIHOME_EXTRA_KEYS.contains("{key: 'META', display: 'SUPER'}"))
-        assertFalse(LauncherActivity.OMNIHOME_EXTRA_KEYS.contains("PREFERENCES"))
-        assertFalse(LauncherActivity.OMNIHOME_EXTRA_KEYS.contains("KEYBOARD"))
     }
 }

@@ -15,8 +15,9 @@
 // The session starts with the desktop, before there is anything to show it on: the compositor
 // must draw for the desktop to come up at all. Until a surface is attached the newest frame is
 // kept, and shown the moment one is. Fences go both ways as sync_files attached to the message; a
-// buffer is lent again only after Android hands it back (ASurfaceTransaction_setBufferWithRelease,
-// Android 16+). Frames are lent on the display's vsync (AChoreographer), at most two in flight.
+// buffer is lent again only after Android hands it back: its own release callback on Android 16+
+// (ASurfaceTransaction_setBufferWithRelease), else the previous buffer's release fence when the
+// next frame's transaction completes (ASurfaceTransactionStats_getPreviousReleaseFenceFd). Frames are lent on the display's vsync (AChoreographer), at most two in flight.
 // Android takes one buffer per vsync and drops all but the newest of those that came since, so a
 // frame goes to Android only once the one before it is taken (its commit callback); one that is
 // done sooner waits for that, and then shows a vsync later instead of being dropped.
@@ -80,7 +81,9 @@ struct buffer { AHardwareBuffer *ahb; int state; int release_fd; int64_t request
 struct mailbox { pthread_mutex_t mu; int fd; int dead; };
 enum { EV_RELEASED = 1, EV_COMPLETED, EV_STOP, EV_ATTACH, EV_DETACH, EV_COMMITTED, EV_TOUCH_DOWN };
 struct event { int type, idx, fd; int64_t t_ns; void *ptr; };
-struct callback_ctx { struct mailbox *box; int idx; uint32_t gen; };
+// prev, prev_gen: before Android 16, the buffer this transaction takes off the screen (or -1), and
+// its showing, released from on_complete.
+struct callback_ctx { struct mailbox *box; int idx; uint32_t gen; int prev; uint32_t prev_gen; };
 
 struct session {
     ANativeWindow *window;
@@ -114,6 +117,8 @@ struct session {
 };
 
 static set_buffer_with_release_fn set_buffer_with_release;
+// This session's: Android 16's call, or NULL for the older way (also forced, for testing it).
+static set_buffer_with_release_fn with_release;
 static pthread_mutex_t conn_mu = PTHREAD_MUTEX_INITIALIZER; // s->conn, for the input senders
 static pthread_mutex_t status_mu = PTHREAD_MUTEX_INITIALIZER;
 static char status_text[512] = "Not started.";
@@ -164,9 +169,19 @@ static void on_commit(void *context, ASurfaceTransactionStats *stats) {
     free(c);
 }
 
-// Android: the transaction that showed buffer idx was presented (any thread).
+// Android: the transaction that showed buffer idx was presented (any thread). Before Android 16
+// it also hands back the buffer it replaced, with that buffer's release fence.
 static void on_complete(void *context, ASurfaceTransactionStats *stats) {
     struct callback_ctx *c = context;
+    if (c->prev >= 0) {
+        // Asked of the transaction's own surface control: one it does not hold aborts the app.
+        ASurfaceControl **list = NULL;
+        size_t n = 0;
+        ASurfaceTransactionStats_getASurfaceControls(stats, &list, &n);
+        int fd = n > 0 ? ASurfaceTransactionStats_getPreviousReleaseFenceFd(stats, list[0]) : -1;
+        if (list) ASurfaceTransactionStats_releaseASurfaceControls(list);
+        post(c->box, (struct event){EV_RELEASED, c->prev, fd, c->prev_gen, NULL});
+    }
     post(c->box, (struct event){EV_COMPLETED, c->idx, -1, ASurfaceTransactionStats_getLatchTime(stats), NULL});
     free(c);
 }
@@ -299,10 +314,20 @@ static void show(struct session *s, int idx, int acquire_fd) {
     ASurfaceTransaction *t = ASurfaceTransaction_create();
     struct callback_ctx *rel = malloc(sizeof *rel), *done = malloc(sizeof *done), *commit = malloc(sizeof *commit);
     b->shows++;
-    *rel = (struct callback_ctx){s->box, idx, b->shows};
-    *done = (struct callback_ctx){s->box, idx, b->shows};
-    *commit = (struct callback_ctx){s->box, idx, b->shows};
-    set_buffer_with_release(t, s->sc, b->ahb, acquire_fd, rel, on_release);
+    *rel = (struct callback_ctx){s->box, idx, b->shows, -1, 0};
+    *done = (struct callback_ctx){s->box, idx, b->shows, -1, 0};
+    *commit = (struct callback_ctx){s->box, idx, b->shows, -1, 0};
+    if (with_release) {
+        with_release(t, s->sc, b->ahb, acquire_fd, rel, on_release);
+    } else {
+        // Before Android 16: the frame on screen comes back when this one has replaced it.
+        free(rel);
+        ASurfaceTransaction_setBuffer(t, s->sc, b->ahb, acquire_fd);
+        if (s->front >= 0 && s->front != idx) {
+            done->prev = s->front;
+            done->prev_gen = s->buf[s->front].shows;
+        }
+    }
     ASurfaceTransaction_setVisibility(t, s->sc, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
     ASurfaceTransaction_setCrop(t, s->sc, &(ARect){0, 0, s->width, s->height});
     if (s->shown_width != s->width || s->shown_height != s->height)
@@ -442,6 +467,16 @@ static void detach(struct session *s) {
         s->kept = s->front;
         s->kept_fd = -1; // drawn long ago
     }
+    // Before Android 16 nothing hands back what the old surface still held (no frame replaces it
+    // there): it is ours again, and a late release of it is stale (a new showing).
+    if (!with_release) {
+        for (int i = 0; i < NBUF; i++) {
+            if (s->buf[i].state == QUEUED) {
+                s->buf[i].state = FREE;
+                s->buf[i].shows++;
+            }
+        }
+    }
     s->front = -1;
     ASurfaceTransaction *t = ASurfaceTransaction_create();
     ASurfaceTransaction_reparent(t, s->sc, NULL);
@@ -575,13 +610,14 @@ static void destroy(struct session *s) {
 
 #define JNI(name) Java_com_phoshdroid_app_direct_DirectDisplay_##name
 
-JNIEXPORT jstring JNICALL JNI(nativeStart)(JNIEnv *env, jclass cls, jint width, jint height, jint divisor, jstring jpath) {
+JNIEXPORT jstring JNICALL JNI(nativeStart)(JNIEnv *env, jclass cls, jint width, jint height, jint divisor, jboolean legacy, jstring jpath) {
     if (current) return (*env)->NewStringUTF(env, "a direct display session is already running"); // stop it first
+    // Android 16+ hands each buffer back itself; before it, show() asks for the replaced one.
     if (!set_buffer_with_release) {
         void *lib = dlopen("libandroid.so", RTLD_NOW);
         if (lib) set_buffer_with_release = (set_buffer_with_release_fn) dlsym(lib, "ASurfaceTransaction_setBufferWithRelease");
     }
-    if (!set_buffer_with_release) return (*env)->NewStringUTF(env, "direct display needs Android 16 or later");
+    with_release = legacy ? NULL : set_buffer_with_release;
     struct session *s = calloc(1, sizeof *s);
     s->listener = s->conn = s->dirfd = s->wake[0] = s->wake[1] = -1;
     s->kept = s->kept_fd = s->front = s->held = s->held_fd = -1;

@@ -1,12 +1,8 @@
 #!/bin/bash
 # Omarchy guest session. Runs as uid 1000 inside proot: no root prep here.
-# Order: cage (nested Wayland parent over Xlorie) -> Hyprland -> Omarchy shell
-# (started by the Hyprland lua config when OMARCHY_PROOT is set).
-#
-# cage/wlroots is the parent because its X11 backend presents through the X
-# Present extension (fd-passing SHM); the weston pixman x11 backend hard-requires
-# SysV SHM, which the Android app sandbox blocks (shmget -> ENOSYS), so it dies
-# with "x11shm: failed to allocate SHM segment".
+# Order: Hyprland, drawing straight into Android's display buffers (direct display,
+# lib-direct/README.md) -> Omarchy shell (started by the Hyprland lua config when
+# OMARCHY_PROOT is set).
 exec > /tmp/omarchy-session.log 2>&1
 # Bash supplies this timestamp without starting a process for every trace line.
 PS4='+ ${EPOCHREALTIME} '
@@ -29,10 +25,10 @@ export LANG=C.UTF-8 LC_ALL=C.UTF-8
 export UV_LINK_MODE=copy
 bash /etc/phoshdroid/complete/omdroid-bwrap.sh
 
-# Geometry arrives from the host as OMARCHY_OUTPUT_*; the Xlorie variables are
-# the fallback for a manual launch from a shell.
-: "${OMARCHY_OUTPUT_WIDTH:=${XLORIE_WIDTH:-1080}}"
-: "${OMARCHY_OUTPUT_HEIGHT:=${XLORIE_HEIGHT:-2004}}"
+# Geometry arrives from the host as OMARCHY_OUTPUT_*; the defaults are for a manual
+# launch from a shell.
+: "${OMARCHY_OUTPUT_WIDTH:=1080}"
+: "${OMARCHY_OUTPUT_HEIGHT:=2004}"
 : "${OMARCHY_REFRESH_MHZ:=120000}"
 : "${OMARCHY_SCALE:=2}"
 export OMARCHY_OUTPUT_WIDTH OMARCHY_OUTPUT_HEIGHT OMARCHY_REFRESH_MHZ OMARCHY_SCALE
@@ -60,19 +56,17 @@ fi
 # /etc/phoshdroid/lib comes first: it holds the APK-synced aquamarine with touch
 # (libaquamarine.so.15, see lib/README.md), which wins over the image copy below.
 export LD_LIBRARY_PATH=/etc/phoshdroid/lib:/opt/omarchy-android/mesa/root/usr/lib:/opt/omarchy-android/aquamarine/lib
-# Omnihome direct display (Settings > Direct display, experimental): the app lends Hyprland
-# Android's own display buffers over this socket, so Hyprland runs without cage and X11, on the
-# aquamarine in lib-direct/ (its README). Without the app's request, or without that library, the
-# session is exactly as before. The app falls back to X11 itself when no frame arrives.
-if [ -n "${OMNIHOME_DIRECT_DISPLAY:-}" ] && [ -f /etc/phoshdroid/lib-direct/libaquamarine.so.15 ]; then
-    export OMNIHOME_DISPLAY_PATH=direct
-    export AQ_ANDROID_DISPLAY="$OMNIHOME_DIRECT_DISPLAY" AQ_ANDROID_DISPLAY_WAIT=30
-    export LD_LIBRARY_PATH="/etc/phoshdroid/lib-direct:$LD_LIBRARY_PATH"
-    echo "display: direct, $AQ_ANDROID_DISPLAY"
-else
-    export OMNIHOME_DISPLAY_PATH=x11
-    [ -n "${OMNIHOME_DIRECT_DISPLAY:-}" ] && echo "display: direct asked for, but lib-direct is missing: x11"
+# Omnihome direct display: the app lends Hyprland Android's own display buffers over this
+# socket, and Hyprland draws into them on the aquamarine in lib-direct/ (its README). Both
+# ship with the APK; without either there is nothing to draw on.
+if [ -z "${OMNIHOME_DIRECT_DISPLAY:-}" ] || [ ! -f /etc/phoshdroid/lib-direct/libaquamarine.so.15 ]; then
+    echo "display: no direct display (socket '${OMNIHOME_DIRECT_DISPLAY:-}', lib-direct present: $([ -f /etc/phoshdroid/lib-direct/libaquamarine.so.15 ] && echo yes || echo no)); cannot start"
+    exit 1
 fi
+export OMNIHOME_DISPLAY_PATH=direct
+export AQ_ANDROID_DISPLAY="$OMNIHOME_DIRECT_DISPLAY" AQ_ANDROID_DISPLAY_WAIT=30
+export LD_LIBRARY_PATH="/etc/phoshdroid/lib-direct:$LD_LIBRARY_PATH"
+echo "display: direct, $AQ_ANDROID_DISPLAY"
 
 # The registered graphics package declares its library dependencies. The root
 # broker admits full upgrades only with that package registered; pacman rejects
@@ -136,18 +130,9 @@ export HYPRLAND_EGL_NO_MODIFIERS=1 HYPRLAND_EGL_SURFACELESS=1
 export HYPRLAND_NO_SD_NOTIFY=1 HYPRLAND_NO_SD_VARS=1 HYPRLAND_NO_RT=1
 export QT_QPA_PLATFORM=wayland GDK_BACKEND=wayland SDL_VIDEODRIVER=wayland
 export XWAYLAND_NO_GLAMOR=1
-# Accessibility is the OS-wide text-focus source (docs/omarchy/ime-text-focus-host.md).
-# GTK3, GTK4, Qt and Chromium publish "this object took focus" on the AT-SPI bus,
-# which the compositor never sees, so XWayland applications are covered too. The
-# image links the bridge into gtk3 itself (there is no gtk-3.0/modules/libatk-bridge.so,
-# so GTK_MODULES is not set: gail:atk-bridge would name modules the image does not
-# have). When keyboard_follows_focus is turned off in Settings (OMDROID_TEXT_FOCUS=0),
-# skip accessibility activation and the focus sensors to save memory and D-Bus traffic.
-if [ "${OMDROID_TEXT_FOCUS:-1}" = "0" ]; then
-    unset QT_LINUX_ACCESSIBILITY_ALWAYS_ON ACCESSIBILITY_ENABLED
-else
-    export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 ACCESSIBILITY_ENABLED=1
-fi
+# Omnihome: Android's keyboard comes up only from its button, so nothing watches the
+# desktop's text focus: accessibility stays off, which saves memory and D-Bus traffic.
+unset QT_LINUX_ACCESSIBILITY_ALWAYS_ON ACCESSIBILITY_ENABLED
 # The accessibility bus must activate services without a systemd user manager.
 export ATSPI_DBUS_IMPLEMENTATION=dbus-daemon
 unset VK_ICD_FILENAMES FD_KGSL_ENABLE_DMABUF HYPRLAND_ANDROID_DMABUF \
@@ -186,9 +171,9 @@ case "$OMDROID_GPU" in
 esac
 echo "gpu: mode=$OMDROID_GPU source=$OMDROID_GPU_SOURCE from=$gpu_from"
 # Omnihome direct display: the shell draws on the GPU, through Qt Quick's Vulkan renderer
-# (lib-direct/shell/quickshell). Only Xclipse is tested: its RADV draws the shell where Qt's GL
-# and Vulkan windows stayed black on the X11 path. Other GPUs keep the software renderer.
-if [ "$OMNIHOME_DISPLAY_PATH" = direct ] && [ "$OMDROID_GPU" = xclipse ] && [ -f /etc/phoshdroid/lib-direct/shell/quickshell ]; then
+# (lib-direct/shell/quickshell). Only Xclipse is tested: its RADV draws the shell. Other GPUs
+# keep the software renderer.
+if [ "$OMDROID_GPU" = xclipse ] && [ -f /etc/phoshdroid/lib-direct/shell/quickshell ]; then
     chmod 755 /etc/phoshdroid/lib-direct/shell/quickshell 2>/dev/null
     export OMNIHOME_SHELL_RHI=vulkan
     export PATH="/etc/phoshdroid/lib-direct/shell:$PATH"
@@ -230,8 +215,7 @@ rm -f /run/user/1000/wayland-omarchy /run/user/1000/wayland-omarchy.lock
 # Omnihome: the base image's extraction keeps only the owner's execute bit on
 # the two Xwayland executables (0700). Hyprland looks for an Xwayland that is
 # executable by everyone, finds none, and never starts its own XWayland; X11
-# apps (Chromium and every web app) then fall through to cage's XWayland on
-# :1, which crashes on the Xclipse GPU. Give them their declared mode back.
+# apps then have no display at all. Give them their declared mode back.
 for xw in /usr/bin/Xwayland /usr/local/bin/Xwayland; do
   [ -f "$xw" ] && chmod go+rx "$xw" 2>/dev/null
 done
@@ -257,26 +241,10 @@ bash /etc/phoshdroid/omdroid-backgrounds.sh
 # zero plugins: an empty bar and no wallpaper.
 bash /etc/phoshdroid/omarchy-plugin-index.sh
 
-# cage: one fullscreen kiosk surface on the Xlorie root; pixman renderer because
-# an Android app has no DRM/GBM node, x11 backend because that is what the host
-# display server speaks.
-export DISPLAY=:0
-export WLR_BACKENDS=x11
-export WLR_RENDERER=pixman
-
 # Debug switch: /etc/phoshdroid/trace turns on Hyprland/aquamarine tracing.
 if [ -e /etc/phoshdroid/trace ]; then
     export HYPRLAND_TRACE=1 AQ_TRACE=1
 fi
-
-# Xlorie has no window manager, so the cage x11 window would stay at the wlroots
-# default of 1024x768 in the corner of the screen. This helper resizes it to
-# the X root (each side rounded down to even), publishes /tmp/omarchy-fit for
-# session-child.sh, and follows later root size changes via X11 events. Omnihome: X events
-# wake it at once on any root or window change, so its heartbeat is 30 s, not 0.25 s (issue #10).
-rm -f /tmp/omarchy-fit
-python3 /etc/phoshdroid/fit-x11.py "$DISPLAY" 30 > /tmp/fit-x11.log 2>&1 &
-export PHOSHDROID_FIT_DAEMON=1
 
 # A marker left behind by the previous session would hand the host over early.
 rm -f "$XDG_RUNTIME_DIR/omarchy-ready"
@@ -320,8 +288,6 @@ bash /etc/phoshdroid/complete/omdroid-uwsm.sh
 # Android). Each is a plain bash script that returns within a few seconds and
 # starts any long-running helper in the background itself. A failing hook is
 # logged and never stops the session.
-# The host owns this session endpoint. Start the IME transport without delaying rendering.
-python3 /etc/phoshdroid/complete/omdroid-ime.py --launch &
 # Omnihome: `omarchy update` updates the app, desktop included (omnihome-update-route.sh), and
 # Omarchy's post-update hook does the same where omarchy-update runs in full.
 bash /etc/phoshdroid/complete/omnihome-update-route.sh || echo "omnihome-update-route rc=$?"
@@ -346,75 +312,20 @@ done
 # size change. Logs to /tmp/omarchy-watch.log.
 python3 /etc/phoshdroid/omarchy-watch.py > /tmp/omarchy-watch.log 2>&1 &
 
-# Passive text-focus sensor (docs/omarchy/ime-text-focus.md): binds the input
-# method protocol on the session compositor and writes the text field state the
-# host reads to raise the Android keyboard. The sensor finds the compositor
-# itself (it probes the wayland sockets, since WAYLAND_DISPLAY here names none)
-# and runs under a restart loop, so nothing here blocks the session, and it
-# never grabs the keyboard: typing is untouched.
-if [ "${OMDROID_TEXT_FOCUS:-1}" != "0" ]; then
-    bash /etc/phoshdroid/omdroid-text-focus-run.sh &
-fi
-# Omnihome: Android's Back and Home and the key bar's shortcuts reach the desktop through this
-# helper (omnihome-typer.py); on-screen text goes through the IME transport above.
+# Omnihome: Android's Back and Home, its keyboard's text and the key bar's shortcuts reach the
+# desktop through this helper (omnihome-typer.py).
 bash /etc/phoshdroid/complete/omnihome-typer-run.sh &
 
-# Cursor-shape text-focus sensor (docs/omarchy/ime-text-focus.md): loads the
-# Hyprland plugin that watches wp_cursor_shape_v1, cursor surface SHM buffers,
-# and XWayland XFixes cursor names for I-beam cursors, covering X11 clients
-# that never speak zwp_text_input_v3. Set OMDROID_TEXT_FOCUS_CURSOR=0 in
-# session.env to disable it before load.
-if [ "${OMDROID_TEXT_FOCUS:-1}" != "0" ] && [ "${OMDROID_TEXT_FOCUS_CURSOR:-1}" != "0" ]; then
-    bash /etc/phoshdroid/bin/omdroid-text-focus-cursor-run.sh &
-fi
-
 # monitors.lua forces a mode when these hints are set, but they are predictions
-# from before the surface existed; the X root is the truth and Hyprland follows
-# its parent (cage) on its own. Worse, a forced mode is re-applied by a config
-# reload long after the root changed, which leaves the monitor larger than cage.
-# So the hints do not reach Hyprland (nothing else in the guest reads them).
+# from before the surface existed; the direct display's buffers are the truth
+# (OMNIHOME_DIRECT_SIZE), and a forced mode would be re-applied by a config
+# reload long after a rotation. So the hints do not reach Hyprland (nothing
+# else in the guest reads them).
 unset OMARCHY_OUTPUT_WIDTH OMARCHY_OUTPUT_HEIGHT
 
-# session-child.sh needs the real X display name; pass it in a variable of our
-# own so a stray DISPLAY in the child environment cannot point the one-shot
-# resize at a display that does not exist (that cost a 60 s boot once).
-export PHOSHDROID_XDISPLAY="$DISPLAY"
-
 # No systemd under proot: Hyprland is executed directly, and its own config
-# starts the shell once (flock-guarded) when OMARCHY_PROOT is set. The cage client
-# is a tiny wrapper that waits for the resize above before starting Hyprland.
-#
-# The accessibility bus (docs/omarchy/ime-text-focus-host.md) lives inside the
-# session bus, so it is set up in the same wrapper: the session bus config curates
-# its service directory, which means org.a11y.Bus is only activatable once its
-# service file is there, and the launcher then owns the private a11y bus and the
-# registry. AT-SPI 2.62 rejects the old a11y/screen-reader flags; registering
-# the focus listener enables accessibility, without enabling a screen reader.
-# The text-focus watcher resolves and logs the
-# accessibility address asynchronously; a diagnostic gdbus query must not hold
-# up cage while the accessibility service starts.
+# starts the shell once (flock-guarded) when OMARCHY_PROOT is set.
 # Portal services were already registered by omdroid-preflight.py above.
 exec dbus-run-session \
     --config-file=/home/omarchy/.config/omarchy/proot-session-bus.conf \
-    bash --noprofile --norc -lc '
-        if [ "${OMDROID_TEXT_FOCUS:-1}" != "0" ]; then
-            if [ -f /usr/share/dbus-1/services/org.a11y.Bus.service ]; then
-                install -Dm644 /usr/share/dbus-1/services/org.a11y.Bus.service \
-                    "$HOME/.config/omarchy/dbus-services/org.a11y.Bus.service"
-            else
-                echo "a11y: org.a11y.Bus.service is missing from the image"
-            fi
-            if [ -x /usr/lib/at-spi-bus-launcher ]; then
-                /usr/lib/at-spi-bus-launcher --launch-immediately &
-            else
-                echo "a11y: /usr/lib/at-spi-bus-launcher is missing"
-            fi
-            echo "a11y: session bus $DBUS_SESSION_BUS_ADDRESS"
-            bash /etc/phoshdroid/omdroid-text-focus-a11y-run.sh &
-        else
-            echo "a11y: skipped (OMDROID_TEXT_FOCUS=0)"
-        fi
-        if [ "$OMNIHOME_DISPLAY_PATH" = direct ]; then
-            exec /etc/phoshdroid/session-child.sh
-        fi
-        exec cage -- /etc/phoshdroid/session-child.sh'
+    /etc/phoshdroid/session-child.sh

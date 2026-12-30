@@ -55,45 +55,18 @@ class PhoshdroidPreferences(context: Context) {
         get() = prefs.getBoolean("phantom_limit_fix", true)
         set(value) = prefs.edit().putBoolean("phantom_limit_fix", value).apply()
 
-    /**
-     * Android's status bar and navigation bar stay on screen around the desktop (Termux:X11's
-     * `fullscreen` off). On by default: the phone's clock, notifications and gestures stay Android's.
-     */
-    var androidSystemBars: Boolean
-        get() = prefs.getBoolean(KEY_ANDROID_SYSTEM_BARS, true)
-        set(value) = prefs.edit().putBoolean(KEY_ANDROID_SYSTEM_BARS, value).apply()
-
-    /**
-     * The screen stays on while the desktop is in front (Termux:X11's `keepScreenOn`, the window's
-     * FLAG_KEEP_SCREEN_ON). Off by default: the phone follows Android's screen timeout and locks as
-     * usual. Omnihome Settings > Display and the desktop's Stay awake tile both switch it.
-     */
-    /**
-     * Omnihome: direct display (experimental). Hyprland draws straight into Android's display
-     * buffers, without cage and X11 (direct/DirectDisplayMode.kt). Off by default; the desktop falls
-     * back to X11 by itself when it does not start.
-     */
-    var directDisplay: Boolean
-        get() = prefs.getBoolean(KEY_DIRECT_DISPLAY, false)
-        set(value) = prefs.edit().putBoolean(KEY_DIRECT_DISPLAY, value).apply()
-
-    /** Omnihome: a small badge on the desktop says which display path runs (direct/DisplayPathBadge.kt). */
+    /** Omnihome: a small badge on the desktop gives its frame rate (direct/DisplayPathBadge.kt). */
     var displayPathBadge: Boolean
         get() = prefs.getBoolean(KEY_DISPLAY_PATH_BADGE, false)
         set(value) = prefs.edit().putBoolean(KEY_DISPLAY_PATH_BADGE, value).apply()
 
+    /**
+     * The screen stays on while the desktop is in front (the window's FLAG_KEEP_SCREEN_ON). Off by
+     * default: the phone follows Android's screen timeout and locks as usual.
+     */
     var keepScreenOn: Boolean
         get() = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false)
         set(value) = prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
-
-    /**
-     * With Android's bars on screen, the desktop runs under them and its wallpaper shows through,
-     * instead of black bars above and below it (DesktopUnderBars); the guest
-     * keeps windows and panels clear of them. On by default.
-     */
-    var wallpaperBehindBars: Boolean
-        get() = prefs.getBoolean(KEY_WALLPAPER_BEHIND_BARS, true)
-        set(value) = prefs.edit().putBoolean(KEY_WALLPAPER_BEHIND_BARS, value).apply()
 
     /**
      * Termux:X11's special-keys bar (ESC, CTRL, ALT, SUPER, arrows). Off by default: the keyboard
@@ -141,21 +114,6 @@ class PhoshdroidPreferences(context: Context) {
                     com.phoshdroid.app.launch.SoftwareResolution.normalisePreference(value),
                 )
                 .apply()
-
-    /**
-     * Whether the Android keyboard follows the desktop's text focus: shown when a guest client
-     * focuses a text field and hidden when it loses focus. The rule that also weighs a hardware
-     * keyboard in use and the dock state is [com.phoshdroid.app.ime.ImeFocusRule].
-     *
-     * On by default: the guest's sensor now really sees a client's text focus — the browser with
-     * `--enable-wayland-ime` and the shell's own search field both opt in — so the mechanism has
-     * something to follow. It only fires in clients that use `zwp_text_input_v3`, so a terminal
-     * (which has no text-input protocol at all) simply never asks for the keyboard; the
-     * extra-keys bar's button is still there for those.
-     */
-    var keyboardFollowsFocus: Boolean
-        get() = prefs.getBoolean("keyboard_follows_focus", true)
-        set(value) = prefs.edit().putBoolean("keyboard_follows_focus", value).apply()
 
     /**
      * How Android storage reaches the guest (`~/Phone`, contract section 10): `on` (default),
@@ -217,11 +175,8 @@ class PhoshdroidPreferences(context: Context) {
     }
 
     companion object {
-        const val KEY_ANDROID_SYSTEM_BARS = "android_system_bars"
-        const val KEY_DIRECT_DISPLAY = "direct_display"
         const val KEY_DISPLAY_PATH_BADGE = "display_path_badge"
         const val KEY_SPECIAL_KEYS_BAR = "special_keys_bar"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
-        const val KEY_WALLPAPER_BEHIND_BARS = "wallpaper_behind_bars"
     }
 }

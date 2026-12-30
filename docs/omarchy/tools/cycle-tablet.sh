@@ -11,11 +11,9 @@ adb -s "$T" shell am start -n io.github.adrianburlacusoftware.omnihome/com.phosh
 sleep "$W"
 echo "== top: $(adb -s "$T" shell dumpsys activity activities | grep topResumedActivity | head -1 | cut -c1-110)"
 echo "== procs"
-adb -s "$T" shell "ps -A -o PID,ETIME,ARGS | grep -E 'proot|cage|Hyprland|quickshell|fit-x11' | grep -v grep | cut -c1-100"
-echo "== fit-x11"
-adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome cat files/usr/tmp/fit-x11.log 2>&1 | tail -4
+adb -s "$T" shell "ps -A -o PID,ETIME,ARGS | grep -E 'proot|Hyprland|quickshell' | grep -v grep | cut -c1-100"
 echo "== session (tail)"
-adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome tail -60 files/usr/tmp/omarchy-session.log 2>&1 | grep -aE '^\+|DEBUG ]|WARN ]|ERR|CRIT|MESA|dbus\[|Cage|wlroots|error' | tail -22 | cut -c1-200
+adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome tail -60 files/usr/tmp/omarchy-session.log 2>&1 | grep -aE '^\+|DEBUG ]|WARN ]|ERR|CRIT|MESA|dbus\[|aquamarine|error' | tail -22 | cut -c1-200
 echo "== hypr instance dir"
 adb -s "$T" shell run-as io.github.adrianburlacusoftware.omnihome ls -a files/usr/tmp/omarchy-runtime/hypr/ 2>&1 | tail -3
 adb -s "$T" exec-out screencap -p > "$OUT/t.png" 2>/dev/null

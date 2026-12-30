@@ -201,11 +201,11 @@ check "clipboard: the process is gone after the switch off" "! kill -0 $cbpid 2>
 # A lost pid file still permits cleanup, but a matching filename or a command
 # string mentioning the bridge is not permission to kill another process.
 mkdir -p "$T/bridge path" "$T/unrelated"
-cbpath="$T/bridge path/omdroid-clipboard.py"
+cbpath="$T/bridge path/omnihome-clipboard.py"
 printf 'import time\ntime.sleep(60)\n' > "$cbpath"
-cp "$cbpath" "$T/unrelated/omdroid-clipboard.py"
+cp "$cbpath" "$T/unrelated/omnihome-clipboard.py"
 python3 "$cbpath" & orphan_pid=$!
-python3 "$T/unrelated/omdroid-clipboard.py" & unrelated_pid=$!
+python3 "$T/unrelated/omnihome-clipboard.py" & unrelated_pid=$!
 python3 -c 'import time; time.sleep(60)' "$cbpath" & wrapper_pid=$!
 printf '%s\n' "$wrapper_pid" > "$HOME/.local/state/omdroid/complete/clipboard.pid"
 OMDROID_COMPLETE_CLIPBOARD=0 OMDROID_COMPLETE_CLIPBOARD_CMD="$cbpath" \

@@ -311,7 +311,6 @@ object GuestOverlay {
             path.endsWith(".py") ||
             path.substringAfterLast('/') == "start.sh" ||
             path == "etc/phoshdroid/ai/bin/vulkan_tf" ||
-            path == "etc/phoshdroid/bin/omdroid-ime-type" ||
             path == "etc/phoshdroid/ai/bin/llama-server"
 
     // The guest reads these as uid 1000 through proot, so group and other must

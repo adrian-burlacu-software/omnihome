@@ -16,7 +16,6 @@ import com.phoshdroid.app.launch.OverlayOta
 import com.phoshdroid.app.launch.UiMode
 import com.phoshdroid.app.launch.UiModeFile
 import com.phoshdroid.app.proot.ProotService
-import com.phoshdroid.app.settings.KeepScreenOn
 import com.phoshdroid.app.settings.PhoshdroidPreferences
 import com.phoshdroid.app.storage.ShareRule
 import java.io.File
@@ -32,21 +31,6 @@ class SettingsFragment : PreferenceFragmentCompat() {
         preferenceManager.sharedPreferencesName = "phoshdroid_prefs"
         setPreferencesFromResource(R.xml.omdroid_preferences, rootKey)
 
-        // Applies at once to a running desktop (KeepScreenOn), not only at the next start.
-        findPreference<androidx.preference.SwitchPreferenceCompat>(PhoshdroidPreferences.KEY_KEEP_SCREEN_ON)
-            ?.setOnPreferenceChangeListener { _, value ->
-                KeepScreenOn.set(requireContext(), value == true)
-                true
-            }
-        // Omnihome: direct display hands buffers back through an Android 16 call
-        // (ASurfaceTransaction_setBufferWithRelease); older phones cannot switch it on.
-        if (android.os.Build.VERSION.SDK_INT < 36) {
-            findPreference<androidx.preference.SwitchPreferenceCompat>(PhoshdroidPreferences.KEY_DIRECT_DISPLAY)?.apply {
-                isEnabled = false
-                isChecked = false
-                summary = getString(R.string.direct_display_needs_android_16)
-            }
-        }
         findPreference<Preference>("reset_factory")?.setOnPreferenceClickListener {
             showResetConfirmation()
             true

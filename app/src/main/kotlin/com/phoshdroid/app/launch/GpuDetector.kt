@@ -54,6 +54,13 @@ object GpuDetector {
             .toSet()
     }
 
+    /**
+     * Omnihome: why this app process gave up on the GPU, or null. Set when a session on the GPU
+     * drew nothing on the direct display (the launcher then starts it again in software); it stays
+     * until the process ends, so this run does not try the GPU again.
+     */
+    @Volatile var softwareFallbackReason: String? = null
+
     /** One decision for the session: the stored preference over the detected best path. */
     fun forSession(
         context: Context,
@@ -62,6 +69,7 @@ object GpuDetector {
     ): Pair<GpuMode, GpuSelection> {
         val selection = GpuProfiles.select(probe(context, rootfs))
         last = selection
+        if (softwareFallbackReason != null) return GpuMode.SOFTWARE to selection
         return GpuModeRule.resolve(preference, selection.mode) to selection
     }
 

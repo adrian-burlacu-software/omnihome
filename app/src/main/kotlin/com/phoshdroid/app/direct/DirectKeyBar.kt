@@ -12,12 +12,10 @@ import android.widget.GridLayout
 import android.widget.TextView
 
 /**
- * Omnihome: the special keys bar on direct display (Settings > Input > special keys bar), the X11
- * screen's keys and look (LauncherActivity.OMNIHOME_EXTRA_KEYS on Termux's bar), with the arrows
- * as a cluster: ↑ above ↓, ← and → beside it. The
+ * Omnihome: the special keys bar (Settings > Input > special keys bar): two rows, SUPER beside
+ * ALT, with the arrows as a cluster: ↑ above ↓, ← and → beside it. The
  * keys go to Hyprland as real key presses of its keyboard ([DirectDisplay.key]); CTRL, ALT and
  * SUPER latch for the next key, there or on Android's keyboard ([modifiers], [consumeModifiers]).
- * Termux's own bar cannot be reused here: it looks up the X11 screen when it is made.
  */
 @SuppressLint("ViewConstructor")
 class DirectKeyBar(
@@ -32,7 +30,7 @@ class DirectKeyBar(
 
     private val rows =
         listOf(
-            // ↑ stands right above ↓, with ← and → beside it (the X11 bar's order has it one column off).
+            // ↑ stands right above ↓, with ← and → beside it.
             listOf(Key("ESC", KEY_ESC), Key("/", 53), Key("-", 12), Key("HOME", 102), Key("END", 107),
                 Key("↑", 103, repeats = true), Key("PGUP", 104, repeats = true), Key("PGDN", 109, repeats = true)),
             listOf(Key("TAB", 15), Key("CTRL", KEY_LEFTCTRL, modifier = true), Key("ALT", KEY_LEFTALT, modifier = true),

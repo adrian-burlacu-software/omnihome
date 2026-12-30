@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Ready marker, layer-fit and UI-mode watcher for the Omarchy guest session.
 
-Started by start.sh before cage starts. Contract halves:
+Started by start.sh before Hyprland starts. Contract halves:
   * section 2 - write $XDG_RUNTIME_DIR/omarchy-ready once the desktop is really
-    drawn: Hyprland answers, one enabled monitor equals the even-rounded X root,
+    drawn: Hyprland answers, one enabled monitor equals the even-rounded display size,
     the layers omarchy-background and omarchy-bar fit its logical size, and in
     the mobile UI the bottom layer (omamobile-dock on an empty workspace, or the
     omamobile-home-strip under an app) is mapped.
     start.sh removes a stale marker; the host removes it too.
-  * section 3 - after a live X root change, keep the shell's layers in step with
+  * section 3 - after a live display size change (the screen turned), keep the shell's layers in step with
     the monitor (no session restart, no user action).
   * section 8 - when the mode changes ($HOME/.config/omdroid/ui-pin when it
     names a mode, else $HOME/.config/omdroid/ui, which the host writes on a
     dock/undock), re-apply omdroid-ui.sh and the plugin index, put the monitor
-    back on the X root, restart only the shell, then reload Hyprland's config
+    back on the display size, restart only the shell, then reload Hyprland's config
     (config-only) for the looknfeel half. The session and its windows are never
     touched.
   * launch contract section 4 (F6) - the UI scale follows the display: the host writes
@@ -22,7 +22,7 @@ Started by start.sh before cage starts. Contract halves:
     numeric choice in monitors.lua. It applies the choice with the runtime rule for the
     size, then the layer remedy restarts only the shell. OMDROID_SCALE_FOLLOW=0 (in
     session.env) turns it off, and a missing or unreadable file changes nothing.
-  * after ready, keep the Hyprland monitor equal to the even-rounded X root:
+  * after ready, keep the Hyprland monitor equal to the even-rounded display size:
     monitors.lua builds its mode from the start-time size, so any config reload
     (Hyprland reloads by itself when a config file changes) puts the start-time
     mode back after a dock. A runtime monitor rule (hyprctl eval) undoes it.
@@ -33,7 +33,8 @@ Started by start.sh before cage starts. Contract halves:
     shell that lost it through an Android activity covering the surface stayed
     without one for the rest of the session (r12 preferences excursion).
 
-The X root is the authority for the size; the host hint is never consulted here.
+The direct display's size (omnihome-direct-size, from the app; `xroot()` for
+historical reasons) is the authority; the host hint is never consulted here.
 Log: /tmp/omarchy-watch.log (guest /tmp), one line per state change.
 Acting on a stale layer is capped per monitor size and logged when it gives up.
 
@@ -48,13 +49,12 @@ Hyprland is queried over its own request socket (`hypr/<signature>/.socket.sock`
 state-changing calls and as the fallback when the socket does not answer. The
 query runs every tick until the marker is written and for 10 s after a size, mode
 or shell change, then once per OMDROID_WATCH_HEARTBEAT (default 2 s). The loop
-waits on the X11 display socket (root StructureNotify + RandR screen-change
-events) with a 250 ms fallback when idle and drops to 50 ms (`HOT_POLL`) after a
-root-size change or while the monitor disagrees with the root.
+waits on Hyprland's event socket and inotify (the direct display's size file
+among them) with a 250 ms fallback, and drops to 50 ms (`HOT_POLL`) after a
+size change or while the monitor disagrees with the display.
 OMDROID_WATCH_LEGACY=1 restores the old hyprctl-every-tick behaviour;
-OMDROID_WATCH_XEVENTS=0 disables X11 event wakeup.
+OMDROID_WATCH_XEVENTS=0 disables event wakeup.
 """
-import ctypes
 import glob
 import json
 import math
@@ -112,7 +112,7 @@ HEARTBEAT = _env_positive("OMDROID_WATCH_HEARTBEAT", 2.0)  # steady-state query 
 IDLE_POLL = _env_positive("OMDROID_WATCH_IDLE", 30.0)
 HOT_S = 10.0         # query every tick this long after a size, mode or shell change
 LEGACY = os.environ.get("OMDROID_WATCH_LEGACY") == "1"  # old hyprctl-every-tick path
-XEVENTS = os.environ.get("OMDROID_WATCH_XEVENTS", "1") != "0"  # wake early on X root events
+XEVENTS = os.environ.get("OMDROID_WATCH_XEVENTS", "1") != "0"  # wake early on events
 RELAYOUT = os.environ.get("OMDROID_WATCH_RELAYOUT", "1") != "0"  # soft relayout on stale layers
 RELAYOUT_CAP = 2     # at most two soft nudges ("0x0" and "auto") per monitor size
 RELAYOUT_RETRY_S = 0.25  # wait between soft relayout attempts
@@ -156,56 +156,11 @@ def log(msg):
         pass
 
 
-x11 = ctypes.CDLL("libX11.so.6")
-Window = ctypes.c_ulong
-x11.XOpenDisplay.restype = ctypes.c_void_p
-x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
-x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
-x11.XDefaultRootWindow.restype = Window
-x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
-x11.XGetGeometry.argtypes = [
-    ctypes.c_void_p, Window, ctypes.POINTER(Window),
-    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
-    ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
-    ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
-]
-x11.XConnectionNumber.argtypes = [ctypes.c_void_p]
-x11.XConnectionNumber.restype = ctypes.c_int
-x11.XSelectInput.argtypes = [ctypes.c_void_p, Window, ctypes.c_long]
-x11.XSelectInput.restype = ctypes.c_int
-x11.XPending.argtypes = [ctypes.c_void_p]
-x11.XPending.restype = ctypes.c_int
-x11.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-x11.XNextEvent.restype = ctypes.c_int
-x11.XFlush.argtypes = [ctypes.c_void_p]
-x11.XFlush.restype = ctypes.c_int
-x11.XSetErrorHandler.restype = ctypes.c_void_p
-_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
-x11.XSetErrorHandler(_HANDLER)
-
-STRUCTURE_NOTIFY_MASK = 1 << 17       # ConfigureNotify on the root window itself
-RR_SCREEN_CHANGE_NOTIFY_MASK = 1 << 0  # RandR RRScreenChangeNotify on root
-_XRANDR = None
-try:
-    _XRANDR = ctypes.CDLL("libXrandr.so.2")
-    _XRANDR.XRRQueryExtension.argtypes = [
-        ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
-    ]
-    _XRANDR.XRRQueryExtension.restype = ctypes.c_int
-    _XRANDR.XRRSelectInput.argtypes = [ctypes.c_void_p, Window, ctypes.c_int]
-    _XRANDR.XRRSelectInput.restype = None
-except OSError:
-    _XRANDR = None
-
-_DPY = None
-_XFD = None
-_X_EVENTS = False
-
-# Omnihome: besides X root events, the watcher wakes on Hyprland's event socket (monitors and
-# layers) and on inotify for the files it reads (the UI mode and scale, the monitor config,
-# Android's bar sizes, a new Hyprland instance). With those, a settled desktop waits on events
-# and IDLE_POLL is only a safety net (it was a 250 ms poll: about 7% of a core on the phone,
-# plus what proot and the X server spent answering it, issue #10).
+# Omnihome: the watcher wakes on Hyprland's event socket (monitors and layers) and on inotify
+# for the files it reads (the UI mode and scale, the monitor config, Android's bar sizes, the
+# direct display's size, a new Hyprland instance). With those, a settled desktop waits on
+# events and IDLE_POLL is only a safety net (it was a 250 ms poll: about 7% of a core on the
+# phone, issue #10).
 try:
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import omnihome_events
@@ -214,7 +169,7 @@ except ImportError:
 _INOTIFY = []
 _HEV = []
 FORCE_QUERY = [False]
-WATCHED_NAMES = {"ui", "ui-pin", "ui-scale", "monitors.lua", "omnihome-reserved"}
+WATCHED_NAMES = {"ui", "ui-pin", "ui-scale", "monitors.lua", "omnihome-reserved", "omnihome-direct-size"}
 
 
 def _ensure_events(sig):
@@ -235,8 +190,7 @@ def _ensure_events(sig):
 
 def events_live():
     """True when the watcher hears every change it acts on without polling."""
-    return (bool(_INOTIFY) and _INOTIFY[0] is not None and _HEV[0].sock is not None
-            and _DPY is not None and _XFD is not None and _X_EVENTS)
+    return bool(_INOTIFY) and _INOTIFY[0] is not None and _HEV[0].sock is not None
 
 
 def _extra_fds():
@@ -264,48 +218,12 @@ def _note_extra(ready):
     return woke
 
 
-def _subscribe_root_events(dpy, root):
-    """Select root-only resize events on the existing X11 connection.
-
-    StructureNotifyMask delivers ConfigureNotify when the root window itself is
-    resized (never child-window traffic). XRandR's RRScreenChangeNotifyMask is
-    added when libXrandr and the RandR extension are present. Returns the X11
-    socket fd on success, or None to stay on plain polling.
-    """
-    if not XEVENTS:
-        return None
-    try:
-        fd = x11.XConnectionNumber(dpy)
-        if fd < 0:
-            return None
-        x11.XSelectInput(dpy, root, STRUCTURE_NOTIFY_MASK)
-        if _XRANDR is not None:
-            ev_base = ctypes.c_int()
-            err_base = ctypes.c_int()
-            if _XRANDR.XRRQueryExtension(dpy, ctypes.byref(ev_base), ctypes.byref(err_base)):
-                _XRANDR.XRRSelectInput(dpy, root, RR_SCREEN_CHANGE_NOTIFY_MASK)
-        x11.XFlush(dpy)
-        return fd
-    except (OSError, AttributeError):
-        return None
-
-
-def _drain_x_events(dpy, limit=256):
-    """Consume all queued X11 events without blocking. Returns count drained."""
-    ev = (ctypes.c_long * 24)()
-    count = 0
-    while count < limit and x11.XPending(dpy) > 0:
-        x11.XNextEvent(dpy, ctypes.byref(ev))
-        count += 1
-    return count
-
-
 def poll_interval(now, fast_until, hot_until=0.0, st=None, settled=False):
     """Seconds to wait before the next evaluation.
 
     Steady state uses POLL (250 ms) so an idle session stays cheap. After a
-    root-size change or monitor fit (until fast_until), or while the monitor
-    still disagrees with the X root inside the hot window, drop to HOT_POLL
+    size change or monitor fit (until fast_until), or while the monitor
+    still disagrees with the display inside the hot window, drop to HOT_POLL
     (50 ms) so the refit and its confirmation do not sit through a 250 ms
     sleep. Once the size has held and the monitor matches, or once hot_until
     expires (so an unrecoverable mismatch never spins), return to POLL.
@@ -322,56 +240,39 @@ def poll_interval(now, fast_until, hot_until=0.0, st=None, settled=False):
 
 
 def wait_for_tick(delay):
-    """Sleep up to `delay` seconds, waking at once on an X root resize event.
+    """Sleep up to `delay` seconds, waking at once on a change the watcher acts on.
 
-    Uses select() on the already-open X11 connection so an idle watcher costs
-    no extra CPU while still reacting immediately when Xlorie resizes the root.
-    Falls back to time.sleep(delay) when no X display is open, when XEVENTS is
-    off, or when a test harness replaces `time` with a simulated clock.
-    Returns True if woken by an X event, False on timeout or plain sleep.
+    Uses select() on Hyprland's event socket and the inotify fd, so an idle watcher costs no
+    CPU. Falls back to time.sleep(delay) when neither is open, or when a test harness replaces
+    `time` with a simulated clock. Returns True if woken by an event, False on timeout.
     """
     if delay <= 0:
         return False
-    x_ok = not (_DPY is None or _XFD is None or not _X_EVENTS or not XEVENTS)
-    if time is not _REAL_TIME or (not x_ok and not _extra_fds()):
+    if time is not _REAL_TIME or not _extra_fds():
         time.sleep(delay)
         return False
-    if x_ok and _drain_x_events(_DPY) > 0:
-        return True
     deadline = time.monotonic() + delay
     while True:
         left = deadline - time.monotonic()
         if left <= 0:
             return False
-        fds = ([_XFD] if x_ok else []) + _extra_fds()
         try:
-            ready_fds, _, _ = select.select(fds, [], [], left)
+            ready_fds, _, _ = select.select(_extra_fds(), [], [], left)
         except (OSError, ValueError):
             time.sleep(left)
             return False
         if not ready_fds:
             return False
-        woke = _note_extra(ready_fds)
-        if x_ok and _XFD in ready_fds:
-            if _drain_x_events(_DPY) > 0:
-                return True
-            if not woke:
-                # Readable fd with no complete X event yet: bound any spurious wakeup.
-                time.sleep(min(left, HOT_POLL))
-                return False
-        if woke:
+        if _note_extra(ready_fds):
             return True
         # Only events this watcher does not act on (another window focused, another file in
         # the runtime dir): keep waiting out the rest of the delay.
 
 
 def direct_display_size():
-    """Omnihome direct display: (width, height) of Android's display, which is the session's
-    size there (no cage, no X root to follow), or None on the X11 path. The app rewrites
-    omnihome-direct-size in the runtime dir when the screen turns; the session's start size
-    (OMNIHOME_DIRECT_SIZE) stands in until it does."""
-    if os.environ.get("OMNIHOME_DISPLAY_PATH") != "direct":
-        return None
+    """(width, height) of Android's display, the session's size (direct display), or None. The
+    app rewrites omnihome-direct-size in the runtime dir when the screen turns; the session's
+    start size (OMNIHOME_DIRECT_SIZE) stands in until it does."""
     try:
         with open(os.path.join(RUNTIME, "omnihome-direct-size")) as fh:
             value = fh.read().strip()
@@ -385,28 +286,9 @@ def direct_display_size():
 
 
 def xroot():
-    """(width, height) of the X root, or None. Keeps one connection open.
-
-    On the direct display path the display's own size stands in for the X root."""
-    global _DPY, _XFD, _X_EVENTS
-    direct = direct_display_size()
-    if direct:
-        return direct
-    if _DPY is None:
-        _DPY = x11.XOpenDisplay(os.environ.get("DISPLAY", ":0").encode())
-        if not _DPY:
-            _DPY = None
-            return None
-        root = x11.XDefaultRootWindow(_DPY)
-        _XFD = _subscribe_root_events(_DPY, root)
-        _X_EVENTS = _XFD is not None
-    else:
-        root = x11.XDefaultRootWindow(_DPY)
-    r, x, y = Window(), ctypes.c_int(), ctypes.c_int()
-    w, h, bw, depth = (ctypes.c_uint() for _ in range(4))
-    ok = x11.XGetGeometry(_DPY, root, ctypes.byref(r), ctypes.byref(x), ctypes.byref(y),
-                          ctypes.byref(w), ctypes.byref(h), ctypes.byref(bw), ctypes.byref(depth))
-    return (w.value, h.value) if ok else None
+    """(width, height) the session is sized to: the direct display's (the name is from the days
+    of an X root to follow), or None."""
+    return direct_display_size()
 
 
 def signature():
@@ -973,7 +855,7 @@ def reload_config(sig, timeout=15):
 
     config-only: a full reload re-applies the monitor rule, and monitors.lua
     builds that rule from the START-TIME size, so after a dock it would put the
-    session-start mode back (r7 device round: 3200x1970 on a 1920x914 cage).
+    session-start mode back (r7 device round: 3200x1970 on a 1920x914 display).
     """
     exe = shutil.which("hyprctl")
     if not exe or not sig:
@@ -988,9 +870,9 @@ def reload_config(sig, timeout=15):
 
 
 def fit_monitor(st, timeout=10, scale=None):
-    """Put the Hyprland monitor on the even-rounded X root with a runtime rule.
+    """Put the Hyprland monitor on the even-rounded display size with a runtime rule.
 
-    Hyprland follows cage on its own, but every config reload (an explicit one,
+    Hyprland follows the display on its own, but every config reload (an explicit one,
     or Hyprland's autoreload when omdroid-ui.sh edits looknfeel.lua) re-applies
     monitors.lua, whose mode is the size at session start. `hyprctl eval` with
     `hl.monitor` puts the current size back at once (measured on the tablet:
@@ -1032,7 +914,7 @@ def fit_monitor(st, timeout=10, scale=None):
 def relayout_layers(st, sig=None):
     """Trigger Hyprland's soft monitor relayout so xdg_output and layers update.
 
-    On a nested Wayland output resize (cage -> aquamarine SStateEvent), Hyprland
+    On an output resize (aquamarine SStateEvent), Hyprland
     0.56.1 calls CMonitor::applyMonitorRule() directly and skips
     CMonitorLayoutController::arrange() (CXDGOutputProtocol::updateAllOutputs)
     and IHyprRenderer::arrangeLayersForMonitor(). Re-applying the current mode,

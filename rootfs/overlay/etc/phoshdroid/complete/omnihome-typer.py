@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Omnihome control helper: Android's Back and Home and the key bar's shortcuts, for the desktop.
 
-Between the X server and Hyprland (cage on wlroots' X11 backend, Hyprland nested on cage)
-modifiers are lost, so the host sends what needs them, and Android's Back and Home, here instead.
-On-screen text goes through the IME transport (omdroid-ime.py); this helper still types text and
-keys sent to it with wtype, which gives Hyprland a keymap holding the exact character.
+The host sends Android's Back and Home, the key bar's shortcuts and the text Android's keyboard
+commits here. Text and keys are typed with wtype, which gives Hyprland a keymap holding the exact
+character.
 
 The host (app/.../input/GuestTyping.kt) writes one line per item into the FIFO, in order:
-  t <base64 utf-8>   text (no longer sent by the host)
-  k <keysym name>    a key: BackSpace, Return, Left, ... (no longer sent by the host)
+  t <base64 utf-8>   text Android's keyboard committed
+  k <keysym name>    a key: BackSpace, Return, Left, ...
   b                  Android's Back: the shell's omamobile.back goes one step back (closes a
                      sheet or the drawer, else Escape to the focused app); Escape if the shell
                      does not answer
@@ -19,10 +18,10 @@ The host (app/.../input/GuestTyping.kt) writes one line per item into the FIFO, 
   c <mods> <base64>  the same on a character: c super <base64 of "w">
                      Both are pressed by omnihome-vkbd.py, a virtual keyboard with real keycodes,
                      so Hyprland's bindings match and apps see Ctrl + C (wtype's keycodes are read
-                     through the real layout by Hyprland's bindings; the X path loses modifiers)
+                     through the real layout by Hyprland's bindings)
 Anything else is ignored. The FIFO is opened read-write so the helper never sees end-of-file and
 the host can always open it while the helper runs; when the helper is gone, the host's open fails
-and Termux:X11 falls back to its own path.
+and the host says so.
 """
 import base64
 import binascii
@@ -123,7 +122,7 @@ def wtype_command(kind, value):
 
 
 class Display:
-    """Hyprland's own Wayland socket (cage owns another one in this session)."""
+    """Hyprland's Wayland socket (WAYLAND_DISPLAY in this helper's environment names none)."""
 
     def __init__(self):
         self.name = os.environ.get("OMNIHOME_TYPE_DISPLAY")
@@ -138,8 +137,8 @@ class Display:
                     return
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
-        # Fallback: the newest wayland-N socket that is not cage's wayland-0.
-        names = [n for n in os.listdir(RUNTIME) if re.fullmatch(r"wayland-[1-9][0-9]*", n)]
+        # Fallback: the newest wayland-N socket (Hyprland is the session's only compositor).
+        names = [n for n in os.listdir(RUNTIME) if re.fullmatch(r"wayland-[0-9]+", n)]
         if names:
             self.name = max(names, key=lambda n: int(n.split("-")[1]))
 

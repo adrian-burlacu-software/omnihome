@@ -27,8 +27,7 @@
     <string name="action_stop">Stop</string>
     <string name="extracting_termux">Extracting Termux environment\u2026</string>
     <string name="extracting_rootfs">Extracting Omarchy\u2026</string>
-    <string name="direct_display_needs_android_16">Needs Android 16 or later. This phone runs the desktop on X11.</string>
-    <string name="direct_display_fell_back">Direct display did not start. Starting the desktop on X11…</string>
+    <string name="direct_display_fell_back">The GPU did not draw the desktop. Starting it in software…</string>
     <string name="base_pack_notification_title">Downloading the desktop</string>
     <string name="base_pack_downloading">Downloading the desktop: %1$s of %2$s</string>
     <string name="base_pack_failed">Could not download the desktop\u2019s files.\n\n%1$s\n\nOpen Omnihome again to continue where it stopped.</string>
@@ -43,9 +42,6 @@
     <string name="error_desktop_not_started">The desktop did not start (%1$s).</string>
     <string name="action_start_again">Start again</string>
     <string name="welcome_toast">Swipe from the top for Omarchy. Access Omnihome settings from the notification.</string>
-    <!-- What Settings → Accessibility calls Termux:X11's KeyInterceptor in this app
-         (see the service redeclaration in AndroidManifest.xml). -->
-    <string name="key_capture_label">Omnihome keyboard capture</string>
 
     <string-array name="ui_scale_entries">
         <item>Auto</item>
@@ -100,9 +96,9 @@
     </string-array>
 
     <string-array name="display_resolution_entries">
-        <item>Auto (half on software GPU or 4 GB RAM)</item>
+        <item>Auto (half on a GPU with 4 GB RAM)</item>
         <item>Native (sharpest)</item>
-        <item>Performance (half resolution, less RAM)</item>
+        <item>Performance (half resolution on a GPU, less RAM)</item>
     </string-array>
     <string-array name="display_resolution_values">
         <item>auto</item>

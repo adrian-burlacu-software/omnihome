@@ -1,13 +1,5 @@
 #!/bin/bash
-# cage's only client. Starts Hyprland with no fixed sleep: fit-x11.py --wait
-# resizes cage's X11 window to the X root (each side rounded down to even) and
-# returns as soon as that geometry is confirmed, capped at FIT_WAIT seconds (on
-# the cap it logs one line and Hyprland starts anyway).
-#
-# The confirmed size is then handed to Hyprland as OMARCHY_OUTPUT_WIDTH/HEIGHT,
-# which is what monitors.lua turns into its mode: the mode is exactly the size
-# cage has (never the odd host prediction, which cannot match the even-rounded
-# window) and the refresh hint start.sh exported is kept.
+# Starts Hyprland, on the direct display (start.sh): its size comes from the app's buffers.
 #
 # GPU fallback (launch-contract section 9): when the host chose a hardware path
 # (kgsl, mali or xclipse) itself from the device (OMDROID_GPU_SOURCE=auto) and
@@ -22,45 +14,6 @@
 # off. Every other case still execs Hyprland, exactly as before.
 #
 # Runs inside dbus-run-session, with the guest environment already exported.
-X=${PHOSHDROID_XDISPLAY:-:0}
-rm -f /tmp/omarchy-fit
-# Omnihome direct display: no cage and no X root to fit; the display's size comes from the app.
-if [ "${OMNIHOME_DISPLAY_PATH:-x11}" = direct ]; then
-    PHOSHDROID_FIT_DAEMON=
-    FIT_SKIP=1
-fi
-# Prefer the already-running fit-x11.py daemon (started by start.sh) which
-# atomically publishes /tmp/omarchy-fit once cage's window fits, saving a
-# full Python 3 cold start on the critical path before Hyprland. Fall back to
-# one-shot --wait if no daemon wrote the file within 1.5 s.
-fit_ready=0
-if [ -n "${PHOSHDROID_FIT_DAEMON:-}" ]; then
-    wait_fifo="${XDG_RUNTIME_DIR:-/tmp}/omarchy-fit-wait.$$"
-    wait_fd=""
-    if mkfifo "$wait_fifo" 2>/dev/null; then
-        exec {wait_fd}<>"$wait_fifo"
-        rm -f "$wait_fifo"
-    fi
-    for _ in $(seq 1 30); do
-        if [ -s /tmp/omarchy-fit ]; then
-            fit_ready=1
-            break
-        fi
-        if [ -n "$wait_fd" ]; then
-            read -r -t 0.05 -u "$wait_fd" || true
-        else
-            sleep 0.05
-        fi
-    done
-    [ -n "$wait_fd" ] && exec {wait_fd}<&-
-fi
-if [ "$fit_ready" -eq 0 ] && [ -z "${FIT_SKIP:-}" ]; then
-    python3 /etc/phoshdroid/fit-x11.py --wait "${FIT_WAIT:-10}" "$X"
-fi
-if read -r fw fh < /tmp/omarchy-fit; then
-    export OMARCHY_OUTPUT_WIDTH=$fw OMARCHY_OUTPUT_HEIGHT=$fh
-fi
-
 HYPRLAND=/opt/omarchy-android/hyprland/bin/Hyprland
 HYPRLAND_CONFIG=/home/omarchy/.config/hypr/hyprland.lua
 
@@ -83,7 +36,7 @@ if [ -n "${OMDROID_GPU:-}" ] && [ "$OMDROID_GPU" != software ] && [ "${OMDROID_G
     started=$SECONDS
     "$HYPRLAND" --config "$HYPRLAND_CONFIG" &
     hypr=$!
-    # cage ends its client with a signal: pass it on, and never mistake it for a crash.
+    # A stop arrives as a signal: pass it on, and never mistake it for a crash.
     trap 'stopping=1; kill -TERM "$hypr" 2>/dev/null' TERM INT HUP
     wait "$hypr"
     rc=$?

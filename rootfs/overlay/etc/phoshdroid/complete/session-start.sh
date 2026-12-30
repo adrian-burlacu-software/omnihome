@@ -18,11 +18,10 @@
 #   OMDROID_COMPLETE_EDITOR=0  keep Omarchy default editor (nvim, which the image lacks)
 #   OMDROID_COMPLETE_BANNERS=0 keep Hyprland start-up warning banners
 #   OMDROID_COMPLETE_CLIPBOARD=0  no clipboard bridge between the guest Wayland
-#                              clipboard and the X display Android talks to
+#                              clipboard and Android's
 #   OMDROID_COMPLETE_BROWSER=0 keep the image's brave launcher (which aborts here: the
 #                              sandbox helper cannot be root-owned 4755 inside proot)
-#   OMDROID_CHROMIUM_WAYLAND=1 run Chromium as a Wayland client so its text fields reach
-#                              the session's text-focus sensor (a rendering change: off)
+#   OMDROID_CHROMIUM_WAYLAND=1 run Chromium as a Wayland client (a rendering change: off)
 #   OMDROID_COMPLETE_AGENTS=0 keep the bundled agent panel's PRoot suppression and
 #                              original launchers (Codex execution consent is separate)
 # Every change is key-level and reversible; the state lives in ~/.local/state/omdroid/complete.
@@ -46,21 +45,10 @@ clipboard=${OMDROID_COMPLETE_CLIPBOARD:-1}
 [ "${OMDROID_COMPLETE:-1}" = 0 ] && clipboard=0
 
 # --- clipboard bridge ---------------------------------------------------------------
-# Under cage the Wayland clipboard and the X display Termux:X11 serves are separate
-# worlds: wl-copy then wl-paste works inside Hyprland, while an X client on :0 reads
-# CLIPBOARD owner=0x0. Android only ever talks to the X side (Xlorie forwards the X
-# selection owner's text to Android, and takes the selection itself when Android
-# copies), so without this nothing reaches Android in either direction.
-# omdroid-clipboard.py owns CLIPBOARD on :0 for text copied in the guest and copies
-# back whatever someone else puts there. Text only, 1 MiB cap, no images.
+# The guest's Wayland clipboard and Android's meet through two files in the runtime dir
+# (omnihome-clipboard.py), which the app reads and writes. Text only.
 cb_pid=$STATE/clipboard.pid
-# Omnihome direct display: no X server in the app, so the clipboard meets Android through two
-# files in the runtime dir instead (omnihome-clipboard.py).
-if [ "${OMNIHOME_DISPLAY_PATH:-x11}" = direct ]; then
-    cb_cmd=${OMDROID_COMPLETE_CLIPBOARD_CMD:-$D/omnihome-clipboard.py}
-else
-    cb_cmd=${OMDROID_COMPLETE_CLIPBOARD_CMD:-$D/omdroid-clipboard.py}
-fi
+cb_cmd=${OMDROID_COMPLETE_CLIPBOARD_CMD:-$D/omnihome-clipboard.py}
 stop_bridge() {
     local old p pid
     local -a process_args=()

@@ -40,7 +40,7 @@ APK=app/build/outputs/apk/omdroid/debug/app-omdroid-debug.apk
   echo "cage+wlroots members (want 2): $graphics_members"
   [ "$graphics_members" = 2 ] || exit 1
   bad=0
-  for f in start.sh session-child.sh fit-x11.py omarchy-watch.py omarchy-plugin-index.sh; do
+  for f in start.sh session-child.sh omarchy-watch.py omarchy-plugin-index.sh; do
     member=$(grep -E "^(\./)?etc/phoshdroid/$f$" /tmp/omarchy-members.txt)
     [ "$(printf '%s\n' "$member" | wc -l)" = 1 ] || exit 1
     i=$(tar "$TAROPT" -xOf "$A" "$member" 2>/dev/null | sha256sum | cut -c1-16)

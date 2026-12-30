@@ -20,18 +20,15 @@ import android.util.Log
  *
  * Why a process-level monitor and not just LauncherActivity:
  *
- * After bootstrap, the user is in com.termux.x11.MainActivity (the LorieView
- * surface), not LauncherActivity. The X server, phoc and phosh were all sized
- * to whatever XLORIE_WIDTH/HEIGHT the launcher chose at boot. Folding /
- * unfolding / external display attach changes Android's display metrics, but
- * MainActivity has no Phoshdroid-side hook to react — the live phosh session
- * keeps rendering at the old size, leaving black borders or letterboxing.
+ * After bootstrap, the user is in the desktop screen (DirectDesktopActivity),
+ * not LauncherActivity. Folding / unfolding / external display attach changes
+ * Android's display metrics while the session keeps the size it started with.
  *
  * Hooking [Application.ActivityLifecycleCallbacks] catches a return-to-
- * foreground for *any* activity in our app, including MainActivity. We
+ * foreground for *any* activity in our app, including the desktop screen. We
  * fire a check only on the false→true transition of "any activity started"
  * to avoid false positives from internal activity transitions (Launcher →
- * MainActivity), Android-driven configChanges, or splash-time dim flicker.
+ * desktop), Android-driven configChanges, or splash-time dim flicker.
  *
  * Persisted state: [PREFS] / "last_w"/"last_h"/"last_id". Same keys
  * LauncherActivity uses, so first-launch and post-restart paths share one
@@ -113,8 +110,8 @@ class DisplayShiftMonitor(
         val lastH = prefs.getInt("last_h", 0)
         val lastId = prefs.getInt("last_id", -1)
 
-        // First run: just record. LauncherActivity will pick these up when it
-        // sets XLORIE_WIDTH/HEIGHT for the first proot launch.
+        // First run: just record. LauncherActivity picks these up for the first
+        // proot launch's output size.
         if (lastW == 0) {
             prefs
                 .edit()

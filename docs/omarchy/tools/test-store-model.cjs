@@ -23,7 +23,7 @@ assert.deepEqual(
 );
 
 // Protected packages
-for (const pkg of ['omdroid-graphics-runtime', 'hyprland', 'aquamarine', 'quickshell', 'cage', 'mesa', 'pacman', 'glibc']) {
+for (const pkg of ['omdroid-graphics-runtime', 'hyprland', 'aquamarine', 'quickshell', 'mesa', 'pacman', 'glibc']) {
   assert.equal(model.isProtectedPackage(pkg), true, `${pkg} should be protected`);
   assert.equal(model.isProtectedPackage(pkg.toUpperCase()), true);
 }

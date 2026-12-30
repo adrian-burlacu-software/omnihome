@@ -1,8 +1,6 @@
 package com.phoshdroid.app.input
 
-import com.termux.x11.input.TypeAsKeys
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -136,12 +134,5 @@ class GuestTypingTest {
         assertEquals(text, pieces.joinToString(""))
         assertTrue(pieces.all { it.toByteArray().size <= 1024 })
         assertTrue(pieces.all { GuestTyping.lineForText(it).length < 4096 })
-    }
-
-    @Test
-    fun `on-screen keys the sink carries`() {
-        assertEquals("BackSpace", TypeAsKeys.keysymName(android.view.KeyEvent.KEYCODE_DEL))
-        assertEquals("Return", TypeAsKeys.keysymName(android.view.KeyEvent.KEYCODE_ENTER))
-        assertNull(TypeAsKeys.keysymName(android.view.KeyEvent.KEYCODE_A))
     }
 }

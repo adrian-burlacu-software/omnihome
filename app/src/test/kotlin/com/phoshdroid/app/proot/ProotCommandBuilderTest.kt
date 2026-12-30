@@ -84,9 +84,7 @@ class ProotCommandBuilderTest {
             "GDK_BACKEND" to "wayland",
             "SDL_VIDEODRIVER" to "wayland",
             "XWAYLAND_NO_GLAMOR" to "1",
-            // Accessibility on, for the AT-SPI text-focus source (docs/omarchy/ime-text-focus-host.md).
-            "QT_LINUX_ACCESSIBILITY_ALWAYS_ON" to "1",
-            "ACCESSIBILITY_ENABLED" to "1",
+            "OMDROID_TEXT_FOCUS" to "0",
             "PROOT_TMP_DIR" to "/prefix/tmp",
             "PROOT_L2S_DIR" to "/prefix/var/lib/proot-distro/installed-rootfs/omarchy/.l2s",
             "TMPDIR" to "/tmp",
@@ -193,9 +191,8 @@ class ProotCommandBuilderTest {
     }
 
     @Test
-    fun `the desktop learns whether Android's bars are on screen`() {
+    fun `the desktop learns that Android's bars are on screen`() {
         assertEquals("1", builder().buildEnvironment(1080, 2000, 2, 120_000)["OMNIHOME_ANDROID_BARS"])
-        assertEquals("0", builder().buildEnvironment(1080, 2000, 2, 120_000, androidSystemBars = false)["OMNIHOME_ANDROID_BARS"])
     }
 
     @Test
@@ -223,14 +220,13 @@ class ProotCommandBuilderTest {
     }
 
     @Test
-    fun `disabled textFocus drops accessibility exports and sets OMDROID_TEXT_FOCUS=0`() {
+    fun `the guest runs no text-focus source and no accessibility exports`() {
         val env =
             builder().buildEnvironment(
                 width = 0,
                 height = 0,
                 scale = 2,
                 refreshMhz = 60_000,
-                textFocusEnabled = false,
             )
 
         assertEquals("0", env["OMDROID_TEXT_FOCUS"])

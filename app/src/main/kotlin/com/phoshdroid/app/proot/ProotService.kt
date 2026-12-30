@@ -20,12 +20,6 @@ import com.phoshdroid.app.LauncherActivity
 import com.phoshdroid.app.PhoshdroidApp
 import com.phoshdroid.app.R
 import com.phoshdroid.app.TensorFoldActivity
-import com.phoshdroid.app.ime.HardwareKeyboardUse
-import com.phoshdroid.app.ime.ImeAction
-import com.phoshdroid.app.ime.ImeFocusRule
-import com.phoshdroid.app.ime.TextFocusState
-import com.phoshdroid.app.ime.ImeBridge
-import com.phoshdroid.app.ime.TextFocusWatcher
 import com.phoshdroid.app.launch.DeviceMemory
 import com.phoshdroid.app.launch.DockStatusReader
 import com.phoshdroid.app.launch.GpuMode
@@ -41,7 +35,6 @@ import com.phoshdroid.app.launch.SessionRequest
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.settings.PhoshdroidPreferences
 import com.phoshdroid.app.storage.ShareRule
-import com.termux.x11.MainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -398,8 +391,7 @@ class ProotService : Service() {
     private var userRequest: SessionAction? = null
     private var requestObserver: FileObserver? = null
     private var brokerWakeObserver: FileObserver? = null
-    private var textFocusWatcher: TextFocusWatcher? = null
-    private var imeBridge: ImeBridge? = null
+    private var runtimeWatcher: RuntimeDirWatcher? = null
     private val requestFinished = java.util.concurrent.atomic.AtomicBoolean(false)
     private var width = 0
     private var height = 0
@@ -412,7 +404,6 @@ class ProotService : Service() {
     private var gpu = GpuMode.KGSL
     private var gpuSource = GpuModeRule.SOURCE_SETTING
     private var lowMemory = false
-    private var textFocusEnabled = true
     private var sessionKind = SessionKind.DESKTOP
     private var headlessScript = ProotCommandBuilder.HEADLESS_AI_SCRIPT
     private var headlessModelName: String? = null
@@ -538,12 +529,11 @@ class ProotService : Service() {
         gpuSource = GpuModeRule.source(gpuPreference)
         val memoryTier = DeviceMemory.read(this)
         lowMemory = memoryTier.lowMemory
-        textFocusEnabled = prefs.keyboardFollowsFocus
         android.util.Log.i(
             "Phoshdroid",
             "gpu: preference=$gpuPreference detected=${detected.identity.model} -> auto=${detected.mode.value} " +
                 "(${detected.reason}${if (detected.experimental) ", experimental" else ""}) -> ${gpu.value} source=$gpuSource " +
-                "low-mem=$lowMemory text-focus=$textFocusEnabled",
+                "low-mem=$lowMemory",
         )
 
         if (sessionKind == SessionKind.DESKTOP) {
@@ -712,13 +702,10 @@ class ProotService : Service() {
         }
 
         startRequestWatcher()
-        startTextFocusWatcher()
-        imeBridge = ImeBridge(File(commandBuilder!!.runtimeDir)).also { it.start() }
+        startRuntimeWatcher()
         startReservedPublisher()
-        // Omnihome: on direct display Android's clipboard meets the desktop's through the runtime dir.
-        if (com.phoshdroid.app.direct.DirectDisplayMode.active) {
-            com.phoshdroid.app.direct.DirectClipboard.start(applicationContext, File(commandBuilder!!.runtimeDir))
-        }
+        // Omnihome: Android's clipboard meets the desktop's through the runtime dir.
+        com.phoshdroid.app.direct.DirectClipboard.start(applicationContext, File(commandBuilder!!.runtimeDir))
         appUpdates =
             com.phoshdroid.app.update.AppUpdateWatcher(applicationContext, File(prefixDir)).also { it.start() }
         // Android apps in Omarchy's launcher, opened full screen on request (androidapps/).
@@ -792,25 +779,20 @@ class ProotService : Service() {
     }
 
     /**
-     * Follows the guest's text-focus state files, `<prefix>/tmp/omarchy-runtime/omdroid-text-focus`
-     * and `.../omdroid-text-focus-a11y` (the guest's `/run/user/1000/omdroid-text-focus*`;
-     * SessionPrep wipes the runtime dir before a session, so no stale record survives). The first
-     * comes from the Wayland text-input sensor, the second from the AT-SPI watcher; either one
-     * holding a field means text focus. Started and stopped with the session: a record the guest
-     * wrote before the observer existed is read once at start.
+     * The session's one watch on the guest's runtime dir (RuntimeDirWatcher): the ready marker
+     * for the launcher, and the desktop's clipboard text. SessionPrep wipes the dir before a
+     * session, so nothing stale is there.
      */
-    private fun startTextFocusWatcher() {
-        textFocusWatcher?.stop()
+    private fun startRuntimeWatcher() {
+        runtimeWatcher?.stop()
         // The builder owns the path (it also binds the dir as the guest's XDG_RUNTIME_DIR).
         val builder = commandBuilder ?: return
-        val dir = File(builder.runtimeDir)
         readyEvents.drainPermits()
-        textFocusWatcher =
-            TextFocusWatcher(
-                dir,
-                onFocus = { focus -> settleTextFocus(focus) },
-                onReady = { readyEvents.release() },
-            ).also { it.start() }
+        runtimeWatcher =
+            RuntimeDirWatcher(File(builder.runtimeDir)) { name ->
+                if (name == "omarchy-ready") readyEvents.release()
+                com.phoshdroid.app.direct.DirectClipboard.onRuntimeFile(name)
+            }.also { it.start() }
     }
 
     /**
@@ -823,8 +805,8 @@ class ProotService : Service() {
     private fun startReservedPublisher() {
         val builder = commandBuilder ?: return
         val dir = File(builder.runtimeDir)
-        com.termux.x11.utils.DesktopUnderBars.listener =
-            com.termux.x11.utils.DesktopUnderBars.ReservedListener { top, right, bottom, left, w, h ->
+        com.phoshdroid.app.direct.DesktopUnderBars.listener =
+            com.phoshdroid.app.direct.DesktopUnderBars.ReservedListener { top, right, bottom, left, w, h ->
                 try {
                     val tmp = File(dir, ".omnihome-reserved.tmp")
                     tmp.writeText("$top $right $bottom $left $w $h\n")
@@ -835,109 +817,11 @@ class ProotService : Service() {
             }
     }
 
-    private fun stopTextFocusWatcher() {
+    private fun stopRuntimeWatcher() {
         com.phoshdroid.app.direct.DirectClipboard.stop()
-        lastTextFocus = null
-        com.termux.x11.utils.DesktopUnderBars.listener = null
-        textFocusWatcher?.stop()
-        textFocusWatcher = null
-        pendingTextFocus?.let { textFocusHandler.removeCallbacks(it) }
-        pendingTextFocus = null
-    }
-
-    private val textFocusHandler = Handler(Looper.getMainLooper())
-
-    /** True while the keyboard on screen is one the text-focus rule put up (see applyTextFocus). */
-    private var focusRaisedKeyboard = false
-
-    /** The text-focus answer applyTextFocus last acted on, null at a session's start. */
-    private var lastTextFocus: com.phoshdroid.app.ime.TextFocusState? = null
-    private var pendingTextFocus: Runnable? = null
-
-    /**
-     * Omnihome: every answer cancels a pending one; an answer only the cursor holds acts once it
-     * has held for [com.phoshdroid.app.ime.CursorFocusSettle.CURSOR_ONLY_MS], so an I-beam that
-     * passes under the resting pointer no longer flashes the keyboard. Main thread.
-     */
-    private fun settleTextFocus(state: com.phoshdroid.app.ime.TextFocusState) {
-        pendingTextFocus?.let { textFocusHandler.removeCallbacks(it) }
-        pendingTextFocus = null
-        val delay = com.phoshdroid.app.ime.CursorFocusSettle.delayMs(state)
-        if (delay <= 0L) {
-            applyTextFocus(state)
-            return
-        }
-        val run =
-            Runnable {
-                pendingTextFocus = null
-                applyTextFocus(state)
-            }
-        pendingTextFocus = run
-        textFocusHandler.postDelayed(run, delay)
-    }
-
-    /**
-     * One settled answer from the guest's two text-focus files: [ImeFocusRule] decides, this acts,
-     * and the single log line is what the device pass greps. The dock state is read live, so
-     * plugging a monitor in mid-session takes effect, and the hardware-keyboard reading is *use*
-     * rather than attachment ([HardwareKeyboardUse]): the guest's own keys reach
-     * [MainActivity.lastHardwareKeyDownUptime] as they are typed on the desktop.
-     *
-     * `src=` in the log line names which producer held the field (im, a11y or both), so a device
-     * pass can tell which source raised the keyboard for a given application.
-     */
-    private fun applyTextFocus(state: TextFocusState) {
-        val focus = state.focus
-        MainActivity.getInstance()?.lorieView?.setImePassword(focus.purpose == "8" || focus.purpose == "9")
-        val dock = DockStatusReader.read(this)
-        val lastKeyDown = MainActivity.lastHardwareKeyDownUptime()
-        val now = SystemClock.uptimeMillis()
-        val hardwareKeyboard =
-            HardwareKeyboardUse.inUse(
-                configKeyboard = resources.configuration.keyboard,
-                lastKeyDownMs = lastKeyDown,
-                nowMs = now,
-            )
-        val action =
-            ImeFocusRule.decide(
-                focus = focus,
-                keyboardFollowsFocus = PhoshdroidPreferences(this).keyboardFollowsFocus,
-                hardwareKeyboard = hardwareKeyboard,
-                docked = dock.docked,
-                keyboardWithHardwareKeyboard = MainActivity.showImeWhileExternalConnected(),
-            )
-        // Omnihome: focus puts the keyboard up only when a field newly took it
-        // (TextFocusState.gainedFocusSince); a field that merely still holds focus leaves a
-        // keyboard the user put down where it is.
-        val previous = lastTextFocus
-        lastTextFocus = state
-        val staleShow = action == ImeAction.SHOW && !state.gainedFocusSince(previous)
-        // Omnihome: focus takes down only a keyboard focus put up. One the user raised (the
-        // keyboard button) stays while they type, even when the field under it lets go of focus
-        // on a key, as Omarchy's menu does; they close it themselves.
-        val visibleBefore = MainActivity.keyboardVisible()
-        if (!visibleBefore) focusRaisedKeyboard = false
-        val ownedHide = action == ImeAction.HIDE && !focusRaisedKeyboard && visibleBefore
-        // For HIDE this is whether the keyboard ended up down; for SHOW it is whether the show was
-        // requested at all (the toggle reports nothing synchronously, see MainActivity).
-        val accepted =
-            when {
-                ownedHide -> null
-                staleShow -> null
-                action == ImeAction.SHOW ->
-                    MainActivity.showKeyboard().also { if (it && !visibleBefore) focusRaisedKeyboard = true }
-                action == ImeAction.HIDE -> MainActivity.hideKeyboard().also { focusRaisedKeyboard = false }
-                else -> null
-            }
-        android.util.Log.i(
-            "Phoshdroid",
-            "ime: focus=${if (state.field) 1 else 0} src=${state.source.label}" +
-                " hint=${focus.hint} purpose=${focus.purpose}" +
-                " action=$action${if (ownedHide) "(user's keyboard, left up)" else ""}${if (staleShow) "(no new focus, left alone)" else ""} kbd=${if (hardwareKeyboard) 1 else 0}" +
-                " typed=${if (lastKeyDown > 0) (now - lastKeyDown) / 1000 else -1}s" +
-                " docked=${if (dock.docked) 1 else 0}" +
-                (accepted?.let { " ok=$it" } ?: ""),
-        )
+        com.phoshdroid.app.direct.DesktopUnderBars.listener = null
+        runtimeWatcher?.stop()
+        runtimeWatcher = null
     }
 
     /** Reads, acknowledges (deletes) and acts on one guest request. Main thread. */
@@ -1141,9 +1025,7 @@ class ProotService : Service() {
                         bindSdcard = bindSdcard,
                         gpu = gpu,
                         gpuSource = gpuSource,
-                        androidSystemBars = PhoshdroidPreferences(this@ProotService).androidSystemBars,
                         lowMemory = lowMemory,
-                        textFocusEnabled = textFocusEnabled,
                         directDisplaySize = com.phoshdroid.app.direct.DirectDisplayMode.sessionSize,
                     )
             }
@@ -1380,9 +1262,7 @@ class ProotService : Service() {
                 refreshMhz = refreshMhz,
                 gpu = gpu,
                 gpuSource = gpuSource,
-                androidSystemBars = PhoshdroidPreferences(this@ProotService).androidSystemBars,
                 lowMemory = lowMemory,
-                textFocusEnabled = textFocusEnabled,
                 directDisplaySize = com.phoshdroid.app.direct.DirectDisplayMode.sessionSize,
             )
         prootProcess = launched
@@ -1414,9 +1294,7 @@ class ProotService : Service() {
                             refreshMhz = refreshMhz,
                             gpu = gpu,
                             gpuSource = gpuSource,
-                            androidSystemBars = PhoshdroidPreferences(this@ProotService).androidSystemBars,
                             lowMemory = lowMemory,
-                            textFocusEnabled = textFocusEnabled,
                             directDisplaySize = com.phoshdroid.app.direct.DirectDisplayMode.sessionSize,
                         ).also { prootProcess = it }
                     }
@@ -1604,9 +1482,7 @@ class ProotService : Service() {
         releaseWakeLock()
         stopRequestWatcher()
         stopBrokerWakeWatcher()
-        stopTextFocusWatcher()
-        imeBridge?.stop()
-        imeBridge = null
+        stopRuntimeWatcher()
         appUpdates?.stop()
         appUpdates = null
         androidApps?.stop()

@@ -54,15 +54,15 @@ else
   bad "bash -n start.sh"
 fi
 
-# Verify start.sh runs omdroid-backgrounds.sh after HOME setup and before cage.
+# Verify start.sh runs omdroid-backgrounds.sh after HOME setup and before the session starts.
 home_line="$(grep -n '^export HOME=/home/omarchy$' "$start" | head -1 | cut -d: -f1)"
 call_line="$(grep -n '^bash /etc/phoshdroid/omdroid-backgrounds\.sh$' "$start" | head -1 | cut -d: -f1)"
-cage_line="$(grep -n 'exec cage -- /etc/phoshdroid/session-child\.sh' "$start" | head -1 | cut -d: -f1)"
-if [ -n "$home_line" ] && [ -n "$call_line" ] && [ -n "$cage_line" ] &&
-   [ "$call_line" -gt "$home_line" ] && [ "$call_line" -lt "$cage_line" ]; then
-  pass "start.sh calls omdroid-backgrounds.sh at line $call_line (after HOME=$home_line, before cage=$cage_line)"
+session_line="$(grep -n '^exec dbus-run-session' "$start" | head -1 | cut -d: -f1)"
+if [ -n "$home_line" ] && [ -n "$call_line" ] && [ -n "$session_line" ] &&
+   [ "$call_line" -gt "$home_line" ] && [ "$call_line" -lt "$session_line" ]; then
+  pass "start.sh calls omdroid-backgrounds.sh at line $call_line (after HOME=$home_line, before session=$session_line)"
 else
-  bad "start.sh wiring: HOME=$home_line call=$call_line cage=$cage_line"
+  bad "start.sh wiring: HOME=$home_line call=$call_line session=$session_line"
 fi
 
 # Verify all eight shipped files are present in the overlay.

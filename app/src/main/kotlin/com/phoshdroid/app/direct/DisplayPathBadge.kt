@@ -14,9 +14,8 @@ import android.widget.TextView
 import com.phoshdroid.app.settings.PhoshdroidPreferences
 
 /**
- * Omnihome: Settings > Show display path. A small badge on whichever desktop screen is in front
- * says which path draws it: DIRECT with its frame rate, or X11, with the reason when Direct was
- * asked for and fell back. Added from outside (activity callbacks), so Termux:X11 needs no patch.
+ * Omnihome: Settings > Show display path. A small badge on the desktop screen gives its frame
+ * rate, and the reason when the GPU drew nothing and this run went on in software.
  */
 class DisplayPathBadge : Application.ActivityLifecycleCallbacks {
     private val handler = Handler(Looper.getMainLooper())
@@ -27,7 +26,7 @@ class DisplayPathBadge : Application.ActivityLifecycleCallbacks {
         object : Runnable {
             override fun run() {
                 val view = badge ?: return
-                view.text = text(shown)
+                view.text = text()
                 handler.postDelayed(this, 1000)
             }
         }
@@ -60,16 +59,13 @@ class DisplayPathBadge : Application.ActivityLifecycleCallbacks {
         shown = null
     }
 
-    private fun isDesktop(activity: Activity) =
-        activity is DirectDesktopActivity || activity.javaClass.name == "com.termux.x11.MainActivity"
+    private fun isDesktop(activity: Activity) = activity is DirectDesktopActivity
 
-    private fun text(activity: Activity?): String =
-        if (activity is DirectDesktopActivity) {
-            DirectDisplay.fps().let { if (it > 0) "DIRECT  %.0f fps".format(it) else "DIRECT  idle" }
-        } else {
-            val reason = DirectDisplayMode.fallbackReason
-            if (reason != null) "X11  (direct fell back: $reason)" else "X11"
-        }
+    private fun text(): String {
+        val rate = DirectDisplay.fps().let { if (it > 0) "DIRECT  %.0f fps".format(it) else "DIRECT  idle" }
+        val reason = com.phoshdroid.app.launch.GpuDetector.softwareFallbackReason
+        return if (reason != null) "$rate  (software: $reason)" else rate
+    }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
 

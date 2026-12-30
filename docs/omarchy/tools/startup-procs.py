@@ -34,7 +34,7 @@ except OSError:
 fh = open("/tmp/r11-procs.txt", "w", buffering=1)
 
 MATCH = ("omamobile", "quickshell -n", "omarchy-launch-shell",
-         "omarchy-restart-shell", "omarchy-watch.py", "fit-x11.py", "cage")
+         "omarchy-restart-shell", "omarchy-watch.py")
 
 live = {}  # pid -> (cmd, first seen monotonic)
 

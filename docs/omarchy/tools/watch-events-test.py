@@ -122,16 +122,17 @@ def main():
     time.sleep(0.1)
     w._INOTIFY[0].read()  # the write in 3c also closes the file: that event may come later
     w.FORCE_QUERY[0] = False
-    other = os.path.join(runtime, "omdroid-text-focus")
+    other = os.path.join(runtime, "some-other-state")
     woke, took = timed(lambda: open(other, "w").write("0\n"), 0.6)
     check(not woke and took >= 0.5, "3d. an unwatched file in the runtime dir does not (%.2fs)" % took)
 
     # 4. poll_interval
     st = {"missing": None, "mon_is_root": True}
     check(w.poll_interval(100.0, 0.0, 0.0, st) == w.POLL, "4a. not settled: POLL")
-    check(w.poll_interval(100.0, 0.0, 0.0, st, settled=True) == w.POLL,
-          "4b. settled but no X events (sources not all live): POLL")
     live = w.events_live
+    w.events_live = lambda: False
+    check(w.poll_interval(100.0, 0.0, 0.0, st, settled=True) == w.POLL,
+          "4b. settled but an event source is down: POLL")
     w.events_live = lambda: True
     check(w.poll_interval(100.0, 0.0, 0.0, st, settled=True) == w.IDLE_POLL == 30.0, "4c. settled, all live: IDLE_POLL")
     check(w.poll_interval(100.0, 0.0, 105.0, st, settled=True) == w.POLL, "4d. inside the hot window: POLL")

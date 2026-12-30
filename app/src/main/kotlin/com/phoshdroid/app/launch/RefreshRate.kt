@@ -4,7 +4,7 @@ package com.phoshdroid.app.launch
  * Resolves the desktop compositor's target refresh rate in millihertz (Hyprland's unit).
  *
  * Historically `refresh_mhz` defaulted to 120000 (120 Hz), which forced Hyprland,
- * cage, Xlorie and proot's ptrace tracer to pace 120 commits/s even on 60 Hz panels,
+ * and proot's ptrace tracer to pace 120 commits/s even on 60 Hz panels,
  * 4–6 GB budget devices, and non-Adreno software-GPU sessions (llvmpipe).
  *
  * With `auto` (the default):

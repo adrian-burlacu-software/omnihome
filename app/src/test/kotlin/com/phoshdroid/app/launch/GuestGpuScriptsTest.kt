@@ -70,7 +70,8 @@ class GuestGpuScriptsTest {
                         gpuBlock() + "\nenv\n",
                 )
             }
-        val (code, out) = bash(script, mapOf("PATH" to "/usr/bin:/bin") + env)
+        // The host always sends OMDROID_TEXT_FOCUS=0 (ProotCommandBuilder).
+        val (code, out) = bash(script, mapOf("PATH" to "/usr/bin:/bin", "OMDROID_TEXT_FOCUS" to "0") + env)
         assertEquals(0, code, out)
         val vars =
             out
@@ -106,7 +107,7 @@ class GuestGpuScriptsTest {
             "GDK_BACKEND",
             "SDL_VIDEODRIVER",
             "XWAYLAND_NO_GLAMOR",
-            // Accessibility is on in both places, for the AT-SPI text-focus source.
+            // Accessibility is off in both places: no text-focus source runs.
             "QT_LINUX_ACCESSIBILITY_ALWAYS_ON",
             "ACCESSIBILITY_ENABLED",
         )
@@ -266,7 +267,6 @@ class GuestGpuScriptsTest {
             File(overlay, "session-child.sh")
                 .readText()
                 .replace("/opt/omarchy-android/hyprland/bin/Hyprland", fakeHyprland.path)
-                .replace("python3 /etc/phoshdroid/fit-x11.py", "true")
         return File(dir, "session-child.sh").apply { writeText(text) }
     }
 

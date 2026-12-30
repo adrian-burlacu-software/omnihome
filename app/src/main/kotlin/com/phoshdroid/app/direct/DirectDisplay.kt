@@ -13,6 +13,7 @@ object DirectDisplay {
     // Short on purpose: the app's side of the path already uses most of a Unix socket's 107
     // characters (a longer one is bound through its directory, see listen_at in the native side).
     const val SOCKET_NAME = "direct-display.sock"
+    const val LEGACY_SWITCH = "omnihome-direct-legacy"
 
     /** The same socket as the guest sees it (the runtime dir is its /run/user/1000). */
     const val GUEST_SOCKET = "/run/user/1000/$SOCKET_NAME"
@@ -29,7 +30,7 @@ object DirectDisplay {
     /**
      * Buffers are the surface's size over this, each axis, and Android's compositor scales them
      * up to the surface: 2 for a desktop drawn on the CPU, which then draws a quarter of the
-     * pixels (SoftwareResolution's half path, which X11 scales the same way). Kept for a resize.
+     * pixels (SoftwareResolution's half path). Kept for a resize.
      */
     @Volatile var divisor = 1
 
@@ -41,7 +42,13 @@ object DirectDisplay {
     fun start(runtimeDir: File, width: Int, height: Int): String? {
         if (!loaded) return "this build has no direct display library"
         stop()
-        val error = nativeStart(width, height, divisor.coerceAtLeast(1), File(runtimeDir, SOCKET_NAME).path)
+        // A file the desktop can make (touch /tmp/omnihome-direct-legacy, beside the runtime dir,
+        // which every launch empties) runs this session the way Android 12 to 15 must: buffers
+        // handed back when the next frame replaces them, not by Android 16's release call. For
+        // testing that path on a newer phone.
+        val legacy = File(runtimeDir.parentFile, LEGACY_SWITCH).exists()
+        if (legacy) android.util.Log.i("Phoshdroid", "direct display: the pre-Android 16 buffer release, by request")
+        val error = nativeStart(width, height, divisor.coerceAtLeast(1), legacy, File(runtimeDir, SOCKET_NAME).path)
         if (error == null) {
             this.runtimeDir = runtimeDir
             size = width to height
@@ -120,7 +127,7 @@ object DirectDisplay {
 
     fun status(): String = if (loaded) nativeStatus() else ""
 
-    @JvmStatic private external fun nativeStart(width: Int, height: Int, divisor: Int, path: String): String?
+    @JvmStatic private external fun nativeStart(width: Int, height: Int, divisor: Int, legacy: Boolean, path: String): String?
 
     @JvmStatic private external fun nativeAttach(surface: Surface)
 

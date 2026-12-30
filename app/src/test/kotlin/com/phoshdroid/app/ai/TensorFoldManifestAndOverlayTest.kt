@@ -85,7 +85,7 @@ class TensorFoldManifestAndOverlayTest {
                 assertFalse("com.phoshdroid.app.LauncherActivity" in allActivityNames)
                 assertFalse("com.phoshdroid.app.HomeActivity" in allActivityNames)
                 assertFalse("com.phoshdroid.app.OmnihomeSettingsActivity" in allActivityNames)
-                assertFalse("com.termux.x11.MainActivity" in allActivityNames)
+                assertFalse("com.phoshdroid.app.direct.DirectDesktopActivity" in allActivityNames)
                 assertEquals("io.github.adrianburlacusoftware.omnihome.agent.documents", documentsProvider.getAttributeNS(androidNs, "authorities"))
             }
             else -> error("Unexpected package name in merged manifest: $packageName")

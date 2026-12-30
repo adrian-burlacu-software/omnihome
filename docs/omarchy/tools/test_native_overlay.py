@@ -22,8 +22,8 @@ class NativeOverlayTest(unittest.TestCase):
                         path = tree / name
                         path.parent.mkdir(parents=True, exist_ok=True)
                         path.write_bytes(b"signed binary")
-                helper = overlay / "bin/omdroid-text-focus"
-                helper.write_bytes(b"focus helper")
+                helper = overlay / "bin/omnihome-helper"
+                helper.write_bytes(b"a helper")
                 helper.chmod(0o755)
                 (overlay / "lib/README.md").write_text("attribution")
                 (stage / "bin/package-only").write_text("retain me")
@@ -38,11 +38,11 @@ class NativeOverlayTest(unittest.TestCase):
                 if invalid:
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn("differs from signed graphics package", result.stderr)
-                    self.assertFalse((stage / "bin/omdroid-text-focus").exists())
+                    self.assertFalse((stage / "bin/omnihome-helper").exists())
                 else:
                     self.assertEqual(0, result.returncode, result.stderr)
-                    self.assertEqual(helper.read_bytes(), (stage / "bin/omdroid-text-focus").read_bytes())
-                    self.assertEqual(0o755, (stage / "bin/omdroid-text-focus").stat().st_mode & 0o777)
+                    self.assertEqual(helper.read_bytes(), (stage / "bin/omnihome-helper").read_bytes())
+                    self.assertEqual(0o755, (stage / "bin/omnihome-helper").stat().st_mode & 0o777)
                     self.assertEqual("attribution", (stage / "lib/README.md").read_text())
                     self.assertEqual("retain me", (stage / "bin/package-only").read_text())
                     self.assertEqual(b"signed binary", signed.read_bytes())

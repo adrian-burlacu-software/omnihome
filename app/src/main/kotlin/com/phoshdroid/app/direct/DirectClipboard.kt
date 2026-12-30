@@ -3,7 +3,6 @@ package com.phoshdroid.app.direct
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -17,7 +16,7 @@ import java.io.File
  * - `omnihome-clip-in`, Android to desktop: written when Android's clipboard changes while the
  *   desktop has focus (Android lets only the focused app read it), by temp name and rename.
  * - `omnihome-clip-out`, desktop to Android: the helper writes each new desktop selection's text;
- *   it goes onto Android's clipboard.
+ *   it goes onto Android's clipboard (the session's runtime dir watch hands it over, [onRuntimeFile]).
  *
  * A text equal to the last one carried either way is dropped, so nothing echoes back.
  */
@@ -28,7 +27,6 @@ object DirectClipboard {
 
     private val main = Handler(Looper.getMainLooper())
     private var runtimeDir: File? = null
-    private var observer: FileObserver? = null
     private var appContext: Context? = null
     private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
 
@@ -45,23 +43,12 @@ object DirectClipboard {
         appContext = app
         runtimeDir = runtime
         last = null
-        observer =
-            object : FileObserver(runtime, MOVED_TO or CLOSE_WRITE) {
-                override fun onEvent(
-                    event: Int,
-                    path: String?,
-                ) {
-                    if (path == OUT_NAME) fromDesktop(File(runtime, OUT_NAME))
-                }
-            }.also { it.startWatching() }
         val clipboard = app.getSystemService(ClipboardManager::class.java)
         listener = ClipboardManager.OnPrimaryClipChangedListener { fromAndroid() }.also { clipboard.addPrimaryClipChangedListener(it) }
     }
 
     @Synchronized
     fun stop() {
-        observer?.stopWatching()
-        observer = null
         listener?.let { appContext?.getSystemService(ClipboardManager::class.java)?.removePrimaryClipChangedListener(it) }
         listener = null
         runtimeDir = null
@@ -86,6 +73,16 @@ object DirectClipboard {
             tmp.writeText(text)
             if (!tmp.renameTo(File(dir, IN_NAME))) tmp.delete()
         }.onFailure { Log.w("Phoshdroid", "clipboard: could not hand text to the desktop", it) }
+    }
+
+    /**
+     * A file the guest wrote in the runtime dir (proot/RuntimeDirWatcher.kt, the one watch there):
+     * the desktop's text when it is [OUT_NAME].
+     */
+    fun onRuntimeFile(name: String) {
+        if (name != OUT_NAME) return
+        val dir = runtimeDir ?: return
+        fromDesktop(File(dir, OUT_NAME))
     }
 
     private fun fromDesktop(file: File) {

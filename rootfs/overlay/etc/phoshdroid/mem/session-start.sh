@@ -1,6 +1,6 @@
 #!/bin/bash
 # R11 mem: session-start hook. start.sh runs it after session.env is read and before
-# cage starts, as a plain script (its exports do not reach the session). It must return
+# Hyprland starts, as a plain script (its exports do not reach the session). It must return
 # within a few seconds and starts anything long-lived in the background.
 #
 # Switches (session.env):

@@ -29,14 +29,6 @@
          settings after install. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
-    <!-- a5. Modern keyboard capture (Android 16.1 / API 36.1): while our window
-         is focused it receives keys before the system processes its shortcuts,
-         which is what Meta (SUPER) needs. protectionLevel="normal", so this line
-         grants it at install; the platform ignores an unknown permission, and the
-         call itself is reflection (compileSdk 35 has neither the permission
-         constant nor the LayoutParams method). Termux:X11's accessibility
-         KeyInterceptor stays in place as the fallback. -->
-    <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
 
     <!-- Omnihome home screen: Uninstall from a long-press opens the system confirmation. -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
@@ -161,7 +153,17 @@
         <activity android:name=".direct.DirectDesktopActivity" android:exported="false"
             android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
             android:windowSoftInputMode="adjustNothing"
-            android:theme="@android:style/Theme.Black.NoTitleBar" />
+            android:theme="@android:style/Theme.Black.NoTitleBar">
+            <!-- Samsung DeX / desktop mode: 0x0 launch bounds mean "full screen"
+                 (developer.samsung.com/samsung-dex/modify-optional.html). Without
+                 it DeX opens the desktop in a free-form window on the monitor. -->
+            <meta-data
+                android:name="com.samsung.android.dex.launchwidth"
+                android:value="0" />
+            <meta-data
+                android:name="com.samsung.android.dex.launchheight"
+                android:value="0" />
+        </activity>
         <service android:name=".extraction.BasePackKeepAlive"
             android:foregroundServiceType="dataSync" android:exported="false" />
         <service android:name=".launch.GuestUpdateService"
@@ -186,44 +188,6 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
-
-        <!-- Termux:X11 Wayland compositor activity (merged from termux-x11-app library).
-             Override exported=false so it is not accessible outside this APK. -->
-        <activity
-            android:name="com.termux.x11.MainActivity"
-            android:exported="true"
-            android:launchMode="singleTask"
-            tools:replace="android:exported,android:launchMode">
-            <!-- Samsung DeX / desktop mode: 0x0 launch bounds mean "full screen"
-                 (developer.samsung.com/samsung-dex/modify-optional.html). Without
-                 it DeX opens the desktop in a free-form window on the monitor. -->
-            <meta-data
-                android:name="com.samsung.android.dex.launchwidth"
-                android:value="0" />
-            <meta-data
-                android:name="com.samsung.android.dex.launchheight"
-                android:value="0" />
-        </activity>
-
-        <!-- The extra-keyboard gear opens this explicitly. Disabling it throws
-             ActivityNotFoundException and kills the in-process desktop. It has
-             no launcher filter and remains inaccessible to other apps. -->
-        <activity
-            android:name="com.termux.x11.LoriePreferences"
-            android:enabled="true"
-            android:exported="false"
-            tools:replace="android:enabled" />
-
-        <!-- Termux:X11's KeyInterceptor accessibility service, relabelled for this APK.
-             The submodule declares it as "Termux:X11 KeyInterceptor", which is what
-             Settings → Accessibility would show; the label here is the name the user sees
-             when he allows restricted settings for the app, so it has to say Omdroid.
-             Only the label is replaced: the intent-filter, the BIND_ACCESSIBILITY_SERVICE
-             permission and the service config meta-data still come from the library. -->
-        <service
-            android:name="com.termux.x11.utils.KeyInterceptor"
-            android:label="@string/key_capture_label"
-            tools:replace="android:label" />
 
     </application>
 </manifest>

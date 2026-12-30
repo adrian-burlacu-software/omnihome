@@ -238,7 +238,6 @@ class DockMonitor(
                 docked = status.docked,
                 preference = prefs?.displayResolution ?: SoftwareResolution.PREF_AUTO,
                 tightMemory = memoryTier.tightMemory,
-                directDisplay = com.phoshdroid.app.direct.DirectDisplayMode.wanted(app),
             ).guestScale
         val outcome =
             try {
@@ -251,7 +250,7 @@ class DockMonitor(
         Log.i(TAG, "dock: ui-scale $scale ${if (outcome.written) "written" else "kept"}$on")
     }
 
-    /** a4: put the already-running X activity on the monitor. */
+    /** a4: put the already-running desktop screen on the monitor. Untested on direct display. */
     private fun moveSession(status: DockStatus) {
         val displayId =
             status.launchDisplayId ?: run {
@@ -260,10 +259,8 @@ class DockMonitor(
             }
         val intent =
             Intent()
-                .setClassName(app, X_ACTIVITY)
+                .setClass(app, com.phoshdroid.app.direct.DirectDesktopActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                .putExtra("phoshdroid_top_padding_px", 0)
-                .putExtra("phoshdroid_bottom_padding_px", 0)
         try {
             val onDisplay = DisplayLaunch.start(app, intent, displayId)
             Log.i(
@@ -309,7 +306,6 @@ class DockMonitor(
     companion object {
         private const val TAG = "Phoshdroid"
         private const val DEBOUNCE_MS = 400L
-        private const val X_ACTIVITY = "com.termux.x11.MainActivity"
 
         /** Set by [register]; guards a second registration in the same process. */
         @Volatile

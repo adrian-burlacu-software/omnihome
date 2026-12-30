@@ -216,12 +216,10 @@ val syncGuestOverlay =
                 "ai/web/tsconfig.json",
                 "ai/web/vite.config.ts",
             )
-            include("start.sh", "session-child.sh", "omarchy-plugin-index.sh", "fit-x11.py", "omarchy-watch.py")
+            include("start.sh", "session-child.sh", "omarchy-plugin-index.sh", "omarchy-watch.py")
             include("bwrap-shim.sh")
             include("omdroid-ui.sh")
             include("omdroid-backgrounds.sh")
-            include("omdroid-text-focus-run.sh")
-            include("omdroid-text-focus-a11y-run.sh")
             include("omdroid-rootd.py", "sudo", "omdroid_root.py", "fakeroot", "yay")
             include("omdroid-repair-links.sh", "hardlinks.txt")
             // The currently packaged Arch Linux ARM mirror list, installed over the
@@ -231,15 +229,12 @@ val syncGuestOverlay =
             include("backgrounds/**")
             include("fake-proc/**")
             include("lib/**")
-            // Omnihome: the direct display aquamarine, used only with Settings > Direct display on.
+            // Omnihome: the direct display aquamarine, which every desktop session runs on.
             include("lib-direct/**")
             // Omnihome per-vendor Vulkan ICDs (Mali PanVK kbase, Xclipse RADV sgpu), built by
             // .github/workflows/gpu-drivers.yml; see vulkan/README.md.
             include("vulkan/**")
-            // The passive text-focus sensor (docs/omarchy/ime-text-focus.md): the
-            // aarch64 binary built by rootfs/build-text-focus.sh, installed at
-            // /etc/phoshdroid/bin. GuestOverlay only marks .sh and .py files
-            // executable, so omdroid-text-focus-run.sh chmods the binary itself.
+            // Guest helpers installed at /etc/phoshdroid/bin (preflight, net prep, portals).
             include("bin/**")
             include("packages/**")
             // R11 per-feature trees, each with an optional session-start.sh hook that
@@ -1240,8 +1235,6 @@ dependencies {
     // Omnihome: the Android half of direct display (Settings > Direct display).
     implementation(project(":direct-display"))
     implementation(project(":termux-shared"))
-    // termux-x11-app converted to library module so we can embed it in the same APK
-    implementation(project(":termux-x11-app"))
 
     testImplementation(libs.junit5.api)
     testRuntimeOnly(libs.junit5.engine)

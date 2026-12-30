@@ -18,7 +18,6 @@ here="$(cd "$(dirname "$0")" && pwd)"
 
 # name:command. Ordered cheapest-first so a quick failure surfaces before the slow ones.
 tests=(
-  "ime-transport:python3 $here/test_ime_transport.py"
   "mobile-qs:python3 $here/test_mobile_quicksettings.py"
   "mobile-widgets:python3 $here/test_mobile_widgets.py"
   "store-backend:python3 $here/test_store_backend.py"

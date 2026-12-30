@@ -187,9 +187,7 @@ class ProotCommandBuilder(
         bindSdcard: Boolean = false,
         gpu: GpuMode = GpuMode.KGSL,
         gpuSource: String = GpuModeRule.SOURCE_SETTING,
-        androidSystemBars: Boolean = true,
         lowMemory: Boolean = false,
-        textFocusEnabled: Boolean = true,
         directDisplaySize: String? = null,
     ): Map<String, String> {
         val hyprlandStage = "/opt/omarchy-android/hyprland"
@@ -235,12 +233,9 @@ class ProotCommandBuilder(
                 "GDK_BACKEND" to "wayland",
                 "SDL_VIDEODRIVER" to "wayland",
                 "XWAYLAND_NO_GLAMOR" to "1",
-                // Accessibility is the OS-wide text-focus source: the AT-SPI bus carries
-                // focus events from GTK3/GTK4, Qt and Chromium whatever their display
-                // backend, so the switches that used to disable the bridge are gone
-                // (docs/omarchy/ime-text-focus-host.md).
-                "QT_LINUX_ACCESSIBILITY_ALWAYS_ON" to "1",
-                "ACCESSIBILITY_ENABLED" to "1",
+                // Omnihome: Android's keyboard comes up only from its button, so the guest
+                // runs no text-focus source (its AT-SPI bridge and IME watcher stay off).
+                "OMDROID_TEXT_FOCUS" to "0",
                 // proot needs a writable temp dir; the guest sees the prefix tmp.
                 "PROOT_TMP_DIR" to "$prefixDir/tmp",
                 // Keep link backing files out of application directories so
@@ -253,9 +248,9 @@ class ProotCommandBuilder(
         env.putAll(gpuEnvironment(gpu))
         env["OMDROID_GPU"] = gpu.value
         env["OMDROID_GPU_SOURCE"] = gpuSource
-        // Omnihome: Android's status and navigation bars are on screen, so the desktop's own
-        // top bar stands down and leaves the top edge to Android's pull-down (omamobile.bar).
-        env["OMNIHOME_ANDROID_BARS"] = if (androidSystemBars) "1" else "0"
+        // Omnihome: Android's status and navigation bars are always on screen, so the desktop's
+        // own top bar stands down and leaves the top edge to Android's pull-down (omamobile.bar).
+        env["OMNIHOME_ANDROID_BARS"] = "1"
         // A hint only means something when both dimensions are known; the guest
         // falls back to the X root otherwise (contract section 1). In Lua 0 is
         // truthy, so exporting a zero here would force a 0x0 mode.
@@ -268,11 +263,6 @@ class ProotCommandBuilder(
         }
         if (lowMemory) {
             env["OMDROID_LOW_MEM"] = "1"
-        }
-        if (!textFocusEnabled) {
-            env.remove("QT_LINUX_ACCESSIBILITY_ALWAYS_ON")
-            env.remove("ACCESSIBILITY_ENABLED")
-            env["OMDROID_TEXT_FOCUS"] = "0"
         }
         // Omnihome direct display (direct/DirectDisplayMode.kt): Hyprland draws into Android's own
         // buffers. Android's bars stay as the setting says, over the desktop as on X11.

@@ -30,11 +30,8 @@ jobs:
       - name: Committed ELF hash pins
         run: python3 docs/omarchy/tools/check-elf-pins.py
 
-      - name: Install Lua and accessibility bus test dependencies
-        run: sudo apt-get update && sudo apt-get install -y lua5.4 at-spi2-core libglib2.0-bin dbus-daemon python3-gi gir1.2-atspi-2.0 libatspi2.0-dev pkg-config
-
-      - name: Accessibility bus startup contract
-        run: python3 docs/omarchy/tools/test_a11y_startup.py -v
+      - name: Install Lua and test dependencies
+        run: sudo apt-get update && sudo apt-get install -y lua5.4 libglib2.0-bin dbus-daemon python3-gi pkg-config
 
       - name: Watcher, fit rule, session env, share hook
         run: bash docs/omarchy/tools/run-guest-tests.sh
@@ -51,14 +48,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-
-      - name: Apply Omnihome's submodule patches
-        # The app is built against Termux:X11 with these applied (patches/README.md), as releases are.
-        run: |
-          for p in patches/termux-x11/*.patch; do
-            echo "applying $p"
-            git -C termux-x11 apply --verbose "../$p"
-          done
 
       - uses: actions/setup-java@v4
         with:
@@ -92,8 +81,8 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:test
 
-      - name: Embedded X11 and terminal tests
-        run: ./gradlew :termux-x11-app:testDebugUnitTest :terminal-emulator:testDebugUnitTest
+      - name: Terminal tests
+        run: ./gradlew :terminal-emulator:testDebugUnitTest
 
       - name: Guest display-scale tests
         run: |

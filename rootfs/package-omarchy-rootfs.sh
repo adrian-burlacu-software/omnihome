@@ -266,7 +266,6 @@ else
     cp -a "$OVERLAY_DIR/etc/phoshdroid/start.sh" "$WORK/stage/etc/phoshdroid/start.sh"
     cp -a "$OVERLAY_DIR/etc/phoshdroid/session-child.sh" "$WORK/stage/etc/phoshdroid/session-child.sh"
     cp -a "$OVERLAY_DIR/etc/phoshdroid/omarchy-plugin-index.sh" "$WORK/stage/etc/phoshdroid/omarchy-plugin-index.sh"
-    cp -a "$OVERLAY_DIR/etc/phoshdroid/fit-x11.py" "$WORK/stage/etc/phoshdroid/fit-x11.py"
     cp -a "$OVERLAY_DIR/etc/phoshdroid/omarchy-watch.py" "$WORK/stage/etc/phoshdroid/omarchy-watch.py"
     cp -a "$OVERLAY_DIR/etc/phoshdroid/fake-proc" "$WORK/stage/etc/phoshdroid/fake-proc"
     # UI mode: the switch reader/installer plus the Omamobile plugin trees it links
@@ -304,14 +303,10 @@ else
     fi
     # aquamarine with wl_touch (lib/README.md). start.sh puts /etc/phoshdroid/lib first
     # in LD_LIBRARY_PATH; the image copy in /opt/omarchy-android/aquamarine stays as is.
-    # The passive text-focus sensor and its supervisor (docs/omarchy/ime-text-focus.md).
-    # start.sh runs the supervisor; the binary is built by rootfs/build-text-focus.sh.
     install_native_overlay
     # Apply signed package updates through pacman on the first guest start, using
     # the same payload as an APK update. Keep the package database authoritative.
     cp -a "$OVERLAY_DIR/etc/phoshdroid/packages" "$WORK/stage/etc/phoshdroid/packages"
-    cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-text-focus-run.sh" "$WORK/stage/etc/phoshdroid/omdroid-text-focus-run.sh"
-    cp -a "$OVERLAY_DIR/etc/phoshdroid/omdroid-text-focus-a11y-run.sh" "$WORK/stage/etc/phoshdroid/omdroid-text-focus-a11y-run.sh"
     # Per-feature trees (mem, share, complete, audio), each optional; start.sh runs the
     # session-start.sh hook of every tree that has one.
     for tree in mem share complete audio; do
@@ -327,14 +322,9 @@ else
         "$WORK/stage/etc/phoshdroid/omarchy-watch.py" \
         "$WORK/stage/etc/phoshdroid/omdroid-ui.sh" \
         "$WORK/stage/etc/phoshdroid/omdroid-backgrounds.sh" \
-        "$WORK/stage/etc/phoshdroid/omdroid-text-focus-run.sh" \
-        "$WORK/stage/etc/phoshdroid/omdroid-text-focus-a11y-run.sh" \
         "$WORK/stage/etc/phoshdroid/fakeroot" \
         "$WORK/stage/etc/phoshdroid/yay" \
         "$WORK/stage/etc/phoshdroid/omdroid-repair-links.sh"
-    chmod 755 "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus" \
-        "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus-a11y" \
-        "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus-cursor-run.sh"
     chmod 644 "$WORK/stage/etc/phoshdroid/bin/omdroid-text-focus-cursor.so"
     # The vendored helpers go on the session PATH through /usr/local/bin, so the
     # bar and the launcher find them by bare name. The symlinks are image-time; the

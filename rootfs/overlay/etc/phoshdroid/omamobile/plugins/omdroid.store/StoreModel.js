@@ -21,7 +21,6 @@ var PROTECTED_PACKAGES = {
   "hyprland": true,
   "aquamarine": true,
   "quickshell": true,
-  "cage": true,
   "mesa": true,
   "glibc": true,
   "bash": true,

@@ -14,7 +14,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.StatFs
 import android.os.SystemClock
-import android.system.Os
 import android.view.View
 import android.view.WindowInsets
 import android.widget.FrameLayout
@@ -33,7 +32,6 @@ import com.phoshdroid.app.extraction.GuestImageInstaller
 import com.phoshdroid.app.extraction.OverlayBackup
 import com.phoshdroid.app.launch.DeviceMemory
 import com.phoshdroid.app.launch.DisplayGeometry
-import com.phoshdroid.app.launch.DisplayLaunch
 import com.phoshdroid.app.launch.DockState
 import com.phoshdroid.app.launch.DockStatus
 import com.phoshdroid.app.launch.DockStatusReader
@@ -49,7 +47,6 @@ import com.phoshdroid.app.launch.GuestUpdateService
 import com.phoshdroid.app.launch.guestUpdateProgressText
 import com.phoshdroid.app.launch.HostRuntimeUpdate
 import com.phoshdroid.app.launch.ReadyReason
-import com.phoshdroid.app.launch.KeyCapture
 import com.phoshdroid.app.launch.LaunchAction
 import com.phoshdroid.app.launch.LaunchDecision
 import com.phoshdroid.app.launch.LaunchReadiness
@@ -61,7 +58,6 @@ import com.phoshdroid.app.launch.UiModeFile
 import com.phoshdroid.app.launch.UiModePolicy
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.launch.UiScaleFile
-import com.phoshdroid.app.launch.X11SocketWaiter
 import com.phoshdroid.app.launch.XGeometry
 import com.phoshdroid.app.proot.ProotCommandBuilder
 import com.phoshdroid.app.proot.ProotDistroManager
@@ -91,7 +87,7 @@ class LauncherActivity : AppCompatActivity() {
             ActivityResultContracts.RequestPermission(),
         ) { /* proceed regardless */ }
 
-    // The running proot session's XLORIE dimensions are persisted in
+    // The running proot session's window dimensions are persisted in
     // SharedPreferences. onCreate compares CURRENT display to LAST SAVED
     // dimensions; if they differ (e.g. user folded the phone between launches)
     // we kill the process and relaunch so the new proot run picks up the
@@ -140,17 +136,17 @@ class LauncherActivity : AppCompatActivity() {
                 // A previous LauncherActivity instance in this process already
                 // kicked off bootstrap — it is extracting or suspended in
                 // waitForDesktopReady. Starting a second one would tear down the
-                // first's X11 socket mid-setup, so show the splash and let it
+                // first's session mid-setup, so show the splash and let it
                 // finish.
                 logLaunch("decision wait")
             }
 
             LaunchAction.FORWARD -> {
-                // The desktop is up behind MainActivity from a previous
+                // The desktop is up from a previous
                 // bootstrap in this process. Re-tapping the icon lands here;
                 // forward instead of sitting on the loading screen.
                 logLaunch("decision forward")
-                forwardToMainActivity()
+                showDesktop()
             }
 
             LaunchAction.START -> {
@@ -236,7 +232,7 @@ class LauncherActivity : AppCompatActivity() {
             LaunchAction.WAIT -> logLaunch("decision wait")
             LaunchAction.FORWARD -> {
                 logLaunch("decision forward")
-                forwardToMainActivity()
+                showDesktop()
             }
             LaunchAction.START -> {
                 logLaunch("decision start")
@@ -256,7 +252,7 @@ class LauncherActivity : AppCompatActivity() {
             LaunchAction.FORWARD
         ) {
             logLaunch("decision forward")
-            forwardToMainActivity()
+            showDesktop()
         }
     }
 
@@ -281,24 +277,24 @@ class LauncherActivity : AppCompatActivity() {
                 showError("Startup failed: ${e.message}\n\n${e.stackTraceToString()}", copyable = true)
             } finally {
                 bootstrapInProgress = false
-                // Omnihome: direct display drew nothing; the same start again, on X11.
-                if (retryOnX11) {
-                    retryOnX11 = false
+                // Omnihome: the GPU drew nothing; the same start again, in software.
+                if (retryInSoftware) {
+                    retryInSoftware = false
                     window.decorView.post { startBootstrap() }
                 }
             }
         }
     }
 
-    /** Omnihome: set when a direct display session drew nothing and the launch goes again on X11. */
-    private var retryOnX11 = false
+    /** Omnihome: set when a session on the GPU drew nothing and the launch goes again in software. */
+    private var retryInSoftware = false
 
     // onConfigurationChanged / onResume / DisplayListener inside this
     // activity intentionally do NOT trigger shift detection — splash-time
     // dimension flicker would otherwise look like a shift and tear down
     // the in-flight bootstrap. The cold-start onCreate check below covers
     // initial-launch shifts; subsequent foreground events (including ones
-    // that happen while MainActivity is on top, not LauncherActivity) are
+    // that happen while the desktop is on top, not LauncherActivity) are
     // handled by DisplayShiftMonitor at the Application level.
 
     private fun currentDisplayId(): Int =
@@ -369,9 +365,7 @@ class LauncherActivity : AppCompatActivity() {
 
     /**
      * Predicts the X root size for this hand-over from the window it will be
-     * shown in (contract section 1). One prediction feeds XLORIE_WIDTH/HEIGHT,
-     * the guest's `OMARCHY_OUTPUT_*` hint and MainActivity's bottom margin, so
-     * all three agree and no resize happens at hand-over.
+     * shown in (contract section 1), for the guest's `OMARCHY_OUTPUT_*` hint.
      *
      * Three sources of dimensions for a 0x0 window, in order of preference:
      *   1. WindowManager.currentWindowMetrics — authoritative once the activity
@@ -382,15 +376,10 @@ class LauncherActivity : AppCompatActivity() {
      *   3. The last-known dims checkForDisplayShift already wrote — always
      *      populated, a guaranteed-non-zero fallback.
      *
-     * Without (3) an empty XLORIE_WIDTH/HEIGHT propagates into the guest's
-     * start.sh, which writes an empty `mode=` line and the compositor falls
-     * back to wlroots' default 1024x768.
+     * Without (3) an empty size propagates into the guest's start.sh, which
+     * writes an empty `mode=` line.
      *
-     * Docked (a3), every input comes from the TARGET display instead: the X
-     * activity runs full screen on the monitor at the monitor's density.
-     *
-     * r12: the Termux:X11 extra-key bar is an overlay that starts hidden, so no
-     * display reserves space for it and no preference is read here any more.
+     * Docked (a3), every input comes from the TARGET display instead.
      */
     private fun computeGeometry(): XGeometry {
         val dock = dockStatus()
@@ -426,13 +415,7 @@ class LauncherActivity : AppCompatActivity() {
             // and left Hyprland's output pinned to a mode the X root never had.
             // Under the bars (wallpaper behind them), the X view is the whole window, cutout
             // included: nothing comes off.
-            val barPrefs = PhoshdroidPreferences(this)
-            val insetTypes =
-                when {
-                    barPrefs.androidSystemBars && barPrefs.wallpaperBehindBars -> 0
-                    barPrefs.androidSystemBars -> WindowInsets.Type.displayCutout() or WindowInsets.Type.systemBars()
-                    else -> WindowInsets.Type.displayCutout()
-                }
+            val insetTypes = 0
             val cutout =
                 if (insetTypes == 0) android.graphics.Insets.NONE
                 else metrics.windowInsets.getInsetsIgnoringVisibility(insetTypes)
@@ -465,6 +448,28 @@ class LauncherActivity : AppCompatActivity() {
         )
     }
 
+    /**
+     * Omnihome: when this session ran on the GPU, ends it and has the launch go again in software
+     * (GpuDetector.softwareFallbackReason, kept for the rest of this run); false when it already
+     * ran in software, for the caller to show the error.
+     */
+    private suspend fun endForSoftware(
+        gpu: com.phoshdroid.app.launch.GpuMode,
+        reason: String,
+    ): Boolean {
+        if (gpu == com.phoshdroid.app.launch.GpuMode.SOFTWARE) return false
+        com.phoshdroid.app.launch.GpuDetector.softwareFallbackReason = reason
+        logLaunch("gpu failed: $reason; again in software")
+        statusText.text = getString(R.string.direct_display_fell_back)
+        runInterruptible(Dispatchers.IO) {
+            if (ProotService.isDesktopRunning()) ProotService.stopAndAwait(applicationContext)
+            DirectDisplay.stop()
+            DirectDisplayMode.end()
+        }
+        retryInSoftware = true
+        return true
+    }
+
     /** Omnihome: true once Hyprland drew on direct display, false after the timeout or its exit. */
     private suspend fun waitForDirectFrame(): Boolean {
         val until = System.currentTimeMillis() + DirectDisplayMode.FIRST_FRAME_TIMEOUT_MS
@@ -479,47 +484,13 @@ class LauncherActivity : AppCompatActivity() {
         return false
     }
 
-    private fun forwardToMainActivity() {
-        // Omnihome: this session runs on direct display; its screen is DirectDesktopActivity.
-        if (DirectDisplayMode.active) {
-            startActivity(Intent(this, DirectDesktopActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
-            logLaunch("handover done direct")
-            finish()
-            @Suppress("DEPRECATION")
-            overridePendingTransition(0, 0)
-            return
-        }
-        // A re-forward in this process (notification tap, onResume) may be the
-        // first hand-over this activity instance sees; predict the geometry now
-        // so the margins match the running X root.
-        if (geometry.width <= 0) geometry = computeGeometry()
-        val dock = dockStatus()
-        // The desktop activity starts only after this hand-over in this process (issue #11):
-        // started any other way it comes back here first.
-        com.termux.x11.MainActivity.handedOver = true
-        // Omnihome: the desktop under Android's bars, its wallpaper showing through them.
-        val bars = PhoshdroidPreferences(this)
-        com.termux.x11.utils.DesktopUnderBars.enabled = bars.androidSystemBars && bars.wallpaperBehindBars
-        try {
-            val waylandIntent =
-                Intent(this, Class.forName("com.termux.x11.MainActivity"))
-                    .putExtra("phoshdroid_top_padding_px", 0)
-                    .putExtra("phoshdroid_bottom_padding_px", geometry.bottomGap)
-                    // r12: the key bar overlays the desktop, so no display keeps a gap.
-                    .putExtra("phoshdroid_builtin_bottom_padding_px", 0)
-                    .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            // a4: docked, the X activity belongs on the monitor. A refusal (a
-            // private display, or a device without secondary-display activities)
-            // falls back to exactly the old launch.
-            val onTarget = DisplayLaunch.start(this, waylandIntent, dock.launchDisplayId)
-            logLaunch("handover done display=${dock.launchDisplayId ?: "default"} on-target=$onTarget")
-            finish()
-            @Suppress("DEPRECATION")
-            overridePendingTransition(0, 0)
-        } catch (e: Exception) {
-            android.util.Log.e("Phoshdroid", "Failed to forward to MainActivity", e)
-            statusText.text = "Display failed: ${e.message}"
-        }
+    /** Hands over to the desktop screen (direct/DirectDesktopActivity.kt). */
+    private fun showDesktop() {
+        startActivity(Intent(this, DirectDesktopActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        logLaunch("handover done direct")
+        finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 
     /** The dock state right now (a1), from the Android edge. */
@@ -567,7 +538,7 @@ class LauncherActivity : AppCompatActivity() {
         // Do not open the all-files settings page from the launch path. That
         // system activity stops LauncherActivity, so the Android 14 BAL guard
         // at the end of bootstrap() sees a non-STARTED activity and skips the
-        // MainActivity hand-over on every cold start: the phone lands on the
+        // desktop hand-over on every cold start: the phone lands on the
         // Settings screen and the desktop only appears once the user backs out.
         // MANAGE_EXTERNAL_STORAGE is only needed by the "Mount /sdcard"
         // preference, so requestAllFilesAccess() belongs behind that setting,
@@ -671,7 +642,7 @@ class LauncherActivity : AppCompatActivity() {
         statusText.text = getString(R.string.preparing_desktop)
         progressBar.visibility = View.GONE
 
-        // Ensure shared tmp dir exists for the Wayland socket and X11 socket
+        // Ensure the shared tmp dir exists for the guest's runtime dir and sockets
         File(prefixDir, "tmp").mkdirs()
         withContext(Dispatchers.IO) {
             com.phoshdroid.app.proot.ProotLinkStorage.prepare(rootfsDir)
@@ -681,34 +652,17 @@ class LauncherActivity : AppCompatActivity() {
         // there is no root-side prep script to feed. The launcher prepares the
         // runtime dir (SessionPrep); ProotService writes resolv.conf.
 
-        // Termux:X11 input mode "3" = direct touch: each finger reaches the X server as an XI2
-        // touch point, cage turns it into wl_touch for the nested Hyprland, and the patched
-        // aquamarine the APK syncs to /etc/phoshdroid/lib (rootfs/overlay/etc/phoshdroid/lib,
-        // patch 0002) gives Hyprland the touch device that aquamarine 0.14.0 lacked. So a tap,
-        // a quick flick, a swipe with no hold and a second finger all arrive as real touch,
-        // which the mobile UI gestures (dock swipe-up, back edge, card flicks) need. Measured
-        // on device in round 5, see docs/omarchy/r5-touch-device-report.md. Without that
-        // library Hyprland has no touch device and every touch is dropped (round 4,
-        // docs/omarchy/r4-touch-report.md); "2" (simulated touch: a tap is a click, a drag
-        // needs a hold first) is the fallback for that case.
-        // Also hide the additional keyboard toolbar so phosh owns the full surface
-        // height — its lockscreen unlock gesture needs to originate from the bottom edge.
-        //
-        // The dock state is read once here, before any of it is written, because
-        // the extra-key bar is a phone affordance: docked (a7) means no bar, no
-        // bottom gap, and the desktop UI — the same preference the geometry
-        // prediction below reads back, so the two agree.
+        // The dock state is read once here, before anything below is written.
         val dock = dockStatus()
         android.util.Log.i("Phoshdroid", DockState.logLine(dock))
         android.util.Log.i("Phoshdroid", "dock: inputs ${DockStatusReader.describeInputs(this)}")
-        // The predicted X root is computed before the Termux:X11 preferences because the
-        // software half-resolution rule needs the window the session will be shown in (its
-        // scale is resolved from that window). One prediction feeds XLORIE_WIDTH/HEIGHT, the
-        // guest's OMARCHY_OUTPUT_* hint and MainActivity's bottom margin (contract section 1).
+        // The predicted output is computed first because the software half-resolution rule
+        // needs the window the session will be shown in (its scale is resolved from that window).
+        // It feeds the guest's OMARCHY_OUTPUT_* hint (contract section 1).
         geometry = computeGeometry()
         // One display decision per session (SoftwareResolution): the GPU path the guest will
-        // actually rasterise on, the resolved UI scale, and the dock state. The Termux:X11
-        // preferences, the predicted X root, OMARCHY_SCALE and the live ui-scale file all read
+        // actually rasterise on, the resolved UI scale, and the dock state. The display's buffer
+        // size, the predicted output, OMARCHY_SCALE and the live ui-scale file all read
         // this one answer, so they cannot disagree.
         val sessionPrefs = PhoshdroidPreferences(this)
         val memoryTier = DeviceMemory.read(this)
@@ -732,8 +686,6 @@ class LauncherActivity : AppCompatActivity() {
                 docked = dock.docked,
                 preference = sessionPrefs.displayResolution,
                 tightMemory = memoryTier.tightMemory,
-                // Omnihome: the path this session will try; a fallback to X11 clears it.
-                directDisplay = com.phoshdroid.app.direct.DirectDisplayMode.wanted(this),
             )
         val targetDisplay = if (dock.docked) dock.display else dock.builtin
         val sessionRefreshMhz =
@@ -743,99 +695,22 @@ class LauncherActivity : AppCompatActivity() {
                 gpu = gpuMode,
                 lowMemory = memoryTier.lowMemory,
             )
-        if (sessionDisplay.halfResolution) geometry = SoftwareResolution.xRoot(geometry)
+        if (sessionDisplay.halfResolution) geometry = SoftwareResolution.halved(geometry)
         logLaunch(
-            "display-mode ${sessionDisplay.resolutionMode} scale=${sessionDisplay.displayScale} " +
+            "display-mode half=${sessionDisplay.halfResolution} " +
                 "gpu=${gpuMode.value} guest-scale=${sessionDisplay.guestScale} " +
                 "refresh=${sessionRefreshMhz}mHz low-mem=${memoryTier.lowMemory} " +
                 "tight-mem=${memoryTier.tightMemory} root=${geometry.width}x${geometry.height}",
         )
-        androidx.preference.PreferenceManager
-            .getDefaultSharedPreferences(this)
-            .edit()
-            .putString("touchMode", "3")
-            // Software GPU mode rasterises on the CPU, so an undocked scale-2 session draws at
-            // half each axis and Xlorie upscales the texture to the surface (a quarter of the
-            // pixels for the same desktop; docs/omarchy/r11-memory.md). Every other case — the
-            // GPU path, scale 1, a docked monitor — keeps the native root. The guest agrees
-            // through OMARCHY_SCALE and the ui-scale file below.
-            // displayResolutionMode is a ListPreference (a String); displayScale is an
-            // IntPreference, and writing it as a string is a ClassCastException at the first
-            // surface change (Prefs.java: displayScale = new IntPreference(..., 100)).
-            .putString("displayResolutionMode", sessionDisplay.resolutionMode)
-            .putInt("displayScale", sessionDisplay.displayScale)
-            // Hardware keyboard and touchpad, r4-input K3 (docs/omarchy/r4-input-research.md
-            // §2.2). This block is the only place that can set them: LoriePreferences is
-            // android:enabled="false" in our manifest, so the submodule's own screen is
-            // unreachable in this APK.
-            // preferScancodes=true: every key goes to Xlorie as a keycode, so the guest's
-            // keymap owns layout and autorepeat instead of the guest receiving Unicode text.
-            .putBoolean("preferScancodes", true)
-            // showIMEWhileExternalConnected=false: the soft keyboard must not pop up over the
-            // desktop while the keyboard cover is attached.
-            .putBoolean("showIMEWhileExternalConnected", false)
-            // pointerCapture=false: absolute pointer — one cursor, the guest cursor follows the
-            // finger/touchpad and Android's pointer icon stays hidden by the app. Relative
-            // capture is not part of this round.
-            .putBoolean("pointerCapture", false)
-            // pauseKeyInterceptingWithEsc=false: Esc must reach the guest (vim, menus, htop).
-            // The way back to Android is the bottom-edge navigation gesture and the power
-            // button, not Esc.
-            .putBoolean("pauseKeyInterceptingWithEsc", false)
-            // filterOutWinkey=false: `true` drops Meta and every Meta-modified key before the
-            // X server sees it, which is exactly the SUPER this round is about.
-            .putBoolean("filterOutWinkey", false)
-            // enableAccessibilityServiceAutomatically=false: our own code enables the service
-            // (launch/KeyCapture.kt), so the shared accessibility list is merged in one
-            // unit-tested place instead of being overwritten by the submodule.
-            .putBoolean("enableAccessibilityServiceAutomatically", false)
-            // hardwareKbdScancodesWorkaround=false: intercept hardware keys before the IME so no
-            // input method can swallow SUPER. This is the single most likely typing regression
-            // (upstream issue 635) — if K4's typing test fails, set this back to `true` first.
-            .putBoolean("hardwareKbdScancodesWorkaround", false)
-            // Raw fallback for standalone X input. During a desktop session ImeBridge
-            // supplies a composing connection and delivers Unicode directly to the inner desktop.
-            .putBoolean("enforceCharBasedInput", true)
-            // Omnihome: the special-keys bar, with SUPER (Hyprland's main modifier) next to ALT. The
-            // stock default has no Meta key, and its PREFERENCES button opens a screen this APK
-            // disables, so SUPER takes that slot. Keep in step with OMNIHOME_EXTRA_KEYS's test.
-            .putString("extra_keys_config", OMNIHOME_EXTRA_KEYS)
-            // Omnihome Settings > Input: the bar is off by default, and the keyboard button then
-            // opens the Android keyboard itself (patches/termux-x11/0002).
-            .putBoolean("showAdditionalKbd", sessionPrefs.specialKeysBar)
-            // Android's Back is the desktop's Back (patches/termux-x11/0004): the keyboard down
-            // if it is up, else one step back in the desktop through its shell (GuestTyping.back).
-            .putString("backButtonAction", "desktop back")
-            // Omnihome Settings > Display: Android's status and navigation bars stay visible by
-            // default, so the clock, notifications and the phone's own gestures are Android's.
-            // Off is immersive sticky fullscreen, the desktop edge to edge.
-            .putBoolean("fullscreen", !sessionPrefs.androidSystemBars)
-            // Omnihome Settings > Display (issue #8): Termux:X11's default kept the screen on, so
-            // the phone never slept. Off by default; the Stay awake tile switches it too.
-            // Termux:X11's screenIdleTimeout: "never" keeps it on, "system" follows Android's timeout.
-            .putString("screenIdleTimeout", if (sessionPrefs.keepScreenOn) "never" else "system")
-            // hideCutout=false keeps the window clear of a display cutout in every
-            // rotation, so the host needs no top gap.
-            .putBoolean("hideCutout", false)
-            // adjustHeightForEK=true: the special-keys bar takes its height from the desktop
-            // instead of covering its bottom edge, where it hid the drawer's search field
-            // (issue #9). It was off because it resized the root once the X client connected
-            // on every launch; the bar now starts hidden in every session (r12), so it resizes
-            // only when the bar is summoned or dismissed.
-            .putBoolean("adjustHeightForEK", true)
-            .apply()
 
-        // Phase 5: Start X11 server, then proot, then launch display activity
+        // Phase 5: the display, then proot, then the desktop screen.
         statusText.text = getString(R.string.starting_desktop)
 
-        // Prepare /tmp off the main thread and launch X11 right away so the X11
-        // server thread spins up in parallel with KeyCapture and UI mode/scale writes.
         val tmpDir = File(prefixDir, "tmp")
         val removedStale =
             withContext(Dispatchers.IO) {
                 tmpDir.mkdirs()
-                File(tmpDir, ".X11-unix").mkdirs()
-                SessionPrep(tmpDir).prepare(keepXServer = xServerStarted)
+                SessionPrep(tmpDir).prepare()
             }
         removedStale.forEach {
             android.util.Log.i("Phoshdroid", "launch: removed stale $it")
@@ -843,23 +718,9 @@ class LauncherActivity : AppCompatActivity() {
         val launchWidth = geometry.width
         val launchHeight = geometry.height
 
-        if (xServerStarted) {
-            logLaunch("restart-in-process")
-        } else {
-            startXServer(rootfsDir, prefixDir, tmpDir)
-        }
-
-        // Termux:X11's KeyInterceptor accessibility service is the only component in front of
-        // Android 16's own Meta handling (r4-input K2): without it a Meta press opens the app
-        // drawer and Meta+Tab / Meta+Esc become recents and back before the X server ever sees
-        // them, so SUPER never reaches Hyprland. Our code enables it — not the submodule's
-        // LoriePreferences switch — so the shared accessibility list is merged instead of
-        // overwritten. No grant, or a refused write, is a log line: the desktop then runs with
-        // Android's key handling exactly as before.
         val sessionScale = sessionDisplay.guestScale
-        val (keyCapture, ui, scaleOutcome) =
+        val (ui, scaleOutcome) =
             withContext(Dispatchers.IO) {
-                val kc = KeyCapture.enable(this@LauncherActivity)
                 val uiResult =
                     UiModeFile(rootfsDir).apply(
                         keyboard = dock.keyboard,
@@ -872,24 +733,8 @@ class LauncherActivity : AppCompatActivity() {
                     } catch (e: Exception) {
                         null
                     }
-                Triple(kc, uiResult, scaleResult)
+                uiResult to scaleResult
             }
-        logLaunch("key-capture ${keyCapture.detail}")
-
-        // Wait for the socket on both paths: after a restart the live server's
-        // socket must still be there, and this line is the evidence.
-        withContext(Dispatchers.IO) {
-            val socketFile = File(prefixDir, "tmp/.X11-unix/X0")
-            val wait = X11SocketWaiter.waitUntilConnectable(socketFile)
-            android.util.Log.e(
-                "Phoshdroid",
-                "X11 socket connectable: ${wait.connectable} (exists=${socketFile.exists()}, attempts=${wait.attempts}, ${wait.elapsedMs}ms)",
-            )
-            logLaunch(
-                "x11-socket exists=${socketFile.exists()} connectable=${wait.connectable} " +
-                    "attempts=${wait.attempts} waitMs=${wait.elapsedMs}",
-            )
-        }
 
         // Start the guest while the user still sees this loading screen
         // (logo + "Starting desktop…").
@@ -906,17 +751,16 @@ class LauncherActivity : AppCompatActivity() {
                 "${if (scaleOutcome?.written == true) "written" else "kept"}",
         )
         val launchStartedAtMs = System.currentTimeMillis()
-        // Omnihome: direct display or X11 (direct/DirectDisplayMode.kt). Direct starts lending
-        // buffers now: Hyprland has to draw before the desktop can be ready at all.
-        // The software half path draws at half each axis here too; Android scales it up.
-        val direct = DirectDisplayMode.begin(this, File(prefixDir), sessionDisplay.halfResolution)
-        logLaunch(
-            if (direct) {
-                "display direct ${DirectDisplayMode.sessionSize}"
-            } else {
-                "display x11" + (DirectDisplayMode.fallbackReason?.let { " (direct fell back: $it)" } ?: "")
-            },
-        )
+        // Omnihome: the display starts lending buffers now (direct/DirectDisplayMode.kt):
+        // Hyprland has to draw before the desktop can be ready at all. The software half path
+        // draws at half each axis; Android scales it up.
+        val displayError = DirectDisplayMode.begin(this, File(prefixDir), sessionDisplay.halfResolution)
+        if (displayError != null) {
+            logLaunch("display failed: $displayError")
+            showSessionProblem(getString(R.string.error_desktop_not_started, displayError))
+            return false
+        }
+        logLaunch("display direct ${DirectDisplayMode.sessionSize}")
         ProotService.start(
             this,
             launchWidth,
@@ -928,24 +772,25 @@ class LauncherActivity : AppCompatActivity() {
         logLaunch("session-started")
         statusText.text = getString(R.string.starting_desktop)
 
-        // Omnihome: on direct display Hyprland must draw its first frame in time, or this session
-        // goes back to X11 at once instead of waiting out the ready timeout on a display nothing
-        // draws on.
-        if (direct && !waitForDirectFrame()) {
+        // Omnihome: Hyprland must draw its first frame in time, or this session ends at once
+        // instead of waiting out the ready timeout on a display nothing draws on: on the GPU it
+        // starts again in software, already in software it is an error.
+        if (!waitForDirectFrame()) {
             val reason =
                 when {
                     DirectDisplay.connections() == 0L -> "Hyprland never connected"
                     !ProotService.isDesktopRunning() -> "Hyprland exited after connecting"
                     else -> "Hyprland drew no frame"
                 }
-            DirectDisplayMode.fallBack(reason)
-            logLaunch("display direct failed: $reason; again on x11")
-            statusText.text = getString(R.string.direct_display_fell_back)
+            logLaunch("display direct failed: $reason")
+            if (endForSoftware(gpuMode, reason)) return false
             runInterruptible(Dispatchers.IO) {
                 if (ProotService.isDesktopRunning()) ProotService.stopAndAwait(applicationContext)
                 DirectDisplay.stop()
+                DirectDisplayMode.end()
+                GuestRuntimeAccess.rejectUnconfirmed(applicationContext)
             }
-            retryOnX11 = true
+            showSessionProblem(getString(R.string.error_desktop_not_started, reason))
             return false
         }
 
@@ -962,17 +807,8 @@ class LauncherActivity : AppCompatActivity() {
             // display nothing drew on.
             val reason = decision.reason.name.lowercase()
             logLaunch("failed $reason")
-            // Omnihome: on direct display, try once more on X11 before showing an error.
-            if (direct) {
-                DirectDisplayMode.fallBack("the desktop was not ready ($reason)")
-                statusText.text = getString(R.string.direct_display_fell_back)
-                runInterruptible(Dispatchers.IO) {
-                    if (ProotService.isDesktopRunning()) ProotService.stopAndAwait(applicationContext)
-                    DirectDisplay.stop()
-                }
-                retryOnX11 = true
-                return false
-            }
+            // Omnihome: on the GPU, try once more in software before showing an error.
+            if (endForSoftware(gpuMode, "the desktop was not ready ($reason)")) return false
             runInterruptible(Dispatchers.IO) {
                 if (ProotService.isDesktopRunning()) ProotService.stopAndAwait(applicationContext)
                 GuestRuntimeAccess.rejectUnconfirmed(applicationContext)
@@ -1013,7 +849,7 @@ class LauncherActivity : AppCompatActivity() {
             }
         }
 
-        android.util.Log.e("Phoshdroid", "Launching X11 activity...")
+        android.util.Log.i("Phoshdroid", "Launching the desktop screen...")
         // Hand over only from RESUMED. A permission dialog pauses the
         // launcher, and starting the display under it buries the dialog; when
         // that happens onResume() completes the hand-over from a foreground
@@ -1026,7 +862,7 @@ class LauncherActivity : AppCompatActivity() {
             )
             return true
         }
-        forwardToMainActivity()
+        showDesktop()
         return true
     }
 
@@ -1195,83 +1031,6 @@ class LauncherActivity : AppCompatActivity() {
                 "overlay-source=${synced.origin}",
         )
         return update
-    }
-
-    /**
-     * Starts the in-process X server (Xlorie). Runs at most once per process:
-     * the server lives here, and a second instance on :0 would fight the first
-     * for the socket. The caller checks [xServerStarted] and skips the whole
-     * block — env, class load, thread — on a later bootstrap.
-     */
-    private fun startXServer(
-        rootfsDir: File,
-        prefixDir: String,
-        tmpDir: File,
-    ) {
-        try {
-            Os.setenv("TMPDIR", tmpDir.absolutePath, true)
-            Os.setenv("TERMUX_X11_OVERRIDE_PACKAGE", packageName, true)
-            // XKB keyboard config. Lorie's JNI exits the process when this is
-            // unset. Both build trees ship /usr/share/X11/xkb as an absolute
-            // symlink into their own namespace (/usr/share/xkeyboard-config-2),
-            // which is a broken link from the app side, so the real directory
-            // is passed instead.
-            val xkbCandidates =
-                listOf(
-                    File(rootfsDir, "usr/share/xkeyboard-config-2"),
-                    File(prefixDir, "share/xkeyboard-config-2"),
-                    File(rootfsDir, "usr/share/X11/xkb"),
-                    File(prefixDir, "share/X11/xkb"),
-                )
-            val xkbDir = xkbCandidates.firstOrNull { it.isDirectory }
-            if (xkbDir != null) {
-                Os.setenv("XKB_CONFIG_ROOT", xkbDir.absolutePath, true)
-                android.util.Log.i("Phoshdroid", "XKB_CONFIG_ROOT=${xkbDir.absolutePath}")
-            } else {
-                android.util.Log.e(
-                    "Phoshdroid",
-                    "no XKB config root found: ${xkbCandidates.joinToString { it.absolutePath }}",
-                )
-            }
-            // Tell the X server to boot at the real device size so its initial
-            // root matches the surface. One prediction feeds XLORIE_WIDTH/HEIGHT,
-            // the guest's OMARCHY_OUTPUT_* hint and MainActivity's bottom margin
-            // (contract section 1), so no resize happens at hand-over.
-            if (geometry.width > 0 && geometry.height > 0) {
-                Os.setenv("XLORIE_WIDTH", geometry.width.toString(), true)
-                Os.setenv("XLORIE_HEIGHT", geometry.height.toString(), true)
-                android.util.Log.i(
-                    "Phoshdroid",
-                    "XLORIE geometry: ${geometry.width}x${geometry.height} " +
-                        "(window ${winWidth}x$winHeight, bottom gap ${geometry.bottomGap})",
-                )
-            } else {
-                android.util.Log.e(
-                    "Phoshdroid",
-                    "Could not determine display size; the X root will follow the surface",
-                )
-            }
-            android.util.Log.e("Phoshdroid", "=== Phase 5: About to start X11 server ===")
-
-            // First test: can we even load the CmdEntryPoint class?
-            val cls = Class.forName("com.termux.x11.CmdEntryPoint")
-            android.util.Log.e("Phoshdroid", "CmdEntryPoint class loaded OK: ${cls.name}")
-
-            // Start X11 server with full constructor + Looper (needed for work queue)
-            Thread({
-                android.os.Looper.prepare()
-                try {
-                    com.termux.x11.CmdEntryPoint.startEmbedded(applicationContext, arrayOf(":0"))
-                    android.util.Log.e("Phoshdroid", "X11 server running with Looper")
-                    android.os.Looper.loop() // Keep alive for work queue processing
-                } catch (e: Throwable) {
-                    android.util.Log.e("Phoshdroid", "X11 server error: ${e.message}", e)
-                }
-            }, "X11Server").start()
-            xServerStarted = true
-        } catch (e: Throwable) {
-            android.util.Log.e("Phoshdroid", "X11 setup failed", e)
-        }
     }
 
     /**
@@ -1478,14 +1237,6 @@ class LauncherActivity : AppCompatActivity() {
     companion object {
         const val ACTION_SETTINGS = "com.phoshdroid.app.SETTINGS"
 
-        /**
-         * The special-keys bar (Termux extra-keys JSON): two rows, SUPER beside ALT. No KEYBOARD
-         * key: the keyboard button brings up the Android keyboard with the bar.
-         */
-        const val OMNIHOME_EXTRA_KEYS =
-            "[['ESC','/',{key: '-', popup: '|'},'HOME','UP','END','PGUP','PGDN']," +
-                " ['TAB','CTRL','ALT',{key: 'META', display: 'SUPER'},'LEFT','DOWN','RIGHT']]"
-
         // One switch shared by LauncherActivity and DisplayShiftMonitor: by
         // default a display size change is only recorded, because the guest
         // follows the X root (contract section 3) and a restart would destroy
@@ -1518,16 +1269,10 @@ class LauncherActivity : AppCompatActivity() {
         @Volatile
         private var bootstrapInProgress = false
 
-        // Per-process flag: the X server lives in this process and is started at
-        // most once. A later bootstrap reuses it instead of wiping its socket and
-        // starting a second server on :0.
-        @Volatile
-        private var xServerStarted = false
-
         /**
          * Clears the desktop bootstrap-completed flag when the desktop session ends
          * or is replaced, so a later launch starts cleanly instead of forwarding to
-         * a blank X11 surface.
+         * a blank display.
          */
         fun clearDesktopBootstrapCompleted() {
             bootstrapCompleted = false

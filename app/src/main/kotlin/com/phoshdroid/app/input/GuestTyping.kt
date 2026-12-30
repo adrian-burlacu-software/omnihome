@@ -4,34 +4,30 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
-import com.termux.x11.input.TypeAsKeys
 import java.io.File
 import java.io.FileDescriptor
 
 /**
- * Omnihome: the desktop's control input that the X path cannot carry, through the guest's helper
- * (omnihome-typer.py): Android's Back and Home, and the key bar's CTRL, ALT and SUPER shortcuts.
- * Between the X server and Hyprland (cage on wlroots' X11 backend, then Hyprland nested on cage)
- * modifiers are lost, so the helper presses shortcuts with a virtual keyboard of real keycodes
- * (omnihome-vkbd.py) and asks the desktop's shell to go back or home. On-screen text goes through
- * the IME bridge (ime/ImeBridge.kt) instead.
+ * Omnihome: the desktop's input that needs the guest's helper (omnihome-typer.py): Android's Back
+ * and Home, which ask the desktop's shell to go back or home, text from Android's keyboard, typed
+ * through the desktop's own keyboard layout, and key bar shortcuts, pressed with a virtual keyboard
+ * of real keycodes (omnihome-vkbd.py).
  *
  * The channel is a FIFO the helper creates under the shared /tmp: one line per item, in order,
  * `b` for Android's Back (the desktop's shell goes one step back), `h` for Android's Home (the
  * desktop goes home), `s <mods> <keysym>` and `c <mods> <base64>` for a shortcut. The helper also
  * still types `t <base64 utf-8>` text and `k <keysym name>` keys. Each line is written with a
  * single write of at most PIPE_BUF bytes, so lines never interleave. When there is no reader
- * (helper not running yet, desktop stopped) or the path is not a FIFO, the sink says so and
- * Termux:X11 falls back to its own path.
+ * (helper not running yet, desktop stopped) or the path is not a FIFO, the call says so.
  */
 class GuestTyping(
     private val fifo: File,
-) : TypeAsKeys.Sink {
+) {
     private var fd: FileDescriptor? = null
 
     /** Android's Back: the helper asks the desktop's shell to go one step back (`b`). */
     @Synchronized
-    override fun back(): Boolean = send("b\n")
+    fun back(): Boolean = send("b\n")
 
     /**
      * A key bar shortcut (CTRL, ALT, SUPER on the bar): `s <mods> <keysym>` for a named key,
@@ -39,7 +35,7 @@ class GuestTyping(
      * keycodes (omnihome-vkbd.py), so Hyprland's bindings and apps' Ctrl shortcuts see it.
      */
     @Synchronized
-    override fun shortcut(mods: String, key: String): Boolean {
+    fun shortcut(mods: String, key: String): Boolean {
         if (!mods.matches(MODS)) return false
         return when {
             key.codePointCount(0, key.length) == 1 ->
@@ -110,14 +106,18 @@ class GuestTyping(
         /** Under the Termux prefix; the guest sees it as /tmp/omdroid-host/type.fifo. */
         const val FIFO = "tmp/omdroid-host/type.fifo"
 
+        /** The running session's, for Android's Home (HomeActivity); null with no session. */
+        @Volatile var current: GuestTyping? = null
+            private set
+
         fun install(prefixDir: File): GuestTyping =
             GuestTyping(File(prefixDir, FIFO)).also {
-                TypeAsKeys.sink = it
-                Log.i(TAG, "Back, Home and key bar shortcuts go through the guest helper when it runs")
+                current = it
+                Log.i(TAG, "Home goes through the guest helper when it runs")
             }
 
         fun uninstall(typing: GuestTyping?) {
-            if (TypeAsKeys.sink === typing) TypeAsKeys.sink = null
+            if (current === typing) current = null
             typing?.close()
         }
 

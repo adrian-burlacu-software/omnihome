@@ -44,17 +44,17 @@ else
   bad "bash -n start.sh"
 fi
 
-# start.sh must run preflight (which executes omdroid-net-prep.py) after the environment and before cage starts.
+# start.sh must run preflight (which executes omdroid-net-prep.py) after the environment and before the session starts.
 preflight="$root/rootfs/overlay/etc/phoshdroid/bin/omdroid-preflight.py"
 env_line="$(grep -n '^export XDG_DATA_DIRS=' "$start" | head -1 | cut -d: -f1)"
 call_line="$(grep -nE 'omdroid-(net-prep|preflight)\.py' "$start" | grep -v '^[0-9]*:#' | head -1 | cut -d: -f1)"
-cage_line="$(grep -n 'exec cage -- /etc/phoshdroid/session-child\.sh' "$start" | head -1 | cut -d: -f1)"
-if [ -n "$env_line" ] && [ -n "$call_line" ] && [ -n "$cage_line" ] &&
-   [ "$call_line" -gt "$env_line" ] && [ "$call_line" -lt "$cage_line" ] &&
+session_line="$(grep -n '^exec dbus-run-session' "$start" | head -1 | cut -d: -f1)"
+if [ -n "$env_line" ] && [ -n "$call_line" ] && [ -n "$session_line" ] &&
+   [ "$call_line" -gt "$env_line" ] && [ "$call_line" -lt "$session_line" ] &&
    { grep -q 'omdroid-net-prep\.py' "$start" || grep -q 'omdroid-net-prep\.py' "$preflight"; }; then
-  pass "start.sh invokes net-prep via preflight at line $call_line (env=$env_line, cage=$cage_line)"
+  pass "start.sh invokes net-prep via preflight at line $call_line (env=$env_line, session=$session_line)"
 else
-  bad "start.sh wiring: env=$env_line call=$call_line cage=$cage_line"
+  bad "start.sh wiring: env=$env_line call=$call_line session=$session_line"
 fi
 
 if grep -q 'include("pacman-mirrorlist")' "$gradle"; then

@@ -18,11 +18,10 @@
 #   OMDROID_COMPLETE_EDITOR=0  keep Omarchy default editor (nvim, which the image lacks)
 #   OMDROID_COMPLETE_BANNERS=0 keep Hyprland start-up warning banners
 #   OMDROID_COMPLETE_CLIPBOARD=0  no clipboard bridge between the guest Wayland
-#                              clipboard and the X display Android talks to
+#                              clipboard and Android's
 #   OMDROID_COMPLETE_BROWSER=0 keep the image's brave launcher (which aborts here: the
 #                              sandbox helper cannot be root-owned 4755 inside proot)
-#   OMDROID_CHROMIUM_WAYLAND=1 run Chromium as a Wayland client so its text fields reach
-#                              the session's text-focus sensor (a rendering change: off)
+#   OMDROID_CHROMIUM_WAYLAND=1 run Chromium as a Wayland client (a rendering change: off)
 #   OMDROID_COMPLETE_AGENTS=0 keep the bundled agent panel's PRoot suppression and
 #                              original launchers (Codex execution consent is separate)
 # Every change is key-level and reversible; the state lives in ~/.local/state/omdroid/complete.

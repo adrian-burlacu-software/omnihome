@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Host test: fast refit timing and X11 event wakeup without a compositor.
+"""Host test: fast refit timing and event wakeup without a compositor.
 
 Drives the real `evaluate()`, `poll_interval()`, `wait_for_tick()` and `main()`
-from `omarchy-watch.py` (and `wait_next()` from `fit-x11.py`) with fabricated
+from `omarchy-watch.py` with fabricated
 monitor/layer data and a simulated clock. No device, no compositor, no root.
 
 Checks:
@@ -18,10 +18,10 @@ Checks:
      respects STABLE_S.
   4. Safety invariants: LAYERS_GRACE (5.0 s), ready marker gating, and bounded
      cooldown (RETRY_CAP = 3, return to 250 ms after HOT_S) are preserved.
-  5. Real select() wakeup in omarchy-watch.py (wait_for_tick) and fit-x11.py
-     (wait_next): idle blocks for the full timeout; an event wakes immediately.
+  5. Real select() wakeup in omarchy-watch.py (wait_for_tick) on an event fd:
+     idle blocks for the full timeout; an event wakes immediately.
 
-usage: watch-fast-refit-test.py [--watch PATH] [--fit PATH]
+usage: watch-fast-refit-test.py [--watch PATH]
 exit: 0 all checks pass, 1 any check failed
 """
 import argparse
@@ -32,7 +32,6 @@ import sys
 import tempfile
 import threading
 import time
-import types
 
 # Importing guest overlay scripts must not leave __pycache__ inside the overlay.
 sys.dont_write_bytecode = True
@@ -40,8 +39,6 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
 DEFAULT_WATCH = os.path.normpath(os.path.join(
     HERE, "..", "..", "..", "rootfs", "overlay", "etc", "phoshdroid", "omarchy-watch.py"))
-DEFAULT_FIT = os.path.normpath(os.path.join(
-    HERE, "..", "..", "..", "rootfs", "overlay", "etc", "phoshdroid", "fit-x11.py"))
 
 
 def load_module(name, path):
@@ -415,50 +412,27 @@ def check_safety_invariants(watch_path):
     return ok
 
 
-def _make_fake_x11(rfd):
-    """Fake X11 XPending/XNextEvent backed by a non-blocking pipe read end."""
-    os.set_blocking(rfd, False)
-    buf = bytearray()
-
-    def refill():
-        try:
-            chunk = os.read(rfd, 256)
-            if chunk:
-                buf.extend(chunk)
-        except BlockingIOError:
-            pass
-
-    def xpending(dpy):
-        refill()
-        return len(buf)
-
-    def xnextevent(dpy, ev_ptr):
-        refill()
-        if buf:
-            buf.pop(0)
-        return 0
-
-    return types.SimpleNamespace(XPending=xpending, XNextEvent=xnextevent)
-
-
-def check_x11_select_wakeup(watch_path, fit_path):
-    """Check 5: real select() wakeup on pipe fd for both omarchy-watch and fit-x11."""
-    # 5a: omarchy-watch.wait_for_tick
+def check_event_select_wakeup(watch_path):
+    """Check 5: real select() wakeup in wait_for_tick on an event fd (a pipe stands in for
+    inotify and Hyprland's event socket)."""
     w = load_module("omarchy_watch_ev", watch_path)
     if not hasattr(w, "wait_for_tick"):
-        print("FAIL  5. X11 select() wakeup: omarchy-watch has no wait_for_tick")
-        return False
-    f = load_module("fit_x11_ev", fit_path)
-    if not hasattr(f, "wait_next"):
-        print("FAIL  5. X11 select() wakeup: fit-x11 has no wait_next")
+        print("FAIL  5. select() wakeup: omarchy-watch has no wait_for_tick")
         return False
     rfd, wfd = os.pipe()
+    os.set_blocking(rfd, False)
+
+    def note(ready):
+        if rfd not in ready:
+            return False
+        try:
+            return bool(os.read(rfd, 256))
+        except BlockingIOError:
+            return False
+
     try:
-        w.x11 = _make_fake_x11(rfd)
-        w._DPY = 1
-        w._XFD = rfd
-        w._X_EVENTS = True
-        w.XEVENTS = True
+        w._extra_fds = lambda: [rfd]
+        w._note_extra = note
 
         t0 = time.monotonic()
         woke_idle = w.wait_for_tick(0.12)
@@ -478,46 +452,18 @@ def check_x11_select_wakeup(watch_path, fit_path):
         os.close(rfd)
         os.close(wfd)
 
-    # 5b: fit-x11.wait_next
-    rfd2, wfd2 = os.pipe()
-    try:
-        f.x11 = _make_fake_x11(rfd2)
-        f.XEVENTS = True
-
-        t2 = time.monotonic()
-        fit_idle = f.wait_next(1, rfd2, 0.12)
-        fit_idle_ms = (time.monotonic() - t2) * 1000.0
-
-        def send_later2():
-            time.sleep(0.02)
-            os.write(wfd2, b"E")
-
-        th2 = threading.Thread(target=send_later2, daemon=True)
-        t3 = time.monotonic()
-        th2.start()
-        fit_ev = f.wait_next(1, rfd2, 0.25)
-        fit_ev_ms = (time.monotonic() - t3) * 1000.0
-        th2.join(1.0)
-    finally:
-        os.close(rfd2)
-        os.close(wfd2)
-
     ok = (
         woke_idle is False and 100.0 <= idle_ms <= 220.0
         and woke_ev is True and ev_ms < 100.0
-        and fit_idle is False and 100.0 <= fit_idle_ms <= 220.0
-        and fit_ev is True and fit_ev_ms < 100.0
     )
-    print(f"{'PASS' if ok else 'FAIL'}  5. X11 select() wakeup: "
-          f"watch idle={idle_ms:.0f}ms ev={ev_ms:.0f}ms (woke={woke_ev}); "
-          f"fit-x11 idle={fit_idle_ms:.0f}ms ev={fit_ev_ms:.0f}ms (woke={fit_ev})")
+    print(f"{'PASS' if ok else 'FAIL'}  5. select() wakeup: "
+          f"idle={idle_ms:.0f}ms ev={ev_ms:.0f}ms (woke={woke_ev})")
     return ok
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--watch", default=DEFAULT_WATCH)
-    ap.add_argument("--fit", default=DEFAULT_FIT)
     args = ap.parse_args()
 
     results = [
@@ -525,7 +471,7 @@ def main():
         check_root_change_schedule(args.watch),
         check_rapid_toggle_stable_s(args.watch),
         check_safety_invariants(args.watch),
-        check_x11_select_wakeup(args.watch, args.fit),
+        check_event_select_wakeup(args.watch),
     ]
     passed = sum(1 for r in results if r)
     total = len(results)

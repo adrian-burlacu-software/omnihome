@@ -39,7 +39,6 @@ PROTECTED_PACKAGES = frozenset({
     "hyprland",
     "aquamarine",
     "quickshell",
-    "cage",
     "mesa",
     "glibc",
     "bash",

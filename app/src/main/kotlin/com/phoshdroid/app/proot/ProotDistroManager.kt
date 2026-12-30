@@ -50,9 +50,7 @@ class ProotDistroManager(
         refreshMhz: Int,
         gpu: GpuMode = GpuMode.KGSL,
         gpuSource: String = GpuModeRule.SOURCE_SETTING,
-        androidSystemBars: Boolean = true,
         lowMemory: Boolean = false,
-        textFocusEnabled: Boolean = true,
         directDisplaySize: String? = null,
     ): Process {
         return processRunner.start(
@@ -65,9 +63,7 @@ class ProotDistroManager(
                 bindSdcard,
                 gpu,
                 gpuSource,
-                androidSystemBars = androidSystemBars,
                 lowMemory = lowMemory,
-                textFocusEnabled = textFocusEnabled,
                 directDisplaySize = directDisplaySize,
             ),
         )

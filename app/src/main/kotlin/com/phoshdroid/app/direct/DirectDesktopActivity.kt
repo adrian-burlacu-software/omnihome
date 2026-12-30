@@ -1,5 +1,6 @@
 package com.phoshdroid.app.direct
 
+import com.phoshdroid.app.R
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
@@ -13,7 +14,6 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
-import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -26,16 +26,16 @@ import com.phoshdroid.app.settings.PhoshdroidPreferences
 import java.io.File
 
 /**
- * Omnihome: the desktop on direct display (Settings > Direct display). A fullscreen SurfaceView
+ * Omnihome: the desktop's screen. A fullscreen SurfaceView
  * whose surface the native side puts Hyprland's frames on ([DirectDisplay]); its touches and keys
- * go to Hyprland over the same socket. Android's Back is the desktop's Back, as on the X11 path
- * (the guest helper, [GuestTyping]); text from Android's keyboard is typed by that helper too, so
+ * go to Hyprland over the same socket. Android's Back is the desktop's Back (the guest helper,
+ * [GuestTyping]); text from Android's keyboard is typed by that helper too, so
  * every character arrives through the desktop's own keyboard layout. The keyboard button in the
- * corner (the X11 screen's own) brings Android's keyboard up and down.
+ * corner brings Android's keyboard up and down.
  *
- * With Settings > Android status and navigation bars on, the desktop goes under Android's
- * transparent bars, as on X11 (DesktopUnderBars): the space they, a cutout and Android's keyboard
- * cover goes to the guest, whose watcher keeps Hyprland's windows out of it. Off, the bars hide.
+ * The desktop goes under Android's transparent status and navigation bars (DesktopUnderBars): the
+ * space they, a cutout and Android's keyboard cover goes to the guest, whose watcher keeps
+ * Hyprland's windows out of it.
  */
 class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surface: SurfaceView
@@ -43,17 +43,14 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var typing: GuestTyping
     private lateinit var keyboardButton: View
     private var keyBar: DirectKeyBar? = null
-    private var underBars = true
     private var lastReserved: List<Int>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         typing = GuestTyping(File(filesDir, "usr/" + GuestTyping.FIFO))
-        if (PhoshdroidPreferences(this).keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
-        underBars = PhoshdroidPreferences(this).androidSystemBars
         // Without this flag Android paints its own black behind the bars, whatever colour is asked
-        // for (the plain theme here does not set it; the X11 screen's AppCompat theme does).
+        // for (the plain theme here does not set it).
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         window.setDecorFitsSystemWindows(false)
         @Suppress("DEPRECATION")
@@ -69,7 +66,7 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
                 setOnTouchListener { _, event -> forwardTouch(event) }
             }
         root.addView(surface, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        // Settings > Input > special keys bar: above Android's keyboard while it is up, as on X11.
+        // Settings > Input > special keys bar: above Android's keyboard while it is up.
         if (PhoshdroidPreferences(this).specialKeysBar) {
             keyBar =
                 DirectKeyBar(this).also {
@@ -80,11 +77,11 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         input = TextSink(this, typing) { keyBar }
         root.addView(input, FrameLayout.LayoutParams(1, 1))
         val density = resources.displayMetrics.density
-        // The X11 screen's keyboard button, as it looks there (termux-x11's main_activity.xml).
+        // The keyboard button in the corner.
         keyboardButton =
             ImageView(this).apply {
-                setImageResource(com.termux.x11.R.drawable.ic_extra_keys)
-                setBackgroundResource(com.termux.x11.R.drawable.extra_keys_button_bg)
+                setImageResource(R.drawable.ic_extra_keys)
+                setBackgroundResource(R.drawable.extra_keys_button_bg)
                 val pad = (6 * density).toInt()
                 setPadding(pad, pad, pad, pad)
                 contentDescription = "Keyboard"
@@ -99,30 +96,18 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         // A new size (the screen turned) comes after the insets: report again with it.
         root.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ -> view.rootWindowInsets?.let { onInsets(view, it) } }
         setContentView(root)
-        window.insetsController?.let {
-            if (underBars) {
-                it.show(WindowInsets.Type.systemBars())
-            } else {
-                it.hide(WindowInsets.Type.systemBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
-        }
+        window.insetsController?.show(WindowInsets.Type.systemBars())
     }
 
     /**
      * What Android's bars, a cutout and the keyboard cover: to the guest (reserved on Hyprland's
-     * monitor, in surface pixels, through the same channel as on X11), and the button above it.
+     * monitor, in surface pixels), and the button above it.
      */
     private fun onInsets(
         view: View,
         insets: WindowInsets,
     ) {
-        val bars =
-            if (underBars) {
-                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            } else {
-                android.graphics.Insets.NONE
-            }
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
         val imeUp = insets.isVisible(WindowInsets.Type.ime())
         var bottom = maxOf(bars.bottom, ime)
@@ -159,7 +144,7 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         val reserved = listOf(bars.top, bars.right, bottom, bars.left, w, h)
         if (w <= 0 || h <= 0 || reserved == lastReserved) return
         lastReserved = reserved
-        com.termux.x11.utils.DesktopUnderBars.listener?.reserved(bars.top, bars.right, bottom, bars.left, w, h)
+        com.phoshdroid.app.direct.DesktopUnderBars.listener?.reserved(bars.top, bars.right, bottom, bars.left, w, h)
     }
 
     override fun onDestroy() {
@@ -200,7 +185,7 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
     private fun forwardTouch(event: MotionEvent): Boolean {
         val w = surface.width.toFloat().coerceAtLeast(1f)
         val h = surface.height.toFloat().coerceAtLeast(1f)
-        // Direct display needs Android 16 (DirectDisplayMode.begin); the check is for lint.
+        // Exact event times from Android 14; before it, the millisecond one.
         val exact = android.os.Build.VERSION.SDK_INT >= 34
         val now = if (exact) event.eventTimeNanos else event.eventTime * 1_000_000
         fun send(index: Int, action: Int, t: Long = now) =
@@ -261,6 +246,17 @@ class DirectDesktopActivity : Activity(), SurfaceHolder.Callback {
         for (id in activePointers) DirectDisplay.touch(id, UP, 0f, 0f, timeNs)
         activePointers.clear()
         return true
+    }
+
+    // Settings > Keep screen on, read again each time the desktop comes back (Settings is a
+    // screen of its own, so a change there applies on return).
+    override fun onResume() {
+        super.onResume()
+        if (PhoshdroidPreferences(this).keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     override fun onPause() {

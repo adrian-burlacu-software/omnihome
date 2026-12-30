@@ -50,17 +50,6 @@ function fullscreenOn(clients, workspaceId) {
   return out
 }
 
-// Hyprland's activewindowv2 data when no window has the focus ("" or ",").
-function noWindow(data) {
-  var d = String(data === undefined || data === null ? "" : data).trim()
-  return d === "" || d === ","
-}
-
-// Whether a text-focus sensor record ("1 <hint> <purpose>" or "0") holds a field.
-function recordHasField(text) {
-  return /^1(\s|$)/.test(String(text || "").trim())
-}
-
 // Where the work area is: what a window alone on its tiled workspace fills,
 // which already leaves out the dock and the titlebar strip. Without one, the
 // screen minus the strip and the reserved edges.
@@ -112,18 +101,6 @@ function snapTarget(px, py, screen, edge) {
   return ""
 }
 
-// Layers whose search field must not raise the phone's keyboard as they open:
-// the Omarchy menu and the image picker are made to be tapped on a phone.
-var NO_KEYBOARD_LAYERS = ["omarchy-menu", "omarchy-image-selector"]
-
-// The open keyboardless layers after one opened or closed (a new list each time,
-// so a QML property bound to it updates).
-function withLayer(open, ns, opened) {
-  var next = (open || []).filter(function (n) { return n !== ns })
-  if (opened) next.push(ns)
-  return next
-}
-
 function snapRect(target, area) {
   var half = Math.floor(area.w / 2)
   if (target === "left") return { x: area.x, y: area.y, w: half, h: area.h }
@@ -143,7 +120,6 @@ function floatRect(area, fingerX, fingerY, stripH) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { WATCH: WATCH, COVERS: COVERS, windowsOn: windowsOn, fullscreenOn: fullscreenOn, noWindow: noWindow, recordHasField: recordHasField, workArea: workArea, handleRect: handleRect,
-                     NO_KEYBOARD_LAYERS: NO_KEYBOARD_LAYERS, withLayer: withLayer,
+  module.exports = { WATCH: WATCH, COVERS: COVERS, windowsOn: windowsOn, fullscreenOn: fullscreenOn, workArea: workArea, handleRect: handleRect,
                      dragPos: dragPos, snapTarget: snapTarget, snapRect: snapRect, floatRect: floatRect }
 }
