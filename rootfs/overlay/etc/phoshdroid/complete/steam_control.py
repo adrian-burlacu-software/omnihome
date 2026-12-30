@@ -54,6 +54,11 @@ def command(action, runtime, root):
 
 def forward(runtime, action, created):
     root = client.destination()
+    with client.display_lock(root):
+        return _forward(runtime, action, created, root)
+
+
+def _forward(runtime, action, created, root):
     if not sync.control_ready(runtime, root, created):
         return False
     args = command(action, runtime, root)

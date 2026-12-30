@@ -1,6 +1,6 @@
 # Steam in Omdroid Home
 
-## Home Preview 11.10
+## Home Preview 11.11
 
 **Games → Steam Library** opens the native Android library. Long-press the
 banner and choose **Pin to Home** for a one-tap shortcut. Installed Steam
@@ -32,8 +32,8 @@ are separate actions.
    **Open Downloads**. A request can reach Steam and still have no effect.
    Open the queue if nothing changes. Steam handles licences, account
    prompts, purchases and any additional confirmation.
-5. **Play** launches a complete install with the existing graphics preference.
-   **Graphics** changes the next launch. **Manage** shows recovery actions,
+5. **Play** opens a complete install in its own Android task.
+   **Graphics** adjusts Apex SR 2 and the next launch’s DXVK settings. **Manage** shows recovery actions,
    settings before a first install and the **Open in Desktop** alternative
    for installed games. **Dismiss local request** only clears the waiting
    indicator.
@@ -113,25 +113,42 @@ not open, use **Full library** and the game’s own Properties menu. Return
 to Android to retry after choosing the tool. The compatibility choice
 and success of an actual game install require a signed-in client.
 
-## Direct Play
+## Playing in a game window
 
-1. Choose **Play** or tap the installed game tile in Home. Omdroid opens the
-   same Linux session behind an Android launch screen. Steam starts silently
-   or receives the request in the running client. Steam handles authentication,
-   ownership, updates, launch options and compatibility. Valve’s Android app
-   is optional. It does not run the PC game.
-2. Complete any Steam or publisher prompts in their own windows. **Show Desktop**
-   hands control to you and stops automatic switching. **Back to Home** leaves
-   the session running. If the game does not appear, use **Open in Desktop**
-   to inspect missing dependencies, connection problems and launch dialogs.
-3. A matching game window gets fullscreen focus. Exiting the game normally
-   returns the foreground phone or tablet display to Omdroid Home after an
-   eight-second grace period for splash screens. Steam may stay alive for
-   downloads. Use the Steam Client action to bring it back. Other Android
-   apps keep focus if you switch away.
+1. Finish downloads and exit Steam from its own menu in Desktop. The desktop
+   itself can stay open. Only one managed client can use the shared Steam
+   library at a time. A busy client is left alone.
+2. Choose **Play** in Steam Library or tap an installed game pinned to Home.
+   As with Calculator, the game has its own entry in Android Recents. Steam
+   runs in this task and handles ownership, sign-in, updates, Cloud decisions
+   and compatibility tools. Complete any prompts inside the game window.
+3. Tap with two fingers or press **Ctrl+Alt+Space** for **Graphics**,
+   **Toggle keyboard**, **Hide game** and **Request close**. Tap or drag to
+   use the mouse. **Back** hides the task. **Resume** or Recents returns to
+   it while Android keeps it alive. A hidden game can continue to run.
+4. Save and quit in the game. **Request close** asks the focused game window
+   to close. Respond to any prompts and give Steam time to finish syncing.
+   Swiping the task away risks unsaved progress. **Open in Desktop** is
+   available from Manage or after a failed launch.
+
+The game sees one 1280×720 display. Games can still choose their own internal
+resolution. Home fits the finished frame to the available Android area and
+ignores taps in the black bars. **Graphics** shows the active scaling mode.
+On supported GLES 3.1+ hardware, Apex SR 2 uses the spatial reconstruction
+and sharpening pass from ApexGP. It defaults to 60% sharpness. Saving applies
+these controls immediately. Temporal reconstruction would require game data
+such as motion vectors. GLES 3.0 uses bilinear scaling. If EGL is unavailable
+Home can still draw using the CPU.
+
+The task uses the installed PRoot environment with its own Wayland display,
+Xwayland and D-Bus session. It shares the Linux account, Steam installation,
+game files and saves with Desktop. Desktop remains the place for account
+setup, installing games and choosing compatibility tools. A private task
+changes how a game is displayed and controlled. Game and driver compatibility
+still depend on the installed runtime.
 
 **Graphics** stores a preference per installed Steam ID on Android. The
-default keeps the game's settings. Optional 30 or 60 FPS limits and the
+default DXVK frame cap follows the game. Optional 30 or 60 FPS limits and the
 GPU, FPS, frame-time and compiler overlay apply on the next direct launch
 with Omdroid GE-Proton and DXVK. They do not select a GPU, benchmark a game,
 force a resolution or guarantee a frame rate. The software path uses
@@ -139,13 +156,11 @@ WineD3D. Launch options already set for a game take priority. The launcher
 refreshes only earlier unmodified Omdroid GE-Proton wrappers identified by
 digest. Other tools and edited wrappers keep their own behaviour.
 
-Steam update and login windows may share the same generic title. Omdroid
-reveals the client when uncertain. Some launchers or games provide no usable
-Steam window identity. Use **Show Desktop** in that case. The desktop
-compositor, X11 surface and Steam services still run during play. No account
-credentials are requested in the Android UI.
+If a launcher fails to identify its game window, try **Open in Desktop**.
+The Desktop fallback can reuse the running Desktop Steam client. The old
+Desktop launch overlay offers **Show Desktop** to stop automatic switching.
 
-Run the offline checks with `python3 -B -m unittest discover -s docs/omarchy/tools -p "test_steam_*.py"`. Direct Play integration tests are in `tools/test_steam_direct.py` and
+Run the offline checks with `python3 -B -m unittest discover -s docs/omarchy/tools -p "test_steam_*.py"`. Game window tests are in `tools/test_steam_contained.py`. Desktop integration tests are in `tools/test_steam_direct.py` and
 `tools/test_steam_windows.py`. They use temporary manifests, local processes
 and simulated compositor responses. A real Steam game is a separate test.
 
@@ -188,8 +203,7 @@ either gamepad or joystick capability, including D-pad events from the same pad.
 shows **Connected** and choose a layout. **Arrows** suits menu navigation and
 games with arrow keys. **WASD** maps the left stick to movement, the right
 stick to mouse movement, the triggers to mouse clicks, A to Space, B to
-Escape and Start to Enter. Rebind the game controls if needed. Return to
-Desktop to play. Switching apps releases held buttons. The layout resets
+Escape and Start to Enter. Rebind the game controls if needed. Return to the game window or Desktop to play. The right stick controls a bounded pointer in game windows. Switching apps releases held buttons. The layout resets
 when the Home process exits. Select **Off** to stop mapping immediately.
 
 Games must accept keyboard and mouse input. The mapping does not expose
@@ -238,7 +252,7 @@ manifest, shortcut and process launch checks using a disposable tool fixture.
 
 **Account** offers the client and links to Steam's own account page, games, wishlist, cart and store. **View on Steam** opens a game page. The web options use HTTPS. Sign-in, Steam Guard, purchases, downloads and account changes stay with Steam. Omdroid does not ask for credentials, collect tokens or hold a Steam Web API key. Prices in Home use the device locale's country code, falling back to US when unavailable. Steam's final price and availability can differ. The public listing does not include personal account preferences or ownership.
 
-**Library** combines local installs, transfers and the last profile’s cached game list. The Powder Toy uses the [existing reviewed Linux build and renderer selector](steam-play.md). It needs Desktop and downloads dependencies on first use. Linux Steam shortcuts and installed games come from the guest catalogue published by Desktop. Open Steam and return to the library for a fresh scan. A working guest Steam client and the correct licence are required for client-managed games. Home rechecks the local catalogue on selection. Managed games offer direct Play and a separate Desktop option. A Linux label on Steam alone cannot enable a local launch.
+**Library** combines local installs, transfers and the last profile’s cached game list. The Powder Toy uses the [existing reviewed Linux build and renderer selector](steam-play.md). It can run in its own game window and downloads dependencies on first use. Linux Steam shortcuts and installed games come from the guest catalogue published by Desktop. Open Steam and return to the library for a fresh scan. A working guest Steam client and the correct licence are required for client-managed games. Home rechecks the local catalogue on selection. Managed games offer direct Play and a separate Desktop option. A Linux label on Steam alone cannot enable a local launch.
 
 **Steam Link** launches Valve's Android app, or offers its Google Play listing if missing. Pair with a PC running Steam and select the game there. Steam Link is independent of the local client and needs a paired PC.
 

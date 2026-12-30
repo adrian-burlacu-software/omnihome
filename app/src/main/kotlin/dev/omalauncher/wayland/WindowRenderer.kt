@@ -37,6 +37,21 @@ internal fun fitScale(
     viewH: Int,
 ): Float = if (w <= 0 || h <= 0 || viewW <= 0 || viewH <= 0) 1f else minOf(1f, viewW.toFloat() / w, viewH.toFloat() / h)
 
+/** Android viewport in physical pixels. Game geometry stays in guest units. */
+internal data class GameViewport(val x: Int, val y: Int, val width: Int, val height: Int, val scale: Float) {
+    fun contains(px: Float, py: Float) = px >= x && py >= y && px < x + width && py < y + height
+
+    companion object {
+        fun fit(w: Int, h: Int, viewW: Int, viewH: Int): GameViewport {
+            if (w <= 0 || h <= 0 || viewW <= 0 || viewH <= 0) return GameViewport(0, 0, viewW, viewH, 1f)
+            val scale = minOf(viewW.toFloat() / w, viewH.toFloat() / h)
+            val width = (w * scale).roundToInt().coerceIn(1, viewW)
+            val height = (h * scale).roundToInt().coerceIn(1, viewH)
+            return GameViewport((viewW - width) / 2, (viewH - height) / 2, width, height, scale)
+        }
+    }
+}
+
 private fun whole(
     rect: IntArray,
     out: IntArray,
@@ -86,6 +101,7 @@ class WindowRenderer(
     private val window: XdgToplevel,
     private val translucent: Boolean = false,
     private val display: () -> Display? = { null },
+    private val game: Boolean = false,
     private val onFirstFrame: () -> Unit = {},
 ) {
     private val pacer = FramePacer(LINUX_APP_FPS)
@@ -103,7 +119,37 @@ class WindowRenderer(
     private var height = 0
 
     @Volatile
-    var background = 0xFF1A1B26.toInt()
+    var apexEnabled = true
+        set(value) {
+            if (field == value) return
+            field = value
+            redrawFilter()
+        }
+
+    @Volatile
+    var sharpness = 0.6f
+        set(value) {
+            if (!value.isFinite()) return
+            val newValue = value.coerceIn(0f, 1f)
+            if (field == newValue) return
+            field = newValue
+            redrawFilter()
+        }
+
+    /** The last successful frame actually used Apex, including the device capability check. */
+    @Volatile
+    var apexActive = false
+        private set
+
+    private fun redrawFilter() {
+        if (game) handler.post {
+            redrawAll = true
+            requestFrame()
+        }
+    }
+
+    @Volatile
+    var background = if (game) 0xFF000000.toInt() else 0xFF1A1B26.toInt()
         set(value) {
             if (value == field) return
             field = value
@@ -114,7 +160,6 @@ class WindowRenderer(
     @Volatile
     var visibleHeight = 0
 
-    private var drawn: List<Layer> = emptyList()
     private var presented = false
 
     @Volatile
@@ -125,9 +170,9 @@ class WindowRenderer(
     private var buffers = BufferDamage()
     private val callback = Choreographer.FrameCallback(::frame)
 
-    @Volatile
-    var scene: List<Layer> = emptyList()
-        private set
+    private data class Scene(val layers: List<Layer>, val viewport: GameViewport?)
+    @Volatile private var drawn = Scene(emptyList(), null)
+    val scene get() = drawn.layers
 
     fun attach(
         surface: android.view.Surface,
@@ -136,6 +181,7 @@ class WindowRenderer(
     ) {
         lock.withLock {
             if (native != 0L) Native.windowRelease(native)
+            apexActive = false
             native = Native.windowCreate(surface, w, h, translucent)
             width = w
             height = h
@@ -150,6 +196,7 @@ class WindowRenderer(
         lock.withLock {
             if (native != 0L) Native.windowRelease(native)
             native = 0L
+            apexActive = false
         }
 
     fun release() {
@@ -178,10 +225,9 @@ class WindowRenderer(
         frameRequested.set(false)
         lock.withLock {
             if (native == 0L) return
-            val layers = synchronized(server) { buildScene() }
-            redrawAll = collectDirty(layers) && !draw(layers)
-            drawn = layers
-            scene = layers
+            val next = synchronized(server) { buildScene() }
+            redrawAll = collectDirty(next) && !draw(next)
+            drawn = next
         }
         synchronized(server) {
             val time = (nanos / 1_000_000).toInt()
@@ -189,7 +235,8 @@ class WindowRenderer(
         }
     }
 
-    private fun collectDirty(layers: List<Layer>): Boolean {
+    private fun collectDirty(next: Scene): Boolean {
+        val layers = next.layers
         var l = Int.MAX_VALUE
         var t = Int.MAX_VALUE
         var r = Int.MIN_VALUE
@@ -204,7 +251,7 @@ class WindowRenderer(
             r = maxOf(r, layer.x + kotlin.math.ceil(d[2] * sx).toInt())
             b = maxOf(b, layer.y + kotlin.math.ceil(d[3] * sy).toInt())
         }
-        if (redrawAll || layers != drawn) {
+        if (redrawAll || next != drawn) {
             l = 0
             t = 0
             r = width
@@ -217,11 +264,54 @@ class WindowRenderer(
         return dirty[0] < dirty[2] && dirty[1] < dirty[3]
     }
 
-    private fun draw(layers: List<Layer>): Boolean {
+    private fun draw(next: Scene): Boolean {
+        val layers = next.layers
+        val gpu = next.viewport?.let { drawGame(layers, it) } == true
+        if (!gpu) {
+            apexActive = false
+            if (!drawCpu(layers)) return false
+        }
+        if (!presented && layers.any { it.store != null }) {
+            presented = true
+            onFirstFrame()
+        }
+        return true
+    }
+
+    // Reconstruct the complete frame. A changed texel can affect pixels outside
+    // the reported damage and EGL back buffers need not retain old contents.
+    private fun drawGame(layers: List<Layer>, viewport: GameViewport): Boolean {
+        if (!Native.gameBegin(native, viewport.x, viewport.y, viewport.width, viewport.height)) return false
+        var used = false
+        val enabled = apexEnabled
+        val strength = sharpness
+        val success: Boolean
+        try {
+            for (layer in layers) {
+                val store = layer.store ?: continue
+                synchronized(store) {
+                    if (store.ptr == 0L) return@synchronized
+                    val spatial = Native.gameBlit(
+                        native, store.ptr, layer.x, layer.y, layer.width, layer.height,
+                        enabled && !layer.inPopup, strength,
+                    )
+                    used = used || spatial
+                }
+            }
+        } finally {
+            success = Native.gameEnd(native)
+        }
+        apexActive = success && used
+        return success
+    }
+
+    private fun drawCpu(layers: List<Layer>): Boolean {
         val buffer = Native.windowBegin(native)
         if (buffer == 0L) return false
         buffers.repaint(buffer, Native.windowCanary(native), dirty, width, height)
-        var cleared = false
+        // Also clear the letterbox behind a layer larger than its xdg geometry.
+        var cleared = game
+        if (game) Native.windowClear(native, dirty, fills, whole(dirty, fills), background)
         for (layer in layers) {
             val store = layer.store ?: continue
             synchronized(store) {
@@ -238,26 +328,25 @@ class WindowRenderer(
         if (!cleared) Native.windowClear(native, dirty, fills, whole(dirty, fills), background)
         buffers.drawn(buffer, Native.windowCanary(native))
         Native.windowEnd(native)
-        if (!presented && layers.any { it.store != null }) {
-            presented = true
-            onFirstFrame()
-        }
         return true
     }
 
-    private fun buildScene(): List<Layer> {
+    private fun buildScene(): Scene {
         val g = window.xdg.effectiveGeometry
         val output = server.output.scale
-        val scale = output * fitScale(g.width * output, g.height * output, width, visibleBottom())
+        val viewport = if (game) GameViewport.fit(g.width, g.height, width, visibleBottom()) else null
+        val scale = viewport?.scale ?: (output * fitScale(g.width * output, g.height * output, width, visibleBottom()))
         val layers = ArrayList<Layer>()
-        addTree(layers, window.surface, -g.x * scale, -g.y * scale, scale, inPopup = false)
+        val x = (viewport?.x ?: 0) - g.x * scale
+        val y = (viewport?.y ?: 0) - g.y * scale
+        addTree(layers, window.surface, x, y, scale, inPopup = false)
         for (popup in server.popups) {
             if (server.toplevelOf(popup.surface) !== window) continue
-            val origin = geometryOrigin(popup.xdg, scale) ?: continue
+            val origin = geometryOrigin(popup.xdg, scale, viewport) ?: continue
             val pg = popup.xdg.effectiveGeometry
             addTree(layers, popup.surface, origin.first - pg.x * scale, origin.second - pg.y * scale, scale, inPopup = true)
         }
-        return layers
+        return Scene(layers, viewport)
     }
 
     private fun addTree(
@@ -279,15 +368,20 @@ class WindowRenderer(
     private fun geometryOrigin(
         xdg: XdgSurface,
         scale: Float,
+        viewport: GameViewport?,
         depth: Int = 0,
     ): Pair<Float, Float>? {
-        if (xdg.toplevel === window) return 0f to 0f
+        val left = viewport?.x?.toFloat() ?: 0f
+        val top = viewport?.y?.toFloat() ?: 0f
+        if (xdg.toplevel === window) return left to top
         val popup = xdg.popup ?: return null
         if (depth >= MAX_NESTING) return null
-        val parent = geometryOrigin(popup.parent ?: return null, scale, depth + 1) ?: return null
+        val parent = geometryOrigin(popup.parent ?: return null, scale, viewport, depth + 1) ?: return null
         val p = popup.position
-        val x = (parent.first + p.x * scale).coerceIn(0f, (width - p.width * scale).coerceAtLeast(0f))
-        val y = (parent.second + p.y * scale).coerceIn(0f, (visibleBottom() - p.height * scale).coerceAtLeast(0f))
+        val maxX = left + ((viewport?.width ?: width) - p.width * scale).coerceAtLeast(0f)
+        val maxY = top + ((viewport?.height ?: visibleBottom()) - p.height * scale).coerceAtLeast(0f)
+        val x = (parent.first + p.x * scale).coerceIn(left, maxX)
+        val y = (parent.second + p.y * scale).coerceIn(top, maxY)
         return x to y
     }
 
@@ -297,7 +391,9 @@ class WindowRenderer(
         x: Float,
         y: Float,
     ): SurfaceHit? {
-        val layers = scene
+        val frame = drawn
+        if (frame.viewport?.contains(x, y) == false) return null
+        val layers = frame.layers
         for (l in layers.asReversed()) {
             if (l.store == null || l.surface.destroyed || x < l.x || y < l.y || x >= l.x + l.width || y >= l.y + l.height) continue
             val lx = (x - l.x) / l.scale

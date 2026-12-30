@@ -255,6 +255,29 @@ class Installer(unittest.TestCase):
                 client.run(self.root, "123")
             launch.assert_called_once_with(self.root, "123")
 
+    def test_display_ownership_blocks_cross_session_steam_forwarding(self):
+        client.bootstrap(self.root)
+        apps = self.root / "steamapps"
+        (apps / "common/Sample").mkdir(parents=True)
+        (apps / "appmanifest_123.acf").write_text(
+            '"AppState" {"appid" "123" "name" "Sample" "StateFlags" "4" "installdir" "Sample"}')
+        with patch.object(client, "launch") as launch:
+            with client.display_lock(self.root):
+                with self.assertRaises(BlockingIOError):
+                    client.run(self.root, "123", direct=True, exclusive=True)
+                with client.display_lock(self.root):
+                    pass  # another Desktop request is still allowed
+            with client.display_lock(self.root, exclusive=True):
+                with self.assertRaises(BlockingIOError):
+                    client.run(self.root, action="steam-library")
+                with self.assertRaises(BlockingIOError):
+                    client.run(self.root, "123", direct=True, exclusive=True)
+            launch.assert_not_called()
+            client.run(self.root, "123", direct=True, exclusive=True)
+            launch.assert_called_once_with(self.root, "123", direct=True)
+            with client.display_lock(self.root):
+                pass  # released on exit
+
     def test_only_revalidated_installed_games_launch(self):
         client.bootstrap(self.root)
         apps = self.root / "steamapps"

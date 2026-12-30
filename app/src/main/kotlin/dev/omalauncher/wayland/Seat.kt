@@ -47,7 +47,10 @@ class SeatResource(
     override val iface = "wl_seat"
 
     init {
-        send(event(0).uint(1 or 2 or 4)) // pointer | keyboard | touch
+        // Game windows translate taps and drags to mouse input. Advertising an
+        // unused wl_touch also trips Aquamarine's touch teardown on disconnect.
+        val capabilities = 1 or 2 or (if (client.server.gameWindow) 0 else 4)
+        send(event(0).uint(capabilities))
         if (version >= 2) send(event(1).string("seat0"))
     }
 

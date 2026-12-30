@@ -76,7 +76,7 @@ def notify(message):
 
 def status(phase, message, driver="", profile="", selection="", *, silent=False):
     print("Omdroid Games:", phase, message, flush=True)
-    if not silent and phase in ("failed", "setup", "starting"):
+    if not silent and not os.getenv("OMDROID_GAME_WINDOW") and phase in ("failed", "setup", "starting"):
         notify(message)
     try:
         save(RUNTIME / "steam-play.json",
@@ -97,7 +97,36 @@ def matches(path, digest):
         return False
 
 
-def install(item):
+class SetupCancelled(Exception):
+    pass
+
+
+def setup_command(command, timeout, task, **options):
+    if task is None:
+        subprocess.run(command, check=True, timeout=timeout, **options)
+        return
+    # Only the short-lived downloader or extractor writes to the temporary
+    # directory. Cancel it promptly, leaving verified files and saves alone.
+    with subprocess.Popen(command, **options) as child:
+        deadline = time.monotonic() + timeout
+        try:
+            while child.poll() is None:
+                if task.cancelled():
+                    raise SetupCancelled
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    child.wait(timeout=0.4)
+                except subprocess.TimeoutExpired:
+                    pass
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, command)
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+def install(item, task=None):
     destination = ROOT / item.name
     digest = item.extracted_sha or item.sha
     mode = 0o600 if item.name == "libmvec.so.1" else 0o700
@@ -108,12 +137,12 @@ def install(item):
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
         path = Path(temp) / "download"
         try:
-            subprocess.run([
+            setup_command([
                 "/usr/bin/curl", "-q", "--ipv4", "--fail", "--silent", "--show-error", "--location",
                 "--proto", "=https", "--connect-timeout", "15", "--max-time", "150",
                 "--retry", "2", "--retry-max-time", "150", "--max-filesize", str(item.size),
                 "--output", str(path), item.url,
-            ], check=True, timeout=315)
+            ], timeout=315, task=task)
         except subprocess.SubprocessError as error:
             if getattr(error, "returncode", None) == 6:
                 raise RuntimeError("DNS lookup failed. Reconnect to the network and retry.") from error
@@ -124,8 +153,8 @@ def install(item):
         for index, member in enumerate(item.members):
             extracted = Path(temp) / str(index)
             with extracted.open("xb") as stream:
-                subprocess.run(["/usr/bin/bsdtar", "-xOf", str(path), member],
-                               stdout=stream, check=True, timeout=75)
+                setup_command(["/usr/bin/bsdtar", "-xOf", str(path), member],
+                              stdout=stream, timeout=75, task=task)
             path = extracted
         if item.members and not matches(path, digest):
             raise RuntimeError(f"Could not verify the extracted {item.label}.")
@@ -228,7 +257,7 @@ def created_renderer():
     return matches[-1].decode("ascii") if matches else ""
 
 
-def play(driver, renderer, selection, key):
+def play(driver, renderer, selection, key, task=None):
     action = "Retrying" if selection == "retry" else "Starting"
     name = "OpenGL ES 2" if renderer == "opengles2" else "software rendering"
     status("starting", f"{action} with {name}…", driver, renderer, selection)
@@ -247,7 +276,7 @@ def play(driver, renderer, selection, key):
     while time.monotonic() < deadline:
         if game.poll() is not None:
             # Box64 may return zero on an unresolved symbol. A window is mandatory.
-            if not seen:
+            if not seen or task is not None:
                 return False
             break
         window = game_window(game.pid)
@@ -267,6 +296,8 @@ def play(driver, renderer, selection, key):
                     print("Game profile unavailable:", error, file=sys.stderr)
                 message = f"Running with {name}" if confirmed else "Running · renderer unconfirmed"
                 status("running", message, driver, confirmed, selection)
+                if task is not None:
+                    task.present(game, window)
                 break
         else:
             visible_since = None
@@ -282,6 +313,9 @@ def play(driver, renderer, selection, key):
                 game.wait()
             return False
         # An unresponsive compositor does not establish that the game failed.
+        # A private task cannot switch to the desktop to recover a hidden window.
+        if task is not None:
+            raise TimeoutError("No visible game window on the private display.")
         status("starting", "Waiting for the game window…", driver, "", selection)
     code = game.wait()
     if code not in (0, -signal.SIGTERM):
@@ -290,24 +324,33 @@ def play(driver, renderer, selection, key):
     return True
 
 
-def main(renderer):
+def main(renderer, task=None):
     if not os.getenv("HYPRLAND_INSTANCE_SIGNATURE"):
         raise RuntimeError("Start Omarchy Desktop before launching the game.")
     ROOT.mkdir(parents=True, mode=0o700, exist_ok=True)
-    with (ROOT / ".play.lock").open("a") as lock:
+    fd = os.open(ROOT / ".play.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "r+") as lock:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise RuntimeError("Invalid game lock.")
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if task is not None:
+                raise
             notify("The game is already starting or running.")
             return
         status("setup", "Checking game files…", silent=True)
         for item in FILES:
-            install(item)
+            if task is not None and task.cancelled():
+                return
+            install(item, task)
         gpu = gpu_available()
         key = fingerprint(gpu)
         choices, selection = choose(renderer, gpu, key)
         for driver, profile in choices:
-            if play(driver, profile, selection, key):
+            if task is not None and task.cancelled():
+                return
+            if play(driver, profile, selection, key, task):
                 return
             selection = "retry"
         raise RuntimeError("No game window opened. Try Auto or check game.log in the game folder.")

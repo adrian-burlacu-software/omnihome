@@ -1,4 +1,6 @@
 #include <jni.h>
+#include <EGL/egl.h>
+#include "apex_gl.h"
 #include <android/log.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
@@ -227,7 +229,93 @@ typedef struct {
     ARect dirty;
     int locked;
     int translucent;
+    int width, height;
+    ARect clip;
+    bool tried_gl;
+    EGLDisplay display;
+    EGLSurface surface;
+    EGLContext context;
+    ApexGL gl;
 } Window;
+
+// The wl-render thread makes this context current only between gameBegin and
+// gameEnd. SurfaceHolder can then release it under WindowRenderer's lock on
+// the UI thread, without replacing a context already current on that thread.
+static void release_gl(Window *win) {
+    if (!win->display) return;
+    if (win->surface) eglDestroySurface(win->display, win->surface);
+    if (win->context) eglDestroyContext(win->display, win->context);
+    eglTerminate(win->display);
+    win->display = EGL_NO_DISPLAY;
+}
+
+static bool open_gl(Window *win) {
+    const EGLint attrs[] = {
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE,
+    };
+    const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    EGLConfig config;
+    EGLint count = 0;
+    EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (!d || !eglInitialize(d, NULL, NULL)) return false;
+    win->display = d;
+    if (!eglChooseConfig(d, attrs, &config, 1, &count) || count < 1) return false;
+    win->context = eglCreateContext(d, config, EGL_NO_CONTEXT, version);
+    if (!win->context) return false;
+    win->surface = eglCreateWindowSurface(d, config, win->window, NULL);
+    if (!win->surface || !eglMakeCurrent(d, win->surface, win->surface, win->context)) return false;
+    if (apex_init(&win->gl)) return true;
+    eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    return false;
+}
+
+static void use_software(Window *win) {
+    __android_log_print(ANDROID_LOG_WARN, TAG, "Game EGL unavailable, using CPU scaler");
+    release_gl(win);
+    ANativeWindow_setBuffersGeometry(win->window, win->width, win->height, WINDOW_FORMAT_RGBX_8888);
+}
+
+JNIEXPORT jboolean JNICALL FN(gameBegin)(JNIEnv *env, jclass cls, jlong ptr,
+                                         jint x, jint y, jint w, jint h) {
+    Window *win = (Window *) (intptr_t) ptr;
+    win->clip = (ARect) {x, y, x + w, y + h};
+    // Do not try to connect EGL again after ANativeWindow_lock took ownership.
+    if (!win->tried_gl) {
+        win->tried_gl = true;
+        if (!open_gl(win)) {
+            use_software(win);
+            return JNI_FALSE;
+        }
+    } else {
+        if (!win->display) return JNI_FALSE;
+        if (!eglMakeCurrent(win->display, win->surface, win->surface, win->context)) {
+            use_software(win);
+            return JNI_FALSE;
+        }
+    }
+    apex_begin(win->height, x, y, w, h);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL FN(gameBlit)(JNIEnv *env, jclass cls, jlong ptr, jlong store,
+                                        jint x, jint y, jint w, jint h, jboolean upscale, jfloat sharpness) {
+    Window *win = (Window *) (intptr_t) ptr;
+    Store *st = (Store *) (intptr_t) store;
+    return apex_blit(&win->gl, win->height, st->px, st->width, st->height,
+                     x, y, w, h, !st->translucent, upscale, sharpness);
+}
+
+JNIEXPORT jboolean JNICALL FN(gameEnd)(JNIEnv *env, jclass cls, jlong ptr) {
+    Window *win = (Window *) (intptr_t) ptr;
+    bool ok = glGetError() == GL_NO_ERROR && eglSwapBuffers(win->display, win->surface);
+    if (!eglMakeCurrent(win->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)) {
+        eglReleaseThread();
+        ok = false;
+    }
+    if (!ok) use_software(win);
+    return ok;
+}
 
 JNIEXPORT jlong JNICALL FN(windowCreate)(JNIEnv *env, jclass cls, jobject surface, jint width, jint height, jboolean translucent) {
     ANativeWindow *w = ANativeWindow_fromSurface(env, surface);
@@ -240,6 +328,9 @@ JNIEXPORT jlong JNICALL FN(windowCreate)(JNIEnv *env, jclass cls, jobject surfac
     Window *win = calloc(1, sizeof(Window));
     if (!win) { ANativeWindow_release(w); return 0; }
     win->window = w;
+    win->width = width;
+    win->height = height;
+    win->clip = (ARect) {0, 0, INT32_MAX, INT32_MAX};
     win->translucent = translucent;
     return (jlong) (intptr_t) win;
 }
@@ -247,6 +338,7 @@ JNIEXPORT jlong JNICALL FN(windowCreate)(JNIEnv *env, jclass cls, jobject surfac
 JNIEXPORT void JNICALL FN(windowRelease)(JNIEnv *env, jclass cls, jlong ptr) {
     Window *win = (Window *) (intptr_t) ptr;
     if (!win) return;
+    release_gl(win);
     if (win->locked) ANativeWindow_unlockAndPost(win->window);
     ANativeWindow_release(win->window);
     free(win);
@@ -325,8 +417,10 @@ JNIEXPORT void JNICALL FN(windowBlit)(JNIEnv *env, jclass cls, jlong ptr, jlong 
     Window *win = (Window *) (intptr_t) ptr;
     Store *st = (Store *) (intptr_t) store;
     if (!win->locked || !st || dw <= 0 || dh <= 0) return;
-    int x0 = max_i(dx, win->dirty.left), y0 = max_i(dy, win->dirty.top);
-    int x1 = min_i(dx + dw, win->dirty.right), y1 = min_i(dy + dh, win->dirty.bottom);
+    int x0 = max_i(dx, max_i(win->clip.left, win->dirty.left));
+    int y0 = max_i(dy, max_i(win->clip.top, win->dirty.top));
+    int x1 = min_i(dx + dw, min_i(win->clip.right, win->dirty.right));
+    int y1 = min_i(dy + dh, min_i(win->clip.bottom, win->dirty.bottom));
     if (x0 >= x1 || y0 >= y1) return;
     opaque = opaque || !st->translucent;
     uint32_t *px = win->buf.bits;

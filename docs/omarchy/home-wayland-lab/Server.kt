@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit
 fun main(args: Array<String>) {
     val socket = File(args[0])
     require(socket.isAbsolute && !socket.exists())
+    val game = System.getenv("WL_EXERCISE") == "game"
     val frame = CountDownLatch(1)
     val gone = CountDownLatch(1)
     val windows = mutableSetOf<XdgToplevel>()
@@ -19,12 +20,13 @@ fun main(args: Array<String>) {
             val output = server.output
             println("WINDOW ${toplevel.appId} ${toplevel.title}")
             windows += toplevel
-            val renderer = WindowRenderer(server, toplevel, onFirstFrame = {
+            val renderer = WindowRenderer(server, toplevel, game = game, onFirstFrame = {
                 println("FRAME ${toplevel.appId} ${toplevel.title}")
                 frame.countDown()
             })
             toplevel.renderer = renderer
-            renderer.attach(android.view.Surface(), output.widthPx, output.heightPx)
+            if (game) renderer.attach(android.view.Surface(), 1600, 1068)
+            else renderer.attach(android.view.Surface(), output.widthPx, output.heightPx)
             toplevel.configure(output.widthPx / output.scale, output.heightPx / output.scale, true)
             server.input.setKeyboardFocus(toplevel.surface) {
                 val field = server.input.textField(toplevel.surface)
@@ -36,7 +38,7 @@ fun main(args: Array<String>) {
             if (windows.isEmpty()) gone.countDown()
         }
     }
-    val server = WaylandServer(socket.path, manager)
+    val server = WaylandServer(socket.path, manager, gameWindow = game)
     server.updateOutput(OutputInfo(1280, 720, 1, 245, 140))
     server.input.setKeymap(File(checkNotNull(System.getProperty("java.library.path"))))
     server.use {
@@ -46,6 +48,36 @@ fun main(args: Array<String>) {
         Thread.sleep(500)
         val current = synchronized(server) { windows.lastOrNull() }
         when (System.getenv("WL_EXERCISE")) {
+            "game" -> {
+                val renderer = checkNotNull(current?.renderer)
+                val hit = checkNotNull(renderer.hitTest(800f, 534f))
+                check(hit.x == 640f && hit.y == 360f)
+                check(renderer.hitTest(800f, 80f) == null && renderer.hitTest(800f, 990f) == null)
+                println("GAME coordinates and letterbox OK")
+                // A nested compositor maps its output before the inner app starts.
+                val ready = File(socket.parentFile, "ready")
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(24)
+                while (!ready.isFile && System.nanoTime() < deadline) Thread.sleep(100)
+                check(ready.isFile) { "No nested game client" }
+                Thread.sleep(500)
+                val start = checkNotNull(renderer.hitTest(550f, 534f))
+                server.postInput {
+                    pointerMotion(start.surface, start.x, start.y)
+                    pointerButton(dev.omalauncher.wayland.BTN_LEFT, true)
+                }
+                for (offset in 1..10) {
+                    val drag = checkNotNull(renderer.hitTest(550f + offset * 15f, 534f))
+                    server.postInput { pointerMotion(drag.surface, drag.x, drag.y) }
+                    Thread.sleep(40)
+                }
+                server.postInput { pointerButton(dev.omalauncher.wayland.BTN_LEFT, false) }
+                Thread.sleep(250)
+                server.postInput { type("game-input\n") }
+                val typed = File(socket.parentFile, "typed")
+                while (!typed.isFile && System.nanoTime() < deadline) Thread.sleep(100)
+                check(typed.isFile) { "Game input timed out" }
+                Thread.sleep(700)
+            }
             "calculator" -> checkNotNull(current).exerciseCalculator()
             "exit", "nvim" -> {
                 check(current?.appId == "foot")

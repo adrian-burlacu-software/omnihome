@@ -2,9 +2,11 @@ package com.phoshdroid.app
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.hardware.input.InputManager
 import android.os.SystemClock
 import android.text.InputType
 import android.view.Display
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -39,6 +41,7 @@ import kotlin.math.roundToInt
 internal class HomeWaylandSurface(
     context: Context,
     private val controls: () -> Unit,
+    private val game: Boolean = false,
     private val onDrawn: () -> Unit,
 ) :
     SurfaceView(context), SurfaceHolder.Callback {
@@ -47,16 +50,40 @@ internal class HomeWaylandSurface(
     private var renderer: WindowRenderer? = null
     private var bufferWidth = 0
     private var bufferHeight = 0
+    private val gameInput = if (game) GameWindowInput(context.getSystemService(InputManager::class.java)) else null
+    var gameInputEnabled = true
+        set(value) {
+            if (!game || field == value) return
+            field = value
+            if (!value) releaseInput()
+            layoutClient()
+            if (value) {
+                requestFocus()
+                context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+            }
+        }
+    var apexEnabled = true
+        set(value) {
+            field = value
+            renderer?.apexEnabled = value
+        }
+    var sharpness = 0.6f
+        set(value) {
+            field = if (value.isFinite()) value.coerceIn(0f, 1f) else 0.6f
+            renderer?.sharpness = field
+        }
+    val apexActive get() = renderer?.apexActive == true
 
     init {
         isFocusableInTouchMode = true
         holder.addCallback(this)
-        contentDescription = "Linux application window"
+        contentDescription = if (game) "Steam game window" else "Linux application window"
     }
 
     fun show(next: XdgToplevel?) {
         if (next === active) return
         releaseInput()
+        gameInput?.focus(null)
         active?.let { previous ->
             val srv = previous.client.server
             synchronized(srv) {
@@ -73,18 +100,23 @@ internal class HomeWaylandSurface(
         active = next
         renderer = null
         if (next == null) return
-        val output = WindowRenderer(next.client.server, next, display = ::getDisplay, onFirstFrame = {
+        val output = WindowRenderer(next.client.server, next, game = game, display = ::getDisplay, onFirstFrame = {
             post { if (next === active) onDrawn() }
         })
+        if (game) {
+            output.apexEnabled = apexEnabled
+            output.sharpness = sharpness
+        }
         next.renderer = output
         renderer = output
         if (holder.surface.isValid && bufferWidth > 0) output.attach(holder.surface, bufferWidth, bufferHeight)
         layoutClient()
-        requestFocus()
+        if (gameInputEnabled) requestFocus()
         context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
     }
 
     fun initialOutput(): OutputInfo {
+        if (game) return gameOutput
         val metrics = resources.displayMetrics
         val w = bufferWidth.takeIf { it > 0 } ?: metrics.widthPixels
         val h = bufferHeight.takeIf { it > 0 } ?: metrics.heightPixels
@@ -97,7 +129,8 @@ internal class HomeWaylandSurface(
         val window = active ?: return
         val srv = window.client.server
         val output = initialOutput()
-        val focused = hasWindowFocus() && isShown
+        val focused = hasWindowFocus() && isShown && gameInputEnabled && (!game || bufferWidth > 0)
+        gameInput?.focus(if (focused) window else null)
         synchronized(srv) {
             if (window.surface.destroyed) return
             srv.updateOutput(output)
@@ -137,6 +170,10 @@ internal class HomeWaylandSurface(
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         bufferWidth = 0
         bufferHeight = 0
+        if (game) {
+            releaseInput()
+            layoutClient()
+        }
         renderer?.detach()
     }
 
@@ -201,9 +238,10 @@ internal class HomeWaylandSurface(
         if (keyboardVisible()) hideKeyboard() else showKeyboard()
     }
 
-    override fun onCheckIsTextEditor() = active != null
+    override fun onCheckIsTextEditor() = active != null && gameInputEnabled
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        if (!gameInputEnabled) return null
         val target = active ?: return null
         val srv = target.client.server
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
@@ -223,13 +261,13 @@ internal class HomeWaylandSurface(
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 composing = ""
                 val committed = text?.toString().orEmpty()
-                if (active !== target) return false
+                if (active !== target || !gameInputEnabled) return false
                 if (committed.isNotEmpty()) srv.postInput { type(committed) }
                 return true
             }
 
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                if (active !== target) return false
+                if (active !== target || !gameInputEnabled) return false
                 srv.postInput {
                     repeat(beforeLength.coerceIn(0, 1024)) { tapKey(Keys.KEY_BACKSPACE) }
                     repeat(afterLength.coerceIn(0, 1024)) { tapKey(111) }
@@ -241,7 +279,7 @@ internal class HomeWaylandSurface(
                 deleteSurroundingText(beforeLength, afterLength)
 
             override fun performEditorAction(actionCode: Int): Boolean {
-                if (active !== target) return false
+                if (active !== target || !gameInputEnabled) return false
                 srv.postInput { tapKey(Keys.KEY_ENTER) }
                 return true
             }
@@ -253,6 +291,14 @@ internal class HomeWaylandSurface(
     @Suppress("DEPRECATION")
     fun forwardKey(event: KeyEvent): Boolean {
         val srv = server ?: return false
+        if (!gameInputEnabled) return false
+        if (gameInput != null) {
+            if (gameInput.button(event)) return true
+            // With the layout off, a pad's D-pad must not leak through
+            // Keys.evdev as ordinary keyboard arrows.
+            if (event.source.isControllerSource() ||
+                event.isFromSource(InputDevice.SOURCE_DPAD) && event.device.isPhysicalController()) return false
+        }
         if (event.action == KeyEvent.ACTION_MULTIPLE) {
             val text = event.characters ?: return false
             srv.postInput { type(text) }
@@ -288,14 +334,30 @@ internal class HomeWaylandSurface(
 
     private fun mouse(event: MotionEvent): Boolean {
         val srv = server ?: return false
+        if (!gameInputEnabled) return false
         val hit = renderer?.hitTest(event.x, event.y)
         val old = mouseButtons
         val buttons = if (event.actionMasked == MotionEvent.ACTION_CANCEL) 0 else event.buttonState
         if (old == 0 && buttons != 0 && dismissedPopup(hit)) return true
+        // A click starting on a letterbox bar has no target. Always release
+        // held buttons even when the pointer ends the drag over a bar.
         mouseButtons = buttons
         val exit = event.actionMasked == MotionEvent.ACTION_HOVER_EXIT
         val dx = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
         val dy = -event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+        if (gameInput != null) {
+            if (hit != null) gameInput.pointer.position(hit.x, hit.y)
+            for ((bit, code) in mouseCodes) {
+                val down = buttons and bit != 0
+                if ((old xor buttons) and bit != 0 && (!down || hit != null)) {
+                    gameInput.pointer.mouse(event.deviceId, code, down)
+                }
+            }
+            if (hit != null && (dx != 0f || dy != 0f)) srv.postInput {
+                pointerAxis(dx * 15f, dy * 15f, AXIS_SOURCE_WHEEL, dy.roundToInt())
+            }
+            return true
+        }
         srv.postInput {
             if (exit && old == 0) pointerMotion(null, 0f, 0f)
             else if (hit != null && (old == 0 || pointerFocus === hit.surface)) pointerMotion(hit.surface, hit.x, hit.y)
@@ -310,6 +372,8 @@ internal class HomeWaylandSurface(
     override fun onHoverEvent(event: MotionEvent) = mouse(event) || super.onHoverEvent(event)
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (!gameInputEnabled) return false
+        if (gameInput?.motion(event) == true) return true
         if (event.actionMasked == MotionEvent.ACTION_SCROLL || event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
             return mouse(event)
         }
@@ -325,6 +389,7 @@ internal class HomeWaylandSurface(
     private var direct = false
     private var moved = false
     private var held = false
+    private val gamePress = Runnable { gameInput?.pointer?.touchPress() }
     private val contextClick = Runnable {
         val hit = downHit ?: return@Runnable
         held = true
@@ -339,15 +404,17 @@ internal class HomeWaylandSurface(
         removeCallbacks(updateIme)
         tap = null
         removeCallbacks(contextClick)
+        removeCallbacks(gamePress)
+        gameInput?.release()
         val buttons = mouseButtons
         mouseButtons = 0
         val touch = downHit != null && direct
-        val swipe = downHit != null && !direct && moved
+        val swipe = !game && downHit != null && !direct && moved
         downHit = null
         server?.postInput {
             if (touch) cancelTouches()
             if (swipe) pointerAxisStop()
-            for ((bit, code) in mouseCodes) if (buttons and bit != 0) pointerButton(code, false)
+            if (!game) for ((bit, code) in mouseCodes) if (buttons and bit != 0) pointerButton(code, false)
             pointerMotion(null, 0f, 0f)
         }
     }
@@ -355,6 +422,7 @@ internal class HomeWaylandSurface(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val srv = server ?: return false
+        if (!gameInputEnabled) return false
         if (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) return mouse(event)
         // Standalone clients only receive single-touch input. A second finger
         // opens controls without reserving a permanent title bar or covering app UI.
@@ -379,6 +447,11 @@ internal class HomeWaylandSurface(
             lastY = y
             moved = false
             held = false
+            if (gameInput != null) {
+                gameInput.pointer.touchStart(hit.x, hit.y)
+                postDelayed(gamePress, ViewConfiguration.getTapTimeout().toLong())
+                return true
+            }
             direct = synchronized(srv) { srv.input.wantsTouch(hit.surface) }
             if (direct) srv.postInput { touchDown(hit.surface, 0, hit.x, hit.y) }
             else postDelayed(contextClick, ViewConfiguration.getLongPressTimeout().toLong())
@@ -393,6 +466,10 @@ internal class HomeWaylandSurface(
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
+                if (gameInput != null) {
+                    if (moved) gameInput.pointer.touchMove(hit.x + dx / hit.scale, hit.y + dy / hit.scale)
+                    return true
+                }
                 val scrollX = (lastX - x) / hit.scale
                 val scrollY = (lastY - y) / hit.scale
                 if (direct) srv.postInput { touchMotion(0, hit.x + dx / hit.scale, hit.y + dy / hit.scale) }
@@ -408,6 +485,11 @@ internal class HomeWaylandSurface(
                 removeCallbacks(contextClick)
                 downHit = null
                 when {
+                    gameInput != null -> {
+                        removeCallbacks(gamePress)
+                        if (moved) gameInput.pointer.touchMove(hit.x + dx / hit.scale, hit.y + dy / hit.scale)
+                        gameInput.pointer.touchEnd()
+                    }
                     direct -> srv.postInput { touchUp(0) }
                     moved -> srv.postInput { pointerAxisStop() }
                     !held -> srv.postInput {

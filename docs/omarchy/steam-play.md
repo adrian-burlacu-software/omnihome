@@ -1,6 +1,6 @@
 # The Powder Toy in Omdroid Games
 
-Home can run one reviewed standalone Linux game through its per-game compatibility settings. Choose **The Powder Toy** in Games, keep **Auto** and confirm opening Omarchy Desktop. The first launch downloads about 22 MB over HTTPS. Allow 80 MB of free space for unpacking, plus the usual Omarchy installation. Later launches check the local files and can play offline.
+Home can run one reviewed standalone Linux game through its per-game compatibility settings. Choose **The Powder Toy** in Games, keep **Auto** and choose **Play** to open a [private game window](home-steam.md#playing-in-a-game-window). **Open in Desktop** is also available. The first launch downloads about 22 MB over HTTPS. Allow 80 MB of free space for unpacking, plus the usual Omarchy installation. Later launches check the local files and can play offline.
 
 The game is the [developer's Linux x86-64 +steam build](https://github.com/The-Powder-Toy/The-Powder-Toy/releases/tag/v100.1.400), version 100.1.400. It is launched directly through [Box64 for ARM64](https://deb.debian.org/debian/pool/main/b/box64/) with a private x86-64 maths library from [Arch glibc](https://archive.archlinux.org/packages/g/glibc/). This path requires no Valve credentials, Steam client or library entitlement. It does not authenticate, modify Steam, install Steam depots or run Windows games. Launching an installed title through a separate Steam client follows the normal client route and gets no untested game-specific overrides.
 

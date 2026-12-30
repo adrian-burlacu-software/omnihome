@@ -287,7 +287,7 @@ class HomeActivity : AppCompatActivity() {
             val status = if (com.phoshdroid.app.proot.ProotService.isDesktopRunning()) {
                 withContext(workers) { HomeGames.status(filesDir) }
             } else null
-            gameStatus.text = status ?: "Desktop  ·  ${renderer().title}"
+            gameStatus.text = if (SteamWindow.POWDER in running) "Running" else status ?: "Game window  ·  ${renderer().title}"
             if (layout == null) {
                 val oldPins = settings.getString("pins", null)?.split('\n') ?: defaultPins()
                 save(HomeLayout.initial(oldPins, appearance.clock != HomeClock.HIDDEN).promoteDock())
@@ -874,7 +874,7 @@ class HomeActivity : AppCompatActivity() {
         }
         button("Controller", "Controller settings") { target(WorkspaceActivity::class.java) }
         arcade.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12.dp; bottomMargin = 12.dp })
-        gameStatus.text = "Desktop  ·  ${renderer().title}"
+        gameStatus.text = "Game window  ·  ${renderer().title}"
     }
 
     private fun streamGames() {
@@ -895,6 +895,10 @@ class HomeActivity : AppCompatActivity() {
 
     private fun playPowder() {
         dialog?.dismiss()
+        if (HomeWindowTasks.live.taskFor(SteamWindow.POWDER) != null) {
+            HomeWindowActivity.play(this, HomeGames.powder)
+            return
+        }
         var choice = renderer()
         val explanation = column().apply {
             setPadding(20.dp, 8.dp, 20.dp, 8.dp)
@@ -905,7 +909,7 @@ class HomeActivity : AppCompatActivity() {
             setTextColor(fog)
             setPadding(0, 0, 0, 12.dp)
         }
-        explanation.addView(paragraph("Play locally in Omarchy Desktop. First use downloads about 22 MB for the developer’s Steam build and Box64. No Steam sign-in required.", 15f))
+        explanation.addView(paragraph("Play in a 720p game window. First use downloads about 22 MB for the developer’s Steam build and Box64. No Steam sign-in required.", 15f))
         explanation.addView(paragraph("Auto tries a compatible renderer and remembers a successful start. Choose another if the game looks wrong.", 14f))
         val options = row()
         fun updateChoice() {
@@ -933,7 +937,13 @@ class HomeActivity : AppCompatActivity() {
         dialog = AlertDialog.Builder(this)
             .setView(android.widget.ScrollView(this).apply { addView(explanation) })
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Play in Desktop") { _, _ ->
+            .setPositiveButton("Play") { _, _ ->
+                settings.edit { putString(GameRenderer.PREFERENCE, choice.id) }
+                gameStatus.text = "Game window  ·  ${choice.title}"
+                runCatching { HomeWindowActivity.play(this, HomeGames.powder) }
+                    .onFailure { note("Could not open the game window.") }
+            }
+            .setNeutralButton("Open in Desktop") { _, _ ->
                 settings.edit { putString(GameRenderer.PREFERENCE, choice.id) }
                 gameStatus.text = "Desktop  ·  ${choice.title}"
                 runCatching { WorkspaceRouting.desktopApp(this, choice.id) }
@@ -1020,6 +1030,7 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun caption(item: HomeItem) = when {
+        SteamWindow.live(item, running) -> "Steam · Resume"
         item.steamId != null -> "Steam · Play"
         item.key == HomeGames.powder.key -> gameStatus.text.toString()
         item.source == "Steam" -> "Steam"
@@ -1113,8 +1124,8 @@ class HomeActivity : AppCompatActivity() {
                 if (image != null) icon.setImageDrawable(image)
             }
         }
-        val live = item.route == HomeRoute.WINDOW && item.desktopId in running
-        val needsDesktop = (item.route == HomeRoute.CONFIRM_DESKTOP && item.steamId == null) || item.route == HomeRoute.POWDER ||
+        val live = SteamWindow.live(item, running) || (item.route == HomeRoute.WINDOW && item.desktopId in running)
+        val needsDesktop = (item.route == HomeRoute.CONFIRM_DESKTOP && item.steamId == null) ||
             item.route == HomeRoute.STEAM_CLIENT
         val amber = palette.yellow
         val notification = item.android && item.key.removePrefix("android/").substringBeforeLast('/') in dotsFor
@@ -1256,7 +1267,7 @@ class HomeActivity : AppCompatActivity() {
                 desktop || game.steamId == null -> confirmDesktop(game.name) {
                     WorkspaceRouting.desktopApp(this@HomeActivity, game.desktopId)
                 }
-                else -> runCatching { WorkspaceRouting.play(this@HomeActivity, game) }
+                else -> runCatching { HomeWindowActivity.play(this@HomeActivity, game) }
                     .onFailure { note("Could not start the game. Try Open in Desktop.") }
             }
         }

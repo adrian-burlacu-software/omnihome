@@ -57,10 +57,8 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
 
     const val HOME_TICKET = "com.phoshdroid.app.HOME_TICKET"
 
-    fun play(activity: Activity, item: HomeItem) {
-        val appId = requireNotNull(item.steamId)
-        require(item.steam && item.route == HomeRoute.CONFIRM_DESKTOP && DirectGame.validAppId(appId))
-        val game = DirectGame(appId, item.name, GameGraphics.read(activity, appId))
+    fun playInDesktop(activity: Activity, appId: String, label: String) {
+        val game = DirectGame(appId, label, GameGraphics.read(activity, appId))
         startSelection(activity, HomeLibrary.request(game))
     }
 

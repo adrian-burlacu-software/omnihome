@@ -12,6 +12,14 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.phoshdroid.app.BuildConfig
+import com.phoshdroid.app.GameRenderer
+import com.phoshdroid.app.GameGraphics
+import com.phoshdroid.app.SteamWindow
+import com.phoshdroid.app.extraction.GuestImage
+import com.phoshdroid.app.extraction.GuestImageInstaller
+import com.phoshdroid.app.launch.GpuModeRule
+import com.phoshdroid.app.launch.HostRuntimeUpdate
 import com.phoshdroid.app.HomeActivity
 import com.phoshdroid.app.HomeMediaInput
 import com.phoshdroid.app.PhoshdroidApp
@@ -86,6 +94,7 @@ class HomeWindowService : Service() {
 
     private suspend fun runWindow(client: Client): Int {
         val prefix = File(filesDir, "usr")
+        val appId = SteamWindow.appId(client.id)
         val name = SessionPrep.newWindowRuntime()
         val runtime = SessionPrep(File(prefix, "tmp"), name)
         var prepared = false
@@ -99,6 +108,15 @@ class HomeWindowService : Service() {
                 currentCoroutineContext().ensureActive()
                 runtime.prepare(keepXServer = true, sharedLive = ProotService.hasLiveProcesses())
                 prepared = true
+                if (appId != null) {
+                    check(File(prefix, "tmp/$name/tmp").mkdir()) { "Cannot create game workspace" }
+                    // A game can be the first graphics session after an APK upgrade.
+                    val manifest = assets.open(HostRuntimeUpdate.MANIFEST_ASSET).use(HostRuntimeUpdate.Manifest::read)
+                    HostRuntimeUpdate(File(filesDir, "host-runtime")).prepare(manifest, { assets.open("bootstrap.bin") }) { stream, target ->
+                        GuestImageInstaller.installFresh(target, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()), { stream })
+                    }
+                    WorkspaceAudio.acquire(this, client)
+                }
                 val builder = ProotCommandBuilder(applicationInfo.nativeLibraryDir, prefix.path, root.name, runtimeName = name)
                 val share = ShareRule.resolve(PhoshdroidPreferences(this).bindSdcardMode, Environment.isExternalStorageManager())
                 WorkspaceResources.attach(this, client, builder, share, eager = false, windowId = client.id)
@@ -115,10 +133,21 @@ class HomeWindowService : Service() {
             currentCoroutineContext().ensureActive()
             client.bind(File(builder.runtimeDir, ProotCommandBuilder.WINDOW_SOCKET))
             currentCoroutineContext().ensureActive()
-            val process = ProcessBuilder(builder.buildWindowCommand(client.id, share)).apply {
+            val (command, env) = if (appId == null) {
+                builder.buildWindowCommand(client.id, share) to builder.buildWindowEnvironment(share)
+            } else {
+                val preference = PhoshdroidPreferences(this).gpuMode
+                val gpu = GpuModeRule.resolve(preference, GpuModeRule.isKgslUsable())
+                val argv = if (client.id == SteamWindow.POWDER) {
+                    val mode = getSharedPreferences("home", MODE_PRIVATE).getString(GameRenderer.PREFERENCE, null)
+                    builder.buildPowderCommand(GameRenderer.saved(mode), share)
+                } else builder.buildGameCommand(appId, GameGraphics.read(this, appId), share)
+                argv to builder.buildGameEnvironment(share, gpu, GpuModeRule.source(preference))
+            }
+            val process = ProcessBuilder(command).apply {
                 directory(prefix)
                 environment().clear()
-                environment().putAll(builder.buildWindowEnvironment(share))
+                environment().putAll(env)
                 redirectErrorStream(true)
                 redirectOutput(File("/dev/null"))
             }.start()
@@ -128,6 +157,11 @@ class HomeWindowService : Service() {
             return process.awaitWindowExit()
         } finally {
             if (prepared) {
+                WorkspaceAudio.release(client)?.let {
+                    ProcessStop.stopAsync(it.name, it.process, 2_000, 2_000) { result ->
+                        Log.i("OmdroidAudio", "Game audio stopped ($result)")
+                    }
+                }
                 runCatching { runtime.removeWindowRuntime() }
                     .onFailure { Log.w("OmdroidHome", "Window runtime cleanup failed", it) }
                 WorkspaceResources.detach(this, client)
@@ -175,7 +209,7 @@ class HomeWindowService : Service() {
             presented: () -> Boolean,
         ): Closeable {
             check(Looper.myLooper() == Looper.getMainLooper())
-            require(ProotCommandBuilder.WINDOW_ID.matches(id)) { "Invalid Linux app ID" }
+            require(ProotCommandBuilder.WINDOW_ID.matches(id) || SteamWindow.appId(id) != null) { "Invalid Linux app ID" }
             require((input != null) == (HomeMediaInput.forApp(id) != null)) { "Invalid media selection" }
             val ticket = ++nextTicket
             val client = Client(id, bind, onExit, input, presented)
@@ -197,6 +231,8 @@ class HomeWindowService : Service() {
 
 /** Only trust fixed launcher statuses before the first frame. Never show guest stderr. */
 internal fun windowExitReason(id: String, code: Int, presented: Boolean): String? = when {
+    id == SteamWindow.POWDER && code != 0 -> "The Powder Toy could not open. Check the download or choose another renderer."
+    SteamWindow.appId(id) != null -> SteamWindow.failure(code)
     code == 0 -> null
     presented -> "Linux app exited with status $code"
     code == 72 && id == "Docker.desktop" -> "This guest has no Docker service or Docker client."

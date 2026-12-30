@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -28,6 +29,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.phoshdroid.app.proot.ProotCommandBuilder
@@ -41,6 +43,7 @@ class HomeWindowActivity : AppCompatActivity() {
     private val session by lazy { ViewModelProvider(this)[HomeWaylandSession::class.java] }
     private val Int.dp get() = (this * resources.displayMetrics.density).roundToInt()
     private var menu: AlertDialog? = null
+    private var gameId: String? = null
     private val dark = Color.rgb(14, 18, 23)
     private val accent = Color.rgb(108, 230, 174)
 
@@ -49,10 +52,13 @@ class HomeWindowActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent.data?.lastPathSegment
-        if (id == null || !ProotCommandBuilder.WINDOW_ID.matches(id)) {
+        val appId = id?.let(SteamWindow::appId)
+        if (id == null || intent.data != documentFor(id) || (appId == null && !ProotCommandBuilder.WINDOW_ID.matches(id))) {
             finishAndRemoveTask()
             return
         }
+        gameId = appId
+        val game = appId != null
         val media = HomeMediaInput.forApp(id)
         val label = intent.getStringExtra(LABEL)?.take(80)?.trim().orEmpty().ifBlank { id.removeSuffix(".desktop") }
         title = label
@@ -65,10 +71,14 @@ class HomeWindowActivity : AppCompatActivity() {
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightNavigationBars = false
             isAppearanceLightStatusBars = false
+            if (game) {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val safe = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() or
+                (if (game) 0 else WindowInsetsCompat.Type.systemBars()) or WindowInsetsCompat.Type.ime() or
                     WindowInsetsCompat.Type.displayCutout(),
             )
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
@@ -122,29 +132,67 @@ class HomeWindowActivity : AppCompatActivity() {
             }
         }
         val fallback = action("Open in Omarchy Desktop") {
-            WorkspaceRouting.desktopApp(this, if (id == "vector-run.desktop") "vector-run" else id)
+            if (id == SteamWindow.POWDER) {
+                val saved = getSharedPreferences("home", MODE_PRIVATE).getString(GameRenderer.PREFERENCE, null)
+                WorkspaceRouting.desktopApp(this, GameRenderer.saved(saved).id)
+            } else if (appId != null) WorkspaceRouting.playInDesktop(this, appId, label)
+            else WorkspaceRouting.desktopApp(this, if (id == "vector-run.desktop") "vector-run" else id)
             finishAndRemoveTask()
+        }
+        if (appId != null) {
+            val cover = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                visibility = View.GONE
+            }
+            panel.addView(cover, 168.dp, 108.dp)
+            lifecycleScope.launch {
+                SteamArtwork.load(applicationContext, appId)?.let {
+                    cover.setImageBitmap(it)
+                    cover.visibility = View.VISIBLE
+                }
+            }
         }
         panel.addView(progress)
         panel.addView(text(label, 20f))
         panel.addView(status)
-        val hint = text("Tap with two fingers for the keyboard and window controls.", 13f).apply {
+        val hint = text(if (game) "Tap with two fingers for graphics, keyboard and game controls."
+            else "Tap with two fingers for the keyboard and window controls.", 13f).apply {
             setTextColor(0xffaeb7ca.toInt())
         }
         panel.addView(hint)
         if (choose != null) panel.addView(choose)
         panel.addView(fallback)
-        panel.addView(action("Close") { finishAndRemoveTask() })
+        val close = action("Close") {
+            val state = session.state.value
+            when {
+                !game || state.error != null || state.preparing -> finishAndRemoveTask()
+                state.phase == SteamWindow.Phase.CLOSING || state.phase == SteamWindow.Phase.TRANSITION -> moveTaskToBack(true)
+                else -> session.closeGame()
+            }
+        }
+        panel.addView(close)
         loading.addView(panel)
         val requested = intent.getLongExtra(STARTED, 0L)
         var first = savedInstanceState == null
-        surface = HomeWaylandSurface(this, ::controls) {
+        var drawn = false
+        fun reveal(state: HomeWaylandSession.State) {
+            val ready = drawn && state.active != null && state.phase?.reveal != false && state.error == null
+            surface.gameInputEnabled = ready
+            loading.visibility = if (ready) View.GONE else View.VISIBLE
+            if (game) surface.keepScreenOn = ready
+        }
+        surface = HomeWaylandSurface(this, ::controls, game = game) {
             if (first && requested > 0) {
                 Log.i(TAG, "First Linux frame in ${SystemClock.elapsedRealtime() - requested} ms")
             }
             first = false
+            drawn = true
             session.firstFrame()
-            loading.visibility = View.GONE
+            reveal(session.state.value)
+        }
+        if (appId != null) {
+            surface.gameInputEnabled = false
+            applyScaling(GameGraphics.upscaling(this, appId))
         }
         ViewCompat.addAccessibilityAction(surface, "Window controls") { _, _ ->
             controls()
@@ -168,6 +216,7 @@ class HomeWindowActivity : AppCompatActivity() {
                     return@collect
                 }
                 if (state.active !== visible) {
+                    drawn = false
                     visible = state.active
                     loading.visibility = View.VISIBLE
                     surface.show(visible)
@@ -180,28 +229,65 @@ class HomeWindowActivity : AppCompatActivity() {
                     state.error != null -> state.error
                     choosing -> "${media.explanation}\n\n${HomeMediaInput.NOTICE}"
                     state.waiting -> "Still waiting for the app. You can try it in Desktop instead."
+                    state.closing -> "Waiting for the game to close…"
+                    id == SteamWindow.POWDER && state.phase == SteamWindow.Phase.WAITING -> "Preparing The Powder Toy…"
+                    state.phase != null && !state.preparing -> state.phase.message
                     state.preparing && media != null -> "Preparing Linux and copying your selection…"
                     state.preparing -> "Preparing Linux… Initial setup can take a few minutes."
                     else -> "Opening…"
                 }
                 fallback.visibility = if (!choosing && (state.error != null || state.waiting)) View.VISIBLE else View.GONE
-                if (state.error != null || state.waiting) loading.visibility = View.VISIBLE
+                if (game) {
+                    close.isEnabled = !state.closing
+                    close.text = if (state.error == null) "Cancel launch" else "Close"
+                    if (state.phase == SteamWindow.Phase.CLOSING || state.phase == SteamWindow.Phase.TRANSITION) {
+                        close.text = "Hide game"
+                        close.isEnabled = true
+                    }
+                    reveal(state)
+                } else if (state.error != null || state.waiting) loading.visibility = View.VISIBLE
             }
         }
         if (media == null) session.start(application, id, taskId, surface.initialOutput())
+    }
+
+    private fun applyScaling(settings: GameGraphics.Upscaling) {
+        surface.apexEnabled = settings.enabled
+        surface.sharpness = settings.sharpness
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::surface.isInitialized) gameId?.let { applyScaling(GameGraphics.upscaling(this, it)) }
     }
 
     private fun controls() {
         val state = session.state.value
         val active = state.active ?: return
         if (isFinishing || isDestroyed || menu?.isShowing == true) return
+        val appId = gameId
+        if (appId != null && !surface.gameInputEnabled) return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (appId != null) {
+            val mode = if (surface.apexActive) "Apex SR 2" else "Standard scaling"
+            actions += "Graphics · 720p · $mode" to {
+                val colors = HomeAppearance.read(getSharedPreferences("home", MODE_PRIVATE).all)
+                    .palette(resources.configuration.isNightModeActive)
+                menu = GameGraphics.show(this, appId, title.toString(), colors,
+                    showDxvk = intent.data?.lastPathSegment != SteamWindow.POWDER, onSaved = ::applyScaling)
+            }
+        }
         actions += "Toggle keyboard" to { surface.post { surface.toggleKeyboard() } }
         if (state.count > 1) actions += "Next window" to { session.cycle() }
-        actions += "Hide app" to { moveTaskToBack(true) }
-        actions += "Close window" to { session.closeWindow() }
+        if (appId == null) {
+            actions += "Hide app" to { moveTaskToBack(true) }
+            actions += "Close window" to { session.closeWindow() }
+        } else {
+            actions += "Hide game" to { moveTaskToBack(true) }
+            if (!state.closing) actions += "Request close" to { session.closeGame() }
+        }
         menu = AlertDialog.Builder(this)
-            .setTitle(active.title.takeIf { it.isNotBlank() }?.take(100) ?: title)
+            .setTitle(if (appId != null) title else active.title.takeIf { it.isNotBlank() }?.take(100) ?: title)
             .setItems(actions.map { it.first }.toTypedArray()) { _, index ->
                 if (session.state.value.active === active) actions[index].second()
             }.show()
@@ -250,8 +336,20 @@ class HomeWindowActivity : AppCompatActivity() {
 
         fun open(activity: Activity, desktopId: String, label: String) {
             require(ProotCommandBuilder.WINDOW_ID.matches(desktopId))
+            openTask(activity, desktopId, label)
+        }
+
+        internal fun play(activity: Activity, item: HomeItem) {
+            if (item == HomeGames.powder) return openTask(activity, SteamWindow.POWDER, item.name)
+            require(item.steam && item.game && item.route == HomeRoute.CONFIRM_DESKTOP)
+            openTask(activity, SteamWindow.key(requireNotNull(item.steamId)), item.name)
+        }
+
+        private fun documentFor(id: String) = Uri.Builder().scheme("omdroid").authority("window").appendPath(id).build()
+
+        private fun openTask(activity: Activity, id: String, label: String) {
             val started = SystemClock.elapsedRealtime()
-            val document = Uri.Builder().scheme("omdroid").authority("window").appendPath(desktopId).build()
+            val document = documentFor(id)
             // intoExisting matches both the private component and the document URI.
             // On return, keep the root Activity and avoid the normal task-launch
             // animation. A task removed in the meantime starts normally.
@@ -261,7 +359,7 @@ class HomeWindowActivity : AppCompatActivity() {
                 .putExtra(LABEL, label)
                 .putExtra(STARTED, started)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            if (HomeWindowTasks.live.taskFor(desktopId) != null) {
+            if (HomeWindowTasks.live.taskFor(id) != null) {
                 request.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
             }
             activity.startActivity(request)

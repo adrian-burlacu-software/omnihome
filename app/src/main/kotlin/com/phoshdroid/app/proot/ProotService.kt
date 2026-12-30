@@ -373,7 +373,6 @@ open class ProotService : Service() {
     private val currentKind get() = if (active) slot.kind else null
     private var prootProcess: Process? = null
         set(value) { value?.let { slot.processes.add(it) }; field = value }
-    private var nativeAudio: NativeAudio? = null
     private var commandBuilder: ProotCommandBuilder? = null
     private var manager: ProotDistroManager? = null
     private var androidControls: AndroidControls? = null
@@ -683,19 +682,7 @@ open class ProotService : Service() {
         // Start proot immediately; launch native PulseAudio concurrently so
         // asset parsing and daemon startup never block the guest boot path.
         startProot(gen)
-        val audio = NativeAudio(File(filesDir, "audio")) { android.util.Log.i("ProotService", it) }
-        nativeAudio = audio
-        Thread({
-            if (stopping || !coordinator.isCurrent(gen)) return@Thread
-            try {
-                val hostManifest = assets.open(com.phoshdroid.app.launch.HostRuntimeUpdate.MANIFEST_ASSET)
-                    .use(com.phoshdroid.app.launch.HostRuntimeUpdate.Manifest::read)
-                val hostRuntime = com.phoshdroid.app.launch.HostRuntimeUpdate(File(filesDir, "host-runtime")).installed(hostManifest)
-                audio.start(hostRuntime)
-            } catch (e: Exception) {
-                android.util.Log.w("ProotService", "session: native audio startup failed: ${e.message}")
-            }
-        }, "NativeAudioStart").start()
+        WorkspaceAudio.acquire(this, this)
     }
 
     /**
@@ -1292,8 +1279,7 @@ open class ProotService : Service() {
         androidControls = null
         WorkspaceResources.detach(this, this)
         val processes = mutableListOf<NamedStoppable>()
-        nativeAudio?.let { processes += it.retire() }
-        nativeAudio = null
+        WorkspaceAudio.release(this)?.let { processes += it }
         prootProcess?.let { proc ->
             processes += NamedStoppable("GuestStop", JavaProcessStoppable(proc))
         }

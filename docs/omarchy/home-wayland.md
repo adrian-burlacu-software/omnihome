@@ -6,7 +6,7 @@ Home sends each of the 33 starter entries to its own launch path. Search for **s
 - btop and Neovim run in Foot. Disk Usage uses du on the home directory and lstopo shows its text report. The Qt V4L2 utility can open without a camera. Qt video capture needs a V4L2 device. Docker needs lazydocker and a Docker service.
 - Image Viewer uses Omaview. Media Player and videos in Media Viewer use mpv through SDL. Screenshot annotates a selected image. Omacut opens a selected video. The Android document picker supplies one temporary read-only copy of up to 256 MiB. Close the window before choosing another file. Save edits separately in Linux.
 - The eleven bundled web shortcuts open their fixed sites through the Android browser. A browser with Custom Tabs can keep each site above its own document. A provider can also open a separate browser task. The old Chromium shortcut now says **Android browser** and still matches searches for Chromium. Use **Open in Omarchy Desktop** to request Linux Chromium explicitly.
-- Vector Run also runs in its own Linux window. The Powder Toy, the Linux games library and Steam sessions retain their explicit desktop confirmation.
+- Vector Run also runs in its own Linux window. [Installed Steam games and The Powder Toy](home-steam.md#playing-in-a-game-window) use private 720p tasks with their own compositor. Steam setup and the Linux games library still use Desktop.
 
 Each Linux window has a stable URI such as `omdroid://window/omacalc.desktop`. The task retains its foreground service client and Wayland buffers when hidden. Home marks an app as running only after its first frame. Reopening the same URI requests the existing document, including during setup. Normal Android process eviction, removing a task and closing an app end this guarantee. There is no background pool of prelaunched apps.
 
@@ -17,8 +17,8 @@ Each Linux window has a stable URI such as `omdroid://window/omacalc.desktop`. T
 - For clients without Wayland text input, tap with two fingers and choose **Toggle keyboard**. This manual control remains available when automatic opening is disabled.
 - **Close window** asks the client to close so it can offer to save. Swiping a task away can lose unsaved edits. **Close** on the setup screen stops that launch.
 - Each app has a separate socket, D-Bus session, foreground service client and compositor. Secondary windows and dialogs stay with that app. **Next window** cycles through multiple windows.
-- The ViewModel retains the app across activity recreation. Surface destruction detaches the buffer. Returning to the task attaches a new surface and requests a repaint. The last window disappearing for 1.2 seconds ends the task. A user closing the sole Foot window can cause its child shell to receive SIGHUP, which the UI treats as an expected exit after the first frame.
-- If startup fails or no frame arrives within 25 seconds after the guest process starts, **Open in Omarchy Desktop** is offered as a manual retry. Home also offers this action on long press.
+- The ViewModel retains the app across activity recreation. Surface destruction detaches the buffer. Returning to the task attaches a new surface and requests a repaint. For ordinary apps the last window disappearing for 1.2 seconds ends the task. Game tasks follow the guest launch supervisor through splash screens, prompts and Steam shutdown. A user closing the sole Foot window can cause its child shell to receive SIGHUP, which the UI treats as an expected exit after the first frame.
+- For ordinary apps, if startup fails or no frame arrives within 25 seconds after the guest process starts, **Open in Omarchy Desktop** is offered as a manual retry. Home also offers this action on long press.
 
 ## Startup
 
@@ -43,7 +43,7 @@ The Wayland implementation is adapted from [Omalauncher at 0631f8f7db7def7f47083
 
 The [lab](home-wayland-lab/) compiles the shipped Kotlin server, renderer and C JNI code on Linux. It supplies a scheduled clock, logging, simple Android API shims and an in-memory native window. It can exercise actual Wayland clients without an Android device. It does not exercise SurfaceFlinger, Android input delivery, Recents or permission handling.
 
-With JDK 17, the Android platform SDK, cached Kotlin build dependencies, a C compiler and Foot installed, run from the repository root.
+With JDK 17, the Android platform SDK, cached Kotlin build dependencies, CMake, a C compiler, EGL and GLES development libraries and Foot installed, run from the repository root.
 
 ```bash
 cd docs/omarchy/home-wayland-lab
@@ -52,6 +52,14 @@ cd docs/omarchy/home-wayland-lab
 ```
 
 The check opens Foot on a private Wayland socket, sends mixed ASCII and Unicode text to a noninteractive shell reading a line, checks exact UTF-8 bytes, checks that the framebuffer contains varying pixels and waits for shutdown.
+
+To check game windows on Linux, run `./check-game.sh "$GUEST"` from the same
+lab directory with `qemu-aarch64-static` and a disposable extracted ARM64
+guest. This runs Omdroid's patched Hyprland against the Kotlin server, opens
+Foot on the inner display and verifies the output size, CPU fallback,
+letterboxing, first pointer position, drag, keyboard input and shutdown.
+The inner test disables Xwayland and avoids starting Steam. Run
+[the EGL checks](tools/apexsr/README.md) separately to test the shader.
 
 The [ARM64 regression runner](tools/test_home_wayland.py) drives the same server from a disposable extracted guest with Bubblewrap and either native AArch64 or QEMU binfmt support. Run it from the repository root with a fresh output directory.
 

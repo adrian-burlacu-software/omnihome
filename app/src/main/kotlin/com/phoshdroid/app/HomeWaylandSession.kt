@@ -15,6 +15,8 @@ import dev.omalauncher.wayland.XdgToplevel
 import java.io.Closeable
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -29,6 +31,8 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
         val waiting: Boolean = false,
         val error: String? = null,
         val ended: Boolean = false,
+        val phase: SteamWindow.Phase? = null,
+        val closing: Boolean = false,
     )
 
     val state = MutableStateFlow(State())
@@ -40,18 +44,23 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
     private var process: Closeable? = null
     private var presented = false
     private var footClose = false
+    @Volatile private var gameDirectory: File? = null
     @Volatile private var stopped = false
     @Volatile private var listener: WaylandServer? = null
 
     fun start(app: Application, id: String, taskId: Int, output: OutputInfo, input: Uri? = null) {
         if (started) return
         started = true
-        state.value = State(preparing = true)
+        val game = SteamWindow.appId(id) != null
+        state.value = State(preparing = true, phase = if (game) SteamWindow.Phase.STARTING else null)
         owner = HomeWindowTasks.live.start(id, taskId)
         viewModelScope.launch {
             try {
                 val handle = HomeWindowService.open(
-                    app, id, { socket -> bind(socket, app.cacheDir, output) }, ::exited, input, { presented },
+                    app, id, { socket ->
+                        if (game) gameDirectory = socket.parentFile
+                        bind(socket, app.cacheDir, output, game)
+                    }, ::exited, input, { presented },
                 )
                 if (stopped) {
                     handle.close()
@@ -59,6 +68,10 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
                 }
                 process = handle
                 state.value = state.value.copy(preparing = false)
+                if (game) {
+                    watchGame(checkNotNull(gameDirectory))
+                    return@launch
+                }
                 delay(25_000)
                 if (!presented && !stopped) state.value = state.value.copy(waiting = true)
             } catch (cancelled: CancellationException) {
@@ -81,8 +94,34 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
         }
     }
 
-    private fun bind(socket: File, cache: File, output: OutputInfo) {
-        val server = WaylandServer(socket.absolutePath, this)
+    // The outer compositor can draw black long before Steam creates a game.
+    // A prompt must be operable even if a game has never been visible.
+    private suspend fun watchGame(directory: File) {
+        while (!stopped) {
+            val next = withContext(Dispatchers.IO) { SteamWindow.read(directory) }
+            if (stopped) return
+            if (next != null && next != state.value.phase) {
+                state.value = state.value.copy(phase = next)
+                if (presented && next.reveal) owner?.presented()
+            }
+            delay(if (next == SteamWindow.Phase.RUNNING) 900 else 300)
+        }
+    }
+
+    fun closeGame() {
+        if (stopped || state.value.closing) return
+        val directory = gameDirectory ?: return
+        state.value = state.value.copy(closing = true)
+        viewModelScope.launch {
+            // Ask the guest to close its game window. Leave any save prompts usable.
+            val sent = withContext(Dispatchers.IO) { SteamWindow.requestClose(directory) }
+            if (sent) delay(8_000)
+            if (!stopped) state.value = state.value.copy(closing = false)
+        }
+    }
+
+    private fun bind(socket: File, cache: File, output: OutputInfo, game: Boolean) {
+        val server = WaylandServer(socket.absolutePath, this, gameWindow = game)
         try {
             server.updateOutput(output)
             server.input.setKeymap(cache)
@@ -109,6 +148,7 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
             // Foot propagates a shell SIGHUP as 1 when the user closes its sole window.
             footClose && presented -> State(ended = true)
             reason != null -> State(preparing = false, error = reason.take(280))
+            gameDirectory != null -> State(ended = true)
             !presented -> State(preparing = false, error = "The app exited before drawing a window.")
             else -> State(ended = true)
         }
@@ -116,7 +156,7 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
 
     fun firstFrame() {
         if (stopped) return
-        if (!presented) owner?.presented()
+        if (!presented && state.value.phase?.reveal != false) owner?.presented()
         presented = true
         if (state.value.waiting) state.value = state.value.copy(waiting = false)
     }
@@ -135,7 +175,7 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
             if (stopped || !windows.remove(toplevel)) return@post
             if (state.value.active === toplevel) activate(windows.lastOrNull())
             else state.value = state.value.copy(count = windows.size)
-            if (windows.isEmpty() && presented) {
+            if (windows.isEmpty() && presented && gameDirectory == null) {
                 // A null wl_surface attachment can briefly unmap and remap a dialog.
                 viewModelScope.launch {
                     delay(1_200)

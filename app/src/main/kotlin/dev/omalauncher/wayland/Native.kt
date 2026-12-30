@@ -40,6 +40,14 @@ object Native {
 
     @JvmStatic external fun windowRelease(window: Long)
 
+    @JvmStatic external fun gameBegin(window: Long, x: Int, y: Int, width: Int, height: Int): Boolean
+
+    @JvmStatic external fun gameBlit(
+        window: Long, store: Long, x: Int, y: Int, width: Int, height: Int, upscale: Boolean, sharpness: Float,
+    ): Boolean
+
+    @JvmStatic external fun gameEnd(window: Long): Boolean
+
     @JvmStatic external fun windowBegin(window: Long): Long
 
     @JvmStatic external fun windowCanary(window: Long): Long

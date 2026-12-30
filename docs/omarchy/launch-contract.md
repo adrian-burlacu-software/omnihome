@@ -291,14 +291,15 @@ when a Steam shortcut supplies its icon. This is a canonical nonzero decimal
 can look up artwork in the selected guest's Steam `appcache/librarycache`
 using the canonical ID. Artwork is display-only. No network request or
 membership inference is made. Home rechecks the selected entry and ID against the
-local catalogue. Play uses the existing private single-use ticket. The file
+local catalogue. Home Preview 11.11 opens installed games as Android documents
+by default. The explicit Desktop fallback uses the existing single-use ticket. The file
 payload is `play:<appid>:<32 lowercase hex digits>:<auto|30|60>:<off|hud>`.
 Omitting both options means game defaults. No app name, launch string or
 account information crosses this channel. An empty `refresh-home-games`
 marker requests a catalogue refresh while Desktop is running. Publication
 clears the marker. Retries of the explicit trigger are rate limited.
 
-Only the desktop helper accepts direct play. It checks the managed client and
+Only the desktop helper accepts this ticket. It checks the managed client and
 installed app manifest before running `steam_arm64.py --direct`, which checks
 them again. The existing updater lock and active-client command pipe checks
 remain in effect. The client uses silent mode with the numeric game link.
@@ -389,6 +390,45 @@ A new task can share the same
 guest home as existing windows, Desktop, Agent and Terminal. A reset must
 wait for the last client to exit. The desktop remains available from Home and
 from each eligible app’s long-press menu.
+
+### Steam game documents in Home Preview 11.11
+
+Each managed game uses a private `omdroid://window` document with one
+encoded `steam:<appid>` segment. Pinned tiles and the Library use the same
+canonical ID. The separate Powder Toy launcher uses `powder:1148350`.
+A document shares Calculator’s process lifetime model and its app-private
+Wayland server. The output stays at 1280×720, scale 1, 60 Hz across rotations
+and resizes. The Android renderer fits it to the surface and applies optional
+Apex SR 2 spatial upscaling. Pointer hit testing uses the same viewport.
+The game seat advertises keyboard and pointer. Android translates taps and
+drags to mouse events and sends motion immediately after pointer entry.
+Ordinary app seats retain direct Wayland touch.
+
+The host runs `dbus-run-session -- /usr/bin/python3 /etc/phoshdroid/complete/steam_contained.py`
+with three arguments, either `<appid> <auto|30|60> <off|hud>` or
+`powder <auto|software|opengles2> off`. It sets `OMDROID_GAME_WINDOW=1`,
+`WAYLAND_DISPLAY=wayland-0` and `XDG_RUNTIME_DIR=/run/user/1000`. Each
+private runtime supplies its own `tmp` directory for `/tmp` and `/dev/shm`.
+The guest starts Hyprland with `steam_contained.lua` and no desktop shell.
+It checks the inner Wayland and Xwayland sockets, IPC signature and sole
+1280×720 monitor before launching. X display 0 stays reserved for Desktop.
+
+For managed titles the guest rechecks the app ID, complete manifest and
+managed Steam installation. A private session holds an exclusive display
+lock. Desktop requests take a shared lock and cannot forward to a private
+client. A busy client stays on its original display. The private profile
+file uses the same DXVK record as Desktop. Powder uses the reviewed Box64
+installer, its own file lock and its existing working directory.
+
+The guest atomically replaces `steam-contained` in the private runtime with
+one of `starting`, `waiting`, `prompt`, `running`, `transition` or `closing`.
+Home reveals the first drawn frame only in `prompt` or `running`. The host
+creates an empty `steam-close` file to request cancellation or a normal
+window close. The supervisor leaves save and Steam prompts interactive
+and requests Steam shutdown once the game exits. Exit 0 ends the task.
+Exit 76 means missing install, 77 busy, 78 display failure, 79 timeout and
+80 launch failure. The service removes this runtime on exit. Steam data,
+game files and the Linux account are shared across sessions.
 
 ### Web links in the Android Home preview
 
@@ -1047,14 +1087,15 @@ state after its two-second confirmation window. `keyboard` calls `MainActivity.s
 after the quick-settings sheet dismisses itself, honouring the existing hardware-keyboard
 suppression rule.
 
-**Audio output.** ProotService owns one native PulseAudio child, started through
+**Audio output.** Desktop and private game sessions share one native PulseAudio
+child through `WorkspaceAudio`. The last owner retires it. It starts through
 Android's linker with a native protocol listener on 127.0.0.1:4715. The Home
 preview uses the bundled OpenSL ES sink at 48 kHz with a 20 ms buffer setting.
 It retains the name `AAudio_sink` for guest commands. After five seconds with no
 active audio, PulseAudio suspends the player and keeps the listener available.
 A client that continues streaming silence can keep the player active. Older
 prefixes missing either the OpenSL ES or idle module retain the previous AAudio
-behavior. The desktop stop waits off the main thread for the owned child to exit
+behavior. A new audio owner waits off the main thread for the previous child to exit
 before a restart. A missing payload or failed bind is logged without stopping
 the desktop. Runtime, state and logs live in the app-private `files/audio`
 directory, outside the guest's shared tmp. The bootstrap builder requests

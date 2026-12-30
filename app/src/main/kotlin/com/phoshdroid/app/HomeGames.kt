@@ -9,10 +9,10 @@ import kotlin.random.Random
 import org.json.JSONObject
 
 /** The renderer is an enumerated choice, never a command or an argument from the registry. */
-internal enum class GameRenderer(val title: String, val id: String) {
-    AUTO("Auto", "steam-1148350-auto"),
-    SOFTWARE("Software", "steam-1148350-software"),
-    GLES("OpenGL ES 2", "steam-1148350-gles2");
+internal enum class GameRenderer(val title: String, val id: String, val argument: String) {
+    AUTO("Auto", "steam-1148350-auto", "auto"),
+    SOFTWARE("Software", "steam-1148350-software", "software"),
+    GLES("OpenGL ES 2", "steam-1148350-gles2", "opengles2");
 
     companion object {
         const val PREFERENCE = "games.1148350.renderer"

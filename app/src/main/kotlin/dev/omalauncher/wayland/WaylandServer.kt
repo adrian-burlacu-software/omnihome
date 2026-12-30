@@ -33,6 +33,7 @@ interface WindowManagerHooks {
 class WaylandServer(
     private val socketPath: String,
     val windowManager: WindowManagerHooks,
+    val gameWindow: Boolean = false,
 ) : Closeable {
     val globals =
         listOf(

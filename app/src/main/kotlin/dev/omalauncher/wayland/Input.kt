@@ -200,7 +200,9 @@ class Input(
                     it.frame()
                 }
             }
-            return
+            // Aquamarine only updates the nested pointer on motion. An enter
+            // alone would click at the old position after a game went fullscreen.
+            if (!server.gameWindow) return
         }
         val s = surface ?: return
         val time = now()

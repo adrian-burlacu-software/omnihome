@@ -1,5 +1,8 @@
 package com.phoshdroid.app.proot
 
+import com.phoshdroid.app.GameRenderer
+import com.phoshdroid.app.DirectGame
+import com.phoshdroid.app.SteamWindow
 import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
 import com.phoshdroid.app.storage.AgentStorage
@@ -64,6 +67,38 @@ class ProotCommandBuilder(
             extraBinds = listOf("-b", "/dev/null:/usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service"),
         )
     }
+
+    /** Fixed argv and a task-private X socket directory. No Steam URL or Exec field crosses Android. */
+    internal fun buildGameCommand(appId: String, graphics: DirectGame.Graphics, share: Boolean): List<String> {
+        require(DirectGame.validAppId(appId))
+        return privateDisplay(listOf(appId, graphics.cap, if (graphics.hud) "hud" else "off"), share)
+    }
+
+    internal fun buildPowderCommand(renderer: GameRenderer, share: Boolean) =
+        privateDisplay(listOf("powder", renderer.argument, "off"), share)
+
+    private fun privateDisplay(arguments: List<String>, share: Boolean) =
+        buildCommand(
+            identityArgs = listOf("-i", "1000:1000"),
+            workDir = "/home/omarchy",
+            program = listOf(
+                "/usr/bin/dbus-run-session", "--", "/usr/bin/python3",
+                "/etc/phoshdroid/complete/steam_contained.py",
+            ) + arguments,
+            bindSdcard = share,
+            tmp = "$runtimeDir/tmp",
+            extraBinds = listOf("-b", "/dev/null:/usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service"),
+        )
+
+    internal fun buildGameEnvironment(share: Boolean, gpu: GpuMode, source: String) =
+        buildEnvironment(SteamWindow.WIDTH, SteamWindow.HEIGHT, 1, 60_000, share, gpu, source,
+            textFocusEnabled = false).toMutableMap().apply {
+            remove("OMDROID_HOME")
+            put("WAYLAND_DISPLAY", WINDOW_SOCKET)
+            put("OMDROID_GAME_WINDOW", "1")
+            put("PULSE_SERVER", "tcp:127.0.0.1:4715")
+            put("LD_LIBRARY_PATH", "/etc/phoshdroid/lib:" + getValue("LD_LIBRARY_PATH"))
+        }
 
     /** Last storage report produced by [prepareHeadlessStorage] or [buildHeadlessCommand]. */
     @Volatile
@@ -132,6 +167,7 @@ class ProotCommandBuilder(
         program: List<String>,
         bindSdcard: Boolean,
         extraBinds: List<String> = emptyList(),
+        tmp: String = "$prefixDir/tmp",
     ): List<String> {
         val cmd =
             mutableListOf(
@@ -153,9 +189,9 @@ class ProotCommandBuilder(
                 "-b",
                 "/sys",
                 "-b",
-                "$prefixDir/tmp:/tmp",
+                "$tmp:/tmp",
                 "-b",
-                "$prefixDir/tmp:/dev/shm",
+                "$tmp:/dev/shm",
                 // XDG_RUNTIME_DIR: the guest's compositor and its clients must
                 // see the same socket.
                 "-b",

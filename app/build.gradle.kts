@@ -118,8 +118,8 @@ android {
                 // Only ARM64 carries the host PRoot binaries and matching Arch guest.
                 ndk.abiFilters.add("arm64-v8a")
                 if (homePreview) {
-                    versionCode = 61
-                    versionNameSuffix = "-home.11.10"
+                    versionCode = 62
+                    versionNameSuffix = "-home.11.11"
                 } else {
                     versionNameSuffix = "-pc.1"
                 }
@@ -543,6 +543,13 @@ tasks.matching {
     it.name.startsWith("mergeTensorfold") && it.name.endsWith("Assets")
 }.configureEach {
     dependsOn(verifyTensorfoldGuestImage, stageGuestPrefixSeed)
+}
+
+// Lint also reads the Tensorfold asset directory, including when lint and tests run together.
+tasks.matching {
+    it.name.contains("Tensorfold") && it.name.contains("lint", ignoreCase = true)
+}.configureEach {
+    dependsOn(stageGuestPrefixSeed)
 }
 
 // 0.0.36 was built and published with only rootfs.bin in the APK: LauncherActivity opened

@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Bootstrap Valve's Linux ARM64 desktop client. Steam owns updates and sign-in."""
+from contextlib import contextmanager
 import ctypes
 import errno
 import fcntl
@@ -249,7 +250,29 @@ def environment(root, extra):
     return env
 
 
-def run(root, appid=None, *, direct=False, action=None):
+@contextmanager
+def display_lock(root, exclusive=False):
+    # Steam forwards launches to its first instance. Keep every Desktop invocation
+    # (including queue commands) on that display, or reserve one private display.
+    fd = os.open(root.parent / ".omdroid-contained.lock",
+                 os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "r+") as lock:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Invalid Steam display lock")
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        fcntl.flock(lock, mode | fcntl.LOCK_NB)
+        yield
+
+
+def run(root, appid=None, *, direct=False, action=None, exclusive=False):
+    if exclusive and not direct:
+        raise ValueError("A private Steam window requires a game.")
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with display_lock(root, exclusive):
+        return _run(root, appid, direct, action, exclusive)
+
+
+def _run(root, appid, direct, action, exclusive):
     if action is not None:
         if direct or appid is not None:
             raise ValueError("Choose one Steam action.")
@@ -263,7 +286,6 @@ def run(root, appid=None, *, direct=False, action=None):
         if (not re.fullmatch("[1-9][0-9]{0,9}", appid) or not managed(root)
                 or not any(i == appid for i, _ in steam_library.games())):
             raise ValueError("Game is no longer installed in Steam.")
-    root.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(root.parent / ".omdroid-steam.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -281,6 +303,8 @@ def run(root, appid=None, *, direct=False, action=None):
         try:
             fcntl.flock(client, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if exclusive:
+                raise
             # Steam accepts requests through a second invocation only
             # once its command pipe exists. Never read or write that pipe here.
             try:

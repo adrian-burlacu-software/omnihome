@@ -1,4 +1,8 @@
 #include <jni.h>
+#include <EGL/egl.h>
+// A memory buffer cannot be used as an EGL window. Exercise the CPU fallback here.
+// tools/apexsr/check.sh exercises both GLES paths with a real offscreen surface.
+#define eglGetDisplay(display) EGL_NO_DISPLAY
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -15,6 +19,7 @@ static int ANativeWindow_setBuffersGeometry(ANativeWindow *w, int width, int hei
     w->width = w->stride = width;
     w->height = height;
     w->format = format;
+    free(w->bits);
     w->bits = calloc((size_t) width * height, 4);
     return w->bits ? 0 : -1;
 }

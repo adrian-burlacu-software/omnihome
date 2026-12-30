@@ -570,6 +570,9 @@ class SteamActivity : AppCompatActivity() {
         info.addView(note("PC platforms are listed by Steam. Android compatibility varies. Check the final price on Steam."))
     }
 
+    private fun playLabel(game: HomeItem) =
+        if (SteamWindow.live(game, HomeWindowTasks.live.running.value)) "Resume" else "Play"
+
     private fun gameActions(item: HomeItem) = row().apply {
         fun action(name: String, weight: Float, primary: Boolean = false, click: () -> Unit) {
             addView(button(name, primary, click).apply {
@@ -578,7 +581,7 @@ class SteamActivity : AppCompatActivity() {
                 if (!primary) marginStart = 4.dp
             })
         }
-        action("Play", 1f, true) { choose(item.key, item.steamId) }
+        action(playLabel(item), 1f, true) { choose(item.key, item.steamId) }
         action("Graphics", 1.3f) { menu = GameGraphics.show(this@SteamActivity, item, colors) }
         action("Open in Desktop", 2f) { choose(item.key, item.steamId, desktop = true) }
     }
@@ -987,7 +990,7 @@ class SteamActivity : AppCompatActivity() {
                         }, flex())
                     }
                     when {
-                        game != null -> primary("Play") { choose(game.key, game.steamId) }
+                        game != null -> primary(playLabel(game)) { choose(game.key, game.steamId) }
                         client && transfer == null && item.setup == null -> primary("Install") { install(item) }
                     }
                     if (client) addView(manageButton(item, item.inQueue || item.setup != null).apply {
