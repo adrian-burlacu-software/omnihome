@@ -2,9 +2,6 @@ package com.phoshdroid.app.proot
 
 import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
-import com.phoshdroid.app.storage.AgentStorage
-import com.phoshdroid.app.storage.AgentStorageLayout
-import com.phoshdroid.app.storage.HeadlessStorageReport
 import java.io.File
 
 /**
@@ -20,7 +17,6 @@ class ProotCommandBuilder(
     private val nativeLibDir: String,
     private val prefixDir: String,
     private val distroName: String,
-    private val filesDir: String? = null,
 ) {
     private val prootPath = "$nativeLibDir/libproot.so"
     private val rootfsDir get() = "$prefixDir/var/lib/proot-distro/installed-rootfs/$distroName"
@@ -28,12 +24,6 @@ class ProotCommandBuilder(
 
     /** The guest's XDG_RUNTIME_DIR, bound below; the Wayland socket lives here. */
     val runtimeDir: String get() = "$prefixDir/tmp/omarchy-runtime"
-
-    /** App-private agent storage outside the rootfs, bound only into headless agent sessions. */
-    val agentStorage: AgentStorageLayout
-        get() =
-            filesDir?.let { AgentStorageLayout(File(it)) }
-                ?: AgentStorageLayout.fromPrefixDir(File(prefixDir))
 
     fun buildLoginCommand(
         startupScript: String,
@@ -45,49 +35,6 @@ class ProotCommandBuilder(
             program = listOf("/bin/bash", startupScript),
             bindSdcard = bindSdcard,
         )
-
-    /** Last storage report produced by [prepareHeadlessStorage] or [buildHeadlessCommand]. */
-    @Volatile
-    var lastHeadlessStorageReport: HeadlessStorageReport? = null
-        private set
-
-    /**
-     * Ensures app-private agent storage directories exist, migrates legacy chats/prefs and legacy
-     * in-rootfs models once (atomic same-filesystem rename), and locks `filesDir/models/agent`
-     * read-only (`0555`/`0444`).
-     */
-    fun prepareHeadlessStorage(log: (String) -> Unit = {}): HeadlessStorageReport =
-        AgentStorage.prepareForHeadlessSession(agentStorage, File(rootfsDir), log).also {
-            lastHeadlessStorageReport = it
-        }
-
-    /**
-     * Headless session command (e.g. TensorFold local inference): reuses the same
-     * proot sandbox and uid 1000 identity as [buildLoginCommand], without starting cage,
-     * Hyprland or Quickshell, and binds the app-private agent storage outside the rootfs:
-     * - `filesDir/models/agent` -> `/home/omarchy/models` (locked read-only via POSIX DAC)
-     * - `filesDir/agent-state`  -> `/home/omarchy/.local/share/tensorfold` (chats and UI prefs)
-     *
-     * Desktop sessions ([buildLoginCommand]) and the fake-root broker ([buildRootBrokerCommand])
-     * do not receive these binds.
-     */
-    fun buildHeadlessCommand(
-        startupScript: String = HEADLESS_AI_SCRIPT,
-        bindSdcard: Boolean = false,
-        prepareStorage: Boolean = true,
-    ): List<String> {
-        val storage = agentStorage
-        if (prepareStorage && storage.filesDir.isDirectory) {
-            prepareHeadlessStorage()
-        }
-        return buildCommand(
-            identityArgs = listOf("-i", "1000:1000"),
-            workDir = "/home/omarchy",
-            program = listOf("/bin/bash", startupScript),
-            bindSdcard = bindSdcard,
-            extraBinds = storage.headlessBindArgs(),
-        )
-    }
 
     /**
      * The fake-root broker, started next to the session by [ProotService].
@@ -112,7 +59,6 @@ class ProotCommandBuilder(
         workDir: String,
         program: List<String>,
         bindSdcard: Boolean,
-        extraBinds: List<String> = emptyList(),
     ): List<String> {
         val cmd =
             mutableListOf(
@@ -168,10 +114,6 @@ class ProotCommandBuilder(
             cmd.add("/sdcard:/home/omarchy/Phone")
             cmd.add("-b")
             cmd.add("/sdcard:/sdcard")
-        }
-
-        if (extraBinds.isNotEmpty()) {
-            cmd.addAll(extraBinds)
         }
 
         cmd.addAll(program)
@@ -274,46 +216,6 @@ class ProotCommandBuilder(
     }
 
     /**
-     * Environment for a headless guest session (no Wayland/Hyprland/X11 display stack).
-     *
-     * Carries the proot loader, guest identity, Vulkan/Mesa library paths and GPU mode
-     * selection so `/etc/phoshdroid/ai/omdroid-ai.sh` and `vulkan_tf` can initialize Adreno
-     * KGSL without dragging in compositor or toolkit variables.
-     */
-    fun buildHeadlessEnvironment(
-        bindSdcard: Boolean = false,
-        gpu: GpuMode = GpuMode.KGSL,
-        gpuSource: String = GpuModeRule.SOURCE_SETTING,
-    ): Map<String, String> {
-        val mesa = GpuModeRule.MESA
-        val env =
-            mutableMapOf(
-                "HOME" to "/home/omarchy",
-                "USER" to "omarchy",
-                "LOGNAME" to "omarchy",
-                "XDG_RUNTIME_DIR" to "/run/user/1000",
-                "LANG" to "C.UTF-8",
-                "LC_ALL" to "C.UTF-8",
-                "TERM" to "xterm-256color",
-                "OMARCHY_PATH" to "/usr/share/omarchy",
-                "OMARCHY_PROOT" to "1",
-                "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-                "LD_LIBRARY_PATH" to "$nativeLibDir:$mesa/root/usr/lib",
-                "LIBGL_DRIVERS_PATH" to "$mesa/root/usr/lib/dri",
-                "PROOT_TMP_DIR" to "$prefixDir/tmp",
-                "TMPDIR" to "/tmp",
-                "PROOT_LOADER" to "$nativeLibDir/libproot-loader.so",
-            )
-        env.putAll(gpuEnvironment(gpu) - "HYPRLAND_ANDROID_DMABUF")
-        env["OMDROID_GPU"] = gpu.value
-        env["OMDROID_GPU_SOURCE"] = gpuSource
-        if (bindSdcard) {
-            env["OMARCHY_SHARE"] = "storage"
-        }
-        return env
-    }
-
-    /**
      * The variables that differ between the GPU modes (contract section 9). Everything else in
      * [buildEnvironment] is the same in every mode: the one Mesa root, and the nested Wayland path
      * (`AQ_*`, `HYPRLAND_SHM_DAMAGE`, the surfaceless EGL switches), which does not depend on the vendor.
@@ -367,8 +269,5 @@ class ProotCommandBuilder(
 
         /** The broker the rootfs overlay installs; ProotService runs it as the root proot's program. */
         const val BROKER_SCRIPT = "/etc/phoshdroid/omdroid-rootd.py"
-
-        /** The headless TensorFold inference entry point inside the guest overlay. */
-        const val HEADLESS_AI_SCRIPT = "/etc/phoshdroid/ai/omdroid-ai.sh"
     }
 }

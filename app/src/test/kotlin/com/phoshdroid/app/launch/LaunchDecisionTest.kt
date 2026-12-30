@@ -7,52 +7,26 @@ class LaunchDecisionTest {
 
     @Test
     fun `waits while a bootstrap is in progress`() {
-        assertEquals(
-            LaunchAction.WAIT,
-            LaunchDecision.decide(
-                bootstrapInProgress = true,
-                bootstrapCompleted = false,
-                activeKind = null,
-            ),
-        )
-    }
-
-    @Test
-    fun `in progress wins over a completed bootstrap and any running session`() {
-        for (kind in listOf(null, SessionKind.DESKTOP, SessionKind.AI)) {
-            assertEquals(
-                LaunchAction.WAIT,
-                LaunchDecision.decide(
-                    bootstrapInProgress = true,
-                    bootstrapCompleted = true,
-                    activeKind = kind,
-                ),
-                "expected WAIT when activeKind=$kind",
-            )
+        for (completed in listOf(false, true)) {
+            for (running in listOf(false, true)) {
+                assertEquals(
+                    LaunchAction.WAIT,
+                    LaunchDecision.decide(
+                        bootstrapInProgress = true,
+                        bootstrapCompleted = completed,
+                        desktopRunning = running,
+                    ),
+                    "expected WAIT when completed=$completed running=$running",
+                )
+            }
         }
     }
 
     @Test
-    fun `forwards when the bootstrap completed and a desktop session is live`() {
+    fun `forwards when the bootstrap completed and the desktop is live`() {
         assertEquals(
             LaunchAction.FORWARD,
-            LaunchDecision.decide(
-                bootstrapInProgress = false,
-                bootstrapCompleted = true,
-                activeKind = SessionKind.DESKTOP,
-            ),
-        )
-    }
-
-    @Test
-    fun `starts instead of forwarding when an AI session is live`() {
-        assertEquals(
-            LaunchAction.START,
-            LaunchDecision.decide(
-                bootstrapInProgress = false,
-                bootstrapCompleted = true,
-                activeKind = SessionKind.AI,
-            ),
+            LaunchDecision.decide(bootstrapInProgress = false, bootstrapCompleted = true, desktopRunning = true),
         )
     }
 
@@ -60,61 +34,25 @@ class LaunchDecisionTest {
     fun `starts after a completed bootstrap when no session is live`() {
         assertEquals(
             LaunchAction.START,
-            LaunchDecision.decide(
-                bootstrapInProgress = false,
-                bootstrapCompleted = true,
-                activeKind = null,
-            ),
+            LaunchDecision.decide(bootstrapInProgress = false, bootstrapCompleted = true, desktopRunning = false),
         )
     }
 
     @Test
-    fun `starts in a fresh process with nothing live`() {
+    fun `starts when the desktop is flagged live but this process never bootstrapped`() {
         assertEquals(
             LaunchAction.START,
-            LaunchDecision.decide(
-                bootstrapInProgress = false,
-                bootstrapCompleted = false,
-                activeKind = null,
-            ),
+            LaunchDecision.decide(bootstrapInProgress = false, bootstrapCompleted = false, desktopRunning = true),
         )
     }
 
     @Test
-    fun `starts when a desktop session is flagged live but this process never bootstrapped`() {
-        assertEquals(
-            LaunchAction.START,
-            LaunchDecision.decide(
-                bootstrapInProgress = false,
-                bootstrapCompleted = false,
-                activeKind = SessionKind.DESKTOP,
-            ),
-        )
-    }
-
-    @Test
-    fun `starts when an AI session is live in a fresh process`() {
-        assertEquals(
-            LaunchAction.START,
-            LaunchDecision.decide(
-                bootstrapInProgress = false,
-                bootstrapCompleted = false,
-                activeKind = SessionKind.AI,
-            ),
-        )
-    }
-
-    @Test
-    fun `starts after a failed bootstrap`() {
+    fun `starts in a fresh process or after a failed bootstrap`() {
         // bootstrapCompleted stays false when bootstrap() returns false, so the
         // error screen's Start again button and a later icon tap both START.
         assertEquals(
             LaunchAction.START,
-            LaunchDecision.decide(
-                bootstrapInProgress = false,
-                bootstrapCompleted = false,
-                activeKind = null,
-            ),
+            LaunchDecision.decide(bootstrapInProgress = false, bootstrapCompleted = false, desktopRunning = false),
         )
     }
 }

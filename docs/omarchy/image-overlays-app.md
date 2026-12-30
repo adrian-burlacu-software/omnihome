@@ -154,20 +154,20 @@ internal interface MemberHooks { fun skip(name: String): Boolean
 ```
 
 Build: `BuildConfig.GUEST_IMAGE_OVERLAYS` (String): the omdroid flavour lists
-`rootfs/overlays/rootfs-<vc>.tar.zst` names, ascending by versionCode, comma-separated; tensorfold
-is `""`. `syncGuestImageOverlays` copies the same names into `build/generated/guestImageOverlays`,
+`rootfs/overlays/rootfs-<vc>.tar.zst` names, ascending by versionCode, comma-separated.
+`syncGuestImageOverlays` copies the same names into `build/generated/guestImageOverlays`,
 an asset root of the omdroid flavour, so the APK carries `assets/rootfs-<vc>.tar.zst`. A missing or
 empty `rootfs/overlays` gives an empty list and no assets. `GUEST_IMAGE_ASSET` is untouched.
 
-Wiring: `LauncherActivity.bootstrap()` and `TensorFoldActivity.prepareGuestEnvironment()` call
+Wiring: `LauncherActivity.bootstrap()` calls
 `ensureChain` where they called `ensure` for the rootfs (the Termux prefix keeps `ensure`), with
 `GUEST_IMAGE_REQUIRED_BYTES`, a fresh `StatFs` reading per step, the existing progress UI (new
-strings `applying_image_update`, `tf_progress_applying_update`) and the existing error screens
+string `applying_image_update`) and the existing error screens
 (`error_no_space` with the failing step's own numbers; new `error_image_update` for a failed
 overlay). The log keeps `launch: rootfs-extracted sha=…|skipped` and adds
 `launch: rootfs-overlays applied=36,37` and `launch: rootfs-chain …` lines. `OverlayBackup.prune`
 runs off the main thread after the desktop's ready marker (`ReadyReason.MARKER`, next to
-`desktopUpdate.confirmBoot()`) and when TensorFold's engine first answers (`Ready`).
+`desktopUpdate.confirmBoot()`).
 
 ## Tests
 
@@ -250,8 +250,7 @@ BuildConfig. `:app:lintDebug` was not run (not in the brief's gate).
    overlay in the stamp. The session coming up proves the older backups are not needed, and the
    newest is the one release a restore would go back to; passing `emptySet()` at both call sites
    would instead drop everything at ready, as the design doc's first sketch had it.
-8. **Where "ready" is**: the desktop prunes only on `ReadyReason.MARKER` (not the 25 s fallback);
-   TensorFold mode has no marker, so the engine's first `Ready` stands in.
+8. **Where "ready" is**: the desktop prunes only on `ReadyReason.MARKER` (not the 25 s fallback).
 9. **Type changes** (the contract lists them as changed entries): an old symlink is moved aside
    before a file, hard link or directory is written there, so the write never goes through it; an
    old file where a directory goes is moved aside. An old directory where a file or link goes
@@ -265,9 +264,8 @@ BuildConfig. `:app:lintDebug` was not run (not in the brief's gate).
 12. **A failed or space-starved overlay blocks the launch** with the existing error screen and
    Start again, as a failed full extract does; the tree stays bootable for the retry, but the
    session does not start on a half-applied overlay.
-13. **The agent flavour ships no overlays.** The contract names only `rootfs-<vc>.tar.zst`, built
-   against `rootfs.bin`; an agent chain would need its own name (e.g. `rootfs-agent-<vc>.tar.zst`)
-   in the contract first. The Gradle filter already ignores such names.
+13. **Only `rootfs-<vc>.tar.zst`.** The contract names only overlays built against `rootfs.bin`;
+   the Gradle filter ignores any other name.
 14. `rootfs/overlays/` is not in `.gitignore`; whether overlays are committed is the packager
    half's call.
 

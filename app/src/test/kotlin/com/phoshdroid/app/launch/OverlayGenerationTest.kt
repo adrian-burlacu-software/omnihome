@@ -20,9 +20,9 @@ class OverlayGenerationTest : OverlayOtaHarness() {
     }
 
     @Test
-    fun `a newer generation applies whatever the app's versionCode is, on either flavour line`() {
-        // omdroid is on 37 and tensorfold on 107: a bundle labelled with either line, or with neither, is
-        // judged by its generation alone.
+    fun `a newer generation applies whatever the app's versionCode is`() {
+        // A bundle labelled with an older, a newer or the same versionCode as the app is judged by
+        // its generation alone.
         val cases = listOf(37 to 107, 107 to 37, 37 to 37, 107 to 107, 37 to 5000, 5000 to 37)
         for ((index, case) in cases.withIndex()) {
             val (installed, label) = case
@@ -48,9 +48,9 @@ class OverlayGenerationTest : OverlayOtaHarness() {
         gen(omdroid, generation = 3, minApp = 37)
         assertTrue(omdroid.updater().check() is OverlayOtaUpdater.Outcome.Updated)
 
-        val tensorfold = device("tensorfold", versionCode = 107)
-        gen(tensorfold, generation = 3, minApp = 37)
-        assertTrue(tensorfold.updater().check() is OverlayOtaUpdater.Outcome.Updated)
+        val newer = device("newer", versionCode = 107)
+        gen(newer, generation = 3, minApp = 37)
+        assertTrue(newer.updater().check() is OverlayOtaUpdater.Outcome.Updated)
     }
 
     @Test

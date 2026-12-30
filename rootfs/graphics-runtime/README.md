@@ -155,8 +155,7 @@ descriptor below the relocated `/opt` tree but names `/usr/lib` inside it;
 `package.py` derives `freedreno_icd.json` with the actual bundled library path.
 The configuration checksum is included in the graphics manifest, so the runtime
 target changes with it and installed guests receive the same correction through
-the signed migration transaction. The Agent image verifier checks the descriptor
-as well as the driver and its dependencies.
+the signed migration transaction.
 
 ## Per-vendor Vulkan drivers (Omnihome)
 

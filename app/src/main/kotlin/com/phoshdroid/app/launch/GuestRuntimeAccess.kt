@@ -85,13 +85,13 @@ object GuestRuntimeAccess {
         return null
     }
 
-    /** Retain the selected root until a download or model-file edit has finished. */
+    /** Retain the selected root until a change to its files has finished. */
     fun <T> withWritableRoot(context: Context, action: (File) -> T): T = accessGate.withWriter {
-        val root = checkNotNull(availableRoot(context)) { "The runtime needs an update before model files can change" }
+        val root = checkNotNull(availableRoot(context)) { "The runtime needs an update before its files can change" }
         action(root)
     }
 
-    /** Worker-only: initialize a fresh image before launch or the first model download. */
+    /** Worker-only: initialize a fresh image before launch. */
     fun prepareFreshRoot(context: Context, expectedRoot: File, extraRequiredBytes: Long = 0): Boolean {
         val state = state(context)
         GuestFreshRootPreparation(accessGate).prepare(
@@ -106,7 +106,7 @@ object GuestRuntimeAccess {
         ) { root ->
             val free = StatFs(context.filesDir.absolutePath).availableBytes
             check(free >= BuildConfig.GUEST_IMAGE_REQUIRED_BYTES + extraRequiredBytes) {
-                "Not enough free space for the guest image and model download"
+                "Not enough free space for the guest image"
             }
             GuestImageInstaller.installFresh(
                 root, GuestImage(BuildConfig.GUEST_IMAGE_ASSET, BuildConfig.VERSION_CODE.toLong()),

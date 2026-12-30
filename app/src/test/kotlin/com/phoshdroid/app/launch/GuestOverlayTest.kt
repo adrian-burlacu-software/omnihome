@@ -150,33 +150,19 @@ class GuestOverlayTest {
     }
 
     @Test
-    fun `sets the executable bit on scripts and bundled native helpers`() {
+    fun `sets the executable bit on scripts but not on other files`() {
         GuestOverlay.sync(
             mapOf(
                 "etc/phoshdroid/start.sh" to "#!/bin/sh\n".toByteArray(),
                 "etc/phoshdroid/omarchy-watch.py" to "print(1)\n".toByteArray(),
-                "etc/phoshdroid/ai/bin/vulkan_tf" to byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()),
+                "etc/phoshdroid/share/README.md" to "notes\n".toByteArray(),
             ),
             guestRoot,
         )
 
         assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/start.sh")))
         assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/omarchy-watch.py")))
-        assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/ai/bin/vulkan_tf")))
-    }
-
-    @Test
-    fun `sets the executable bit on the bundled llama-server but not on its licence texts`() {
-        GuestOverlay.sync(
-            mapOf(
-                "etc/phoshdroid/ai/bin/llama-server" to byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()),
-                "etc/phoshdroid/ai/bin/licenses/LICENSE-llama.cpp" to "MIT License\n".toByteArray(),
-            ),
-            guestRoot,
-        )
-
-        assertEquals("rwxr-xr-x", permissions(File(guestRoot, "etc/phoshdroid/ai/bin/llama-server")))
-        assertEquals('-', permissions(File(guestRoot, "etc/phoshdroid/ai/bin/licenses/LICENSE-llama.cpp"))[2])
+        assertEquals('-', permissions(File(guestRoot, "etc/phoshdroid/share/README.md"))[2])
     }
 
     @Test

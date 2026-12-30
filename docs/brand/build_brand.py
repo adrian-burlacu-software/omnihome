@@ -29,7 +29,6 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONCEPTS = os.path.join(ROOT, "concepts")
 APP_RES = os.path.normpath(os.path.join(ROOT, "..", "..", "app", "src", "main", "res"))
-APP_RES_TF = os.path.normpath(os.path.join(ROOT, "..", "..", "app", "src", "tensorfold", "res"))
 RSVG = "/usr/sbin/rsvg-convert"
 FONT_BOLD = "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"
 
@@ -67,9 +66,8 @@ DARK_WORD = PALETTE["bright_foreground"]
 # --------------------------------------------------------------------------
 # palette (product): paper, ink, one vermilion — the r20 panel's own tokens
 # --------------------------------------------------------------------------
-# Same values the chat page and the native panel paint
-# (rootfs/overlay/etc/phoshdroid/ai/web/src/styles.css, TensorFoldPalette.kt), with the ink
-# mass a touch cooler than the page's text ink. `vermilion` is the signal; where it has to
+# Same values the r20 product surfaces painted, with the ink
+# mass a touch cooler than their text ink. `vermilion` is the signal; where it has to
 # carry legible colour on paper the panel already uses its darker cut, and check D4 applies
 # the same rule here instead of trusting the raw value.
 PRODUCT = {
@@ -284,7 +282,7 @@ ICON_C = [
 # --------------------------------------------------------------------------
 # concept D: two candidates — the lit orb and the wordmark's O
 # --------------------------------------------------------------------------
-# The chat plate (rootfs/overlay/etc/phoshdroid/ai/web/src/lib/ascii.ts) lights a sphere with a fixed
+# The former chat plate (its lib/ascii.ts, since removed) lit a sphere with a fixed
 # lamp and limb darkening; the orb's crescent is read off that form, and the lamp is copied here so
 # the accent cells can be checked against it rather than guessed.
 HALFTONE_LIGHT = (-0.42, -0.5, 0.76)     # lib/ascii.ts HALFTONE_LIGHT
@@ -1358,20 +1356,17 @@ def glyph_ship(out, g, paper, ink, raw_accent, accent, drawable_dir, mipmap_dir)
         '    <foreground android:drawable="@drawable/ic_launcher_foreground" />\n'
         '    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />\n'
         '</adaptive-icon>\n')
-    tf_adaptive = adaptive.replace("ic_launcher_", "ic_tensorfold_")
     tile_vector = svg_to_vector(svg_doc_paths(
         108, 108, [(paper, "M 0 0 H 108 V 108 H 0 Z"), (ink, g["d"]), (accent, g["accent"]["d"])],
         comment="Omdroid glyph tile: the icon as a square (launcher screen, docs)"))
     for name, text in (("ic_launcher_foreground", fg), ("ic_launcher_monochrome", mono),
                        ("ic_launcher_background", background), ("ic_launcher", adaptive),
-                       ("ic_tensorfold_foreground", fg), ("ic_tensorfold_monochrome", mono),
-                       ("ic_tensorfold_background", background), ("ic_launcher_tensorfold", tf_adaptive),
                        ("ic_launcher_tile", tile_vector)):
         write(os.path.join(out, "android", name + ".xml"), text)
-    return stage_android(out, drawable_dir, mipmap_dir, tf_adaptive)
+    return stage_android(out, drawable_dir, mipmap_dir)
 
 
-def stage_android(out, drawable_dir, mipmap_dir, tf_adaptive):
+def stage_android(out, drawable_dir, mipmap_dir):
     """Copy the generator's android/*.xml into the app's resource dirs and report each one."""
     staged = []
     desktop_out = os.path.join(CONCEPTS, CHOSEN)
@@ -1381,9 +1376,6 @@ def stage_android(out, drawable_dir, mipmap_dir, tf_adaptive):
         (desktop_out, "ic_launcher_monochrome.xml", os.path.join(drawable_dir, "ic_launcher_monochrome.xml")),
         (desktop_out, "ic_launcher_tile.xml", os.path.join(drawable_dir, "ic_launcher_tile.xml")),
         (desktop_out, "ic_launcher.xml", os.path.join(mipmap_dir, "ic_launcher.xml")),
-        (out, "ic_tensorfold_background.xml", os.path.join(drawable_dir, "ic_tensorfold_background.xml")),
-        (out, "ic_tensorfold_foreground.xml", os.path.join(drawable_dir, "ic_tensorfold_foreground.xml")),
-        (out, "ic_tensorfold_monochrome.xml", os.path.join(drawable_dir, "ic_tensorfold_monochrome.xml")),
     ]
     for source_dir, name, dest in pairs:
         src = os.path.join(source_dir, "android", name)
@@ -1391,16 +1383,6 @@ def stage_android(out, drawable_dir, mipmap_dir, tf_adaptive):
         shutil.copyfile(src, dest)
         after = open(dest, "rb").read()
         staged.append((dest, "unchanged" if before == after else "staged"))
-    tf_dest = os.path.join(mipmap_dir, "ic_launcher_tensorfold.xml")
-    before = open(tf_dest, "rb").read() if os.path.exists(tf_dest) else None
-    write(tf_dest, tf_adaptive)
-    staged.append((tf_dest, "unchanged" if before == tf_adaptive.encode() else "staged"))
-    tf_mipmap_dir = os.path.join(APP_RES_TF, "mipmap-anydpi-v26")
-    for name in ("ic_launcher.xml", "ic_launcher_round.xml", "ic_launcher_tensorfold.xml"):
-        dest = os.path.join(tf_mipmap_dir, name)
-        before = open(dest, "rb").read() if os.path.exists(dest) else None
-        write(dest, tf_adaptive)
-        staged.append((dest, "unchanged" if before == tf_adaptive.encode() else "staged"))
     return staged
 
 
@@ -1645,7 +1627,6 @@ def concept_d(drawable_dir, mipmap_dir):
         '    <foreground android:drawable="@drawable/ic_launcher_foreground" />\n'
         '    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />\n'
         '</adaptive-icon>\n')
-    tf_adaptive = adaptive.replace("ic_launcher_", "ic_tensorfold_")
     tile_vector = svg_to_vector(
         svg_doc(108, 108, [(paper, frozenset({(0, 0)}), 108, 0, 0),
                            (ink, ink_cells, spec["android_cell"], ax, ay),
@@ -1653,13 +1634,11 @@ def concept_d(drawable_dir, mipmap_dir):
                 comment="Omdroid concept d tile: the icon as a square (launcher screen, docs)"))
     for name, text in (("ic_launcher_foreground", fg), ("ic_launcher_monochrome", mono),
                        ("ic_launcher_background", background), ("ic_launcher", adaptive),
-                       ("ic_tensorfold_foreground", fg), ("ic_tensorfold_monochrome", mono),
-                       ("ic_tensorfold_background", background), ("ic_launcher_tensorfold", tf_adaptive),
                        ("ic_launcher_tile", tile_vector)):
         write(os.path.join(out, "android", name + ".xml"), text)
 
     # ---- staging: the resources the app actually loads
-    staged = stage_android(out, drawable_dir, mipmap_dir, tf_adaptive)
+    staged = stage_android(out, drawable_dir, mipmap_dir)
     print(stage_line(staged))
     results[("d", "staged")] = True
 
@@ -2003,14 +1982,10 @@ def main():
     staged_paths = [
         os.path.join(APP_RES, "drawable", name)
         for name in ("ic_launcher_background.xml", "ic_launcher_foreground.xml", "ic_launcher_monochrome.xml",
-                     "ic_launcher_tile.xml", "ic_tensorfold_background.xml", "ic_tensorfold_foreground.xml",
-                     "ic_tensorfold_monochrome.xml")
+                     "ic_launcher_tile.xml")
     ] + [
         os.path.join(APP_RES, "mipmap-anydpi-v26", name)
-        for name in ("ic_launcher.xml", "ic_launcher_tensorfold.xml")
-    ] + [
-        os.path.join(APP_RES_TF, "mipmap-anydpi-v26", name)
-        for name in ("ic_launcher.xml", "ic_launcher_round.xml", "ic_launcher_tensorfold.xml")
+        for name in ("ic_launcher.xml",)
     ]
     digest, n_files = outputs_digest(staged_paths)
     print("D7  determinism digest %d files (generated tree + %d staged resources, sources excluded), "

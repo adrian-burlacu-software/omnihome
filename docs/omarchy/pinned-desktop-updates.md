@@ -28,9 +28,8 @@ export OMDROID_GRAPHICS_PACKAGE=/path/to/omdroid-graphics-runtime-20261216-1-aar
 export OMDROID_GRAPHICS_KEY=/path/to/omdroid-graphics-signing-key.asc
 export OMDROID_GRAPHICS_FINGERPRINT=0A207E92949308CEDC89CF3D05531843B49A734E
 
-# 2. Build the full desktop image (and optionally the headless agent image).
+# 2. Build the full desktop image.
 ./rootfs/package-omarchy-rootfs.sh
-./rootfs/package-omarchy-rootfs.sh --variant agent
 
 # 3. Rebuild the Termux bootstrap and native host runtime (requires NDK 27.2.12479018).
 export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/27.2.12479018"

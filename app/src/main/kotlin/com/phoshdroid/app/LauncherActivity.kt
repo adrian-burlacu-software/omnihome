@@ -131,7 +131,7 @@ class LauncherActivity : AppCompatActivity() {
             return
         }
 
-        when (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.activeKind())) {
+        when (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.isDesktopRunning())) {
             LaunchAction.WAIT -> {
                 // A previous LauncherActivity instance in this process already
                 // kicked off bootstrap — it is extracting or suspended in
@@ -228,7 +228,7 @@ class LauncherActivity : AppCompatActivity() {
             showSessionEnded(endedExitCode)
             return
         }
-        when (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.activeKind())) {
+        when (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.isDesktopRunning())) {
             LaunchAction.WAIT -> logLaunch("decision wait")
             LaunchAction.FORWARD -> {
                 logLaunch("decision forward")
@@ -248,7 +248,7 @@ class LauncherActivity : AppCompatActivity() {
         // (Android backed our startActivity call out as BAL_BLOCK). Only
         // FORWARD acts here: a START from onResume would restart the session
         // every time an error screen is resumed.
-        if (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.activeKind()) ==
+        if (LaunchDecision.decide(bootstrapInProgress, bootstrapCompleted, ProotService.isDesktopRunning()) ==
             LaunchAction.FORWARD
         ) {
             logLaunch("decision forward")
@@ -920,9 +920,8 @@ class LauncherActivity : AppCompatActivity() {
             // unpacks, so their space is asked for up front too: the bootstrap twice.
             val hostBytes = if (prefixReady) 0L else 2 * hostManifest.expandedBytes + 64L * 1024 * 1024
             val availableBytes = StatFs(filesDir.absolutePath).availableBytes
-            // The Omarchy guest is ~900 MB as a zstd asset and ~3.4 GB extracted;
-            // the required free space is a per-flavour BuildConfig value because an
-            // agent APK ships a much smaller guest than the desktop one.
+            // The Omarchy guest is ~900 MB as a zstd asset and ~3.4 GB extracted
+            // (BuildConfig.GUEST_IMAGE_REQUIRED_BYTES).
             val requiredBytes = BuildConfig.GUEST_IMAGE_REQUIRED_BYTES + hostBytes
             if (availableBytes < requiredBytes) {
                 showError(
@@ -944,8 +943,7 @@ class LauncherActivity : AppCompatActivity() {
                 File(filesDir, "rootfs").deleteRecursively()
                 File(bootstrapDir, "var/lib/proot-distro/installed-rootfs/postmarketos").deleteRecursively()
             }
-            // GUEST_IMAGE_ASSET is rootfs.bin in every flavour that has desktop
-            // mode (the tensorfold APK removes LauncherActivity from its manifest).
+            // GUEST_IMAGE_ASSET is rootfs.bin.
             guestImage =
                 async(Dispatchers.IO) {
                     GuestRuntimeAccess.prepareFreshRoot(this@LauncherActivity, rootfsDir, hostBytes)

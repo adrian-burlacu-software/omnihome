@@ -15,25 +15,22 @@ enum class LaunchAction {
 /**
  * The one launch rule, shared by `onCreate`, `onNewIntent` and `onResume`.
  *
- * Handing over to the X11 display activity is only valid when a [SessionKind.DESKTOP]
- * session is live AND this process completed desktop bootstrap for it. Any other live
- * session kind (such as [SessionKind.AI]), a stopped or crashed desktop, or an earlier
- * failed bootstrap all take the [LaunchAction.START] path instead of forwarding onto a
- * blank X11 surface.
+ * Handing over to the display activity is only valid when the desktop session is live
+ * AND this process completed desktop bootstrap for it. A stopped or crashed desktop, or
+ * an earlier failed bootstrap, takes the [LaunchAction.START] path instead.
  */
 object LaunchDecision {
     fun decide(
         bootstrapInProgress: Boolean,
         bootstrapCompleted: Boolean,
-        activeKind: SessionKind?,
+        desktopRunning: Boolean,
     ): LaunchAction =
         when {
             bootstrapInProgress -> LaunchAction.WAIT
-            bootstrapCompleted && activeKind == SessionKind.DESKTOP -> LaunchAction.FORWARD
-            // Everything else — a fresh process, a non-desktop session (e.g. AI),
-            // a stopped session, a session that exited or crashed, an earlier bootstrap
-            // that failed — starts a desktop session. A failed bootstrap never sets
-            // bootstrapCompleted.
+            bootstrapCompleted && desktopRunning -> LaunchAction.FORWARD
+            // Everything else — a fresh process, a stopped session, a session that exited
+            // or crashed, an earlier bootstrap that failed — starts a desktop session. A
+            // failed bootstrap never sets bootstrapCompleted.
             else -> LaunchAction.START
         }
 }

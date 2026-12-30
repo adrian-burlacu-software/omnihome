@@ -2,7 +2,7 @@ package com.phoshdroid.app.launch
 
 import java.io.File
 
-/** Serialize first extraction across launchers and model downloads, excluding other root users. */
+/** Serialize first extraction, excluding other root users. */
 class GuestFreshRootPreparation(private val gate: GuestRootAccessGate) {
     fun prepare(
         root: File,

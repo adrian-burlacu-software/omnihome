@@ -19,7 +19,7 @@ class OverlayBundleTest {
 
     private val files = mapOf(
         "etc/phoshdroid/start.sh" to "#!/bin/sh\necho start\n",
-        "etc/phoshdroid/ai/models.json" to "{}\n",
+        "etc/phoshdroid/share/notes.json" to "{}\n",
     )
 
     private fun staging() = File(work, "staging")

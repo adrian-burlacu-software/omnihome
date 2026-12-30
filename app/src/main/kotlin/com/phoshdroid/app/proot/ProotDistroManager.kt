@@ -68,16 +68,4 @@ class ProotDistroManager(
             ),
         )
     }
-
-    fun loginHeadless(
-        startupScript: String = ProotCommandBuilder.HEADLESS_AI_SCRIPT,
-        bindSdcard: Boolean = false,
-        gpu: GpuMode = GpuMode.KGSL,
-        gpuSource: String = GpuModeRule.SOURCE_SETTING,
-    ): Process {
-        return processRunner.start(
-            commandBuilder.buildHeadlessCommand(startupScript, bindSdcard),
-            commandBuilder.buildHeadlessEnvironment(bindSdcard, gpu, gpuSource),
-        )
-    }
 }

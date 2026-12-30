@@ -16,7 +16,7 @@ import java.security.MessageDigest
  * first time something needs it: a fresh install, a factory reset, a move to a new base. An
  * update of the app alone needs none of them.
  *
- * A file the APK still carries (a developer build, the TensorFold APK) is read from the APK.
+ * A file the APK still carries (a developer build) is read from the APK.
  * Otherwise it is downloaded to [dir] as `<name>.part`, resumed after an interruption, checked
  * against its pinned size and SHA-256, and only then renamed to `<name>`; `<name>.ok` records
  * the digest it passed with, so later starts trust it without hashing a gigabyte again.

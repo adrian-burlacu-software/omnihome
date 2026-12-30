@@ -1,7 +1,6 @@
 package com.phoshdroid.app.launch
 
 import android.content.ComponentCallbacks2
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -9,61 +8,17 @@ import org.junit.jupiter.api.Test
 class RootBrokerPolicyTest {
 
     @Test
-    fun `desktop sessions defer root broker start until sudo wakes it`() {
-        for (lowMemory in listOf(true, false)) {
-            assertFalse(RootBrokerPolicy.startEagerly(SessionKind.DESKTOP, lowMemory = lowMemory))
-            assertEquals(
-                RootBrokerPolicy.DESKTOP_IDLE_TIMEOUT_S,
-                RootBrokerPolicy.idleTimeoutSeconds(SessionKind.DESKTOP, lowMemory = lowMemory),
-            )
-        }
-    }
-
-    @Test
-    fun `AI sessions keep eager start without idle timeout`() {
-        assertTrue(RootBrokerPolicy.startEagerly(SessionKind.AI, lowMemory = true))
-        assertTrue(RootBrokerPolicy.startEagerly(SessionKind.AI, lowMemory = false))
-        assertEquals(0, RootBrokerPolicy.idleTimeoutSeconds(SessionKind.AI, lowMemory = true))
-        assertEquals(0, RootBrokerPolicy.idleTimeoutSeconds(SessionKind.AI, lowMemory = false))
-    }
-
-    @Test
     @Suppress("DEPRECATION")
-    fun `onTrimMemory reclaims idle desktop broker only at RUNNING_LOW or higher`() {
-        assertFalse(
-            RootBrokerPolicy.shouldReclaimOnTrim(
-                ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE,
-                SessionKind.DESKTOP,
-                brokerRunning = true,
-            ),
-        )
-        assertTrue(
-            RootBrokerPolicy.shouldReclaimOnTrim(
-                ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
-                SessionKind.DESKTOP,
-                brokerRunning = true,
-            ),
-        )
-        assertTrue(
-            RootBrokerPolicy.shouldReclaimOnTrim(
-                ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN,
-                SessionKind.DESKTOP,
-                brokerRunning = true,
-            ),
-        )
-        assertFalse(
-            RootBrokerPolicy.shouldReclaimOnTrim(
-                ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
-                SessionKind.DESKTOP,
-                brokerRunning = false,
-            ),
-        )
-        assertFalse(
-            RootBrokerPolicy.shouldReclaimOnTrim(
-                ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
-                SessionKind.AI,
-                brokerRunning = true,
-            ),
-        )
+    fun `onTrimMemory reclaims an idle broker only at RUNNING_LOW or higher`() {
+        assertFalse(RootBrokerPolicy.shouldReclaimOnTrim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE, brokerRunning = true))
+        assertTrue(RootBrokerPolicy.shouldReclaimOnTrim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, brokerRunning = true))
+        assertTrue(RootBrokerPolicy.shouldReclaimOnTrim(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, brokerRunning = true))
+        assertFalse(RootBrokerPolicy.shouldReclaimOnTrim(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL, brokerRunning = false))
+    }
+
+    @Test
+    fun `onLowMemory reclaims only a running broker`() {
+        assertTrue(RootBrokerPolicy.shouldReclaimOnLowMemory(brokerRunning = true))
+        assertFalse(RootBrokerPolicy.shouldReclaimOnLowMemory(brokerRunning = false))
     }
 }

@@ -4,13 +4,11 @@
 file and the command that generates it. It exists because 0.0.36 was built and published with
 only `rootfs.bin` in the APK: `LauncherActivity` opened `assets/desktop.properties`, the read
 threw, the "Desktop update failed" path refused to boot, and the only thing that caught it was
-the APK being 105 MB smaller than the previous release. `verifyTensorfoldGuestImage` already
-covered the agent flavour; the desktop flavour had nothing. That asymmetry was the bug.
+the APK being 105 MB smaller than the previous release.
 
 ## The task
 
-`verifyOmdroidAssets` in `app/build.gradle.kts`, in the app module, registered next to
-`verifyTensorfoldGuestImage`:
+`verifyOmdroidAssets` in `app/build.gradle.kts`, in the app module:
 
 ```kotlin
 val verifyOmdroidAssets =
@@ -40,14 +38,11 @@ tasks.matching {
   syncGuestImageOverlays)` inside the task makes the staged tree and the generated manifest its
   inputs, so Gradle has nothing to infer and prints no implicit-dependency warning.
   `outputs.upToDateWhen { false }` keeps a verification gate from ever going "up to date".
-- **Tensorfold never runs it.** That flavour legitimately excludes `desktop.bin`,
-  `desktop.properties` and `rootfs.bin` and ships `rootfs-agent.bin` instead, so its tasks do not
-  depend on this one. `verifyTensorfoldGuestImage` still covers that direction.
 - **It reads the staged tree**, `app/build/generated/guestAssets/omdroid/` — what the APK actually
   carries — rather than only `app/src/main/assets/`. A source file that exists but never reaches
   staging (an exclusion added to `stageOmdroidAssets`) therefore fails here too, with its own
   message, instead of shipping.
-- **Skip rule, same as `verifyTensorfoldGuestImage`:** the gate runs only when
+- **Skip rule:** the gate runs only when
   `app/src/main/assets/rootfs.bin` is present. The guest images and the desktop payload are
   gitignored build outputs and CI assembles no APK, so a checkout without them is not a packaging
   attempt — CI stays green. A present `rootfs.bin` beside an incomplete asset set always fails,
@@ -63,7 +58,6 @@ Source of truth is `app/src/main/assets/`, with these floors:
 | `bootstrap.bin` | 50,000,000 B | `run rootfs/build-bootstrap.sh` |
 | `desktop.bin` | 10,000,000 B | `run rootfs/package-desktop.py` |
 | `desktop.properties` | `format=1`, 64-hex `sha256=`, 40-hex `commit=` | `run rootfs/package-desktop.py` |
-| `models.json` | non-empty | `it is source-controlled, so a missing copy means the tree is wrong` |
 | `guest-overlay.manifest` (generated, `build/generated/guestOverlay/`) | non-empty | `:app:syncGuestOverlay produces it` |
 
 Plus every `rootfs/overlays/rootfs-*.tar.zst` the build will ship: each name must parse as
@@ -79,6 +73,9 @@ Either one wrong and the desktop update throws, which is the same boot refusal t
 prevent — so they belong here rather than on a phone.
 
 ## Gate results
+
+Recorded when the build still had the `tensorfold` (local AI) flavour and shipped `models.json`;
+both have since been removed, so check 3 and the `models.json` lines are history.
 
 Logs: `/tmp/assetgate-*.log` (chain: `/tmp/assetgate-chain.log`).
 

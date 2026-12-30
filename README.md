@@ -90,8 +90,7 @@ Omnihome's package id.*
 
 ## Omdroid
 
-**Arch Linux on unrooted Android. Two packages: a full Omarchy desktop, and a
-headless local-AI machine.**
+**Arch Linux on unrooted Android: a full Omarchy desktop.**
 
 Omdroid runs Arch Linux ARM inside an ordinary Android app. The guest is a full
 Arch userland running under [proot](https://proot-me.github.io/) as an
@@ -100,26 +99,18 @@ bootloader, no Magisk, no virtual machine, no account. The app carries the guest
 as a compressed image, extracts it on first start, and runs it as a child process
 of its own Android process.
 
-The repository builds two APKs from one host:
+The repository builds one APK, **Omdroid** (`com.phoshdroid.app`): an X server
+embedded in the app hosts [cage](https://github.com/cage-kiosk/cage), cage hosts
+[Hyprland](https://hyprland.org) as a nested Wayland compositor, and Hyprland
+runs the [Omarchy](https://omarchy.org) shell -- bar, wallpaper, menus, themes
+-- plus your windows. No systemd anywhere in the chain.
 
-- **Omdroid** (`com.phoshdroid.app`) is the desktop: an X server embedded in the
-  app hosts [cage](https://github.com/cage-kiosk/cage), cage hosts
-  [Hyprland](https://hyprland.org) as a nested Wayland compositor, and Hyprland
-  runs the [Omarchy](https://omarchy.org) shell -- bar, wallpaper, menus, themes
-  -- plus your windows. No systemd anywhere in the chain.
-- **Omdroid Agent** (`com.phoshdroid.tensorfold`) is the same host running a
-  headless guest: no compositor and no shell, just enough Arch to run
-  [llama.cpp](https://github.com/ggml-org/llama.cpp) and serve a chat UI to a
-  local WebView. It runs a 35B-parameter mixture-of-experts model on a phone by
-  streaming the experts from flash instead of holding them in RAM.
-
-Both are experimental. Read [Known limits](#known-limits) before installing
+It is experimental. Read [Known limits](#known-limits) before installing
 anything, and expect the desktop to break in ways a phone-shaped Linux does.
 
 > [!WARNING]
 > The guest lives in the app's private storage. Uninstalling the app or clearing
-> its data deletes the guest, the weights you downloaded and everything you did
-> inside it.
+> its data deletes the guest and everything you did inside it.
 
 ## Download
 
@@ -129,7 +120,6 @@ desktop APK is about 1.1 GB, which is outside Play's reach.
 | Package | Release | File | Size | sha256 |
 | --- | --- | --- | --- | --- |
 | **Omdroid** (desktop) | [`v0.0.39-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.39-alpha) | `omdroid-0.0.39-alpha.apk` | 1,254,951,436 bytes (1,197 MiB) | `5bea8f75470667610c7b53918699bc1c34fbb6b54ced0de3cc0c83ed4f272ced` |
-| **Omdroid Agent** (local AI) | [`v0.1.12-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.1.12-alpha) | `omdroid-agent-0.1.12-alpha.apk` | 349,571,140 bytes (333 MiB) | `c391366277635597c53aa68bbc955835ea248ad242bd880bf9d844057e01cd89` |
 
 Install with `adb install <file>.apk`, or open the file from a file manager on
 the device. HyperOS and MIUI refuse `adb install`; the installer in
@@ -141,59 +131,9 @@ Omdroid began as Phoshdroid, which ran postmarketOS with Phosh under the same
 package id. Uninstall Phoshdroid before installing Omdroid; installing over it
 has not been tested.
 
-## Omdroid Agent: local AI with no account
+## First start
 
-The agent APK is a phone that answers its own questions. It ships a headless
-Arch guest with Python 3, bash, the Vulkan loader and the freedreno driver, a
-`llama-server` build from llama.cpp `b12977` (aarch64) with
-[smolmaxxing](https://github.com/ashhart/smolmaxxing)'s MoE expert pager, a small
-chat proxy, and a WebView UI. Nothing leaves the device: the engine listens on a
-unix socket inside the guest, the proxy serves the UI on loopback, and there is
-no account, no key and no telemetry.
-
-**What it runs today.** Qwen4-35B-A3B at `UD-IQ2_XXS` from
-[`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF),
-23.4 GB across two GGUF shards, through llama.cpp's `qwen4exp` architecture. The
-model is far larger than the phone's RAM, which is the point: the pager keeps a
-small pool of experts resident and demand-loads the rest from flash, so the
-server holds about 4.5 GiB while the 23.4 GB file stays on its mmap. On a Galaxy
-Z Fold that measured **8.8 tokens/s generation and 10.2 tokens/s prompt
-evaluation**, with a cold load of about seven minutes. The weights live in the
-app's own storage, `files/models/agent/<dir>/`, which r20 binds read-only into the
-guest at `/home/omarchy/models` for the session; a copy dropped inside the guest's
-own `~/models` is moved there once, at the next start. Download the entry from the
-model picker (it is a 23.4 GB download; use Wi-Fi). The app checks the exact byte
-size of each shard before it offers the model.
-
-The same app also carries the smaller TensorFold backend, which serves the
-Qwen3.5 models in the catalogue (1.4 and 5.6 GiB) through a Vulkan compute engine
-rather than llama.cpp, for when a big MoE is the wrong tool.
-
-**The chat.** The agent's window is its own page, not a form over the engine.
-r20 draws it as paper and ink -- charcoal and bone in dark -- in JetBrains Mono,
-with numbered turns (`01 — YOU` on the left, the clock on the right), hairline
-rules instead of bubbles, one vermilion accent, a halftone sphere as the
-empty-state figure and a stats line (`tok/s`, `ttft`, the token count) under each
-answer. Answers stream with a caret, code
-blocks copy, conversations rename, search and delete, a failed turn retries, and
-the shortcuts are Escape to stop, `Ctrl/Cmd K` to search, `Ctrl/Cmd Shift O` for a
-new chat and `Ctrl/Cmd B` for the sidebar. Accepting Start shows a matrix-rain
-splash with an ASCII `OMDROID` and an `AGENT` caption until the chat's first frame
-paints.
-
-**Voice.** A microphone in the composer dictates: partial results fill the input
-and the final transcript either stays there for editing or, with **send on final**
-(on by default), is sent the moment you stop talking, after which the answer is
-read back sentence by sentence as it streams. **Hands-free** (off by default)
-reopens the microphone when the answer finishes, never while it is still
-streaming, and opening the microphone stops speech first. It needs `RECORD_AUDIO`,
-which the app requests at the first tap of the microphone, a `SpeechRecognizer`
-service -- the on-device one where an offline pack is installed and the platform
-one otherwise, both preferring offline -- and a text-to-speech voice for the
-device's language. Without a recogniser or a voice, the page hides the voice
-controls.
-
-**The first start.** #161 rebuilt extraction: the image is read and hashed ahead
+#161 rebuilt extraction: the image is read and hashed ahead
 of the decoder, a lean tar reader walks it in one pass, and the host prefix and
 the host runtime unpack beside the image instead of being copied out of the
 payload. From medians of the app's own extractor classes run on the Fold, outside
@@ -205,57 +145,6 @@ still PENDING. The guest scripts also stopped calling `cmp`, which the guest doe
 not have: the old script replaced `shell.json` and `looknfeel.lua` on all five
 forced reruns and logged ten "command not found", the new one replaced neither and
 logged none, for 66 ms more per miss.
-
-**The engine's saved state.** Prefilling the agent's 982-token instruction prefix
-was 93 % of the wait. The proxy now has the engine save that slot to disk after
-the warm-up and, before the next prefill, checks the state against its own sha256
-sidecar and against a key derived from the model, the launch arguments and the
-engine binary, so a later start skips the prefill. Measured on the owner's
-foldable with this line (`0.1.22-alpha-test`, from the phone's own logs): the
-first start of an install reached a ready engine after **95.2 s** -- weights
-opened in 5.57 s, then the instructions prefilled in 89.5 s at 11 tokens/s -- and
-the second after **6.2 s**, with 5.35 s of model load, the saved state restored
-and a 4-token tail in 0.46 s. The state leaves the model load alone; what it
-removes is the prefill.
-
-**The instructions' state, baked into the APK.** A first start has nothing to
-load, so the Agent APK now carries the state a phone produced: 289,828,216 bytes
-of prefilled state for the catalogue's pinned Qwen4 model, staged from
-`rootfs/prefix-seed/` and written into the guest once per seed version. The key
-that has to match is content based -- the model's pinned file hashes and the
-engine binary's hash, so every phone with the same app and the same model uses the
-same seed -- and it also covers the prompt digest, so a changed prompt cannot load
-a stale state. It is used only when everything matches: the pinned weights
-present, nothing saved yet, this tree's prompt. Any mismatch and the start
-prefills as before and logs why. Re-bake it when the prompt, the engine binary,
-the catalogue pins or the launch arguments change; the build refuses to ship a
-seed whose prompt digest is stale. Measured on the owner's foldable with nothing
-saved on the phone (`0.1.23-alpha-test`, from the phone's own logs): the engine
-was ready **6.27 s** after it started -- model loaded in 5.29 s, the shipped state
-restored at 5.81 s and a 4-token tail in 0.45 s -- against 95.2 s for a first start
-without it, and copying the seed into the guest took 0.62 s, once. The seed ships
-uncompressed, because zstd would
-save only 7 %: the Agent APK grows from about 396 MB to about 686 MB, and on the
-phone it occupies about 290 MB of app data once. The desktop APK is unchanged.
-
-Two things about the plumbing are worth knowing because they look like bugs:
-
-- **The engine talks over a unix socket, not a port.** Loopback TCP to a listener
-  started inside the guest hangs on Android: `llama-server` listens, the socket is
-  in `/proc/net/tcp`, and every connection is dropped after a timeout. A unix
-  socket in the session runtime directory works, so `llama-server` is launched
-  with `--host /run/user/1000/omdroid-llama.sock` and the proxy reaches it at
-  `unix:` that path. A TCP fallback exists behind
-  `OMDROID_AI_ENGINE_TRANSPORT=tcp` for desktops that do not have the problem.
-- **The llama.cpp backend needs 4 KiB memory pages.** The pager overlays experts
-  at 4 KiB boundaries and asserts; on a 16 KiB-page kernel it aborts at load. The
-  app hides llama.cpp entries on such a kernel and refuses to start them, and the
-  guest script checks `getconf PAGESIZE` before it starts anything. TensorFold
-  models are unaffected.
-
-Requirements: Android 12 or newer, arm64, and about 3 GB free for the agent guest
-image (about 980 MB extracted) plus 24 GB for the Qwen4 weights. 12 GB of RAM is
-what the reference device has; 4.5 GiB of it is the model working set.
 
 ## Omdroid: the desktop
 
@@ -424,8 +313,7 @@ The binds, the mode rule and the provider's path rules are in
 
 Most rows below were measured on one tablet: a Xiaomi Pad 8 Pro, Android 16 with
 HyperOS 3.0, Snapdragon SM8750P with an Adreno GPU, a 3200x2136 panel and 12 GB
-of RAM. The keyboard rows and the agent's rows were measured on the owner's Samsung
-foldable.
+of RAM. The keyboard rows were measured on the owner's Samsung foldable.
 
 | Claim | How it was measured | Result |
 | --- | --- | --- |
@@ -443,15 +331,10 @@ foldable.
 | A docked keyboard and mouse drive Omarchy | `uhid` devices with Android Settings focused; then a real keyboard and trackpad | typing and the pointer reached the monitor, not Settings |
 | `sudo` runs as fake root | `sudo id` in the live session | `uid=0(root)`, `pacman -Q` exit 0 |
 | `yay` builds and installs an AUR package | `yay -S cbonsai`, run it, remove it | `yay` installed itself in 1 min 28 s, then `cbonsai` built and ran |
-| Qwen4-35B-A3B runs on a phone | real `llama-server` + real proxy in the guest, one streamed completion | health 200, answer streamed to the end, 8.8 tok/s generation, 10.2 tok/s prompt eval, no process left behind |
 | A first start unpacks the guest image in one streaming pass | the app's own extractor classes on the Fold under `app_process`, medians of 3-7 runs | 16.2 s plus a payload copy becomes about 8.1 s (prefix 0.94 s, host runtime 0.94 s, guest image 8.07 s); in-app start PENDING |
-| The agent skips the 982-token prefill after the first start | the phone's `ai.log`, `0.1.22-alpha-test` | engine ready 95.2 s (5.57 s weights, 89.5 s prefill at 11 tok/s), then 6.2 s (5.35 s load, state restored, 4-token tail in 0.46 s) |
-| The instructions' prefilled state ships in the Agent APK | first start on the phone with nothing saved, `0.1.23-alpha-test`, the phone's `ai.log` and logcat | engine ready 6.27 s (5.29 s load, shipped state restored, 4-token tail in 0.45 s) against 95.2 s without it; seed copied into the guest in 0.62 s, once |
 
 The full evidence, per row, with the log lines and the reports they come from, is
-in `docs/omarchy/` -- the `r*`-report files for the desktop rounds and
-`llamacpp-backend.md`, `llamacpp-unix-socket.md` and `qwen4-llamacpp.md` for the
-agent.
+in `docs/omarchy/` -- the `r*`-report files for the desktop rounds.
 
 ![The tablet's screen right after a cold start: the bar, the wallpaper, Hyprland's two start-up banners, and Android's extra-key bar under the desktop](docs/screenshots/desktop.jpg)
 
@@ -463,15 +346,7 @@ agent.
   virgl route, because the payload contains no `virpipe` driver. About **6.5 GB**
   free in the app's private storage: the APK carries a zstd guest image that
   expands to about 3.5 GB, and the app refuses to extract with less room.
-- **Agent:** about **3 GB** free for the guest image (about 980 MB extracted), about
-  290 MB once for the baked instructions state described above, and 24 GB more for
-  the Qwen4 weights if you download the big model. A 4 KiB-page kernel for the
-  llama.cpp backend. 12 GB of RAM is the reference device.
-- **No account, no telemetry, no network for inference.** The agent's proxy and
-  engine live inside the guest; the only outbound traffic is a model download you
-  asked for.
-- Sideloading: the desktop APK is about 1.1 GB, the agent APK about 686 MB, of
-  which 290 MB is the baked instructions state. The table above is the last
+- Sideloading: the desktop APK is about 1.1 GB. The table above is the last
   published release.
 
 ## Build from source
@@ -482,17 +357,14 @@ cd omdroid
 git config core.hooksPath .githooks     # optional: pre-push runs the unit tests
 ```
 
-The two guest images are separate artifacts, and each flavour stages only the one
-it ships. Set `OMDROID_GRAPHICS_PACKAGE`, `OMDROID_GRAPHICS_KEY` and
+Set `OMDROID_GRAPHICS_PACKAGE`, `OMDROID_GRAPHICS_KEY` and
 `OMDROID_GRAPHICS_FINGERPRINT` to the reviewed signed graphics artifact and its
 public key before packaging; see [the runtime build instructions](rootfs/graphics-runtime/README.md).
 
 ```bash
 ./rootfs/package-omarchy-rootfs.sh                    # desktop guest -> rootfs.bin (long)
-./rootfs/package-omarchy-rootfs.sh --variant agent    # agent guest -> rootfs-agent.bin
 ./rootfs/build-bootstrap.sh                           # Termux prefix + jniLibs + bootstrap.bin
 ./gradlew :app:assembleOmdroidDebug                   # -> app/build/outputs/apk/omdroid/debug/
-./gradlew :app:assembleTensorfoldDebug                # -> app/build/outputs/apk/tensorfold/debug/
 ```
 
 `docs/omarchy/tools/build-chain.sh` is the desktop build end to end: it repacks
@@ -507,20 +379,16 @@ machine. Only the debug variant is usable: `compressReleaseAssets` runs out of
 memory on the multi-gigabyte asset, and a release build signs with the debug
 keystore anyway. Delete the old APK before assembling after an asset change, or
 the package step appends to it and the next APK is twice the size;
-`build-chain.sh` does that for you. The build fails, by design, when a flavour's
-guest image is present but wrong -- `verifyOmdroidAssets` and
-`verifyTensorfoldGuestImage` read the staged tree, so a regression in the asset
-staging is caught on the host, not on the phone.
+`build-chain.sh` does that for you. The build fails, by design, when the guest
+image is present but wrong -- `verifyOmdroidAssets` reads the staged tree, so a
+regression in the asset staging is caught on the host, not on the phone.
 
 The CI gate is `./gradlew :app:lintDebug` and `./gradlew :app:test`. CI does not
 assemble an APK, because the guest assets are too large for it.
 
 How the pieces fit together is in `docs/omarchy/ARCHITECTURE.md`; the host/guest
 interface -- which neither side changes alone -- is
-`docs/omarchy/launch-contract.md`; the agent's engine, launch flags and catalogue
-schema are in `docs/omarchy/llamacpp-backend.md`, with the socket decision in
-`docs/omarchy/llamacpp-unix-socket.md` and the sizing research in
-`docs/omarchy/qwen4-llamacpp.md`.
+`docs/omarchy/launch-contract.md`.
 
 ## Developing and debugging on a device
 
@@ -537,8 +405,6 @@ hand lasts only until the next start unless the APK carries it.
 | `screen.sh` | Emulates other screens with Android's own overrides: `set <W>x<H> <dpi>`, `rot <0\|1\|2\|3\|auto>`, `reset`, `show`. |
 | `hc.sh` / `sx.sh` / `gx.sh` | `hyprctl` against the live session; a shell command inside the live session; a shell command in the guest with no session needed. |
 | `install.sh` | Tries `pm install` from `/data/local/tmp` first, falls back to the on-device installer, grants the permissions, and proves the installed APK is the local one. |
-| `ai-mode-test.sh` | Runs the agent's guest scripts and the proxy against stand-ins, including the engine launch and the pager environment. |
-| `test_llamacpp_backend.py` | The proxy's SSE handling, the guest script's argv and refusals, and the committed `llama-server` under qemu-user. |
 | `build-chain.sh` | Repacks the guest image, checks the overlay scripts inside it, assembles the APK, runs the unit tests. |
 
 `touchlog.c`, `shot.sh`, `bartest.py`, `focustest.py`, `xtap.py`, `pixdiff.py`,
@@ -547,13 +413,11 @@ hand lasts only until the next start unless the APK carries it.
 ## Project layout
 
 - `app/` -- the Kotlin app: launcher, keyboard capture, asset extraction, proot
-  service, settings, the model catalogue and downloader, the front-end activity for
-  the agent.
+  service, settings.
 - `rootfs/` -- the guest packager `package-omarchy-rootfs.sh` and the overlay
   copied into the guest: `start.sh`, `session-child.sh`, `fit-x11.py`,
   `omarchy-watch.py`, `omarchy-plugin-index.sh`, `omdroid-ui.sh` (the mobile/desktop
-  switch), `ai/` (the agent's engine supervisor, proxy and `llama-server`),
-  `omamobile/` (the vendored phone plugins), `lib/` (the patched aquamarine) and
+  switch), `omamobile/` (the vendored phone plugins), `lib/` (the patched aquamarine) and
   the fake `/proc` files. `patches/aquamarine/` and `build-aquamarine.sh` produce
   that library.
 - `termux-x11/` -- the X server; `termux-app/` -- emulator and shared libraries.
@@ -579,36 +443,11 @@ and the terminal version:
 
 ## Known limits
 
-**Both packages**
-
 - The Android package id of the desktop is still `com.phoshdroid.app`, the name it
   had as Phoshdroid. Changing it is an upgrade-breaking change, so it waits.
-- Not verified yet on hardware, in either package: a fold/unfold with a session
+- Not verified yet on hardware: a fold/unfold with a session
   open, real fingers as opposed to injected input, and a clean install of the
   newest release (most releases are verified as updates over an existing guest).
-
-**Agent**
-
-- **Voice has not been judged on a phone.** The r20 chat has run on the owner's
-  foldable (`0.1.22-alpha-test` and `0.1.23-alpha-test`), but the voice bridge's
-  chunking ran against a harness and a stand-in bridge; real microphone capture,
-  the recogniser's cadence, text-to-speech and the splash's motion have not been
-  judged on hardware.
-- **The Qwen4 numbers come from one device.** 8.8 tok/s generation, 10.2 tok/s
-  prompt evaluation and a seven-minute cold load were measured on a Galaxy Z Fold
-  with 12 GB of RAM. A slower phone, a hotter phone or less free RAM changes all
-  three, and the low-memory killer ends a run with exit 137 rather than a slow one.
-- **The model is 23.4 GB on disk and the download is unglamorous.** There is no
-  resume across a cancelled download, and the app verifies the shard sizes, not
-  their contents, when it decides whether the model is installed.
-- **A 16 KiB page size hides the llama.cpp backend entirely** (see above). This is
-  a deliberate refusal, not a bug.
-- The pager's `O_DIRECT` reopen of the GGUF under proot on encrypted storage is the
-  part most likely to break on hardware other than the reference device; it fails
-  loudly (`Exited (134)` with the log tail) rather than hanging.
-- The TensorFold backend's models are older and smaller; the catalogue entry for
-  the 2B model is expected-but-untested, and a model is only listed once it
-  generates coherent text on a device.
 
 **Desktop**
 
@@ -660,12 +499,6 @@ not appear until the next session, because the index is built once per start.
 adb installs. Use `docs/omarchy/tools/install.sh`, which tries `pm install -r -t`
 from `/data/local/tmp` first and falls back to Android's own package installer.
 
-**The agent's engine never becomes ready.** The app's readiness poll waits for the
-proxy to answer `/api/status` with a 200, which only happens when the engine answers
-over the socket. Check `~/.local/state/omdroid/ai.log` in the guest for the launch
-line, the load progress and the pager statistics, and check `getconf PAGESIZE` in
-the guest: anything but 4096 cannot run the llama.cpp backend.
-
 ## Coding agents
 
 In `desktop` UI mode, the native Omarchy agents bar widget can show Codex usage and
@@ -706,21 +539,6 @@ on, and the licence each is distributed under:
   five plugin trees are vendored, with the local changes listed in
   `rootfs/overlay/etc/phoshdroid/omamobile/SOURCE.md`.
 
-**The local AI**
-
-- [**llama.cpp**](https://github.com/ggml-org/llama.cpp) -- the inference server
-  the agent runs, `b12977` for aarch64. MIT, with the licence texts beside the
-  binary in `rootfs/overlay/etc/phoshdroid/ai/bin/licenses/`.
-- [**smolmaxxing**](https://github.com/hyperionaidev/smolmaxxing) -- the MoE expert
-  pager that makes a 23.4 GB model runnable in 4.5 GiB of RAM. MIT.
-- [**TensorFold**](https://github.com/ashhart/TensorFold) -- the Vulkan compute
-  engine (`vulkan_tf`) behind the smaller models in the catalogue. Apache-2.0,
-  with a local Adreno patch in `docs/omarchy/patches/`.
-- **Qwen4-35B-A3B** (`unsloth` GGUF builds) -- the model itself. Apache-2.0.
-- [**nlohmann/json**](https://github.com/nlohmann/json) and
-  [**cpp-httplib**](https://github.com/yhirose/cpp-httplib) -- linked into
-  `llama-server`. MIT.
-
 **Between Android and the desktop**
 
 - [**Termux:X11**](https://github.com/termux/termux-x11) -- the X server embedded
@@ -748,11 +566,10 @@ on, and the licence each is distributed under:
   with [**Phosh**](https://gitlab.gnome.org/World/Phosh/phosh) the same way; the
   launcher and the proot setup grew out of that work.
 
-Omdroid is not affiliated with Omarchy, Hyprland, Termux, llama.cpp or any of the
+Omdroid is not affiliated with Omarchy, Hyprland, Termux or any of the
 projects above.
 
 ## Licence
 
 The code in this repository is MIT licensed; see [`LICENSE`](LICENSE). The bundled
-guest images, the model and the Termux submodules keep their own licences (the
-agent's engine binaries ship with theirs beside them).
+guest images and the Termux submodules keep their own licences.

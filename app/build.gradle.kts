@@ -38,9 +38,8 @@ val overlayGeneration: Int = run {
 
 // Delta overlays on the desktop guest image (docs/omarchy/image-updates-formats.md,
 // section 2): rootfs/overlays/rootfs-<versionCode>.tar.zst, written by the packager.
-// Each one is built against rootfs.bin, so only the omdroid flavour carries them (the
-// tensorfold APK ships rootfs-agent.bin, another base). The directory may be missing
-// or empty: then the list is empty and the APK applies no overlay.
+// Each one is built against rootfs.bin. The directory may be missing or empty: then
+// the list is empty and the APK applies no overlay.
 val guestImageOverlaysDir = rootProject.file("rootfs/overlays")
 val guestImageOverlayName = Regex("""rootfs-(\d+)\.tar\.zst""")
 val guestImageOverlayNames: List<String> =
@@ -83,10 +82,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // The guest image this flavour ships. The asset name is the only thing that
-        // differs: an agent APK carries the headless image, the desktop APK the full
-        // one (see the asset staging further down and "Guest images" in
-        // docs/omarchy/ARCHITECTURE.md).
+        // The guest image the APK ships (see the asset staging further down and
+        // "Guest images" in docs/omarchy/ARCHITECTURE.md).
         buildConfigField("String", "GUEST_IMAGE_ASSET", "\"rootfs.bin\"")
         buildConfigField("long", "GUEST_IMAGE_REQUIRED_BYTES", "6_500_000_000L")
         // The overlays on that image the launcher applies, ascending by versionCode,
@@ -102,30 +99,11 @@ android {
 
     flavorDimensions += "product"
     productFlavors {
-        // Default Omdroid APK: desktop mode (LauncherActivity) plus headless TensorFold
-        // mode (TensorFoldActivity) as a second launcher entry.
+        // The one product. The flavour stays so task names (assembleOmdroidRelease, ...)
+        // and the CI and release workflows that call them are unchanged.
         create("omdroid") {
             dimension = "product"
             isDefault = true
-        }
-        // Standalone TensorFold APK: own applicationId, adaptive icon and label, with
-        // TensorFoldActivity as the sole launcher entry and desktop mode stripped.
-        create("tensorfold") {
-            dimension = "product"
-            applicationId = "io.github.adrianburlacusoftware.omnihome.agent"
-            buildConfigField("String", "UPDATE_FLAVOR", "\"omnihome-agent\"")
-            // The standalone app has its own release line: the APK must report the version
-            // of the release it was published under, not Omdroid's. versionCode stays in
-            // step so an update still replaces an older install in place.
-            versionCode = 107
-            versionName = "0.1.16-alpha"
-            // Omdroid Agent ships the headless guest image, not the desktop one
-            // (rootfs/package-omarchy-rootfs.sh --variant agent): ~980 MB extracted,
-            // so the free-space precheck is a third of the desktop's.
-            buildConfigField("String", "GUEST_IMAGE_ASSET", "\"rootfs-agent.bin\"")
-            buildConfigField("long", "GUEST_IMAGE_REQUIRED_BYTES", "3_000_000_000L")
-            // The overlays are built against rootfs.bin; the agent image has no chain.
-            buildConfigField("String", "GUEST_IMAGE_OVERLAYS", "\"\"")
         }
     }
 
@@ -206,16 +184,6 @@ val syncGuestOverlay =
         from(rootProject.file("rootfs/overlay/etc/phoshdroid")) {
             // Android's asset merger drops these too; they must not enter the manifest.
             exclude("**/__pycache__/**", "**/*.pyc", "**/node_modules/**")
-            // Only the built static bundle (index.html, assets/, README.md) ships inside the APK.
-            exclude(
-                "ai/web/src/**",
-                "ai/web/scripts/**",
-                "ai/web/verify/**",
-                "ai/web/package.json",
-                "ai/web/package-lock.json",
-                "ai/web/tsconfig.json",
-                "ai/web/vite.config.ts",
-            )
             include("start.sh", "session-child.sh", "omarchy-plugin-index.sh", "omarchy-watch.py")
             include("bwrap-shim.sh")
             include("omdroid-ui.sh")
@@ -239,12 +207,8 @@ val syncGuestOverlay =
             include("packages/**")
             // R11 per-feature trees, each with an optional session-start.sh hook that
             // start.sh runs (mem: memory and software GPU, share: Android storage,
-            // complete: Omarchy features under Android, audio: native output controls),
-            // plus ai (headless TensorFold entry: omdroid-ai.sh, qwen-demo-server.py,
-            // models.json, bin/vulkan_tf, bin/llama-server, bin/licenses/ + bin/README.md),
-            // synced recursively into /etc/phoshdroid/ai/ on cold start. GuestOverlay marks
-            // ai/bin/vulkan_tf and ai/bin/llama-server 0755.
-            include("mem/**", "share/**", "complete/**", "audio/**", "ai/**")
+            // complete: Omarchy features under Android).
+            include("mem/**", "share/**", "complete/**")
         }
         into(guestOverlayAssetDir.map { it.dir("etc/phoshdroid") })
         inputs.file(rootProject.file("rootfs/package-desktop.py"))
@@ -282,16 +246,9 @@ val syncGuestOverlay =
 // merge/package, and lint's report model) must wait for the copy, or Gradle
 // flags an implicit dependency on the task's output.
 //
-// Both guest images are generated files in src/main/assets (gitignored): rootfs.bin
-// is the Omarchy desktop guest and rootfs-agent.bin the headless agent guest
-// (rootfs/package-omarchy-rootfs.sh --variant full|agent). An APK carries exactly
-// one of them — together they are over a gigabyte — so each flavour stages the
-// assets it ships; the agent APK also leaves the desktop payload out, because
-// only LauncherActivity installs desktop.bin and the tensorfold manifest removes
-// that activity. rootfs-agent.bin is verified before the tensorfold assets are
-// merged, so a missing or wrong image fails the build.
+// The guest image rootfs.bin (rootfs/package-omarchy-rootfs.sh) is a generated file in
+// src/main/assets (gitignored).
 val desktopGuestImage = "rootfs.bin"
-val agentGuestImage = "rootfs-agent.bin"
 val stagedGuestAssetsRoot = layout.buildDirectory.dir("generated/guestAssets")
 
 // Omnihome: the desktop APK carries none of the base pack's files (rootfs/base-pack.properties,
@@ -303,26 +260,13 @@ val basePackManifest = rootProject.file("rootfs/base-pack.properties")
 val stageOmdroidAssets =
     tasks.register<Sync>("stageOmdroidAssets") {
         from(layout.projectDirectory.dir("src/main/assets")) {
-            exclude(agentGuestImage)
             exclude(basePackFiles)
         }
         from(basePackManifest)
         into(stagedGuestAssetsRoot.map { it.dir("omdroid") })
     }
 
-val stageTensorfoldAssets =
-    tasks.register<Sync>("stageTensorfoldAssets") {
-        from(layout.projectDirectory.dir("src/main/assets")) {
-            // The standalone agent carries its own guest-runtime.properties in
-            // src/tensorfold/assets/ (cohort=none) instead of inheriting the
-            // desktop graphics cohort from src/main/assets/.
-            exclude(desktopGuestImage, "desktop.bin", "desktop.properties", "guest-runtime.properties")
-        }
-        into(stagedGuestAssetsRoot.map { it.dir("tensorfold") })
-    }
-
 android.sourceSets.getByName("omdroid").assets.directories.add(stagedGuestAssetsRoot.get().dir("omdroid").asFile.absolutePath)
-android.sourceSets.getByName("tensorfold").assets.directories.add(stagedGuestAssetsRoot.get().dir("tensorfold").asFile.absolutePath)
 
 // The overlays travel like the guest scripts: copied into a generated asset root, so
 // the APK carries assets/rootfs-<versionCode>.tar.zst next to rootfs.bin. Same name
@@ -349,206 +293,20 @@ tasks.matching {
         (it.name.startsWith("package") && it.name.endsWith("Assets")) ||
         it.name.contains("lint", ignoreCase = true)
 }.configureEach {
-    dependsOn(syncGuestOverlay, stageOmdroidAssets, stageTensorfoldAssets, syncGuestImageOverlays)
-}
-
-// A wrong agent image must fail here, not on the phone. The script asserts the
-// headless runtime is present (python3, the ai tree, fake-proc, the Vulkan loader
-// and the freedreno ICD with its dependencies) and that no desktop payload
-// survives (cage, Hyprland, Quickshell, Chromium, fonts).
-val verifyTensorfoldGuestImage =
-    tasks.register<Exec>("verifyTensorfoldGuestImage") {
-        group = "verification"
-        description = "Asserts assets/rootfs-agent.bin is the headless agent guest image."
-        // The guest images are gitignored build outputs and CI neither builds nor ships an APK,
-        // so the verifier runs only when an image is actually present. A present-but-wrong image
-        // still fails the build: that is the case this task exists for.
-        val imageFile =
-            layout.projectDirectory.file("src/main/assets/$agentGuestImage").asFile
-        onlyIf {
-            val present = imageFile.isFile
-            if (!present) {
-                logger.lifecycle(
-                    "verifyTensorfoldGuestImage: $agentGuestImage is not present " +
-                        "(gitignored build output; CI does not assemble APKs) - skipping verification",
-                )
-            }
-            present
-        }
-        commandLine(
-            "bash",
-            rootProject.file("rootfs/verify-agent-image.sh").absolutePath,
-            imageFile.absolutePath,
-        )
-        outputs.upToDateWhen { false }
-    }
-
-// The baked prefix seed (docs/omarchy/tools/bake-prefix-state.py): the agent instructions' prefilled
-// KV state, so the FIRST engine start of an install restores it instead of prefilling 982 tokens
-// (~90 s on the Fold). It is ~290 MB, so only the Agent APK carries it - this asset root is
-// registered for the tensorfold source set alone, and the desktop APK's assets are untouched.
-//
-// An absent seed (CI, a fresh checkout, rootfs/prefix-seed is gitignored) is no seed, not a
-// failure. A present seed is verified here - bytes and sha256 against its manifest, and its prompt
-// digest against this tree's own warmup_system_prompt() - because a stale seed is 290 MB of weight
-// that can never be loaded. Stale: skipped with a loud warning. Corrupt: a build error.
-val prefixSeedDir = rootProject.file("rootfs/prefix-seed")
-val stagedPrefixSeedRoot = layout.buildDirectory.dir("generated/guestPrefixSeed")
-val prefixSeedVerifyReport = stagedPrefixSeedRoot.map { it.file("verify.properties") }
-
-val stageGuestPrefixSeed =
-    tasks.register("stageGuestPrefixSeed") {
-        group = "build"
-        description = "Stages the baked prefix seed as a tensorfold asset, or skips it when it is stale."
-        inputs.files(
-            rootProject.file("docs/omarchy/tools/bake-prefix-state.py"),
-            rootProject.file("rootfs/overlay/etc/phoshdroid/ai/prefix_state_key.py"),
-            rootProject.file("rootfs/overlay/etc/phoshdroid/ai/qwen-demo-server.py"),
-            rootProject.file("rootfs/overlay/etc/phoshdroid/ai/models.json"),
-        )
-        // The seed directory is NOT an input: it is a gitignored build output that may be absent
-        // (CI, a fresh checkout), and an input that must exist would fail the build there. The task
-        // always runs (outputs.upToDateWhen) and reports what it found.
-        outputs.dir(stagedPrefixSeedRoot)
-        // A gate that goes "up to date" is not a gate.
-        outputs.upToDateWhen { false }
-        doLast {
-            val out = stagedPrefixSeedRoot.get().asFile
-            out.deleteRecursively()
-            val assets = File(out, "assets")
-            assets.mkdirs()
-            val report = prefixSeedVerifyReport.get().asFile
-            val present =
-                prefixSeedDir.isDirectory &&
-                    (prefixSeedDir.listFiles() ?: emptyArray()).any { it.isDirectory && File(it, "seed.properties").isFile }
-            if (!present) {
-                logger.lifecycle(
-                    "stageGuestPrefixSeed: no baked prefix seed in rootfs/prefix-seed (gitignored build " +
-                        "input; docs/omarchy/tools/bake-prefix-state.py) - the Agent APK ships none and a " +
-                        "first engine start prefills the system prompt",
-                )
-                return@doLast
-            }
-            val command =
-                listOf(
-                    "python3",
-                    rootProject.file("docs/omarchy/tools/bake-prefix-state.py").absolutePath,
-                    "--tree",
-                    rootProject.projectDir.absolutePath,
-                    "--seed-dir",
-                    prefixSeedDir.absolutePath,
-                    "--verify-only",
-                    "--report",
-                    report.absolutePath,
-                )
-            val process = ProcessBuilder(command).redirectErrorStream(true).start()
-            val output = process.inputStream.bufferedReader().readText()
-            val exit = process.waitFor()
-            output.trim().lines().filter { it.isNotBlank() }.forEach { logger.lifecycle("stageGuestPrefixSeed: $it") }
-            val values = Properties()
-            if (report.isFile) report.inputStream().use { values.load(it) }
-            when (values.getProperty("status", "corrupt")) {
-                "ok" -> Unit
-                "stale" -> {
-                    logger.warn(
-                        "stageGuestPrefixSeed: NOT shipping the baked prefix seed - " +
-                            "${values.getProperty("message")}. Re-bake it with " +
-                            "docs/omarchy/tools/bake-prefix-state.py; until then the first engine start " +
-                            "prefills the system prompt.",
-                    )
-                    return@doLast
-                }
-                else -> throw GradleException(
-                    "the baked prefix seed is unusable (exit $exit): ${values.getProperty("message") ?: output.trim()}",
-                )
-            }
-            // Android's asset merger skips any directory whose name starts with a dot, and the guest
-            // path runs through .cache, so the asset tree keeps only <model>/<name> and
-            // GuestPrefixSeed.assetPath maps the guest path back to it. Staging the guest path
-            // verbatim ships a manifest whose files are not in the APK - measured on this round: the
-            // manifest arrived, the 290 MB seed did not.
-            val guestSeedDir = "home/omarchy/.cache/omdroid/engine-kv-seed"
-            val stagedModels = values.getProperty("models", "").split(",").filter { it.isNotBlank() }
-            // AGP's ignoreAssetsPattern includes `.*`: an asset file or directory whose name starts
-            // with a dot is dropped without a word, which is how the first build shipped the seed
-            // manifest and none of the seed. Fail here instead, before the copy, on any dotted
-            // component of a staged asset path.
-            for (model in stagedModels) {
-                for (name in listOf("prefix.bin", "seed.properties")) {
-                    val assetPath = "$model/$name"
-                    if (assetPath.split('/').any { it.startsWith(".") }) {
-                        throw GradleException(
-                            "stageGuestPrefixSeed: the seed asset path $assetPath has a dot component, and the " +
-                                "Android asset merger drops those silently: GuestPrefixSeed.assetPath must map the " +
-                                "guest path to a dotless asset path",
-                        )
-                    }
-                }
-            }
-            for (model in stagedModels) {
-                val source = File(prefixSeedDir, model)
-                val target = File(assets, "guest-prefix-seed/$model")
-                target.mkdirs()
-                for (name in listOf("prefix.bin", "seed.properties")) {
-                    File(source, name).copyTo(File(target, name), overwrite = true)
-                }
-            }
-            // The manifest the app reads (GuestPrefixSeed.MANIFEST_ASSET) and verifies on the phone:
-            // the same format as the guest overlay one, so one reader covers both. Its paths are the
-            // GUEST paths the app installs to, not the asset paths.
-            val entries =
-                stagedModels.flatMap { model ->
-                    listOf("prefix.bin", "seed.properties").map { name ->
-                        "$guestSeedDir/$model/$name" to File(File(assets, "guest-prefix-seed/$model"), name)
-                    }
-                }
-            File(assets, "guest-prefix-seed.manifest").bufferedWriter().use { writer ->
-                writer.appendLine("omdroid-overlay-v1")
-                for ((path, file) in entries) {
-                    require(path.none { it == '\t' || it == '\n' || it == '\r' })
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    file.inputStream().use { input ->
-                        val buffer = ByteArray(65536)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            digest.update(buffer, 0, count)
-                        }
-                    }
-                    val sha = digest.digest().joinToString("") { "%02x".format(it) }
-                    writer.appendLine("$sha\t${file.length()}\t$path")
-                }
-            }
-            val bytes = entries.sumOf { (_, file) -> file.length() }
-            logger.lifecycle(
-                "stageGuestPrefixSeed: shipping ${entries.size} seed file(s), $bytes bytes, prompt " +
-                    "${values.getProperty("digest")} (${values.getProperty("models")})",
-            )
-        }
-    }
-
-android.sourceSets
-    .getByName("tensorfold")
-    .assets.directories.add(stagedPrefixSeedRoot.get().dir("assets").asFile.absolutePath)
-
-tasks.matching {
-    it.name.startsWith("mergeTensorfold") && it.name.endsWith("Assets")
-}.configureEach {
-    dependsOn(verifyTensorfoldGuestImage, stageGuestPrefixSeed)
+    dependsOn(syncGuestOverlay, stageOmdroidAssets, syncGuestImageOverlays)
 }
 
 // 0.0.36 was built and published with only rootfs.bin in the APK: LauncherActivity opened
 // assets/desktop.properties, the read threw, the "Desktop update failed" path refused to
 // boot, and the only thing that caught it was the APK being 105 MB smaller than the
-// previous release. verifyTensorfoldGuestImage covers the agent flavour; the desktop
-// flavour had no equivalent. This is it.
+// previous release. This gate is the check that was missing.
 //
 // The gate runs before the omdroid assets are merged or packaged and fails the build,
 // naming the file and the command that produces it. It reads the STAGED tree - what the
 // APK actually carries - so a regression in stageOmdroidAssets' excludes fails here too
 // instead of on a phone.
 //
-// Like verifyTensorfoldGuestImage it runs only when the guest image is present: rootfs.bin,
+// It runs only when the guest image is present: rootfs.bin,
 // bootstrap.bin, desktop.bin and the overlays are gitignored build outputs and CI assembles
 // no APK, so a checkout without them is not a packaging attempt. A present rootfs.bin with
 // an incomplete set beside it always fails.
@@ -563,7 +321,6 @@ val omdroidRequiredAssets: List<Triple<String, Long, String>> =
         Triple("bootstrap.bin", 20_000_000L, "run rootfs/build-bootstrap.sh"),
         Triple("desktop.bin", 10_000_000L, "run rootfs/package-desktop.py"),
         Triple("guest-update.bin", 1L, "run rootfs/package-omarchy-rootfs.sh"),
-        Triple("models.json", 1L, "it is source-controlled, so a missing copy means the tree is wrong"),
     )
 
 val verifyOmdroidAssets =
@@ -762,8 +519,7 @@ val verifyOmdroidAssets =
         }
     }
 
-// Anything that merges or packages the omdroid assets waits for the gate. Tensorfold tasks
-// never depend on it: that flavour legitimately ships no desktop payload.
+// Anything that merges or packages the omdroid assets waits for the gate.
 tasks.matching {
     (it.name.startsWith("mergeOmdroid") && it.name.endsWith("Assets")) ||
         (it.name.startsWith("packageOmdroid") && it.name.endsWith("Assets")) ||
@@ -783,16 +539,13 @@ abstract class VerifyBootstrapAssetsTask : DefaultTask() {
     @get:Internal
     abstract val desktopGuestImage: RegularFileProperty
 
-    @get:Internal
-    abstract val agentGuestImage: RegularFileProperty
-
     @TaskAction
     fun verify() {
         val problems = mutableListOf<String>()
         val manifestFile = hostPrefixManifest.get().asFile
         val payloadFile = bootstrapPayload.get().asFile
         val presentGuestImages =
-            listOf(desktopGuestImage.get().asFile, agentGuestImage.get().asFile)
+            listOf(desktopGuestImage.get().asFile)
                 .filter { it.isFile }
                 .map { it.name }
 
@@ -874,14 +627,8 @@ abstract class VerifyGuestRuntimeRequirementTask : DefaultTask() {
     @get:Input
     abstract val variantName: Property<String>
 
-    @get:Input
-    abstract val expectNoCohort: Property<Boolean>
-
     @get:Internal
     abstract val runtimeManifest: RegularFileProperty
-
-    @get:Internal
-    abstract val forbiddenStagedManifest: RegularFileProperty
 
     @get:Internal
     abstract val guestImage: RegularFileProperty
@@ -919,21 +666,11 @@ abstract class VerifyGuestRuntimeRequirementTask : DefaultTask() {
     @TaskAction
     fun verify() {
         val variant = variantName.get()
-        val requireNoCohort = expectNoCohort.get()
         val manifestFile = runtimeManifest.get().asFile
         val imageFile = guestImage.get().asFile
         val problems = mutableListOf<String>()
         val hex64 = Regex("[0-9a-f]{64}")
         val versionShape = Regex("[A-Za-z0-9.+_-]+")
-
-        if (forbiddenStagedManifest.isPresent) {
-            val forbidden = forbiddenStagedManifest.get().asFile
-            if (forbidden.exists()) {
-                problems +=
-                    "staged $variant assets contain ${forbidden.path}; exclude src/main/assets/guest-runtime.properties " +
-                        "so the $variant manifest cannot collide with the desktop cohort"
-            }
-        }
 
         var version = ""
         var expectedManifestSha = ""
@@ -949,25 +686,6 @@ abstract class VerifyGuestRuntimeRequirementTask : DefaultTask() {
             val cohort = values.getProperty("cohort")
             if (format != "1") {
                 problems += "$variant guest-runtime.properties has format=$format, expected format=1"
-            } else if (requireNoCohort) {
-                if (cohort != "none") {
-                    problems +=
-                        "$variant guest-runtime.properties must declare cohort=none (found cohort=${cohort ?: "<absent>"}): " +
-                            "the standalone agent carries no desktop graphics cohort"
-                } else {
-                    if (values.getProperty("graphics_version") != null ||
-                        values.getProperty("graphics_manifest_sha256") != null
-                    ) {
-                        problems +=
-                            "$variant guest-runtime.properties declares cohort=none and must not also set " +
-                                "graphics_version or graphics_manifest_sha256"
-                    }
-                    val target = values.getProperty("target_id")
-                    if (target != null && !hex64.matches(target)) {
-                        problems += "$variant guest-runtime.properties has invalid target_id='$target' (expected 64-hex)"
-                    }
-                    manifestValid = problems.isEmpty()
-                }
             } else {
                 if (cohort != null && cohort != "graphics") {
                     problems +=
@@ -1010,89 +728,78 @@ abstract class VerifyGuestRuntimeRequirementTask : DefaultTask() {
                         memberMap.putIfAbsent(normalized, raw)
                     }
 
-                    if (requireNoCohort) {
-                        for (requiredBinary in listOf("usr/bin/bash", "usr/bin/python3")) {
-                            if (requiredBinary !in memberMap) {
-                                problems +=
-                                    "${imageFile.name} is missing required headless binary '$requiredBinary' " +
-                                        "(checked by GuestRuntimeCompatibility cohort=none): rebuild with " +
-                                        "./rootfs/package-omarchy-rootfs.sh --variant agent"
-                            }
-                        }
-                    } else {
-                        val descKey = "var/lib/pacman/local/omdroid-graphics-runtime-$version/desc"
-                        val manifestKey = "usr/share/omdroid/graphics-runtime.json"
-                        val targetKey = "usr/share/omdroid/runtime-target"
+                    val descKey = "var/lib/pacman/local/omdroid-graphics-runtime-$version/desc"
+                    val manifestKey = "usr/share/omdroid/graphics-runtime.json"
+                    val targetKey = "usr/share/omdroid/runtime-target"
 
-                        val rawDesc = memberMap[descKey]
-                        val rawManifest = memberMap[manifestKey]
-                        val rawTarget = memberMap[targetKey]
-                        if (rawDesc == null) {
-                            problems +=
-                                "${imageFile.name} is missing '$descKey' required by $variant guest-runtime.properties " +
-                                    "(graphics_version=$version): rebuild image and guest-runtime.properties together"
-                        }
-                        if (rawManifest == null) {
-                            problems +=
-                                "${imageFile.name} is missing '$manifestKey' required by $variant guest-runtime.properties"
-                        }
-                        if (rawTarget == null) {
-                            problems +=
-                                "${imageFile.name} is missing '$targetKey' required by $variant guest-runtime.properties"
-                        }
+                    val rawDesc = memberMap[descKey]
+                    val rawManifest = memberMap[manifestKey]
+                    val rawTarget = memberMap[targetKey]
+                    if (rawDesc == null) {
+                        problems +=
+                            "${imageFile.name} is missing '$descKey' required by $variant guest-runtime.properties " +
+                                "(graphics_version=$version): rebuild image and guest-runtime.properties together"
+                    }
+                    if (rawManifest == null) {
+                        problems +=
+                            "${imageFile.name} is missing '$manifestKey' required by $variant guest-runtime.properties"
+                    }
+                    if (rawTarget == null) {
+                        problems +=
+                            "${imageFile.name} is missing '$targetKey' required by $variant guest-runtime.properties"
+                    }
 
-                        val toExtract = listOfNotNull(rawDesc, rawManifest, rawTarget)
-                        if (toExtract.isNotEmpty()) {
-                            val extractDir = Files.createTempDirectory("omdroid-verify-runtime-").toFile()
-                            try {
-                                runTar(
-                                    *buildList {
-                                        add(codec)
-                                        add("-xf")
-                                        add(imageFile.absolutePath)
-                                        add("-C")
-                                        add(extractDir.absolutePath)
-                                        addAll(toExtract)
-                                    }.toTypedArray(),
-                                )
-                                if (rawDesc != null) {
-                                    val descText = File(extractDir, descKey).readText(Charsets.UTF_8)
-                                    val fields =
-                                        descText.trim().split("\n\n").associate { block ->
-                                            val lines = block.lines()
-                                            lines.first() to lines.drop(1)
-                                        }
-                                    if (fields["%NAME%"] != listOf("omdroid-graphics-runtime") ||
-                                        fields["%VERSION%"] != listOf(version) ||
-                                        fields["%ARCH%"] != listOf("aarch64")
-                                    ) {
-                                        problems +=
-                                            "${imageFile.name} '$descKey' metadata does not match $variant guest-runtime.properties " +
-                                                "(expected omdroid-graphics-runtime/$version/aarch64, found " +
-                                                "${fields["%NAME%"]}/${fields["%VERSION%"]}/${fields["%ARCH%"]})"
+                    val toExtract = listOfNotNull(rawDesc, rawManifest, rawTarget)
+                    if (toExtract.isNotEmpty()) {
+                        val extractDir = Files.createTempDirectory("omdroid-verify-runtime-").toFile()
+                        try {
+                            runTar(
+                                *buildList {
+                                    add(codec)
+                                    add("-xf")
+                                    add(imageFile.absolutePath)
+                                    add("-C")
+                                    add(extractDir.absolutePath)
+                                    addAll(toExtract)
+                                }.toTypedArray(),
+                            )
+                            if (rawDesc != null) {
+                                val descText = File(extractDir, descKey).readText(Charsets.UTF_8)
+                                val fields =
+                                    descText.trim().split("\n\n").associate { block ->
+                                        val lines = block.lines()
+                                        lines.first() to lines.drop(1)
                                     }
+                                if (fields["%NAME%"] != listOf("omdroid-graphics-runtime") ||
+                                    fields["%VERSION%"] != listOf(version) ||
+                                    fields["%ARCH%"] != listOf("aarch64")
+                                ) {
+                                    problems +=
+                                        "${imageFile.name} '$descKey' metadata does not match $variant guest-runtime.properties " +
+                                            "(expected omdroid-graphics-runtime/$version/aarch64, found " +
+                                            "${fields["%NAME%"]}/${fields["%VERSION%"]}/${fields["%ARCH%"]})"
                                 }
-                                if (rawManifest != null) {
-                                    val actualManifestSha = sha256Hex(File(extractDir, manifestKey).readBytes())
-                                    if (actualManifestSha != expectedManifestSha) {
-                                        problems +=
-                                            "${imageFile.name} '$manifestKey' sha256 does not match $variant guest-runtime.properties:\n" +
-                                                "      manifest: $expectedManifestSha\n" +
-                                                "      actual:   $actualManifestSha"
-                                    }
-                                }
-                                if (rawTarget != null) {
-                                    val actualTarget = File(extractDir, targetKey).readText(Charsets.UTF_8).trim()
-                                    if (actualTarget != expectedTargetId) {
-                                        problems +=
-                                            "${imageFile.name} '$targetKey' does not match $variant guest-runtime.properties:\n" +
-                                                "      manifest: $expectedTargetId\n" +
-                                                "      actual:   $actualTarget"
-                                    }
-                                }
-                            } finally {
-                                extractDir.deleteRecursively()
                             }
+                            if (rawManifest != null) {
+                                val actualManifestSha = sha256Hex(File(extractDir, manifestKey).readBytes())
+                                if (actualManifestSha != expectedManifestSha) {
+                                    problems +=
+                                        "${imageFile.name} '$manifestKey' sha256 does not match $variant guest-runtime.properties:\n" +
+                                            "      manifest: $expectedManifestSha\n" +
+                                            "      actual:   $actualManifestSha"
+                                }
+                            }
+                            if (rawTarget != null) {
+                                val actualTarget = File(extractDir, targetKey).readText(Charsets.UTF_8).trim()
+                                if (actualTarget != expectedTargetId) {
+                                    problems +=
+                                        "${imageFile.name} '$targetKey' does not match $variant guest-runtime.properties:\n" +
+                                            "      manifest: $expectedTargetId\n" +
+                                            "      actual:   $actualTarget"
+                                }
+                            }
+                        } finally {
+                            extractDir.deleteRecursively()
                         }
                     }
 
@@ -1124,20 +831,6 @@ val verifyBootstrapAssets =
         hostPrefixManifest.set(layout.projectDirectory.file("src/main/assets/host-prefix.properties"))
         bootstrapPayload.set(layout.projectDirectory.file("src/main/assets/bootstrap.bin"))
         desktopGuestImage.set(layout.projectDirectory.file("src/main/assets/$desktopGuestImage"))
-        agentGuestImage.set(layout.projectDirectory.file("src/main/assets/$agentGuestImage"))
-        outputs.upToDateWhen { false }
-    }
-
-val verifyTensorfoldRuntimeAssets =
-    tasks.register<VerifyGuestRuntimeRequirementTask>("verifyTensorfoldRuntimeAssets") {
-        group = "verification"
-        description = "Verifies tensorfold guest-runtime.properties (cohort=none) is consistent with rootfs-agent.bin."
-        dependsOn(stageTensorfoldAssets)
-        variantName.set("tensorfold")
-        expectNoCohort.set(true)
-        runtimeManifest.set(layout.projectDirectory.file("src/tensorfold/assets/guest-runtime.properties"))
-        forbiddenStagedManifest.set(stagedGuestAssetsRoot.map { it.file("tensorfold/guest-runtime.properties") })
-        guestImage.set(layout.projectDirectory.file("src/main/assets/$agentGuestImage"))
         outputs.upToDateWhen { false }
     }
 
@@ -1147,20 +840,10 @@ val verifyOmdroidRuntimeAssets =
         description = "Verifies omdroid guest-runtime.properties graphics cohort matches rootfs.bin."
         dependsOn(stageOmdroidAssets)
         variantName.set("omdroid")
-        expectNoCohort.set(false)
         runtimeManifest.set(stagedGuestAssetsRoot.map { it.file("omdroid/guest-runtime.properties") })
         guestImage.set(layout.projectDirectory.file("src/main/assets/$desktopGuestImage"))
         outputs.upToDateWhen { false }
     }
-
-tasks.matching {
-    (it.name.startsWith("mergeTensorfold") && it.name.endsWith("Assets")) ||
-        (it.name.startsWith("packageTensorfold") && it.name.endsWith("Assets")) ||
-        it.name.startsWith("bundleTensorfold") ||
-        it.name.startsWith("assembleTensorfold")
-}.configureEach {
-    dependsOn(verifyBootstrapAssets, verifyTensorfoldRuntimeAssets)
-}
 
 tasks.matching {
     (it.name.startsWith("mergeOmdroid") && it.name.endsWith("Assets")) ||
@@ -1172,23 +855,17 @@ tasks.matching {
 }
 
 tasks.matching { it.name == "check" }.configureEach {
-    dependsOn(verifyBootstrapAssets, verifyTensorfoldRuntimeAssets, verifyOmdroidRuntimeAssets)
+    dependsOn(verifyBootstrapAssets, verifyOmdroidRuntimeAssets)
 }
 
-// Product flavours split AGP's generated debug lint task into `lintOmdroidDebug` and
-// `lintTensorfoldDebug`. Provide the `:app:lintDebug` aggregate gate so CI and local
-// verification keep working unchanged across both flavours.
-// Serialize the two lintAnalyze tasks: AGP 8.7.3's GradleDetector/TomlUtilities shares a
-// non-thread-safe map across in-process workers and throws ConcurrentModificationException
-// when two flavour lintAnalyze tasks run concurrently.
+// The product flavour renames AGP's debug lint task to `lintOmdroidDebug`; keep the
+// `:app:lintDebug` gate CI and local verification call.
 afterEvaluate {
-    tasks.findByName("lintAnalyzeTensorfoldDebug")?.mustRunAfter("lintAnalyzeOmdroidDebug")
-    tasks.findByName("lintReportTensorfoldDebug")?.mustRunAfter("lintReportOmdroidDebug")
     if (tasks.findByName("lintDebug") == null) {
         tasks.register("lintDebug") {
             group = "verification"
-            description = "Runs Android Lint on all debug product flavours."
-            dependsOn(tasks.matching { it.name == "lintOmdroidDebug" || it.name == "lintTensorfoldDebug" })
+            description = "Runs Android Lint on the debug build."
+            dependsOn(tasks.matching { it.name == "lintOmdroidDebug" })
         }
     }
 }

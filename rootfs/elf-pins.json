@@ -2,8 +2,6 @@
   "format": 1,
   "comment": "Committed ELF binaries that the build never regenerates. docs/omarchy/tools/check-elf-pins.py checks these hashes in CI. The nine app/src/main/jniLibs/arm64-v8a libraries are pinned by app/src/main/assets/host-runtime.json (files[].sha256) and checked the same way; add a new committed binary here in the same commit that adds it.",
   "files": {
-    "rootfs/overlay/etc/phoshdroid/ai/bin/llama-server": "3b15521b96a2f655f09b4c75bc367c627710b89618a212e5abee1c584270f3b6",
-    "rootfs/overlay/etc/phoshdroid/ai/bin/vulkan_tf": "63f7d13249b762787210edb65ab898a484698edb86be8525718abbaba6887935",
     "rootfs/overlay/etc/phoshdroid/bin/omdroid-text-focus-cursor.so": "4990c168a57229576cd9152fb18245fb2de4284e68954966f2b057c3a9b9a8dd",
     "rootfs/overlay/etc/phoshdroid/lib-direct/libaquamarine.so.15": "9782c2a3a592b2d61434813325e12de8ae89a9e6ec67001fa0616e4357b5abf3",
     "rootfs/overlay/etc/phoshdroid/lib/libaquamarine.so.15": "23b8a849b88cdfbdcfeb9da30a7087c0cc26b812ac36236f2e1b0695fdf2a001",

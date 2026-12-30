@@ -11,7 +11,8 @@ rootfs changes. AGENTS.md records these requirements, the current module
 layout and the distinction between host tests and a bootable APK.
 
 The merge of current main preserves versionCode 37 / versionName
-0.0.37-alpha (standalone Omdroid Agent keeps versionCode 41 / 0.1.12-alpha) and both `omdroid` and `tensorfold` product flavors. This feature
+0.0.37-alpha. (It also kept a second `tensorfold` product flavor, the local-AI
+Omdroid Agent; that flavor has since been removed.) This feature
 branch does not allocate a release version. `:app:lintDebug` checks both flavors;
 `:app:test` currently exposes debug unit tests only, so stale release XML is
 not evidence of release validation.
@@ -49,24 +50,7 @@ a checkout without it has a second conditional skip. These checks do not validat
 a standalone X11 or Termux APK, nor replace physical IME checks for the latest
 X11 lifecycle port.
 
-TensorFold uses the selected guest root and separately versioned host runtime.
-It refuses an old or unconfirmed root before writing an overlay or preparing
-models. Fresh and confirmed compatible roots are supported. An old standalone
-TensorFold installation does not yet have its own migration UI; it fails closed
-with an update message. The standalone package has separate app storage, so
-the desktop launcher cannot migrate its guest. A dedicated standalone migration flow remains
-follow-up work; an incompatible standalone guest is not silently modified.
-RC3 Agent APK67 passes first-download extraction, exact image stamping,
-complete model download and native Python/TLS/Vulkan/root-broker checks on
-Android. The real engine and proxy start on Adreno 730 and return `OK` for
-a bounded synthetic completion. Startup bootstraps pip offline into a private
-Python environment, preserving Arch's externally managed system Python. The
-running proxy and its shell tool both use that environment, with pip 26.2.2
-and Git 2.56.1 verified. UI Stop succeeds and the fresh test app is removed,
-with the reference APK, fresh desktop readiness and all 634 original
-configuration hashes verified afterward.
-
-The first standalone Agent device test exposed a startup crash before its
+The first device test of the (since removed) standalone Agent flavor exposed a startup crash before its
 activity opened: the shared X11 library tried to create a context for the
 build's default desktop package. `LorieApp` now uses the installed application's
 identity, keeping each flavor's preferences private. A real application-startup

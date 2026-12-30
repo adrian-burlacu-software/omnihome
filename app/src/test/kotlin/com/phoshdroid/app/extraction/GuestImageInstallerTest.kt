@@ -80,7 +80,7 @@ class GuestImageInstallerTest {
 
     @Test
     fun `fresh install stamps the actual image and retries an interrupted extraction`() {
-        val image = GuestImage("rootfs-agent.bin", 33)
+        val image = GuestImage("rootfs-other.bin", 33)
         val extractor = AssetExtractor(RecordingLinkCreator())
         assertThrows(Exception::class.java) {
             GuestImageInstaller.installFresh(tempDir, image, { ByteArrayInputStream(byteArrayOf(1, 2, 3)) }, extractor)
@@ -88,7 +88,7 @@ class GuestImageInstallerTest {
         assertFalse(marker().exists())
         val bytes = archive("etc/hostname" to "fresh-agent")
         assertTrue(GuestImageInstaller.installFresh(tempDir, image, { ByteArrayInputStream(bytes) }, extractor))
-        assertEquals(GuestImageStamp(33, "rootfs-agent.bin", sha256(bytes)), GuestImageStamp.read(marker()))
+        assertEquals(GuestImageStamp(33, "rootfs-other.bin", sha256(bytes)), GuestImageStamp.read(marker()))
         assertEquals("fresh-agent", File(tempDir, "etc/hostname").readText())
     }
 
@@ -229,14 +229,14 @@ class GuestImageInstallerTest {
         File(tempDir, "home/omarchy/.config/chat").writeText("kept")
 
         val bytes = archive("etc/hostname" to "agent-guest")
-        val outcome = ensure(versionCode = 31, asset = "rootfs-agent.bin", bytes = bytes)
+        val outcome = ensure(versionCode = 31, asset = "rootfs-other.bin", bytes = bytes)
 
         assertTrue(outcome is GuestImageOutcome.Extracted, "flavour change must extract")
         assertEquals("agent-guest", File(tempDir, "etc/hostname").readText())
         assertEquals("kept", File(tempDir, "home/omarchy/.config/chat").readText())
         val stamp = GuestImageStamp.read(marker())!!
         assertEquals(31L, stamp.versionCode)
-        assertEquals("rootfs-agent.bin", stamp.asset)
+        assertEquals("rootfs-other.bin", stamp.asset)
         assertEquals(sha256(bytes), stamp.sha256)
     }
 

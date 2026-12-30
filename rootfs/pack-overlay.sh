@@ -24,8 +24,7 @@
 # file (so the next APK built from this tree carries it as its baseline; commit it with the release).
 # --no-record packs without touching the file, for a trial run. --version-name and --version-code are
 # labels for people and for the file name; nothing compares them. --min-app is a floor on the installed
-# app's own versionCode (0 = any). The two APK flavours keep separate versionCode lines (omdroid and
-# tensorfold), so a floor above the lower line locks that flavour out of the bundle.
+# app's own versionCode (0 = any).
 #
 # The private key is read from OMDROID_OVERLAY_SIGNING_KEY and nowhere else. It is never copied, and the
 # script refuses a key that lives inside this repository or that the committed public key does not match.

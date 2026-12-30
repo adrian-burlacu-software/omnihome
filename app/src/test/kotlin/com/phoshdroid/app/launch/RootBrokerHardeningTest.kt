@@ -1,10 +1,6 @@
 package com.phoshdroid.app.launch
 
-import com.phoshdroid.app.RootBrokerToken
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotEquals
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -22,36 +18,19 @@ class RootBrokerHardeningTest {
             .map { File(it, "rootfs/overlay/etc/phoshdroid/omdroid-rootd.py") }
             .first { it.isFile }
 
-    @Test
-    fun `writes 0600 64-hex per-session token rotates it and rejects symlinks`() {
-        val runtimeDir = File(tempDir, "omarchy-runtime").apply { mkdirs() }
-        val first = RootBrokerToken.writeFresh(runtimeDir)
-        val tokenFile = RootBrokerToken.tokenFile(runtimeDir)
-
-        assertTrue(first.matches(Regex("[0-9a-f]{64}")))
-        assertEquals(first, tokenFile.readText().trim())
-        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(tokenFile.toPath())))
-
-        val second = RootBrokerToken.writeFresh(runtimeDir)
-        assertTrue(second.matches(Regex("[0-9a-f]{64}")))
-        assertNotEquals(first, second)
-        assertEquals(second, tokenFile.readText().trim())
-
-        RootBrokerToken.clear(runtimeDir)
-        assertFalse(tokenFile.exists())
-
-        val outside = File(tempDir, "outside.txt").apply { writeText("keep") }
-        Files.createSymbolicLink(tokenFile.toPath(), outside.toPath())
-        assertThrows(IllegalStateException::class.java) {
-            RootBrokerToken.writeFresh(runtimeDir)
-        }
-        assertEquals("keep", outside.readText())
+    /** The broker's optional per-session token, written the way its `--token-file` expects. */
+    private fun writeToken(runtimeDir: File): String {
+        val token = (1..32).joinToString("") { "%02x".format((it * 37) and 0xff) }
+        val file = File(runtimeDir, "omdroid-root.token")
+        file.writeText(token + "\n")
+        Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString("rw-------"))
+        return token
     }
 
     @Test
     fun `broker enforces session token rejects missing or wrong tokens and fails closed on SO_PEERCRED errors`() {
         val runtimeDir = File(tempDir, "omarchy-runtime").apply { mkdirs() }
-        val token = RootBrokerToken.writeFresh(runtimeDir)
+        val token = writeToken(runtimeDir)
         val sockPath = File(tempDir, "broker/sock").absolutePath
 
         val pythonHarness =

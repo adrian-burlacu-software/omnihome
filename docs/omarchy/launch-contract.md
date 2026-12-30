@@ -123,15 +123,10 @@ not work under proot) and `su`/`run0`/`pkexec` cannot help, but 70 of Omarchy's 
   exactly three differences — `-0` (fake root) instead of `-i 1000:1000`, `-w /root`, and
   `/usr/bin/python3 /etc/phoshdroid/omdroid-rootd.py` as the program. Same rootfs, same binds,
   same `--kill-on-exit`, so both proots see `<prefix>/tmp` as `/tmp`. It stops with the session.
-  The headless agent session (`ai/omdroid-ai.sh`) gets the same broker, started the same way
-  before its guest: its command differs from the headless command by the same three things, its
-  environment is the headless session's, and it stops when that session stops, is replaced or
-  ends on its own.
 - **Start**: Desktop sessions defer starting the fake-root broker until the first
   `sudo` / `fakeroot` request touches `<prefix>/tmp/omdroid-root/wake` (watched while
   `<prefix>/tmp/omdroid-root/watcher` is present), pass `--idle-timeout 300`, and
-  reclaim an idle broker on `onTrimMemory` / `onLowMemory`; headless Agent sessions
-  continue to start the broker eagerly before the guest.
+  reclaim an idle broker on `onTrimMemory` / `onLowMemory`.
   Logs: `session: root-broker started`, `session: root-broker deferred (starts on demand)`,
   and `session: root-broker exited <code>` under logcat tag
   `ProotService`; the broker's own output is mirrored to `<prefix>/tmp/root-broker.log`.
@@ -143,9 +138,8 @@ not work under proot) and `su`/`run0`/`pkexec` cannot help, but 70 of Omarchy's 
   host removes a leftover socket before every session (`SessionPrep`, the log stays); a broker
   that is told to end removes its own socket while the path is still its own, and a new broker
   unlinks the path before it binds. Peers other than the app's own uid are refused.
-- **Guest**: `/etc/phoshdroid/sudo` is linked to `/usr/local/bin/sudo` at image time (both image
-  variants), and again every session by `start.sh` (desktop) or `ai/omdroid-ai.sh` (agent) so an
-  updated install picks it up. It sends argv, cwd, a whitelisted
+- **Guest**: `/etc/phoshdroid/sudo` is linked to `/usr/local/bin/sudo` at image time, and again
+  every session by `start.sh` so an updated install picks it up. It sends argv, cwd, a whitelisted
   environment and either the caller's terminal (a pty, so Ctrl+C/Z and window size behave) or
   plain pipes with stdin streamed. It never asks for a password.
 - **Two more clients of the same broker** (same socket, same request format, so nothing above
@@ -160,13 +154,6 @@ not work under proot) and `su`/`run0`/`pkexec` cannot help, but 70 of Omarchy's 
   private storage, so `sudo` grants no privilege it did not already have. `systemctl` still does
   not work (there is no systemd in this guest).
 
-The headless Agent prepares `~/.local/share/omdroid/python` with `python3 -m venv`
-on first startup. The bundled ensurepip wheel supplies pip without network access;
-Arch system Python stays externally managed. The Agent exports that environment
-as `VIRTUAL_ENV` and puts its executables first on `PATH`, so the proxy and its
-unprivileged shell tools share the same package installation. Later starts reuse
-a working environment or retry an incomplete one. Bootstrap errors are retained
-in `~/.local/state/omdroid/python-bootstrap.log` and do not block inference.
 
 ## 8. Docking (monitor, keyboard, mouse)
 
@@ -511,7 +498,7 @@ and volume controls find nothing; Android's own settings manage them.
 
 ## 14. Guest DNS and time zone (host -> guest)
 
-Before starting the broker or guest (desktop or headless agent), `ProotService`
+Before starting the broker or guest, `ProotService`
 starts `GuestEnvironmentSync`, which synchronizes both `/etc/resolv.conf` (via
 `GuestResolver.syncFile`) and `/etc/localtime` (via `GuestTimezone.sync`) and
 keeps them updated while the session runs:
@@ -888,32 +875,20 @@ Markwon 4.6.2, Preference 1.2.1 and JUnit 4.13.2 remain current in their upstrea
 release lines. The empty `listenablefuture` artifact prevents duplicate classes
 and is intentionally retained with the current Android Guava variant.
 
-### Agent integration after the package upgrade
+### First extraction and migration gates
 
-Both image variants prepare the same signed package cohort. The standalone
-Agent image then removes desktop programs while retaining the graphics cohort
-manifest, target identity and only that package's descriptor for host
-compatibility checks. Its archive verifier accepts both supported tar member
-layouts. The desktop and Agent APKs retain their separate image assets and
-upstream release versions.
-
-Model downloads, deletion and staging cleanup use the selected, confirmed root.
-Before the first model download on a fresh install, the foreground download
-worker extracts and validates the flavor's guest image. Both launchers use the
-same initialization gate, so extraction excludes another extraction, model
-writer, migration or reset. Interrupted first extractions can retry; an already
-extracted incompatible or unconfirmed root still requires explicit migration.
-An active model-file operation prevents migration or reset; an update or reset
-rejects new model writers. A failed operation releases its access gate. Session
-switching keeps upstream's generation checks, with live child tracking and a
-bounded stop before copying or deleting roots. Existing standalone Agent roots
-still fail closed when incompatible; this change does not add a standalone
-migration UI. Full image and device validation remain required for release.
+First extraction runs under the launcher's initialization gate, so it excludes
+another extraction, migration or reset. Interrupted first
+extractions can retry; an already extracted incompatible or unconfirmed root
+still requires explicit migration. A failed operation releases its access gate.
+Session switching keeps upstream's generation checks, with live child tracking
+and a bounded stop before copying or deleting roots. Full image and device
+validation remain required for release.
 
 ### First-image stamps and staged updates
 
 A successful first extraction writes `.extraction_complete` with the running
-version code, flavor asset name and SHA-256 of the full compressed image. The
+version code, asset name and SHA-256 of the full compressed image. The
 fresh-install entry refuses any existing completion marker before opening an
 asset; an old bare marker is still an installed root. `GuestRuntimeAccess`
 checks the selected signed cohort before permitting writes. A changed APK or
@@ -922,55 +897,19 @@ guests use the signed staged-copy transaction, and compatible guests retain
 managed desktop/overlay updates. The legacy prefix is also preserved; host
 runtime images are extracted only into new versioned staging directories.
 Interrupted first extraction has no marker and remains retryable under the
-same mutation gate used by model downloads and reset.
-## 17. Agent engine backend (host -> guest)
+same mutation gate used by migration and reset.
 
-`~/.config/omdroid/ai-engine` selects the agent session's engine (`docs/omarchy/llamacpp-backend.md`).
+## 17. (retired)
 
-- `TensorFoldActivity` writes it atomically under `GuestRuntimeAccess.withWritableRoot` in the selected,
-  confirmed guest before `ProotService.startHeadless` for a `backend: "llamacpp"` catalogue
-  entry, and deletes it for a TensorFold entry. A missing file means `vulkan_tf serve` on 8080, exactly as before the
-  file existed.
-- `ai/omdroid-ai.sh` reads it line by line and never sources it:
-  - `backend=llamacpp`;
-  - `port=<n>`, the explicit TCP fallback port (`OMDROID_AI_ENGINE_TRANSPORT=tcp`);
-  - `env=GGML_MOE_<KEY>=<value>` (only `GGML_MOE_*` keys are exported);
-  - `arg=<one llama-server argument>`, in order.
-- The guest refuses to start when:
-  - the page size is not 4096;
-  - the arguments lack `-lm mmap -nr`;
-  - the `-m` file is missing;
-  - (`unix` transport, the default) `--host` is not an absolute socket path, or a `--port` argument is present.
-- Transport: `--host <path>` is the engine socket and the proxy is started with `--engine unix:<path>`;
-  `port=<n>` is only the explicit desktop fallback (`OMDROID_AI_ENGINE_TRANSPORT=tcp`, which rewrites the launch to
-  `--host 127.0.0.1 --port <n>`). The proxy also listens on `$XDG_RUNTIME_DIR/omdroid-proxy.sock` (default
-  `/run/user/1000/omdroid-proxy.sock`) because loopback TCP to a guest listener hangs on the phone
-  ([llamacpp-unix-socket.md](llamacpp-unix-socket.md)).
-- Readiness for this backend is the proxy's `GET http://127.0.0.1:8081/api/status == 200` (bounded at 300 s); the app
-  cannot poll a unix socket with `HttpURLConnection`, so the proxy is the engine signal. It answers 200 when the
-  engine's `/v1/models` does **and** the prefix warm-up has finished, 503 while the model loads, and 200 with
-  `engine_state: cold` after the idle release described in `docs/omarchy/llamacpp-backend.md` ("Warm engine") — the
-  chat is usable then, and the next message relaunches the engine. The proxy on 8081 is probed as before.
-- The format is pinned by `docs/omarchy/tools/fixtures/ai-engine.golden`, rendered by `LlamaServerLaunchTest` and
-  consumed by `test_llamacpp_backend.py`.
-- The guest adds one argument the host does not write: `--slot-save-path ~/.cache/omdroid/engine-kv/`, where the
-  proxy keeps the KV state of the agent system prefix and of the idle conversation between starts
-  (`docs/omarchy/llamacpp-backend.md`, "Prefix state on disk" and "Conversation state on disk"). A launch file that
-  names its own `--slot-save-path` is used as written. The directory is guest data the host never reads; removing it
-  costs one prefill on the next start and nothing else. `OMDROID_AI_CONVERSATION_IDLE_S` (whole seconds, `0` for never)
-  overrides how long the engine must be quiet before the conversation is written.
-- The Agent APK carries a baked prefix state (its asset `guest-prefix-seed/`, installed as
-  `~/.cache/omdroid/engine-kv-seed/<catalogue path>/` once per seed version) so the FIRST engine start of an
-  install loads the system prompt instead of prefilling it. The guest links it into the state directory only when
-  the key it computes matches the seed manifest; any mismatch, and every other APK, prefills as before
-  (`docs/omarchy/llamacpp-backend.md`, "The baked prefix seed").
+This section specified the local-AI engine backend of the former Agent APK. That
+feature has been removed; the number is kept so references to later sections stay valid.
 
 ## 18. Guest-script overlay source (host -> guest)
 
 `/etc/phoshdroid/**` is written by the host at every cold start (`GuestOverlay.sync`, section 16) from one of two
 sources, whichever resolves: the APK's assets, or a **signed overlay bundle** the app downloaded and verified
 earlier ([overlay-ota.md](overlay-ota.md)). Overlays are ordered by a **generation** number alone (never by
-`versionCode`, which differs between the two APK flavours); the bundle is used only while its generation is above
+`versionCode`); the bundle is used only while its generation is above
 the generation the APK carries, so the guest can rely on:
 
 - the tree is complete and has the same layout either way; the guest cannot tell which source wrote it except

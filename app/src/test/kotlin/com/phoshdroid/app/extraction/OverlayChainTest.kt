@@ -94,7 +94,7 @@ class OverlayChainTest {
     @Test
     fun `legacy and foreign markers never trigger in-place extraction`() {
         val asset = baseTar("etc/hostname" to "replacement")
-        for (contents in listOf("", "legacy", "versionCode=35\nasset=rootfs-agent.bin\n",
+        for (contents in listOf("", "legacy", "versionCode=35\nasset=rootfs-other.bin\n",
                 "versionCode=35\nasset=rootfs.bin\nsha256=${"0".repeat(64)}\n")) {
             marker().writeText(contents)
             val calls = mutableListOf<Long>()

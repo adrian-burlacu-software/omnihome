@@ -323,8 +323,7 @@ class OverlayApplier internal constructor(private val extractor: AssetExtractor)
 /**
  * The rollback copies [OverlayApplier] leaves at `<tree>/.omdroid/backup/<versionCode>/`.
  *
- * The launchers prune once a session is up (the desktop's ready marker, the
- * engine answering in TensorFold mode), keeping only the newest applied overlay's
+ * The launcher prunes once a session is up (the desktop's ready marker), keeping only the newest applied overlay's
  * directory ([newestApplied]): a session that came up proves the older ones are
  * not needed, and the newest is the one release a restore would go back to.
  */

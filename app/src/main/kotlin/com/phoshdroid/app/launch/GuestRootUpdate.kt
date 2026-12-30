@@ -1,6 +1,5 @@
 package com.phoshdroid.app.launch
 
-import com.phoshdroid.app.storage.AgentStorageLayout
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -201,9 +200,9 @@ class GuestRootUpdate(
         // Copied backing links need the same canonical host prefix PRoot uses.
         // The destination does not exist yet; canonicalize its existing parent.
         val to = File(destination.parentFile!!.canonicalFile, destination.name).toPath()
-        // Runtime mounts, sockets, and externalized agent storage (models, chats/prefs)
-        // are omitted from clones and recreated/bound by session setup. All other home,
-        // config, package metadata, user applications and durable .l2s data copy.
+        // Runtime mounts and sockets are omitted from clones and recreated by
+        // session setup. All other home, config, package metadata, user
+        // applications and durable .l2s data copy.
         fun copyDirectoryAttributes(path: Path, out: Path) {
             Files.setLastModifiedTime(out, Files.getLastModifiedTime(path, NOFOLLOW_LINKS))
             // The POSIX permission view omits sticky, setgid and setuid bits.
@@ -308,10 +307,6 @@ class GuestRootUpdate(
         if (!Files.isDirectory(path, NOFOLLOW_LINKS)) return false
         val relative = root.relativize(path).toString()
         if (relative in RUNTIME_DIRECTORIES) return true
-        // Externalized agent storage (models weights and chats/UI prefs) lives in
-        // app-private filesDir outside the rootfs. Never clone legacy copies or
-        // mount-point contents into a new rootfs; keep only the empty directory.
-        if (relative in EXTERNALIZED_AGENT_DIRECTORIES) return true
         // PRoot creates mode-000 placeholders for these Android storage binds.
         // A readable directory with either name may contain real guest files;
         // preserve it normally, and never follow a symlink as a mount point.
@@ -326,10 +321,5 @@ class GuestRootUpdate(
     companion object {
         private val RUNTIME_DIRECTORIES = setOf("dev", "proc", "sys", "run", "tmp")
         private val ANDROID_STORAGE_PLACEHOLDERS = setOf("sdcard", "home/omarchy/Phone")
-        val EXTERNALIZED_AGENT_DIRECTORIES =
-            setOf(
-                AgentStorageLayout.ROOTFS_MODELS_RELATIVE,
-                AgentStorageLayout.ROOTFS_AGENT_STATE_RELATIVE,
-            )
     }
 }

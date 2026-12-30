@@ -28,7 +28,7 @@ data class UpdateChoice(
  * Which release asset updates this install, all pure.
  *
  * Release APKs are named `<flavor>-<versionName>-<versionCode>.apk`, for example
- * `omnihome-0.1.0-38.apk` or `omnihome-agent-0.1.0-42.apk`, each with a
+ * `omnihome-0.3.19-alpha-76.apk`, each with a
  * `<same name>.sha256` next to it. The versionCode is in the name, so the updater never downloads
  * a 1 GB APK only to find it is not newer. Only a strictly higher versionCode for the same flavor
  * is an update: no downgrades, no cross-flavor installs, and drafts are ignored.

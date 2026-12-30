@@ -192,6 +192,11 @@ elif [ -f "$omnihome_mpv_conf" ] && head -1 "$omnihome_mpv_conf" | grep -qxF "$o
     rm -f "$omnihome_mpv_conf"
 fi
 
+# Omnihome 0.3.19 removed the local AI; the overlay sync never deletes, so drop the old tree here.
+if [ -d /etc/phoshdroid/ai ]; then rm -rf /etc/phoshdroid/ai || true; fi
+# Its engine caches (the prefix KV state alone was ~290 MB) went with it.
+rm -rf "$HOME"/.cache/omdroid/engine-kv* 2>/dev/null || true
+
 # Fake root: chmod once because APK overlay sync only marks .sh and .py files
 # executable, and sudo/fakeroot/yay have no suffix.
 chmod 755 /etc/phoshdroid/sudo /etc/phoshdroid/fakeroot /etc/phoshdroid/yay

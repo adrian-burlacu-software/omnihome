@@ -39,7 +39,7 @@ What each number means, and what it must never be used for:
 | --- | --- |
 | `generation` | **The only number that orders overlays.** A required integer >= 1, raised by one for every published bundle, given to the packer explicitly (`--generation`), never derived from git or a clock |
 | `minAppVersionCode` | A pure floor on the **installed app's own `versionCode`**: an app below it refuses the bundle. It says nothing about which overlay is newer |
-| `versionName`, `versionCode` | Labels for people and for the bundle's file name. No decision compares them. The two APK flavours keep unrelated `versionCode` lines (omdroid 37, tensorfold 107 at the time of writing), which is exactly why they cannot order anything |
+| `versionName`, `versionCode` | Labels for people and for the bundle's file name. No decision compares them |
 
 `bundle` must equal `overlay-<versionName>-<versionCode>.tar.zst`; `versionName` is `[0-9A-Za-z][0-9A-Za-z._+-]{0,63}`;
 `sha256` and `size` describe the whole `.tar.zst`. Unknown keys are ignored. **Schema choice: v2, strict.** The first
@@ -180,8 +180,7 @@ rootfs/pack-overlay.sh --generation 7 --version-name 0.1.23 --version-code 123 -
 
 `--generation` is required and must be above the tree's `rootfs/overlay/GENERATION`, which the packer then raises to
 it (`--no-record` packs without touching the file, for a trial). Commit the file with the release. `--version-name`/`--version-code` are labels. `--min-app` is the floor on the
-installed app's `versionCode`: `0` for any app, and a value above 37 locks the omdroid flavour out, above 107 the
-tensorfold one too. The packer runs `:app:syncGuestOverlay`, so the bundle is exactly what an APK
+installed app's `versionCode`: `0` for any app. The packer runs `:app:syncGuestOverlay`, so the bundle is exactly what an APK
 built from the same tree carries. Rebuilding unchanged inputs gives a byte-identical bundle and `overlay.json`
 (the signature differs: ECDSA is randomised). Upload the bundle, then `overlay.json.sig`, then `overlay.json`
 (`gh release upload overlay-ota ... --clobber`); a client that fetches between the last two sees a manifest that
@@ -189,10 +188,7 @@ does not match its signature, refuses it and tries again later.
 
 ## Limits
 
-- `minAppVersionCode` is one number against two unrelated `versionCode` lines (omdroid 37, tensorfold 107). It is
-  only meaningful as `0`, or as a floor valid for both lines, or when a bundle is published for one flavour's users.
-  A per-flavour floor would need a schema change.
 - Ordering is by `generation` only, so two different bundles must never share one: the app calls the second "up to date".
 - A bundle never deletes a file; a script removed upstream stays in the guest, as with the APK overlay.
-- Binaries in the overlay (`ai/bin/*`, `lib/*.so`) can depend on the guest's package cohort
+- Binaries in the overlay (`lib/*.so`) can depend on the guest's package cohort
   (`GuestRuntimeCompatibility`). Use `--min-app` for such a bundle; the app does not check the cohort itself.
