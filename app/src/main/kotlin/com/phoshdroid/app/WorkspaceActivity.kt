@@ -18,6 +18,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckBox
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.LinearLayout
@@ -85,9 +86,24 @@ class WorkspaceActivity : AppCompatActivity() {
             startActivity(target(this, TensorFoldActivity::class.java))
         }
         row("Games", "Play Vector Run or a Linux game") { WorkspaceRouting.desktop(this, games = true) }
-        val status = text("Desktop controller", 14f, green).apply { setPadding(8.dp, 6.dp, 0, 0) }
+        val status = text("Controller", 14f, green).apply { setPadding(8.dp, 6.dp, 0, 0) }
         column.addView(status)
         watchControllers(status)
+        if (packageName == "com.phoshdroid.home") {
+            column.addView(CheckBox(this).apply {
+                text = "Steam Input (experimental)"
+                setTextColor(Color.WHITE)
+                minHeight = 48.dp
+                buttonTintList = ColorStateList.valueOf(green)
+                isChecked = DesktopController.steamInput
+                setOnCheckedChangeListener { _, checked -> DesktopController.steamInput = checked }
+            })
+            column.addView(text("Enable before launching or restart the game. Uses one paired pad in Steam " +
+                "game windows. Turn off to use the keyboard layout below.", 12f, grey).apply {
+                setPadding(8.dp, 0, 0, 8.dp)
+            })
+            column.addView(text("Keyboard and mouse layout", 14f, green).apply { setPadding(8.dp, 0, 0, 0) })
+        }
         val help = text("", 12f, grey).apply { setPadding(8.dp, 0, 0, 8.dp) }
         val layouts = RadioGroup(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (layout in ControllerLayout.entries) {
@@ -139,9 +155,9 @@ class WorkspaceActivity : AppCompatActivity() {
                     manager.getInputDevice(id).isPhysicalController()
                 }
                 status.text = when (connected) {
-                    0 -> "Desktop controller · Disconnected"
-                    1 -> "Desktop controller · Connected"
-                    else -> "Desktop controllers · Connected ($connected)"
+                    0 -> "Controller · Disconnected"
+                    1 -> "Controller · Connected"
+                    else -> "Controllers · Connected ($connected)"
                 }
             }
 

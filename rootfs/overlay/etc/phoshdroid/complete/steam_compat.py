@@ -8,6 +8,7 @@ import tempfile
 
 import steam_arm64
 import steam_library
+import steam_pad
 import steam_proton
 
 RUNTIME = Path("/run/user/1000")
@@ -68,9 +69,10 @@ def prepare(tool, args, env, mode):
             or tool != root / "compatibilitytools.d" / steam_proton.TOOL
             or not steam_proton.ready(tool) or not private_display(env)):
         return args, env, None, None
-    standard = args, env, None, "standard"
     if appid == WITCHER_ID and "OMDROID_3D_TEST" in env:
         return args, env, None, "option"
+    env = steam_pad.game(env)
+    standard = args, env, None, "standard"
     if mode == "standard" or env.get("OMDROID_GPU") != "kgsl" or env.get("PROTON_USE_WINED3D") == "1":
         return standard
     exe = None
@@ -105,8 +107,10 @@ def prepare(tool, args, env, mode):
         return args, launch, None, "compat"
     # This game's startup blocked on Wine's interface query on Android.
     # Do not disable that driver for other games or override a custom DLL list.
-    if launch.get("WINEDLLOVERRIDES") == "winebus.sys,wineusb.sys,winebth.sys=d":
-        launch["WINEDLLOVERRIDES"] = "winebus.sys,wineusb.sys,winebth.sys,nsiproxy.sys=d"
+    overrides = launch.get("WINEDLLOVERRIDES")
+    if (overrides == "winebus.sys,wineusb.sys,winebth.sys=d" or
+            (launch.get("OMDROID_STEAM_PAD") == "game" and overrides == "wineusb.sys,winebth.sys=d")):
+        launch["WINEDLLOVERRIDES"] = overrides.removesuffix("=d") + ",nsiproxy.sys=d"
     launch.setdefault("VKD3D_FRAME_RATE", "60")
     launch.setdefault("VKD3D_SHADER_CACHE_PATH", str(Path.home() / ".cache"))
     return [*args[:-1], str(exe)], launch, exe.parent, "profile"

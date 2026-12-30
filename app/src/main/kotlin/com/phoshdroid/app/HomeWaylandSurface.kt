@@ -107,11 +107,12 @@ internal class HomeWaylandSurface(
         contentDescription = if (game) "Steam game window" else "Linux application window"
     }
 
-    fun show(next: XdgToplevel?) {
+    fun show(next: XdgToplevel?, pad: SteamPad? = null) {
         if (next === active) return
         if (game) mode = GameInputMode.HIDDEN
         releaseInput()
         gameInput?.focus(null)
+        gameInput?.steamPad = pad
         active?.let { previous ->
             val srv = previous.client.server
             synchronized(srv) {

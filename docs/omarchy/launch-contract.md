@@ -401,7 +401,7 @@ guest home as existing windows, Desktop, Agent and Terminal. A reset must
 wait for the last client to exit. The desktop remains available from Home and
 from each eligible app’s long-press menu.
 
-### Steam game documents in Home Preview 11.13
+### Steam game documents in Home Preview 11.16
 
 Each managed game uses a private `omdroid://window` document with one
 encoded `steam:<appid>` segment. Pinned tiles and the Library use the same
@@ -463,6 +463,40 @@ installed tool and bounded profile before applying any per-game fix.
 The wrapper never selects a compatibility tool or changes Steam properties.
 Powder uses the reviewed Box64 installer, its own file lock and its
 existing working directory.
+
+#### Optional Steam controller
+
+Home creates `steam-pad` before launching the client only when the user
+has selected Steam Input for a new Steam game document. The path is relative
+to that document's private runtime, bound at `/run/user/1000`. The Android
+writer holds the original descriptor for the life of the task. It starts
+neutral and releases the state on focus loss, device removal and shutdown.
+No controller file is needed by the keyboard and mouse layouts.
+
+The guest creates `steam-pad-out` at each client startup for Steam's virtual
+Xbox output. Both files are 32-byte little-endian snapshots.
+
+| Offset | Field |
+| --- | --- |
+| 0 | Four bytes `OPD1` |
+| 4 | Unsigned 32-bit sequence, initially 2 |
+| 8 | Unsigned 32-bit XInput button mask, Guide at bit 10 |
+| 12 | Four signed 16-bit axes LX, LY, RX, RY from −32767 to 32767, positive Y down |
+| 20 | Unsigned 16-bit LT and RT, each 0 through 255 |
+| 24 | Unsigned 32-bit output active flag, always 0 in the Android record |
+| 28 | Unsigned 32-bit copy of the sequence |
+
+Each file has a single writer. It marks the leading sequence odd before
+updating, writes the next even sequence at the end and commits it at the
+front. Readers keep the last good state across incomplete updates.
+Steam reads the Android snapshot via SDL3. Winebus reads the output while
+Steam owns a virtual gamepad, otherwise the Android snapshot. The client
+and managed GE-Proton tool verify their separate ARM64 libraries before use.
+Empty `steam-pad-ready` and `steam-pad-wine` files report successful SDL
+attachment in Steam and Wine respectively. They carry no commands.
+The game supervisor and the command-line arguments are unchanged.
+
+#### Game progress
 
 The guest atomically replaces `steam-contained` in the private runtime with
 one of the setup phases above or `starting`, `waiting`, `standard`, `compat`, `profile`, `option`,
@@ -546,8 +580,8 @@ a controller paired in Android. The layout starts off and lasts for the Android
 process. Both the X11 window and filtered key path use the same mapping while
 Desktop has focus. Changing layouts, leaving Desktop or losing focus releases
 all keys and mouse buttons and stops the pointer. Disconnecting a controller
-releases its controls. Games receive keyboard and mouse events. Games requiring
-Steam Input or a physical gamepad need a separate input path.
+releases its controls. The optional Steam Input checkbox takes precedence over
+these layouts only for a Steam game document opened with controller support.
 
 * **Arrows** maps the left stick and D-pad to arrows, A to Enter, B to Escape,
   X to Space and Start to P.

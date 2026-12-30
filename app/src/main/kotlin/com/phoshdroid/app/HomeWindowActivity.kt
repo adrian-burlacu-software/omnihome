@@ -265,7 +265,7 @@ class HomeWindowActivity : AppCompatActivity() {
                     drawn = false
                     visible = state.active
                     loading.visibility = View.VISIBLE
-                    surface.show(visible)
+                    surface.show(visible, state.steamPad)
                 }
                 val choosing = !session.started && media != null
                 val prompt = state.gePrompt?.takeUnless { state.closing }
@@ -344,7 +344,9 @@ class HomeWindowActivity : AppCompatActivity() {
             backToLaunch?.let { actions += "Back to launch" to it }
             val mode = if (surface.apexActive) "Apex SR 2" else "Standard scaling"
             actions += "Graphics · 720p · $mode" to { graphics(appId) }
-            actions += "Controller · ${DesktopController.layout.label}" to {
+            val controller = SteamPad.label(intent.data?.lastPathSegment.orEmpty(), DesktopController.steamInput,
+                state.steamPad, DesktopController.layout)
+            actions += "Controller · $controller" to {
                 startActivity(Intent(this, WorkspaceActivity::class.java)
                     .setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }

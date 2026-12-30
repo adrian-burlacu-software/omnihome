@@ -16,6 +16,7 @@ import steam_arm64 as steam
 import steam_compat as compat
 import steam_contained as game
 import steam_proton as ge
+import steam_pad as pad
 
 
 class SteamCompatibility(unittest.TestCase):
@@ -66,6 +67,25 @@ class SteamCompatibility(unittest.TestCase):
         self.assertEqual(exe, str(self.tool / "runtime/proton"))
         self.assertEqual(exe, argv[0])
         return argv[1:], forwarded, cd.call_args.args[0] if cd.called else None
+
+    def test_witcher_pad_keeps_the_dx12_profile_and_disables_only_unneeded_probes(self):
+        self.stack.enter_context(patch.object(pad, "RUNTIME", self.runtime))
+        (self.runtime / "steam-pad").write_bytes(pad.NEUTRAL)
+        env = self.env.copy()
+        pad.client(env, "292030")
+        self.assertEqual(env["OMDROID_STEAM_PAD"], "steam")
+        argv, target, cwd = self.call(env)
+        self.assertEqual(argv, [self.args[0], str(self.exe)])
+        self.assertEqual(cwd, self.exe.parent)
+        self.assertEqual(target["WINEDLLOVERRIDES"], "wineusb.sys,winebth.sys,nsiproxy.sys=d")
+        self.assertEqual(target["LD_PRELOAD"], f"{compat.READER}:{pad.WINE}:" + self.env["LD_PRELOAD"])
+        self.assertEqual(target["OMDROID_STEAM_PAD"], "game")
+        self.assertEqual(target["VKD3D_FRAME_RATE"], "60")
+        self.assertEqual(target["PROTON_ENABLE_WAYLAND"], "1")
+        for change in ({"OMDROID_3D_TEST": "prior"}, {"DISPLAY": ":9"}, {"WINEDLLOVERRIDES": "custom"}):
+            _, result, _ = self.call(dict(env, **change))
+            self.assertNotIn(str(pad.WINE), result["LD_PRELOAD"])
+            self.assertNotIn("PROTON_PREFER_SDL", result)
 
     def test_repeat_launch_only_changes_the_matching_steam_command(self):
         previous = dict(self.env)

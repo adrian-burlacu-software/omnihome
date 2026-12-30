@@ -1,6 +1,6 @@
 # Steam in Omdroid Home
 
-## Home Preview 11.13
+## Home Preview 11.16
 
 **Games → Steam Library** opens the native Android library. Long-press the
 banner and choose **Pin to Home** for a one-tap shortcut. Installed Steam
@@ -253,21 +253,44 @@ the Steam directory. To retry from a terminal in an active Desktop session run
 
 ## Playing with a paired controller
 
-Pair the controller in Android. Home recognizes physical devices that report
-either gamepad or joystick capability, including D-pad events from the same pad.
-Tap the game with two fingers and choose **Controller**. The menu shows the
-current mapping. **Off** means Home is ignoring gamepad input even if the pad
-is connected. You can also open **Home → Games → Controller**.
+Pair the controller in Android and open **Home → Games → Controller**.
+**Connected** means Android sees a physical gamepad or joystick. A paired pad
+can still be idle in Home. Both the Steam Input checkbox and the keyboard
+layout start off and last until Home's process exits.
 
-Check for **Connected**, choose a layout and press Back to return.
-**Arrows** suits menu navigation and
-games with arrow keys. **WASD** maps the left stick to movement, the right
-stick to mouse movement, the triggers to mouse clicks, A to Space, B to
-Escape and Start to Enter. Rebind the game controls if needed. Return to the game window or Desktop to play. The right stick controls a bounded pointer in game windows. Switching apps releases held buttons. The layout resets
-when the Home process exits. Select **Off** to stop mapping immediately.
+### Steam Input (experimental)
 
-Games must accept keyboard and mouse input. The mapping does not expose
-a virtual Xbox controller, vibration or native Steam Input.
+1. Check **Steam Input** before launching a Steam game from Home. If the game
+   is already open, quit normally and launch again. Resuming a task keeps its
+   original controller connection.
+2. For The Witcher 3, use the **Automatic** profile and Omdroid GE-Proton
+   ARM64. Home presents one Xbox 360 pad to Steam. Your Steam settings
+   determine which layout is used. The bridge supports both analogue sticks,
+   both analogue triggers, the D-pad, face and shoulder buttons, stick clicks,
+   Start and Select. It does not configure Steam preferences or vibration.
+3. Tap the game with two fingers. **Steam + Wine attached** means both libraries
+   opened a virtual pad. It does not confirm a particular Steam layout or
+   that the game responded. **Wine pad attached** alone can still provide
+   direct Xbox controls. The game gets Steam's virtual Xbox output when
+   available and the original controller state otherwise.
+4. If the game stalls or needs keyboard input, uncheck **Steam Input** and
+   select **WASD**. This switches input immediately in a running game. Quit
+   and relaunch with the checkbox off to restore the original Wine startup
+   settings too.
+
+The game side targets Home's managed GE-Proton launcher. Other compatibility
+tools, custom launchers and native Linux games can have different input paths.
+The Steam checkbox has no effect on Desktop, The Powder Toy or non-game tasks.
+Leaving a game or disconnecting the controller releases all held controls.
+
+### Keyboard and mouse layouts
+
+With Steam Input unchecked, **Arrows** suits menu navigation and games with
+arrow keys. **WASD** maps the left stick to movement, the right stick to a
+bounded mouse pointer, the triggers to mouse clicks, A to Space, B to Escape
+and Start to Enter. Rebind controls in the game if needed. Select **Off** to
+stop sending mapped keys. You can also open **Controller** from the two-finger
+game menu, then press Back to return.
 
 ## Optional ARM64 tool for Windows games
 
@@ -292,8 +315,8 @@ the tool in the guest, and publishes it under
 other tools, account settings, saves and prefixes alone. The compatibility tool
 launches the bundled Wine and FEX through GE-Proton in the existing ARM64 guest.
 It uses wineserver synchronization and disables Wine's hardware device probes
-by default. Use Omdroid's keyboard and mouse controller mapping for games that
-accept those controls. Software graphics defaults to WineD3D. The Adreno
+by default. The experimental Steam Input path enables Winebus with an SDL
+controller for matching game launches. Software graphics defaults to WineD3D. The Adreno
 profile leaves DXVK available. This tool is experimental. An authenticated
 session, per-game compatibility and GPU rendering need separate verification.
 

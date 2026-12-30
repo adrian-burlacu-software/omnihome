@@ -17,6 +17,11 @@ private fun Int.hasSource(mask: Int) = this and mask == mask
 internal fun Int.isControllerSource() =
     hasSource(InputDevice.SOURCE_GAMEPAD) || hasSource(InputDevice.SOURCE_JOYSTICK)
 
+// Android may send dedicated buttons as keyboard input on a composite pad.
+internal fun Int.isControllerKeySource(code: Int) =
+    isControllerSource() || hasSource(InputDevice.SOURCE_DPAD) ||
+        (hasSource(InputDevice.SOURCE_KEYBOARD) && code in KeyEvent.KEYCODE_BUTTON_A..KeyEvent.KEYCODE_BUTTON_MODE)
+
 internal fun isPhysicalController(sources: Int, isVirtual: Boolean) =
     !isVirtual && sources.isControllerSource()
 
@@ -63,12 +68,7 @@ internal enum class ControllerLayout(val label: String) {
     OFF("Off"), ARROWS("Arrows"), WASD("WASD");
 
     fun button(source: Int, controllerDevice: Boolean, code: Int): Int? {
-        if (this == OFF || !controllerDevice) return null
-        // Some controllers use SOURCE_DPAD for the hat and SOURCE_KEYBOARD
-        // for dedicated pad buttons. Leave ordinary keyboard arrows alone.
-        val padButton = source.hasSource(InputDevice.SOURCE_KEYBOARD) &&
-            code in KeyEvent.KEYCODE_BUTTON_A..KeyEvent.KEYCODE_BUTTON_MODE
-        if (!source.isControllerSource() && !source.hasSource(InputDevice.SOURCE_DPAD) && !padButton) return null
+        if (this == OFF || !controllerDevice || !source.isControllerKeySource(code)) return null
         return when (code) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> code
@@ -142,6 +142,9 @@ internal class StickPointer {
 
 /** Session-only opt-in. Never intercept a keyboard, a mouse, or events in another activity. */
 internal object DesktopController {
+    // Steam game windows alone can override the shared keyboard and mouse layout.
+    var steamInput = false
+
     var layout = ControllerLayout.OFF
         set(value) {
             if (field != value) active?.release()

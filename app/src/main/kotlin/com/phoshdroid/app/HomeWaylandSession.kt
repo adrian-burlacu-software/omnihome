@@ -35,6 +35,7 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
         val gePrompt: SteamWindow.GePrompt? = null,
         val geReplyFailed: Boolean = false,
         val closing: Boolean = false,
+        val steamPad: SteamPad? = null,
     )
 
     val state = MutableStateFlow(State())
@@ -65,7 +66,8 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
         if (started) return
         started = true
         val game = SteamWindow.appId(id) != null
-        state.value = State(preparing = true, phase = if (game) SteamWindow.Phase.STARTING else null)
+        val pad = SteamPad.forLaunch(id, DesktopController.steamInput)
+        state.value = State(preparing = true, phase = if (game) SteamWindow.Phase.STARTING else null, steamPad = pad)
         val attempt = HomeWindowTasks.live.start(id, taskId)
         owner = attempt
         viewModelScope.launch {
@@ -73,6 +75,7 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
                 val handle = HomeWindowService.open(
                     app, id, { socket ->
                         if (game) gameDirectory = socket.parentFile
+                        pad?.prepare(checkNotNull(socket.parentFile), viewModelScope)
                         bind(socket, app.cacheDir, output, game)
                     }, { if (owner === attempt) exited(it) }, input, { presented },
                 )
@@ -111,8 +114,12 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
     // The outer compositor can draw black long before Steam creates a game.
     // A prompt must be operable even if a game has never been visible.
     private suspend fun watchGame(directory: File, id: String) {
+        val pad = state.value.steamPad
         while (!stopped && gameDirectory === directory) {
-            val next = withContext(Dispatchers.IO) { SteamWindow.read(directory, id) }
+            val next = withContext(Dispatchers.IO) {
+                pad?.refresh(directory)
+                SteamWindow.read(directory, id)
+            }
             if (stopped || gameDirectory !== directory) return
             if (next != null && next != state.value.phase) {
                 state.value = state.value.copy(
@@ -243,6 +250,7 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
     }
 
     private fun stop() {
+        state.value.steamPad?.close()
         owner?.release()
         owner = null
         val server = synchronized(this) {

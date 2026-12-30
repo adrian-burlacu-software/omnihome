@@ -376,7 +376,11 @@ def launch(root, appid, *, direct=False, reopen=False, action=None):
         if not managed(root):
             raise ValueError("Steam updater unavailable. Check your Steam installation.")
         with client_tempdir() as libs:
-            code = subprocess.run(args, cwd=root, env=environment(root, Path(libs)),
+            env = environment(root, Path(libs))
+            if direct:
+                import steam_pad
+                steam_pad.client(env, appid)
+            code = subprocess.run(args, cwd=root, env=env,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL).returncode
         if code != 42:

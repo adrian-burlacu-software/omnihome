@@ -106,6 +106,8 @@ internal class GamePointer(
 /** Only a focused, visible game owns a device listener and a right-stick frame callback. */
 internal class GameWindowInput(private val manager: InputManager?) :
     InputManager.InputDeviceListener, Choreographer.FrameCallback {
+    var steamPad: SteamPad? = null
+    private val nativePad get() = steamPad?.takeIf { DesktopController.steamInput && it.ready }?.input
     private var target: XdgToplevel? = null
     private val choreographer = Choreographer.getInstance()
     private var previousFrame = 0L
@@ -148,6 +150,7 @@ internal class GameWindowInput(private val manager: InputManager?) :
     override fun onInputDeviceRemoved(id: Int) = release(id)
 
     fun release(device: Int? = null) {
+        steamPad?.input?.release(device)
         keys.release(device)
         stick.release(device)
         pointer.release(device)
@@ -159,9 +162,22 @@ internal class GameWindowInput(private val manager: InputManager?) :
 
     fun button(event: KeyEvent): Boolean {
         if (target == null) return false
-        val code = DesktopController.layout.button(event.source, event.device.isPhysicalController(),
-            event.keyCode) ?: return false
-        keys.button(event.deviceId, event.keyCode, code, event.action == KeyEvent.ACTION_DOWN && !event.isCanceled)
+        val device = event.device
+        val down = event.action == KeyEvent.ACTION_DOWN && !event.isCanceled
+        nativePad?.let { pad ->
+            val analog = when (event.keyCode) {
+                KeyEvent.KEYCODE_BUTTON_L2 -> device?.getMotionRange(MotionEvent.AXIS_LTRIGGER) != null ||
+                    device?.getMotionRange(MotionEvent.AXIS_BRAKE) != null
+                KeyEvent.KEYCODE_BUTTON_R2 -> device?.getMotionRange(MotionEvent.AXIS_RTRIGGER) != null ||
+                    device?.getMotionRange(MotionEvent.AXIS_GAS) != null
+                else -> false
+            }
+            return pad.button(event.deviceId, event.source, device.isPhysicalController(), event.keyCode,
+                down, event.repeatCount, analog)
+        }
+        val code = DesktopController.layout.button(event.source, device.isPhysicalController(), event.keyCode)
+            ?: return false
+        keys.button(event.deviceId, event.keyCode, code, down)
         return true
     }
 
@@ -176,7 +192,8 @@ internal class GameWindowInput(private val manager: InputManager?) :
 
     fun motion(event: MotionEvent): Boolean {
         val layout = DesktopController.layout
-        if (target == null || layout == ControllerLayout.OFF || !event.source.isControllerSource()) return false
+        val pad = nativePad
+        if (target == null || !event.source.isControllerSource() || (pad == null && layout == ControllerLayout.OFF)) return false
         val id = event.deviceId
         if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
             release(id)
@@ -184,13 +201,17 @@ internal class GameWindowInput(private val manager: InputManager?) :
         }
         val device = event.device ?: return false
         if (!device.isPhysicalController() || event.actionMasked != MotionEvent.ACTION_MOVE) return false
+        val standard = device.getMotionRange(MotionEvent.AXIS_Z) != null &&
+            device.getMotionRange(MotionEvent.AXIS_RZ) != null
+        if (pad != null) {
+            pad.motion(id, standard) { event.getAxisValue(it) }
+            return true
+        }
         for (sample in 0 until event.historySize) {
             layout.axes(keys, id) { event.getHistoricalAxisValue(it, sample) }
         }
         layout.axes(keys, id) { event.getAxisValue(it) }
         if (layout == ControllerLayout.WASD) {
-            val standard = device.getMotionRange(MotionEvent.AXIS_Z) != null &&
-                device.getMotionRange(MotionEvent.AXIS_RZ) != null
             val moving = stick.moving
             stick.aim(id, event.getAxisValue(if (standard) MotionEvent.AXIS_Z else MotionEvent.AXIS_RX),
                 event.getAxisValue(if (standard) MotionEvent.AXIS_RZ else MotionEvent.AXIS_RY))
