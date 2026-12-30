@@ -732,6 +732,8 @@ class LauncherActivity : AppCompatActivity() {
                 docked = dock.docked,
                 preference = sessionPrefs.displayResolution,
                 tightMemory = memoryTier.tightMemory,
+                // Omnihome: the path this session will try; a fallback to X11 clears it.
+                directDisplay = com.phoshdroid.app.direct.DirectDisplayMode.wanted(this),
             )
         val targetDisplay = if (dock.docked) dock.display else dock.builtin
         val sessionRefreshMhz =

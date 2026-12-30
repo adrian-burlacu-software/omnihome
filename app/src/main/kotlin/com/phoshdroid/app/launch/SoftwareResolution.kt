@@ -79,6 +79,11 @@ object SoftwareResolution {
      * Extended resolution rule: supports an explicit user choice (`auto` / `native` / `half`)
      * and automatic half-resolution on tight-RAM (<= 4 GB) devices in addition to software GPU.
      * Docked monitors and scale-1 displays always remain native.
+     *
+     * Omnihome: [directDisplay] sessions draw into Android's buffers, which the half path makes
+     * half-size and Android scales up. That works on a GPU, but Hyprland on llvmpipe dies about
+     * 20 s into a half-size session (540x1170 on the Galaxy S26 FE), before the shell maps, so a
+     * software session on direct display stays native at the resolved scale.
      */
     fun shouldScaleHalf(
         gpu: GpuMode,
@@ -86,8 +91,10 @@ object SoftwareResolution {
         docked: Boolean,
         preference: String,
         tightMemory: Boolean = false,
+        directDisplay: Boolean = false,
     ): Boolean {
         if (docked || scale != 2) return false
+        if (directDisplay && gpu == GpuMode.SOFTWARE) return false
         return when (normalisePreference(preference)) {
             PREF_HALF -> true
             PREF_NATIVE -> false
@@ -109,8 +116,9 @@ object SoftwareResolution {
         docked: Boolean,
         preference: String,
         tightMemory: Boolean = false,
+        directDisplay: Boolean = false,
     ): SessionDisplay {
-        val half = shouldScaleHalf(gpu, scale, docked, preference, tightMemory)
+        val half = shouldScaleHalf(gpu, scale, docked, preference, tightMemory, directDisplay)
         return SessionDisplay(
             resolutionMode = if (half) MODE_SCALED else MODE_NATIVE,
             displayScale = if (half) PERCENT_HALF else PERCENT_FULL,

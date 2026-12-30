@@ -238,6 +238,7 @@ class DockMonitor(
                 docked = status.docked,
                 preference = prefs?.displayResolution ?: SoftwareResolution.PREF_AUTO,
                 tightMemory = memoryTier.tightMemory,
+                directDisplay = com.phoshdroid.app.direct.DirectDisplayMode.wanted(app),
             ).guestScale
         val outcome =
             try {

@@ -168,4 +168,21 @@ class SoftwareResolutionTest {
             ),
         )
     }
+
+    @Test
+    fun `software on direct display stays native, a GPU on direct display may halve`() {
+        assertFalse(
+            SoftwareResolution.shouldScaleHalf(GpuMode.SOFTWARE, 2, false, SoftwareResolution.PREF_AUTO, directDisplay = true),
+        )
+        assertFalse(
+            SoftwareResolution.shouldScaleHalf(GpuMode.SOFTWARE, 2, false, SoftwareResolution.PREF_HALF, tightMemory = true, directDisplay = true),
+        )
+        assertTrue(
+            SoftwareResolution.shouldScaleHalf(GpuMode.XCLIPSE, 2, false, SoftwareResolution.PREF_HALF, directDisplay = true),
+        )
+        assertEquals(
+            2,
+            SoftwareResolution.forSession(GpuMode.SOFTWARE, 2, false, SoftwareResolution.PREF_AUTO, directDisplay = true).guestScale,
+        )
+    }
 }
