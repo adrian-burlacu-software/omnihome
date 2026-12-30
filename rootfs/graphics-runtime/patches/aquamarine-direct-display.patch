@@ -12,10 +12,10 @@ index b913f4d..a16553c 100644
      class IAllocator {
 diff --git i/include/aquamarine/backend/Android.hpp w/include/aquamarine/backend/Android.hpp
 new file mode 100644
-index 0000000..d7cef71
+index 0000000..52e99d1
 --- /dev/null
 +++ w/include/aquamarine/backend/Android.hpp
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,193 @@
 +#pragma once
 +
 +// Omnihome direct display: an output whose buffers are Android's own display buffers.
@@ -70,6 +70,8 @@ index 0000000..d7cef71
 +        // app hands buffers back in any order, so they do not simply rotate. drawnBefore is
 +        // the one before, put back when the swapchain rolls a frame back.
 +        uint64_t                  drawnAt = 0, drawnBefore = 0;
++        // Handed out again by a next() without an age, which its rollback() then leaves be.
++        bool                      peeked = false;
 +
 +      private:
 +        CAndroidBuffer() = default;
@@ -220,7 +222,7 @@ index bd55c7c..8626bb0 100644
  
      enum eBackendGPUDriver : uint32_t {
 diff --git i/src/allocator/Swapchain.cpp w/src/allocator/Swapchain.cpp
-index ef3d6f5..b7433be 100644
+index ef3d6f5..3396a86 100644
 --- i/src/allocator/Swapchain.cpp
 +++ w/src/allocator/Swapchain.cpp
 @@ -2,6 +2,7 @@
@@ -244,7 +246,31 @@ index ef3d6f5..b7433be 100644
      if (options_.length > waylandRingCap()) {
          const auto impl = backendImpl.lock();
          if (impl && impl->type() == AQ_BACKEND_WAYLAND) {
-@@ -117,6 +124,18 @@ SP<IBuffer> Aquamarine::CSwapchain::next(int* age) {
+@@ -97,6 +104,23 @@ SP<IBuffer> Aquamarine::CSwapchain::next(int* age) {
+     if (!allocator || options.length <= 0)
+         return nullptr;
+ 
++    // Omnihome direct display: before each commit Hyprland checks the buffer's format against
++    // the output's and, when they differ, attaches another buffer (next(nullptr), then
++    // rollback()). Android's buffers are XBGR8888 and Hyprland picks XRGB8888 when a test lets
++    // it, so every frame went out in the buffer after the one drawn, holding an older frame:
++    // frames on screen out of order. Asked without an age, get the buffer drawn last.
++    if (!age && lastAcquired >= 0 && (size_t)lastAcquired < buffers.size()) {
++        auto ab = dynamic_cast<CAndroidBuffer*>(buffers.at(lastAcquired).get());
++        if (ab && ab->drawnAt && !ab->locked()) {
++            ab->peeked = true;
++            return buffers.at(lastAcquired);
++        }
++    }
++
++    if (lastAcquired >= 0 && (size_t)lastAcquired < buffers.size())
++        if (auto ab = dynamic_cast<CAndroidBuffer*>(buffers.at(lastAcquired).get()))
++            ab->peeked = false;
++
+     // A nested Wayland compositor owns a submitted wl_buffer until it sends
+     // wl_buffer.release.  Reusing such a buffer for a new render pass races the
+     // parent compositor and presents stale or partially-updated pixels.  This
+@@ -117,6 +141,18 @@ SP<IBuffer> Aquamarine::CSwapchain::next(int* age) {
          if (age)
              *age = options.length; // we always just rotate
  
@@ -263,10 +289,15 @@ index ef3d6f5..b7433be 100644
          return buffers.at(lastAcquired);
      }
  
-@@ -185,6 +204,9 @@ const SSwapchainOptions& Aquamarine::CSwapchain::currentOptions() {
+@@ -185,6 +221,14 @@ const SSwapchainOptions& Aquamarine::CSwapchain::currentOptions() {
  }
  
  void Aquamarine::CSwapchain::rollback() {
++    if (lastAcquired >= 0 && (size_t)lastAcquired < buffers.size())
++        if (auto ab = dynamic_cast<CAndroidBuffer*>(buffers.at(lastAcquired).get()); ab && ab->peeked) {
++            ab->peeked = false; // the peek in next() moved nothing
++            return;
++        }
 +    if (lastAcquired >= 0 && (size_t)lastAcquired < buffers.size())
 +        if (auto ab = dynamic_cast<CAndroidBuffer*>(buffers.at(lastAcquired).get()))
 +            ab->drawnAt = ab->drawnBefore; // not drawn after all
