@@ -4,10 +4,7 @@
  * translating its reports to normal HID / XInput devices for the game.
  */
 #define _GNU_SOURCE
-#include <dlfcn.h>
 #include <stdatomic.h>
-#include <stdlib.h>
-#include <string.h>
 #include <time.h>
 #include <SDL2/SDL.h>
 
@@ -15,8 +12,6 @@
 
 static const struct pad_state *raw, *output;
 static SDL_Joystick *stick;
-static typeof(SDL_JoystickSetVirtualAxis) *set_axis;
-static typeof(SDL_JoystickSetVirtualButton) *set_button;
 
 // Give Steam's first mapped frame a few polls to arrive before passing
 // through the physical action. Never block the SDL thread, time out an
@@ -61,13 +56,13 @@ static void update(void *unused) {
 
     static const uint16_t masks[] = PAD_SDL_BUTTONS;
     for (unsigned i = 0; i < SDL_arraysize(masks); i++)
-        set_button(stick, i, !!(state.buttons & masks[i]));
-    set_axis(stick, SDL_CONTROLLER_AXIS_LEFTX, state.lx);
-    set_axis(stick, SDL_CONTROLLER_AXIS_LEFTY, state.ly);
-    set_axis(stick, SDL_CONTROLLER_AXIS_RIGHTX, state.rx);
-    set_axis(stick, SDL_CONTROLLER_AXIS_RIGHTY, state.ry);
-    set_axis(stick, SDL_CONTROLLER_AXIS_TRIGGERLEFT, state.lt * 257 - 32768);
-    set_axis(stick, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, state.rt * 257 - 32768);
+        SDL_JoystickSetVirtualButton(stick, i, !!(state.buttons & masks[i]));
+    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_LEFTX, state.lx);
+    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_LEFTY, state.ly);
+    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_RIGHTX, state.rx);
+    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_RIGHTY, state.ry);
+    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_TRIGGERLEFT, state.lt * 257 - 32768);
+    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, state.rt * 257 - 32768);
     static int seen_raw, seen_mapped;
     int *seen = source == raw ? &seen_raw : &seen_mapped;
     if (!*seen && pad_engaged(&state)) {
@@ -76,18 +71,10 @@ static void update(void *unused) {
     }
 }
 
-static void attach(void *lib) {
-    typeof(SDL_InitSubSystem) *init = dlsym(lib, "SDL_InitSubSystem");
-    typeof(SDL_JoystickAttachVirtualEx) *add = dlsym(lib, "SDL_JoystickAttachVirtualEx");
-    typeof(SDL_JoystickOpen) *open_stick = dlsym(lib, "SDL_JoystickOpen");
-    typeof(SDL_JoystickDetachVirtual) *remove_pad = dlsym(lib, "SDL_JoystickDetachVirtual");
-    set_axis = dlsym(lib, "SDL_JoystickSetVirtualAxis");
-    set_button = dlsym(lib, "SDL_JoystickSetVirtualButton");
-    if (!init || !add || !open_stick || !remove_pad || !set_axis || !set_button) return;
-
+static void attach(void) {
     raw = pad_map("steam-pad", 0);
     output = pad_map("steam-pad-out", 0);
-    if (!raw || !output || init(SDL_INIT_GAMECONTROLLER) < 0) return;
+    if (!raw || !output) return;
 
     const SDL_VirtualJoystickDesc desc = {
         .version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION,
@@ -99,10 +86,10 @@ static void attach(void *lib) {
         .nbuttons = SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1,
         .Update = update,
     };
-    int device = add(&desc);
+    int device = SDL_JoystickAttachVirtualEx(&desc);
     if (device >= 0) {
-        stick = open_stick(device);
-        if (!stick) remove_pad(device);
+        stick = SDL_JoystickOpen(device);
+        if (!stick) SDL_JoystickDetachVirtual(device);
         else {
             update(NULL);
             pad_mark(WINE_READY);
@@ -110,30 +97,16 @@ static void attach(void *lib) {
     }
 }
 
-static int winebus(void *address) {
-    const char *mode = getenv("OMDROID_STEAM_PAD");
-    if (!mode || strcmp(mode, "game")) return 0;
-
-    Dl_info caller;
-    const char suffix[] = "/wine/aarch64-unix/winebus.so";
-    if (!dladdr(address, &caller) || !caller.dli_fname) return 0;
-    size_t n = strlen(caller.dli_fname);
-    return n >= sizeof(suffix) - 1 && !strcmp(caller.dli_fname + n - (sizeof(suffix) - 1), suffix);
-}
-
-void *dlopen(const char *name, int flags) {
-    typeof(dlopen) *next = dlsym(RTLD_NEXT, "dlopen");
-    if (!name || strcmp(name, "libSDL2-2.0.so.0") || (flags & RTLD_NOLOAD) ||
-        !winebus(__builtin_return_address(0))) {
-        // The dynamic loader uses the caller's search path for other modules.
-#ifdef __clang__
-        __attribute__((musttail))
-#endif
-        return next(name, flags);
-    }
-
+// Winebus asks for GAMECONTROLLER and HAPTIC together. SDL2-compat's
+// Linux haptics backend requires a udev monitor even with joystick udev
+// disabled. When Android denies the monitor, Winebus drops the whole pad.
+// The virtual controller has no vibration backend, so omit just that flag.
+int SDLCALL SDL_Init(Uint32 flags) {
+    int result = SDL_InitSubSystem(flags & ~SDL_INIT_HAPTIC);
     static atomic_flag attached = ATOMIC_FLAG_INIT;
-    void *lib = next(name, flags);
-    if (lib && !atomic_flag_test_and_set(&attached)) attach(lib);
-    return lib;
+    if (result == 0 && (flags & SDL_INIT_GAMECONTROLLER) &&
+        !atomic_flag_test_and_set(&attached)) {
+        attach();
+    }
+    return result;
 }

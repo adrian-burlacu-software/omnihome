@@ -502,7 +502,13 @@ On the first physical input Winebus allows 60 ms for a mapping to respond,
 then passes through the current Android state if Steam is still silent.
 The first non-neutral Steam report selects state 1 through all subsequent
 releases until device destruction or close. The client and managed GE-Proton
-tool verify their separate ARM64 libraries before use.
+tool verify their separate ARM64 libraries before use. For the opted-in
+game, the launcher checks both the Wine loader and the private SDL2 helper.
+Only Winebus loads the helper. It initializes the controller without the
+unsupported haptic subsystem, which can fail when udev events are unavailable.
+The helper writes the Wine attachment marker after it successfully
+initializes SDL and opens the virtual joystick.
+
 Empty `steam-pad-ready` and `steam-pad-wine` files report successful SDL
 attachment in Steam and Wine respectively. Empty `steam-pad-input`,
 `steam-pad-direct` and `steam-pad-mapped` record the first non-neutral

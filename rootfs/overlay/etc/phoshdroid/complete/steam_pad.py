@@ -10,8 +10,10 @@ import tempfile
 RUNTIME = Path("/run/user/1000")
 CLIENT = Path(__file__).with_name("steam-pad-arm64.so")
 WINE = Path(__file__).with_name("steam-pad-wine-arm64.so")
+WINE_SDL = Path(__file__).with_name("steam-pad-sdl2-arm64.so")
+WINE_SDL_SHA = "e13558287a52b0284754844a847617fa4d06b9859f9078730844c183855101e0"
 CLIENT_SHA = "c4f23759475ba6217118b33b3cbf14ac08a74937ef02c6524ff81534e0a0395b"
-WINE_SHA = "f78313ea8153b98aa03585417c1f986dd1d0909190ffd2898b04da1f82e55664"
+WINE_SHA = "048782b1a58383b4f79f1d870c0bc36823a07797c41dcf08d7e73e6a13d48b71"
 NEUTRAL = struct.pack("<III4h2HII", 0x3144504f, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2)
 
 
@@ -78,7 +80,7 @@ def game(env):
             or env.get("WINEDLLOVERRIDES") != "winebus.sys,wineusb.sys,winebth.sys=d"):
         return env
     try:
-        if not verified(WINE, WINE_SHA):
+        if not verified(WINE, WINE_SHA) or not verified(WINE_SDL, WINE_SDL_SHA):
             return env
         for name in ("steam-pad", "steam-pad-out"):
             info = (RUNTIME / name).lstat()

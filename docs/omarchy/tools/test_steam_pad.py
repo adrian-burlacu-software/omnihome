@@ -129,7 +129,7 @@ class SteamPad(unittest.TestCase):
         self.output.symlink_to(self.raw)
         self.assertIs(pad.game(env), env)
 
-    def test_both_adapters_require_the_pinned_digest(self):
+    def test_each_controller_library_requires_its_pinned_digest(self):
         self.raw.write_bytes(pad.NEUTRAL)
         env = self.env.copy()
         with patch.object(pad, "CLIENT_SHA", "0" * 64):
@@ -137,5 +137,8 @@ class SteamPad(unittest.TestCase):
         self.assertEqual(env, self.env)
         self.assertFalse(self.output.exists())
         pad.client(env, "292030")
-        with patch.object(pad, "WINE_SHA", "0" * 64):
+        for digest in ("WINE_SHA", "WINE_SDL_SHA"):
+            with self.subTest(digest=digest), patch.object(pad, digest, "0" * 64):
+                self.assertIs(pad.game(env), env)
+        with patch.object(pad, "WINE_SDL", self.runtime / "missing.so"):
             self.assertIs(pad.game(env), env)

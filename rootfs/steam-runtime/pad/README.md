@@ -9,7 +9,7 @@ device ID while games keep the same controller slot.
 * `steam_pad.py` in the managed overlay verifies each helper against its
   SHA-256 before use. The original Steam client in an opted-in Home Desktop
   or private launch receives the Steam helper. Only the selected private
-  game receives the Wine helper. Steam's saved input preferences are unchanged.
+  game receives the Wine helpers. Steam's saved input preferences are unchanged.
 * `sdl.c` attaches a standard Xbox 360 layout when the ARM64 client enumerates
   gamepads through its loaded SDL3. The descriptor supplies normal gamepad
   buttons and six axes. Input stays inside Steam's own event loop.
@@ -20,11 +20,19 @@ device ID while games keep the same controller slot.
   publishes complete input frames at SYN_REPORT, and releases ownership on
   destroy or close. No Linux kernel device, root access, system input
   injection or new Android permission is needed.
-* `wine.c` attaches one pad to the SDL2 instance opened by GE-Proton's ARM64
-  Winebus driver. The managed launcher uses the SDL backend to avoid a
-  second Wine controller path. A reserved output gets 60 ms on the first
-  physical input to send a mapped action. A silent output allows direct
-  input. A mapped output keeps priority through neutral releases until closed.
+* `wine-loader.c` handles the local SDL2 load from GE-Proton's ARM64
+  Winebus driver in the selected game. The returned library exposes its
+  own `SDL_Init` and links the guest's SDL2 for all other SDL symbols.
+  This keeps the override private to Winebus and leaves Steam's SDL3 alone.
+* `wine.c` removes `SDL_INIT_HAPTIC` from the flags passed to
+  `SDL_InitSubSystem`. The virtual pad has no vibration backend. The Linux
+  haptics backend can fail the entire controller initialization when it
+  cannot open a udev monitor, even with joystick udev discovery disabled.
+  The helper attaches one pad after successful game controller initialization.
+  The managed launcher uses the SDL backend to avoid a second Wine controller
+  path. A reserved output gets 60 ms on the first physical input to send a
+  mapped action. A silent output allows direct input. A mapped output keeps
+  priority through neutral releases until closed.
   The Wine USB and Bluetooth drivers stay disabled. The Witcher profile also
   keeps its previous network-driver exclusion. Native game input still
   depends on the title, the compatibility tool and the user's Steam settings.
@@ -47,8 +55,10 @@ python3 -B -m unittest discover -s docs/omarchy/tools -p 'test_steam*.py'
 ```
 
 The tests exercise a local SDL3 client, kernel-format events on the virtual
-descriptor, and a Winebus-style SDL2 consumer. They require no game or Steam
-account. The real client should log the product name
+descriptor, and a Winebus-style SDL2 consumer. With libseccomp development
+files present, the SDL2 test also blocks the udev event socket in a test process
+and checks discovery, polling and releases. The tests run without a game or
+Steam account. The real client should log the product name
 `Omdroid Xbox 360 Controller` in `logs/controller.txt`. Verify a deliberately
 changed binding in a game before relying on per-game layouts.
 

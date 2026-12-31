@@ -9,6 +9,24 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include "pad.h"
+#ifdef HAVE_SECCOMP
+#include <errno.h>
+#include <linux/netlink.h>
+#include <seccomp.h>
+#include <sys/socket.h>
+
+// Restrict only this test process. A joystick can work even when the haptic
+// subsystem cannot start its udev monitor.
+static void deny_uevent_socket(void) {
+    scmp_filter_ctx filter = seccomp_init(SCMP_ACT_ALLOW);
+    assert(filter);
+    assert(seccomp_rule_add(filter, SCMP_ACT_ERRNO(EACCES), SCMP_SYS(socket), 2,
+        SCMP_A0(SCMP_CMP_EQ, AF_NETLINK), SCMP_A2(SCMP_CMP_EQ, NETLINK_KOBJECT_UEVENT)) == 0);
+    assert(seccomp_load(filter) == 0);
+    seccomp_release(filter);
+    assert(socket(AF_NETLINK, SOCK_RAW, NETLINK_KOBJECT_UEVENT) == -1 && errno == EACCES);
+}
+#endif
 
 static struct pad_state *fixture(const char *name) {
     int fd = open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
@@ -20,7 +38,12 @@ static struct pad_state *fixture(const char *name) {
     return state;
 }
 
-static int virtual_pad(void) {
+// Winebus resolves SDL functions on the returned handle, without linking SDL.
+#define LOAD(name) typeof(name) *name = dlsym(lib, #name); assert(name)
+
+static int virtual_pad(void *lib) {
+    LOAD(SDL_NumJoysticks);
+    LOAD(SDL_JoystickIsVirtual);
     int id = -1;
     for (int i = 0; i < SDL_NumJoysticks(); i++) {
         if (!SDL_JoystickIsVirtual(i)) continue;
@@ -32,20 +55,66 @@ static int virtual_pad(void) {
 
 int main(int argc, char **argv) {
     assert(argc == 2);
+#ifdef HAVE_SECCOMP
+    if (!strcmp(argv[1], "restricted")) deny_uevent_socket();
+#endif
     struct pad_state *raw = fixture("steam-pad"), *out = fixture("steam-pad-out");
-    if (!strcmp(argv[1], "missing")) assert(unlink("steam-pad-out") == 0);
-    assert(!SDL_Init(SDL_INIT_GAMECONTROLLER));
-    assert(virtual_pad() == -1);
-    assert(dlopen("libSDL2-2.0.so.0", RTLD_NOW));
-    assert(dlopen("libSDL2-2.0.so.0", RTLD_NOW));
-    if (strcmp(argv[1], "active")) {
-        assert(virtual_pad() == -1);
+    if (!strcmp(argv[1], "missing-input")) assert(unlink("steam-pad") == 0);
+    if (!strcmp(argv[1], "missing-output")) assert(unlink("steam-pad-out") == 0);
+    const int global = !strcmp(argv[1], "global");
+    const int managed = !global && strcmp(argv[1], "other") && strcmp(argv[1], "disabled");
+    const char *soname = "libSDL2-2.0.so.0";
+    assert(!dlopen(soname, RTLD_NOW | RTLD_NOLOAD));
+    void *lib = dlopen(soname, RTLD_NOW | (global ? RTLD_GLOBAL : RTLD_LOCAL));
+    assert(lib && access("steam-pad-wine", F_OK) < 0);
+    LOAD(SDL_Init);
+    LOAD(SDL_WasInit);
+    LOAD(SDL_Quit);
+    LOAD(SDL_WaitEventTimeout);
+    void *original = dlopen(soname, RTLD_NOW | RTLD_NOLOAD);
+    assert(original);
+    assert((dlsym(original, "SDL_Init") != SDL_Init) == managed);
+    assert(dlsym(original, "SDL_WaitEventTimeout") == SDL_WaitEventTimeout);
+    assert(dlsym(RTLD_DEFAULT, "SDL_Init") == (global ? SDL_Init : NULL));
+    assert(dlclose(original) == 0);
+
+    const Uint32 flags = SDL_INIT_GAMECONTROLLER | (managed ? SDL_INIT_HAPTIC : 0);
+    assert(SDL_Init(flags) == 0);
+    assert(SDL_WasInit(SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC) == SDL_INIT_GAMECONTROLLER);
+    if (!managed || !strncmp(argv[1], "missing-", 8)) {
+        assert(virtual_pad(lib) == -1);
         assert(access("steam-pad-wine", F_OK) < 0);
+        SDL_Quit();
+        assert(dlclose(lib) == 0);
         return 0;
     }
 
     assert(access("steam-pad-wine", F_OK) == 0);
-    int id = virtual_pad();
+    int id = virtual_pad(lib);
+    void *again = dlopen(soname, RTLD_NOW);
+    assert(again && dlsym(again, "SDL_Init") == SDL_Init);
+    assert(SDL_Init(flags) == 0);
+    assert(!SDL_WasInit(SDL_INIT_HAPTIC) && virtual_pad(lib) == id);
+    assert(dlclose(again) == 0);
+    // Winebus discovers the device through its event loop.
+    SDL_Event event;
+    int found = 0;
+    for (int i = 0; i < 256 && SDL_WaitEventTimeout(&event, 10); i++) {
+        if (event.type == SDL_JOYDEVICEADDED && event.jdevice.which == id) {
+            found = 1;
+            break;
+        }
+    }
+    assert(found);
+    LOAD(SDL_IsGameController);
+    LOAD(SDL_GameControllerOpen);
+    LOAD(SDL_GameControllerGetVendor);
+    LOAD(SDL_GameControllerGetProduct);
+    LOAD(SDL_GameControllerGetButton);
+    LOAD(SDL_GameControllerGetAxis);
+    LOAD(SDL_GameControllerClose);
+    LOAD(SDL_PumpEvents);
+    LOAD(SDL_Delay);
     assert(id >= 0 && SDL_IsGameController(id));
     SDL_GameController *pad = SDL_GameControllerOpen(id);
     assert(pad);
@@ -130,6 +199,7 @@ int main(int argc, char **argv) {
         assert(!SDL_GameControllerGetAxis(pad, i));
     SDL_GameControllerClose(pad);
     SDL_Quit();
-    puts("Winebus SDL2 bridge OK");
+    assert(dlclose(lib) == 0);
+    printf("Winebus SDL2 bridge OK (%s)\n", argv[1]);
     return 0;
 }
