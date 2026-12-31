@@ -53,8 +53,10 @@ import com.phoshdroid.app.launch.ThemeSyncDecision
 import com.phoshdroid.app.launch.ThemeSyncFile
 import com.phoshdroid.app.launch.ThemeSyncPolicy
 import com.phoshdroid.app.proot.ProotService
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -285,17 +287,23 @@ class HomeActivity : AppCompatActivity() {
 
     private fun pushThemeToDesktopAsync(selected: HomeAppearance) {
         val app = applicationContext
-        lifecycleScope.launch(Dispatchers.IO) {
-            val rootfs = GuestRuntimeAccess.availableRoot(app) ?: return@launch
-            val sync = ThemeSyncFile(rootfs)
-            if (selected.syncDesktopTheme) {
-                sync.stageWallpaperIfAbsent(selected.theme.id, selected.theme.paper) {
-                    app.assets.open(selected.theme.wallpaper)
+        themeSyncScope.launch {
+            runCatching {
+                val homePrefs = app.getSharedPreferences("home", MODE_PRIVATE)
+                val rootfs = GuestRuntimeAccess.availableRoot(app)
+                if (selected.syncDesktopTheme) {
+                    if (rootfs == null) return@runCatching
+                    val sync = ThemeSyncFile(rootfs)
+                    sync.stageWallpaperIfAbsent(selected.theme.id, selected.theme.paper) {
+                        app.assets.open(selected.theme.wallpaper)
+                    }
+                    if (sync.writeDesired(selected.theme.id)) {
+                        homePrefs.edit { putString(LAST_SYNCED_THEME, selected.theme.id) }
+                    }
+                } else {
+                    rootfs?.let { ThemeSyncFile(it).clear() }
+                    homePrefs.edit { remove(LAST_SYNCED_THEME) }
                 }
-                sync.writeDesired(selected.theme.id)
-                settings.edit { putString(LAST_SYNCED_THEME, selected.theme.id) }
-            } else {
-                sync.clear()
             }
         }
     }
@@ -303,45 +311,43 @@ class HomeActivity : AppCompatActivity() {
     private fun syncThemeWithDesktopOnResume() {
         val app = applicationContext
         val currentAppearance = appearance
-        val lastSynced = settings.getString(LAST_SYNCED_THEME, null)
         lifecycleScope.launch {
-            val decision = withContext(Dispatchers.IO) {
-                val rootfs = GuestRuntimeAccess.availableRoot(app) ?: return@withContext ThemeSyncDecision.NoOp
-                val sync = ThemeSyncFile(rootfs)
-                val decision = ThemeSyncPolicy.decideOnHomeResume(
-                    syncEnabled = currentAppearance.syncDesktopTheme,
-                    homeSlug = currentAppearance.theme.id,
-                    lastSyncedSlug = lastSynced,
-                    guestCurrentSlug = sync.readGuestCurrentSlug(),
-                    hasPendingHostRequest = sync.hasPendingHostRequest(),
-                )
-                if (decision is ThemeSyncDecision.PushToDesktop) {
-                    sync.stageWallpaperIfAbsent(currentAppearance.theme.id, currentAppearance.theme.paper) {
-                        app.assets.open(currentAppearance.theme.wallpaper)
+            val decision = withContext(themeSyncDispatcher) {
+                runCatching {
+                    val homePrefs = app.getSharedPreferences("home", MODE_PRIVATE)
+                    val recorded = homePrefs.getString(LAST_SYNCED_THEME, null)
+                    val rootfs = GuestRuntimeAccess.availableRoot(app)
+                        ?: return@runCatching ThemeSyncDecision.NoOp
+                    val sync = ThemeSyncFile(rootfs)
+                    val decision = ThemeSyncPolicy.decideOnHomeResume(
+                        syncEnabled = currentAppearance.syncDesktopTheme,
+                        homeSlug = currentAppearance.theme.id,
+                        lastSyncedSlug = recorded,
+                        guestCurrentSlug = sync.readGuestCurrentSlug(),
+                        hasPendingHostRequest = sync.hasPendingHostRequest(),
+                    )
+                    if (decision is ThemeSyncDecision.PushToDesktop) {
+                        sync.stageWallpaperIfAbsent(currentAppearance.theme.id, currentAppearance.theme.paper) {
+                            app.assets.open(currentAppearance.theme.wallpaper)
+                        }
+                        if (sync.writeDesired(decision.slug)) {
+                            homePrefs.edit { putString(LAST_SYNCED_THEME, decision.slug) }
+                        }
+                    } else if (decision == ThemeSyncDecision.NoOp && recorded == null) {
+                        homePrefs.edit { putString(LAST_SYNCED_THEME, currentAppearance.theme.id) }
                     }
-                    sync.writeDesired(decision.slug)
-                }
-                decision
+                    decision
+                }.getOrDefault(ThemeSyncDecision.NoOp)
             }
-            when (decision) {
-                is ThemeSyncDecision.PushToDesktop -> {
-                    settings.edit { putString(LAST_SYNCED_THEME, decision.slug) }
+            if (decision is ThemeSyncDecision.PullFromDesktop) {
+                val targetTheme = HomeAppearance.themeById(decision.slug) ?: return@launch
+                val updated = currentAppearance.themed(targetTheme)
+                settings.edit {
+                    putString("theme", updated.theme.id)
+                    putString("homePaper", updated.wallpaper)
+                    putString(LAST_SYNCED_THEME, targetTheme.id)
                 }
-                is ThemeSyncDecision.PullFromDesktop -> {
-                    val targetTheme = HomeAppearance.themeById(decision.slug) ?: return@launch
-                    val updated = currentAppearance.themed(targetTheme)
-                    settings.edit {
-                        putString("theme", updated.theme.id)
-                        putString("homePaper", updated.wallpaper)
-                        putString(LAST_SYNCED_THEME, targetTheme.id)
-                    }
-                    if (!isFinishing && !isDestroyed) recreate()
-                }
-                ThemeSyncDecision.NoOp -> {
-                    if (lastSynced == null) {
-                        settings.edit { putString(LAST_SYNCED_THEME, currentAppearance.theme.id) }
-                    }
-                }
+                if (!isFinishing && !isDestroyed) recreate()
             }
         }
     }
@@ -1990,5 +1996,7 @@ class HomeActivity : AppCompatActivity() {
 
     companion object {
         internal const val LAST_SYNCED_THEME = "lastSyncedDesktopTheme"
+        private val themeSyncDispatcher = Dispatchers.IO.limitedParallelism(1)
+        private val themeSyncScope = CoroutineScope(SupervisorJob() + themeSyncDispatcher)
     }
 }

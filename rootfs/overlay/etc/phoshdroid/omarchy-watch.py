@@ -1092,7 +1092,30 @@ def mark_exhausted(st):
 _LAST_THEME_STAT = [None]
 
 
-def sync_theme_if_needed():
+def inner_wayland_display():
+    """Return Hyprland's newest inner Wayland socket (wayland-N), never cage's wayland-omarchy."""
+    candidates = []
+    try:
+        for name in os.listdir(RUNTIME):
+            if not name.startswith("wayland-") or name.endswith(".lock"):
+                continue
+            suffix = name[len("wayland-"):]
+            if not suffix.isdigit():
+                continue
+            path = os.path.join(RUNTIME, name)
+            try:
+                candidates.append((os.path.getmtime(path), name))
+            except OSError:
+                continue
+    except OSError:
+        return None
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[-1][1]
+
+
+def sync_theme_if_needed(sig=None):
     """Apply a live Home -> Desktop theme request when ~/.config/omdroid/theme changes."""
     try:
         st = os.stat(THEME_FILE)
@@ -1120,6 +1143,13 @@ def sync_theme_if_needed():
         return False
     env = dict(os.environ)
     env.setdefault("OMARCHY_PATH", OMARCHY)
+    if sig:
+        env["HYPRLAND_INSTANCE_SIGNATURE"] = sig
+    inner_wl = inner_wayland_display()
+    if inner_wl:
+        env["WAYLAND_DISPLAY"] = inner_wl
+    elif env.get("WAYLAND_DISPLAY") == "wayland-omarchy":
+        env.pop("WAYLAND_DISPLAY", None)
     try:
         r = subprocess.run(["bash", THEME_SYNC_SCRIPT, "--live"],
                            capture_output=True, text=True, timeout=30, env=env)
@@ -1190,8 +1220,9 @@ def main():
             open_games(sig)
             if HOME_ENABLED:
                 home_tick(sig, now, ready)
-        if ready and ACT:
-            sync_theme_if_needed()
+        if ready and ACT and sig:
+            if sync_theme_if_needed(sig):
+                hot_until = time.monotonic() + HOT_S
         # The host writes the mode file (and the user may pin one); the switch
         # itself stays in here, where omdroid-ui.sh, the plugin index and the
         # shell live (contract section 8). Checked before the readiness gate so a

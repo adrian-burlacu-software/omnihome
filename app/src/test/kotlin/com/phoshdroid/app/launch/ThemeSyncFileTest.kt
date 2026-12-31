@@ -113,6 +113,18 @@ class ThemeSyncFileTest {
             ),
         )
 
+        // Home changed while guest stayed at lastSynced (e.g., interrupted push): push Home's choice.
+        assertEquals(
+            ThemeSyncDecision.PushToDesktop("lumon"),
+            ThemeSyncPolicy.decideOnHomeResume(
+                syncEnabled = true,
+                homeSlug = "lumon",
+                lastSyncedSlug = "matte-black",
+                guestCurrentSlug = "matte-black",
+                hasPendingHostRequest = false,
+            ),
+        )
+
         // Disabled sync always stays NoOp.
         assertEquals(
             ThemeSyncDecision.NoOp,

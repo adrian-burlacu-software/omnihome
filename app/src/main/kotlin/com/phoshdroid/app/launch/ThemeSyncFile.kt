@@ -37,17 +37,29 @@ object ThemeSyncPolicy {
     ): ThemeSyncDecision {
         if (!syncEnabled) return ThemeSyncDecision.NoOp
         val normalizedHome = ThemeSyncFile.normalizeSlug(homeSlug) ?: return ThemeSyncDecision.NoOp
-        if (lastSyncedSlug == null) {
-            return if (guestCurrentSlug == normalizedHome) {
+        val normalizedLast = ThemeSyncFile.normalizeSlug(lastSyncedSlug)
+        val normalizedGuest = ThemeSyncFile.normalizeSlug(guestCurrentSlug)
+        if (normalizedLast == null) {
+            return if (normalizedGuest == normalizedHome) {
                 ThemeSyncDecision.NoOp
             } else {
                 ThemeSyncDecision.PushToDesktop(normalizedHome)
             }
         }
         if (hasPendingHostRequest) return ThemeSyncDecision.NoOp
-        val normalizedGuest = ThemeSyncFile.normalizeSlug(guestCurrentSlug) ?: return ThemeSyncDecision.NoOp
-        if (normalizedGuest != normalizedHome && normalizedGuest != lastSyncedSlug) {
+        if (normalizedGuest == null) {
+            return if (normalizedHome != normalizedLast) {
+                ThemeSyncDecision.PushToDesktop(normalizedHome)
+            } else {
+                ThemeSyncDecision.NoOp
+            }
+        }
+        if (normalizedGuest == normalizedHome) return ThemeSyncDecision.NoOp
+        if (normalizedGuest != normalizedLast) {
             return ThemeSyncDecision.PullFromDesktop(normalizedGuest)
+        }
+        if (normalizedHome != normalizedLast) {
+            return ThemeSyncDecision.PushToDesktop(normalizedHome)
         }
         return ThemeSyncDecision.NoOp
     }

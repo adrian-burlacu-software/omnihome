@@ -69,6 +69,7 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
 
     private fun startSelection(activity: Activity, ticket: String) {
         builtIn = false
+        requestedMode = null
         activity.startActivity(Intent(activity, LauncherActivity::class.java)
             .setAction(Intent.ACTION_MAIN)
             .putExtra(HOME_TICKET, ticket)
@@ -77,6 +78,7 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
 
     fun desktop(activity: Activity, games: Boolean = false) {
         builtIn = false
+        requestedMode = null
         activity.startActivity(Intent(activity, LauncherActivity::class.java)
             .setAction(if (games) GAMES else Intent.ACTION_MAIN)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -101,13 +103,17 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
     }
 
     fun mode(context: Context, status: DockStatus): String? {
-        if (!phone(context)) return null
+        if (!phone(context)) return requestedMode
         return when {
             !builtIn && status.launchDisplayId != null -> UiMode.DESKTOP
             requestedMode != null -> requestedMode
             target(context, status) != null -> UiMode.DESKTOP
             else -> UiMode.MOBILE
         }
+    }
+
+    fun clearRequestedMode() {
+        requestedMode = null
     }
 
     /** One-shot override for the current "here" launch; cleared once handover begins. */

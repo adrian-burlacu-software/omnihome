@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Host harness for complete/omdroid-theme-sync.sh (Home <-> Desktop theme sync)."""
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "rootfs/overlay/etc/phoshdroid/complete/omdroid-theme-sync.sh"
+WATCH = ROOT / "rootfs/overlay/etc/phoshdroid/omarchy-watch.py"
 
 
 class ThemeSyncTest(unittest.TestCase):
@@ -85,6 +87,49 @@ class ThemeSyncTest(unittest.TestCase):
             r = subprocess.run(["bash", str(SCRIPT), "--live"], env=env, capture_output=True, text=True)
             self.assertNotEqual(0, r.returncode)
             self.assertEqual(["1:matte-black", "0:matte-black"], calls.read_text().splitlines())
+
+    def test_watch_live_sync_sets_hyprland_signature_and_inner_wayland_display(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            runtime = tmp / "runtime"
+            runtime.mkdir()
+            (runtime / "wayland-omarchy").touch()
+            (runtime / "wayland-1").touch()
+            (runtime / "wayland-1.lock").touch()
+
+            req = tmp / "theme"
+            applied = tmp / "theme-synced"
+            env_dump = tmp / "env.dump"
+            fake_sync = tmp / "fake-sync.sh"
+            fake_sync.write_text(
+                "#!/bin/bash\n"
+                f'printf "%s|%s|%s\\n" "$1" "${{HYPRLAND_INSTANCE_SIGNATURE:-}}" "${{WAYLAND_DISPLAY:-}}" > "{env_dump}"\n'
+                f'cat "{req}" > "{applied}"\n'
+            )
+            fake_sync.chmod(0o755)
+            req.write_text("starship 201\n")
+
+            old_env = dict(os.environ)
+            try:
+                os.environ["XDG_RUNTIME_DIR"] = str(runtime)
+                os.environ["WAYLAND_DISPLAY"] = "wayland-omarchy"
+                os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+                os.environ["OMARCHY_WATCH_LOG"] = str(tmp / "watch.log")
+                os.environ["OMDROID_WATCH_THEME_FILE"] = str(req)
+                os.environ["OMDROID_WATCH_THEME_APPLIED"] = str(applied)
+                os.environ["OMDROID_WATCH_THEME_SCRIPT"] = str(fake_sync)
+
+                spec = importlib.util.spec_from_file_location("omarchy_watch_test", WATCH)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+
+                self.assertTrue(mod.sync_theme_if_needed("sig-abc-123"))
+                self.assertEqual("--live|sig-abc-123|wayland-1", env_dump.read_text().strip())
+                # Second tick with identical stat is a no-op.
+                self.assertFalse(mod.sync_theme_if_needed("sig-abc-123"))
+            finally:
+                os.environ.clear()
+                os.environ.update(old_env)
 
 
 if __name__ == "__main__":

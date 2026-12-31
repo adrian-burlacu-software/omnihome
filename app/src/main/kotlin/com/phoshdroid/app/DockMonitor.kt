@@ -186,7 +186,10 @@ class DockMonitor(
             applyLayout(effective, updateScale = displayChanged)
             return
         }
-        if (relaunch && displayChanged && status.launchDisplayId != null) {
+        if (displayChanged) {
+            WorkspaceRouting.clearRequestedMode()
+        }
+        if (relaunch && displayChanged && status.launchDisplayId != null && WorkspaceRouting.auto(app)) {
             val activeDisplay = MainActivity.getInstance()?.display?.displayId
             if (activeDisplay != status.launchDisplayId) {
                 // Never rescale before a move is confirmed; WorkspaceRouting.verify applies
