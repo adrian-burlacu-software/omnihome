@@ -47,7 +47,11 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.launch.PhoneGuest
+import com.phoshdroid.app.launch.ThemeSyncDecision
+import com.phoshdroid.app.launch.ThemeSyncFile
+import com.phoshdroid.app.launch.ThemeSyncPolicy
 import com.phoshdroid.app.proot.ProotService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -276,6 +280,70 @@ class HomeActivity : AppCompatActivity() {
         }
         reload(false)
         if (appearance.prewarm) lifecycleScope.launch { PhoneGuest.prewarm(applicationContext) }
+        if (appearance.syncDesktopTheme) syncThemeWithDesktopOnResume()
+    }
+
+    private fun pushThemeToDesktopAsync(selected: HomeAppearance) {
+        val app = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            val rootfs = GuestRuntimeAccess.availableRoot(app) ?: return@launch
+            val sync = ThemeSyncFile(rootfs)
+            if (selected.syncDesktopTheme) {
+                sync.stageWallpaperIfAbsent(selected.theme.id, selected.theme.paper) {
+                    app.assets.open(selected.theme.wallpaper)
+                }
+                sync.writeDesired(selected.theme.id)
+                settings.edit { putString(LAST_SYNCED_THEME, selected.theme.id) }
+            } else {
+                sync.clear()
+            }
+        }
+    }
+
+    private fun syncThemeWithDesktopOnResume() {
+        val app = applicationContext
+        val currentAppearance = appearance
+        val lastSynced = settings.getString(LAST_SYNCED_THEME, null)
+        lifecycleScope.launch {
+            val decision = withContext(Dispatchers.IO) {
+                val rootfs = GuestRuntimeAccess.availableRoot(app) ?: return@withContext ThemeSyncDecision.NoOp
+                val sync = ThemeSyncFile(rootfs)
+                val decision = ThemeSyncPolicy.decideOnHomeResume(
+                    syncEnabled = currentAppearance.syncDesktopTheme,
+                    homeSlug = currentAppearance.theme.id,
+                    lastSyncedSlug = lastSynced,
+                    guestCurrentSlug = sync.readGuestCurrentSlug(),
+                    hasPendingHostRequest = sync.hasPendingHostRequest(),
+                )
+                if (decision is ThemeSyncDecision.PushToDesktop) {
+                    sync.stageWallpaperIfAbsent(currentAppearance.theme.id, currentAppearance.theme.paper) {
+                        app.assets.open(currentAppearance.theme.wallpaper)
+                    }
+                    sync.writeDesired(decision.slug)
+                }
+                decision
+            }
+            when (decision) {
+                is ThemeSyncDecision.PushToDesktop -> {
+                    settings.edit { putString(LAST_SYNCED_THEME, decision.slug) }
+                }
+                is ThemeSyncDecision.PullFromDesktop -> {
+                    val targetTheme = HomeAppearance.themeById(decision.slug) ?: return@launch
+                    val updated = currentAppearance.themed(targetTheme)
+                    settings.edit {
+                        putString("theme", updated.theme.id)
+                        putString("homePaper", updated.wallpaper)
+                        putString(LAST_SYNCED_THEME, targetTheme.id)
+                    }
+                    if (!isFinishing && !isDestroyed) recreate()
+                }
+                ThemeSyncDecision.NoOp -> {
+                    if (lastSynced == null) {
+                        settings.edit { putString(LAST_SYNCED_THEME, currentAppearance.theme.id) }
+                    }
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1630,6 +1698,9 @@ class HomeActivity : AppCompatActivity() {
                     if (resetPins) remove("pins")
                     if (finalSelection.swipeSearch != appearance.swipeSearch) remove("gesture/UP")
                 }
+                if (finalSelection.theme.id != current.theme.id || finalSelection.syncDesktopTheme != current.syncDesktopTheme) {
+                    pushThemeToDesktopAsync(finalSelection)
+                }
                 if (next != layout) save(next)
                 if (finalSelection != current || photoAction != CustomPhotoAction.KEEP) recreate()
             },
@@ -1915,5 +1986,9 @@ class HomeActivity : AppCompatActivity() {
             setLayout(minOf(430.dp, windowManager.currentWindowMetrics.bounds.width() - 28.dp), -2)
         }
         sheet.show()
+    }
+
+    companion object {
+        internal const val LAST_SYNCED_THEME = "lastSyncedDesktopTheme"
     }
 }

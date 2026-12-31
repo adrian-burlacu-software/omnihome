@@ -56,10 +56,14 @@ import com.phoshdroid.app.launch.ReadyDecision
 import com.phoshdroid.app.launch.RefreshRate
 import com.phoshdroid.app.launch.SessionPrep
 import com.phoshdroid.app.launch.SoftwareResolution
+import com.phoshdroid.app.launch.ThemeSyncDecision
+import com.phoshdroid.app.launch.ThemeSyncFile
+import com.phoshdroid.app.launch.ThemeSyncPolicy
 import com.phoshdroid.app.launch.UiModeFile
 import com.phoshdroid.app.launch.UiModePolicy
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.launch.UiScaleFile
+import com.phoshdroid.app.launch.WorkspacePolicy
 import com.phoshdroid.app.launch.X11SocketWaiter
 import com.phoshdroid.app.launch.XGeometry
 import com.phoshdroid.app.proot.ProotCommandBuilder
@@ -477,6 +481,7 @@ class LauncherActivity : AppCompatActivity() {
             // private display, or a device without secondary-display activities)
             // falls back to exactly the old launch.
             if (!WorkspaceRouting.allowHandover(this, dock)) {
+                WorkspaceRouting.onHandoverStarted()
                 logLaunch("automatic handover cancelled")
                 finish()
                 return
@@ -486,6 +491,7 @@ class LauncherActivity : AppCompatActivity() {
                 startActivity(waylandIntent, DisplayLaunch.options(display))
                 true
             } else DisplayLaunch.start(this, waylandIntent, display)
+            WorkspaceRouting.onHandoverStarted()
             WorkspaceRouting.verify(this, if (onTarget) display ?: 0 else 0)
             intent.getStringExtra(WebLinkActivity.TICKET)?.let { ticket ->
                 intent.removeExtra(WebLinkActivity.TICKET)
@@ -514,6 +520,7 @@ class LauncherActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
         } catch (e: Exception) {
+            WorkspaceRouting.onHandoverStarted()
             android.util.Log.e("Phoshdroid", "Failed to forward to MainActivity", e)
             if (WorkspaceRouting.phone(this)) {
                 WorkspaceRouting.refused(this)
@@ -705,6 +712,9 @@ class LauncherActivity : AppCompatActivity() {
         // bottom gap, and the desktop UI — the same preference the geometry
         // prediction below reads back, so the two agree.
         val dock = dockStatus()
+        val effectiveDock =
+            if (dock.launchDisplayId != null) dock
+            else WorkspacePolicy.onDisplay(dock, DockState.DEFAULT_DISPLAY)
         android.util.Log.i("Phoshdroid", DockState.logLine(dock))
         android.util.Log.i("Phoshdroid", "dock: inputs ${DockStatusReader.describeInputs(this)}")
         // The predicted X root is computed before the Termux:X11 preferences because the
@@ -725,14 +735,14 @@ class LauncherActivity : AppCompatActivity() {
                 scale =
                     UiScale.resolve(
                         sessionPrefs.uiScale,
-                        targetDensityDpi(dock),
+                        targetDensityDpi(effectiveDock),
                         minOf(winWidth, winHeight),
                     ),
-                docked = dock.docked,
+                docked = effectiveDock.docked,
                 preference = sessionPrefs.displayResolution,
                 tightMemory = memoryTier.tightMemory,
             )
-        val targetDisplay = if (dock.docked) dock.display else dock.builtin
+        val targetDisplay = if (effectiveDock.docked) effectiveDock.display else effectiveDock.builtin
         val sessionRefreshMhz =
             RefreshRate.resolve(
                 stored = sessionPrefs.refreshMode,
@@ -847,11 +857,37 @@ class LauncherActivity : AppCompatActivity() {
                     }
                 val uiResult =
                     UiModeFile(rootfsDir).apply(
-                        keyboard = dock.keyboard,
-                        diagonalInches = dock.builtinDiagonalInches,
+                        keyboard = effectiveDock.keyboard,
+                        diagonalInches = effectiveDock.builtinDiagonalInches,
                         thresholdInches = sessionPrefs.uiModeThreshold,
-                        requested = WorkspaceRouting.mode(applicationContext, dock),
+                        requested = WorkspaceRouting.mode(applicationContext, effectiveDock),
                     )
+                if (packageName == "com.phoshdroid.home") {
+                    runCatching {
+                        val homePrefs = getSharedPreferences("home", MODE_PRIVATE)
+                        val homeAppearance = HomeAppearance.read(homePrefs.all)
+                        val sync = ThemeSyncFile(rootfsDir)
+                        if (homeAppearance.syncDesktopTheme) {
+                            val lastSynced = homePrefs.getString(HomeActivity.LAST_SYNCED_THEME, null)
+                            val decision = ThemeSyncPolicy.decideOnHomeResume(
+                                syncEnabled = true,
+                                homeSlug = homeAppearance.theme.id,
+                                lastSyncedSlug = lastSynced,
+                                guestCurrentSlug = sync.readGuestCurrentSlug(),
+                                hasPendingHostRequest = sync.hasPendingHostRequest(),
+                            )
+                            if (decision is ThemeSyncDecision.PushToDesktop) {
+                                sync.stageWallpaperIfAbsent(homeAppearance.theme.id, homeAppearance.theme.paper) {
+                                    assets.open(homeAppearance.theme.wallpaper)
+                                }
+                                sync.writeDesired(decision.slug)
+                                homePrefs.edit().putString(HomeActivity.LAST_SYNCED_THEME, decision.slug).apply()
+                            }
+                        } else {
+                            sync.clear()
+                        }
+                    }
+                }
                 Triple(kc, uiResult, scaleResult)
             }
         logLaunch("key-capture ${keyCapture.detail}")

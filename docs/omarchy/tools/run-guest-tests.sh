@@ -31,6 +31,7 @@ tests=(
   "low-spec-guest:python3 $here/test_low_spec_guest.py"
   "xwayland-display:python3 $here/test_xwayland_display.py"
   "backgrounds:bash $here/backgrounds-test.sh"
+  "theme-sync:python3 $here/test_theme_sync.py"
   "net-prep:bash $here/net-prep-test.sh"
   "ai-mode:bash $here/ai-mode-test.sh"
   "persistent-runs:python3 $here/test_persistent_runs.py"

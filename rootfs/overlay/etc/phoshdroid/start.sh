@@ -154,6 +154,11 @@ if [ "${OMDROID_ATTACH:-0}" != 1 ]; then
     bash /etc/phoshdroid/omdroid-repair-links.sh
 fi
 
+# Apply a Home-selected Omarchy theme before wallpapers and Hyprland start.
+if [ -f /etc/phoshdroid/complete/omdroid-theme-sync.sh ]; then
+    bash /etc/phoshdroid/complete/omdroid-theme-sync.sh --headless || echo "theme-sync: failed rc=$?"
+fi
+
 # Seed fallback wallpapers when the active theme state has none and fix a
 # dangling current/background symlink before the shell reads it on boot.
 bash /etc/phoshdroid/omdroid-backgrounds.sh

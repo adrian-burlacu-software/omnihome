@@ -16,6 +16,7 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import com.phoshdroid.app.launch.DisplayLaunch
+import com.phoshdroid.app.launch.DockState
 import com.phoshdroid.app.launch.DockStatus
 import com.phoshdroid.app.launch.DockStatusReader
 import com.phoshdroid.app.launch.UiMode
@@ -67,6 +68,7 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
         startSelection(activity, HomeLibrary.request(session))
 
     private fun startSelection(activity: Activity, ticket: String) {
+        builtIn = false
         activity.startActivity(Intent(activity, LauncherActivity::class.java)
             .setAction(Intent.ACTION_MAIN)
             .putExtra(HOME_TICKET, ticket)
@@ -74,6 +76,7 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
     }
 
     fun desktop(activity: Activity, games: Boolean = false) {
+        builtIn = false
         activity.startActivity(Intent(activity, LauncherActivity::class.java)
             .setAction(if (games) GAMES else Intent.ACTION_MAIN)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -107,11 +110,20 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
         }
     }
 
+    /** One-shot override for the current "here" launch; cleared once handover begins. */
     private var builtIn = false
     fun destination(context: Context): DockStatus {
         val status = DockStatusReader.read(context)
-        return if (!builtIn) status else WorkspacePolicy.onDisplay(status, 0)
+        return if (!builtIn) status else WorkspacePolicy.onDisplay(status, DockState.DEFAULT_DISPLAY)
     }
+
+    fun onHandoverStarted() {
+        builtIn = false
+    }
+
+    private fun isWorkspaceSurface(activity: Activity): Boolean =
+        activity is HomeActivity || activity is TensorFoldActivity ||
+            activity is WorkspaceTerminalActivity || activity is MainActivity
 
     fun open(activity: Activity, touch: Boolean = false, here: Boolean = false) {
         builtIn = here
@@ -127,6 +139,7 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
         val info = ActivityManager.MemoryInfo()
         if (!live) activity.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
         if (WorkspacePolicy.deferDesktop(live, ProotService.phoneRunning(), info.lowMemory, info.availMem, info.threshold)) {
+            builtIn = false
             explicitDesktop(activity)
             Toast.makeText(activity, "Low memory. Free some RAM before opening Desktop.", Toast.LENGTH_LONG).show()
             return
@@ -136,8 +149,12 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
         try {
             val display = status.launchDisplayId
             activity.startActivity(intent, DisplayLaunch.options(display ?: 0))
-            if (live) verify(activity, display ?: 0)
+            if (live) {
+                builtIn = false
+                verify(activity, display ?: 0)
+            }
         } catch (e: RuntimeException) {
+            builtIn = false
             refused(activity)
         }
     }
@@ -145,13 +162,13 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
     fun evaluate(context: Context, status: DockStatus) {
         if (!phone(context)) return
         val current = foreground.get()
-        if (current is TensorFoldActivity || current is WorkspaceTerminalActivity ||
-            (current is MainActivity && current.display?.displayId == 0)) {
+        if (current != null && isWorkspaceSurface(current) &&
+            (current.display?.displayId ?: DockState.DEFAULT_DISPLAY) == DockState.DEFAULT_DISPLAY) {
             widthDp = current.resources.configuration.screenWidthDp
         }
         val target = target(context, status)
-        val canOpen = current != null && !current.isFinishing &&
-            (current is TensorFoldActivity || current is WorkspaceTerminalActivity || current is MainActivity)
+        val canOpen = current != null && !current.isFinishing && !current.isDestroyed &&
+            isWorkspaceSurface(current)
         val unlocked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
         val notifications = context.getSystemService(NotificationManager::class.java)
         if (target == null || canOpen || !unlocked) notifications?.cancel(OFFER)
@@ -207,15 +224,16 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
                 surface.height > 0 && surface.connected() && surface.hasLiveSurface()) {
                 Log.i("OmdroidDock", "Connected display=$target surface=${surface.width}x${surface.height}")
                 ProotService.displayChanged(target)
-                if (phone(app)) {
-                    val status = WorkspacePolicy.onDisplay(DockStatusReader.read(app), target)
-                    (app as PhoshdroidApp).dockMonitor.applyLayout(status)
-                }
+                val status = WorkspacePolicy.onDisplay(DockStatusReader.read(app), target)
+                (app as? PhoshdroidApp)?.dockMonitor?.applyLayout(status, updateScale = true)
             } else if (retries > 0) {
                 handler.postDelayed({ checkWindow(retries - 1) }, 200)
             } else {
-                Log.w("OmdroidDock", "Requested $target, actual ${x?.display?.displayId}")
-                if (activation.isAutomatic && x?.display?.displayId != target) x?.moveTaskToBack(true)
+                val actual = x?.display?.displayId ?: DockState.DEFAULT_DISPLAY
+                Log.w("OmdroidDock", "Requested $target, actual $actual")
+                if (activation.isAutomatic && actual != target) x?.moveTaskToBack(true)
+                val fallback = WorkspacePolicy.onDisplay(DockStatusReader.read(app), actual)
+                (app as? PhoshdroidApp)?.dockMonitor?.applyLayout(fallback, updateScale = true)
                 refused(app)
             }
         }
@@ -229,7 +247,7 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
     override fun onActivityResumed(activity: Activity) {
         foreground = WeakReference(activity)
         if (activity is MainActivity) DirectPlay.resume(activity)
-        if (activity is TensorFoldActivity || activity is WorkspaceTerminalActivity || activity is MainActivity) {
+        if (isWorkspaceSurface(activity)) {
             handler.postDelayed({
                 if (foreground.get() === activity) evaluate(activity, DockStatusReader.read(activity))
             }, 420)

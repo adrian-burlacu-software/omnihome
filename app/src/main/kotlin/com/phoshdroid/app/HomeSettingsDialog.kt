@@ -23,6 +23,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.os.bundleOf
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import com.phoshdroid.app.launch.DockStatusReader
+import com.phoshdroid.app.launch.DockSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -63,6 +65,8 @@ internal class HomeSettingsDialog(
             else -> 0
         }
     private var resetPins = saved?.getBoolean("resetPins") ?: false
+    private val initialAutoDock = WorkspaceRouting.auto(host)
+    private var autoDock = saved?.getBoolean("autoDock") ?: initialAutoDock
     private var links = WebLinkSettings(
         saved?.getBoolean("toAndroid") ?: WebLinkSettings.sending(host),
         saved?.getBoolean("toOmarchy") ?: WebLinkSettings.receiving(host),
@@ -80,6 +84,7 @@ internal class HomeSettingsDialog(
         putBoolean("draftPhotoStaged", draftPhotoStaged)
         putBoolean("removeCommittedPhoto", removeCommittedPhoto)
         putBoolean("resetPins", resetPins)
+        putBoolean("autoDock", autoDock)
         putBoolean("toAndroid", links.toAndroid)
         putBoolean("toOmarchy", links.toOmarchy)
         putInt("scroll", scroll.scrollY)
@@ -162,6 +167,7 @@ internal class HomeSettingsDialog(
                     removeCommittedPhoto -> CustomPhotoAction.REMOVE
                     else -> CustomPhotoAction.KEEP
                 }
+                if (autoDock != initialAutoDock) WorkspaceRouting.setAuto(host, autoDock)
                 dismiss()
                 applySettings(draft, resetPins, links, photoAction)
             }
@@ -197,6 +203,7 @@ internal class HomeSettingsDialog(
             gravity = Gravity.START
             setPadding(8.dp, 10.dp, 8.dp, 0)
         })
+        dockAndDex()
         section("Web links")
         toggle("Open Linux links in Android", { links.toAndroid }) {
             links = links.copy(toAndroid = !links.toAndroid)
@@ -233,6 +240,56 @@ internal class HomeSettingsDialog(
         if (hasCustomPhoto) loadCustomPhotoPreview()
     }
 
+    private fun dockAndDex() {
+        section("Dock & DeX")
+        val dockStatus = runCatching { DockStatusReader.read(host) }.getOrNull()
+        if (dockStatus != null) {
+            val summaryBox = column().apply {
+                setPadding(12.dp, 10.dp, 12.dp, 10.dp)
+                updates += { background = context.homeGlass(theme, HomeGlassTier.CONTROL) }
+            }
+            summaryBox.addView(text(DockSummary.displayLine(dockStatus), 13f).apply {
+                gravity = Gravity.START
+            })
+            summaryBox.addView(text(DockSummary.inputLine(dockStatus), 13f).apply {
+                gravity = Gravity.START
+                setPadding(0, 4.dp, 0, 0)
+            })
+            content.addView(summaryBox, LayoutParams(-1, -2).apply { bottomMargin = 6.dp })
+        }
+        toggle("Open automatically when docked", { autoDock }) { autoDock = !autoDock }
+        fun launchAction(label: String, action: () -> Unit) {
+            content.addView(text(label, 15f).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                minimumHeight = 48.dp
+                setPadding(12.dp, 8.dp, 12.dp, 8.dp)
+                button(label) {
+                    cancel()
+                    action()
+                }
+                updates += { background = context.homeGlass(theme, HomeGlassTier.CONTROL) }
+            }, LayoutParams(-1, -2).apply { bottomMargin = 6.dp })
+        }
+        if (dockStatus?.launchDisplayId != null) {
+            launchAction("Open Desktop on external display") {
+                WorkspaceRouting.open(host, touch = false, here = false)
+            }
+        }
+        launchAction("Full desktop here (this launch)") {
+            WorkspaceRouting.open(host, touch = false, here = true)
+        }
+        launchAction("Touch desktop here (this launch)") {
+            WorkspaceRouting.open(host, touch = true, here = true)
+        }
+        content.addView(text(
+            "Local launches apply once. Normal Desktop launches follow your external monitor or Samsung DeX when connected.",
+            13f,
+        ).apply {
+            gravity = Gravity.START
+            setPadding(8.dp, 6.dp, 8.dp, 0)
+        })
+    }
+
     private fun preview(path: String) = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
         if (path.isNotEmpty()) previews.getOrPut(path) { mutableListOf() }.add(this)
@@ -240,12 +297,16 @@ internal class HomeSettingsDialog(
     }
 
     private fun themes() {
-        section("Omarchy themes")
-        for (group in HomeAppearance.themes.chunked(if (wide) 4 else 2)) {
+        section("Omarchy themes (${HomeAppearance.themes.size})")
+        toggle("Sync theme with Desktop", { draft.syncDesktopTheme }) {
+            draft = draft.copy(syncDesktopTheme = !draft.syncDesktopTheme)
+        }
+        val columns = if (wide) 4 else 3
+        for (group in HomeAppearance.themes.chunked(columns)) {
             val strip = row()
             for (palette in group) {
                 val card = column().apply {
-                    setPadding(6.dp, 6.dp, 6.dp, 9.dp)
+                    setPadding(5.dp, 5.dp, 5.dp, 8.dp)
                     button(palette.name) {
                         draft = draft.themed(palette)
                         if (!draft.systemWallpaper && !draft.isCustomPhoto) {
@@ -258,9 +319,11 @@ internal class HomeSettingsDialog(
                         background = context.homeGlass(colors, if (isSelected) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL)
                     }
                 }
-                card.addView(preview(palette.wallpaper), -1, 58.dp)
-                card.addView(text(palette.name, 14f).apply {
-                    setPadding(0, 5.dp, 0, 6.dp)
+                card.addView(preview(palette.wallpaper), -1, 50.dp)
+                card.addView(text(palette.name, if (wide) 13f else 12f).apply {
+                    setPadding(0, 4.dp, 0, 5.dp)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                     updates += { setTextColor(palette.forDay(day).foreground) }
                 })
                 val colors = row().apply { gravity = Gravity.CENTER }
@@ -268,10 +331,13 @@ internal class HomeSettingsDialog(
                     colors.addView(View(context).apply {
                         updates += { setBackgroundColor(palette.forDay(day).swatches[index]) }
                     },
-                        LayoutParams(18.dp, 7.dp).apply { marginStart = 2.dp; marginEnd = 2.dp })
+                        LayoutParams(if (wide) 18.dp else 14.dp, 6.dp).apply { marginStart = 2.dp; marginEnd = 2.dp })
                 }
                 card.addView(colors)
                 strip.addView(card, share().apply { marginStart = 3.dp; marginEnd = 3.dp })
+            }
+            repeat(columns - group.size) {
+                strip.addView(View(context), share().apply { marginStart = 3.dp; marginEnd = 3.dp })
             }
             content.addView(strip, LayoutParams(-1, -2).apply { bottomMargin = 6.dp })
         }

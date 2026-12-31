@@ -1,4 +1,4 @@
-Omarchy theme palettes from omacom/omarchy 1b37ae97a9c2f52ed8ad156182f6b6505175d10e.
+Omarchy theme palettes from omacom/omarchy 470ba00c2fc246eaa5903863d9a81c48225687e1 (v4.6.3).
 Tokyo Night wallpapers are the Omdroid guest overlay copies.
 Additional wallpapers are unchanged local Omarchy theme backgrounds from /usr/share/omarchy/themes.
 
@@ -30,3 +30,19 @@ gruvbox/backgrounds/5-leaves.jpg
 ethereal/backgrounds/1-cosmic.webp
 retro-82/backgrounds/2-dusk-guardian.webp
 matte-black/backgrounds/1-dark-waters.webp
+anduril-bluechip/backgrounds/3-mojave.jpg
+catppuccin-latte/backgrounds/1-color-fade.webp
+flexoki-light/backgrounds/1-orb.webp
+hackerman/backgrounds/2-geometric.webp
+jade-horse/backgrounds/03-carved-jade-horse.webp
+kanagawa/backgrounds/1-kanagawa.jpg
+last-horizon/backgrounds/1-eyes-wide.webp
+lumon/backgrounds/02-opinions-equally.webp
+lupine/backgrounds/04-elegant-blue-wave.webp
+miasma/backgrounds/02-crowned.webp
+ristretto/backgrounds/3-industrial-moon.webp
+rose-pine/backgrounds/1-funky-shapes.webp
+solitude/backgrounds/4-ether.webp
+starship/backgrounds/2-flight14-dawn.webp
+vantablack/backgrounds/0-dot-hands.webp
+white/backgrounds/1-white.webp

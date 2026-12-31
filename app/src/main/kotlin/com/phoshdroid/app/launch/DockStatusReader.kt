@@ -53,19 +53,31 @@ object DockStatusReader {
         return WorkspacePolicy.fold(Build.MODEL, hasHinge, pc).also { foldableHardware = it }
     }
 
-    fun read(context: Context): DockStatus =
-        DockState.decide(
-            displays = if (!com.phoshdroid.app.WorkspaceRouting.phone(context)) readDisplays(context)
-            else WorkspacePolicy.screens(readDisplays(context)) { id ->
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS) &&
-                    runCatching {
-                        checkNotNull(context.getSystemService(android.app.ActivityManager::class.java)).isActivityStartAllowedOnDisplay(context, id,
-                            android.content.Intent(context, com.termux.x11.MainActivity::class.java))
-                    }.getOrDefault(false)
+    private fun canHostActivities(context: Context, displayId: Int): Boolean =
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS) &&
+            runCatching {
+                checkNotNull(context.getSystemService(android.app.ActivityManager::class.java))
+                    .isActivityStartAllowedOnDisplay(
+                        context,
+                        displayId,
+                        android.content.Intent(context, com.termux.x11.MainActivity::class.java),
+                    )
+            }.getOrDefault(false)
+
+    fun read(context: Context): DockStatus {
+        val allDisplays = readDisplays(context)
+        return DockState.decide(
+            displays = if (!com.phoshdroid.app.WorkspaceRouting.phone(context)) {
+                allDisplays
+            } else {
+                WorkspacePolicy.screens(allDisplays) { id ->
+                    allDisplays.firstOrNull { it.id == id }?.canHostTasks ?: canHostActivities(context, id)
+                }
             },
             inputs = readInputs(context),
             deskMode = deskMode(context),
         )
+    }
 
     fun readDisplays(context: Context): List<DisplayInfo> {
         val manager =
@@ -108,6 +120,7 @@ object DockStatusReader {
                     // One UI also advertises the other built-in Fold panel for presentation.
                     isInternal = Build.VERSION.SDK_INT >= 36 &&
                         Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1 && display.isInternal,
+                    canHostTasks = display.displayId == Display.DEFAULT_DISPLAY || canHostActivities(context, display.displayId),
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "dock: skipped display ${display.displayId}: ${e.message}")

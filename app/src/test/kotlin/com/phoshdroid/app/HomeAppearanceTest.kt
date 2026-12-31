@@ -172,4 +172,26 @@ class HomeAppearanceTest {
             assertFalse(parsed.isCustomPhoto)
         }
     }
+
+    @Test fun `all 24 Omarchy 4_6 themes are exposed with lookup normalization and desktop sync preference`() {
+        val expectedIds = setOf(
+            "anduril-bluechip", "catppuccin", "catppuccin-latte", "ethereal",
+            "everforest", "flexoki-light", "gruvbox", "hackerman",
+            "jade-horse", "kanagawa", "last-horizon", "lumon",
+            "lupine", "matte-black", "miasma", "nord",
+            "retro-82", "ristretto", "rose-pine", "solitude",
+            "starship", "tokyo-night", "vantablack", "white",
+        )
+        assertEquals(24, HomeAppearance.themes.size)
+        assertEquals(expectedIds, HomeAppearance.themes.map { it.id }.toSet())
+        assertEquals("tokyo-night", HomeAppearance.themeById("Tokyo Night")?.id)
+        assertEquals("rose-pine", HomeAppearance.themeById("Rose Pine")?.id)
+        assertEquals("anduril-bluechip", HomeAppearance.themeById("anduril-bluechip")?.id)
+        assertNull(HomeAppearance.themeById("../tokyo-night"))
+
+        val defaults = HomeAppearance.read(emptyMap<String, Any>())
+        assertTrue(defaults.syncDesktopTheme)
+        val disabled = defaults.copy(syncDesktopTheme = false)
+        assertFalse(HomeAppearance.read(disabled.values()).syncDesktopTheme)
+    }
 }

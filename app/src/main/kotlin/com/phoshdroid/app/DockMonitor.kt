@@ -101,7 +101,25 @@ class DockMonitor(
         if (displayManager != null || inputManager != null) {
             registered = true
         }
+        MainActivity.displayChangeListener = java.util.function.IntConsumer { displayId ->
+            handler.post { onMainActivityDisplayChanged(displayId) }
+        }
         evaluate("start")
+    }
+
+    private fun onMainActivityDisplayChanged(displayId: Int) {
+        val status =
+            try {
+                DockStatusReader.read(app)
+            } catch (e: Exception) {
+                Log.w(TAG, "dock: display change unreadable: ${e.message}")
+                return
+            }
+        last = status
+        signature = signatureOf(status)
+        ProotService.displayChanged(displayId)
+        applyLayout(WorkspacePolicy.onDisplay(status, displayId), updateScale = true)
+        Log.i(TAG, "dock: active X window moved to display=$displayId")
     }
 
     /** Re-reads the dock state now; safe to call from anywhere on the main thread. */
@@ -157,27 +175,51 @@ class DockMonitor(
         if (WorkspaceRouting.phone(app)) {
             // An offered, disabled or refused move must not rescale a phone desktop.
             // The placement check reapplies both settings after a successful move.
-            val display = MainActivity.getInstance()?.display?.displayId ?: 0
-            applyLayout(WorkspacePolicy.onDisplay(status, display))
+            val display = MainActivity.getInstance()?.display?.displayId ?: DockState.DEFAULT_DISPLAY
+            applyLayout(WorkspacePolicy.onDisplay(status, display), updateScale = displayChanged)
             return
         }
-        applyLayout(status, displayChanged)
-        if (!relaunch || !displayChanged) return
-        if (!ProotService.isDesktopRunning()) return
-        if (status.docked) {
-            moveSession(status)
-        } else {
-            // The display is gone; Android migrates its windows to the default
-            // display itself. Do not re-launch: that would steal focus from
-            // whatever the user is doing on the phone.
-            Log.i(TAG, "dock: monitor gone, the session follows to the default display")
+        if (!ProotService.isDesktopRunning()) {
+            val effective =
+                if (status.launchDisplayId != null) status
+                else WorkspacePolicy.onDisplay(status, DockState.DEFAULT_DISPLAY)
+            applyLayout(effective, updateScale = displayChanged)
+            return
         }
+        if (relaunch && displayChanged && status.launchDisplayId != null) {
+            val activeDisplay = MainActivity.getInstance()?.display?.displayId
+            if (activeDisplay != status.launchDisplayId) {
+                // Never rescale before a move is confirmed; WorkspaceRouting.verify applies
+                // the monitor's X11 resolution mode and guest ui-scale once landed.
+                if (!moveSession(status)) {
+                    applyLayout(WorkspacePolicy.onDisplay(status, DockState.DEFAULT_DISPLAY), updateScale = true)
+                }
+                return
+            }
+        }
+        val hostedDisplay =
+            when {
+                !status.docked || status.launchDisplayId == null -> DockState.DEFAULT_DISPLAY
+                else -> MainActivity.getInstance()?.display?.displayId ?: status.launchDisplayId
+            }
+        if (displayChanged && hostedDisplay == DockState.DEFAULT_DISPLAY) {
+            ProotService.displayChanged(DockState.DEFAULT_DISPLAY)
+            if (!status.docked) {
+                // The display is gone; Android migrates or closes its window.
+                // Do not re-launch and steal focus; update scale & resolution for the built-in display.
+                Log.i(TAG, "dock: monitor gone, the session follows to the default display")
+            }
+        }
+        applyLayout(WorkspacePolicy.onDisplay(status, hostedDisplay), updateScale = displayChanged)
     }
 
     internal fun applyLayout(status: DockStatus, updateScale: Boolean = true) {
-        // Write scale first so the guest watcher sees a consistent pair.
-        if (updateScale) applyUiScale(status)
-        applyUiMode(status)
+        val effective =
+            if (status.launchDisplayId != null) status
+            else WorkspacePolicy.onDisplay(status, DockState.DEFAULT_DISPLAY)
+        // Write X11 resolution prefs and guest scale first so the guest watcher sees a consistent pair.
+        if (updateScale) applyUiScale(effective)
+        applyUiMode(effective)
     }
 
     /** a2/b2/r13: the guest's `~/.config/omdroid/ui` for the current keyboard and panel, with the pin rule. */
@@ -225,46 +267,79 @@ class DockMonitor(
      * density and shorter edge. The guest watcher applies it live.
      */
     private fun applyUiScale(status: DockStatus) {
-        val rootfs = guestRootfs() ?: return
-        val target = if (status.docked) status.display else status.builtin
         val prefs =
             try {
                 PhoshdroidPreferences(app)
             } catch (e: Exception) {
                 null
             }
-        val baseScale = UiScale.forDisplay(prefs?.uiScale, target)
-        if (baseScale == null) {
+        val gpuMode = GpuModeRule.resolve(prefs?.gpuMode, GpuModeRule.isKgslUsable())
+        val memoryTier = DeviceMemory.read(app)
+        val hostedDisplayId =
+            if (status.launchDisplayId != null) status.displayId else DockState.DEFAULT_DISPLAY
+        val layout =
+            SoftwareResolution.forHostedDisplay(
+                status = status,
+                hostedDisplayId = hostedDisplayId,
+                uiScalePreference = prefs?.uiScale,
+                gpu = gpuMode,
+                resolutionPreference = prefs?.displayResolution ?: SoftwareResolution.PREF_AUTO,
+                tightMemory = memoryTier.tightMemory,
+            )
+        if (layout == null) {
             Log.i(TAG, "dock: ui-scale not written, display unreadable")
             return
         }
-        val gpuMode = GpuModeRule.resolve(prefs?.gpuMode, GpuModeRule.isKgslUsable())
-        val memoryTier = DeviceMemory.read(app)
-        val scale =
-            SoftwareResolution.forSession(
-                gpu = gpuMode,
-                scale = baseScale,
-                docked = status.docked,
-                preference = prefs?.displayResolution ?: SoftwareResolution.PREF_AUTO,
-                tightMemory = memoryTier.tightMemory,
-            ).guestScale
+        // Keep Termux:X11 resolution mode and percentage in sync with the hosted display so
+        // moving between a half-res phone screen and a 1080p monitor resizes the live surface
+        // in both directions without restarting Linux.
+        val x11Changed = applyX11Resolution(layout.session.resolutionMode, layout.session.displayScale)
+        val rootfs = guestRootfs()
         val outcome =
-            try {
-                UiScaleFile(rootfs).apply(scale)
-            } catch (e: Exception) {
-                Log.w(TAG, "dock: ui-scale write failed: ${e.message}")
-                return
+            if (rootfs != null) {
+                try {
+                    UiScaleFile(rootfs).apply(layout.session.guestScale)
+                } catch (e: Exception) {
+                    Log.w(TAG, "dock: ui-scale write failed: ${e.message}")
+                    null
+                }
+            } else {
+                null
             }
-        val on = target?.let { " display=${it.id} ${it.width}x${it.height}@${it.densityDpi}" } ?: ""
-        Log.i(TAG, "dock: ui-scale $scale ${if (outcome.written) "written" else "kept"}$on")
+        val target = layout.display
+        val on = " display=${target.id} ${target.width}x${target.height}@${target.densityDpi}"
+        val verb = if (outcome?.written == true) "written" else if (outcome != null) "kept" else "no-rootfs"
+        Log.i(
+            TAG,
+            "dock: ui-scale ${layout.session.guestScale} $verb " +
+                "x11=${layout.session.resolutionMode}/${layout.session.displayScale}" +
+                "${if (x11Changed) " (updated)" else ""}$on",
+        )
     }
 
-    /** a4: put the already-running X activity on the monitor. */
-    private fun moveSession(status: DockStatus) {
+    private fun applyX11Resolution(resolutionMode: String, displayScale: Int): Boolean {
+        return try {
+            val shared = androidx.preference.PreferenceManager.getDefaultSharedPreferences(app)
+            val currentMode = shared.getString("displayResolutionMode", null)
+            val currentScale = shared.getInt("displayScale", -1)
+            if (currentMode == resolutionMode && currentScale == displayScale) return false
+            shared.edit()
+                .putString("displayResolutionMode", resolutionMode)
+                .putInt("displayScale", displayScale)
+                .apply()
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "dock: x11 resolution prefs write failed: ${e.message}")
+            false
+        }
+    }
+
+    /** a4: put the already-running X activity on the monitor. Returns true when launch targeted the monitor. */
+    private fun moveSession(status: DockStatus): Boolean {
         val displayId =
             status.launchDisplayId ?: run {
-                Log.i(TAG, "dock: display ${status.displayId} is private; open Omdroid on it instead")
-                return
+                Log.i(TAG, "dock: display ${status.displayId} cannot host tasks; staying on built-in display")
+                return false
             }
         val intent =
             Intent()
@@ -272,7 +347,7 @@ class DockMonitor(
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                 .putExtra("phoshdroid_top_padding_px", 0)
                 .putExtra("phoshdroid_bottom_padding_px", 0)
-        try {
+        return try {
             val onDisplay = DisplayLaunch.start(app, intent, displayId)
             if (onDisplay) WorkspaceRouting.verify(app, displayId)
             Log.i(
@@ -283,10 +358,12 @@ class DockMonitor(
                     "dock: session launch fell back to the default display"
                 },
             )
+            onDisplay
         } catch (e: Exception) {
             // No visible window of ours (BAL refusal, or the activity is gone):
             // tapping the icon on the monitor opens it there instead.
             Log.w(TAG, "dock: could not move the session: ${e.message}")
+            false
         }
     }
 

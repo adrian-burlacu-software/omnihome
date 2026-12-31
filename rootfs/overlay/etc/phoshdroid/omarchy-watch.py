@@ -118,6 +118,9 @@ MONITOR_CONFIG = os.path.join(HOME, ".config", "hypr", "monitors.lua")
 SCALE_FOLLOW = os.environ.get("OMDROID_SCALE_FOLLOW", "1") != "0"
 UI_SCRIPT = os.environ.get("OMDROID_WATCH_UI_SCRIPT", "/etc/phoshdroid/omdroid-ui.sh")
 INDEX_SCRIPT = os.environ.get("OMDROID_WATCH_INDEX_SCRIPT", "/etc/phoshdroid/omarchy-plugin-index.sh")
+THEME_FILE = os.environ.get("OMDROID_WATCH_THEME_FILE", os.path.join(HOME, ".config", "omdroid", "theme"))
+THEME_APPLIED = os.environ.get("OMDROID_WATCH_THEME_APPLIED", os.path.join(HOME, ".local", "state", "omdroid", "theme-synced"))
+THEME_SYNC_SCRIPT = os.environ.get("OMDROID_WATCH_THEME_SCRIPT", "/etc/phoshdroid/complete/omdroid-theme-sync.sh")
 # The mobile UI's bottom layer (omamobile.launcher): the dock on an empty
 # workspace, the home strip under an app. Both are Variants over
 # Quickshell.screens and neither is the shell's bar or background, so this
@@ -1086,6 +1089,47 @@ def mark_exhausted(st):
     EXHAUSTED[:] = [tuple(st.get("mon") or ())]
 
 
+_LAST_THEME_STAT = [None]
+
+
+def sync_theme_if_needed():
+    """Apply a live Home -> Desktop theme request when ~/.config/omdroid/theme changes."""
+    try:
+        st = os.stat(THEME_FILE)
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        _LAST_THEME_STAT[0] = None
+        return False
+    if stamp == _LAST_THEME_STAT[0]:
+        return False
+    _LAST_THEME_STAT[0] = stamp
+    try:
+        with open(THEME_FILE, "r") as fh:
+            req = fh.readline().strip()
+    except OSError:
+        return False
+    if not req:
+        return False
+    try:
+        with open(THEME_APPLIED, "r") as fh:
+            if fh.readline().strip() == req:
+                return False
+    except OSError:
+        pass
+    if not os.path.exists(THEME_SYNC_SCRIPT):
+        return False
+    env = dict(os.environ)
+    env.setdefault("OMARCHY_PATH", OMARCHY)
+    try:
+        r = subprocess.run(["bash", THEME_SYNC_SCRIPT, "--live"],
+                           capture_output=True, text=True, timeout=30, env=env)
+        log("theme sync (%s): rc=%d" % (req.split()[0], r.returncode))
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log("theme sync failed: %s" % e)
+        return False
+
+
 def main():
     last_ui = ui_mode()
     log("start pid=%d runtime=%s act=%s ui=%s heartbeat=%.1fs legacy=%s hot_poll=%.0fms xevents=%s" %
@@ -1146,6 +1190,8 @@ def main():
             open_games(sig)
             if HOME_ENABLED:
                 home_tick(sig, now, ready)
+        if ready and ACT:
+            sync_theme_if_needed()
         # The host writes the mode file (and the user may pin one); the switch
         # itself stays in here, where omdroid-ui.sh, the plugin index and the
         # shell live (contract section 8). Checked before the readiness gate so a

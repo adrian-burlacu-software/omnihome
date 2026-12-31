@@ -73,6 +73,7 @@ rm -f "$BIN/omarchy-pkg-add-curated"
 hook OMDROID_X=1
 apps=$HOME/.local/share/applications
 check "workspace: desktop links reach both clients" "[ -f $apps/omdroid-phone-terminal.desktop ] && [ -f $apps/omdroid-follow-agent.desktop ]"
+check "workspace: phone terminal is not advertised as xdg TerminalEmulator" "! grep -q 'TerminalEmulator' $apps/omdroid-phone-terminal.desktop"
 for n in lock logout reboot shutdown; do
     check "default: omarchy-system-$n is our wrapper" "[ \"\$(readlink $BIN/omarchy-system-$n)\" = $D/bin/omarchy-system-$n ]"
 done

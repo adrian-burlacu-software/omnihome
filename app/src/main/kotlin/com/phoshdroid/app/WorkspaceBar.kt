@@ -42,8 +42,8 @@ internal object WorkspaceBar {
             val popup = PopupMenu(activity, anchor)
             fun item(label: String, choice: () -> Unit) = popup.menu.add(label).setOnMenuItemClickListener { choice(); true }
             item("Workspace") { activity.startActivity(Intent(activity, WorkspaceActivity::class.java)) }
-            item("Touch desktop here") { WorkspaceRouting.open(activity, touch = true, here = true) }
-            item("Full desktop here") { WorkspaceRouting.open(activity, here = true) }
+            item("Touch desktop here (this launch)") { WorkspaceRouting.open(activity, touch = true, here = true) }
+            item("Full desktop here (this launch)") { WorkspaceRouting.open(activity, here = true) }
             item("Open automatically when docked") {
                 WorkspaceRouting.setAuto(activity, !WorkspaceRouting.auto(activity))
             }.apply { isCheckable = true; isChecked = WorkspaceRouting.auto(activity) }
