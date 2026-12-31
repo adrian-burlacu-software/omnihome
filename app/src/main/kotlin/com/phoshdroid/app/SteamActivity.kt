@@ -40,6 +40,7 @@ import androidx.core.view.isNotEmpty
 import androidx.core.view.isVisible
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import com.phoshdroid.app.launch.GameRuntime
 import com.phoshdroid.app.proot.ProotService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1281,6 +1282,7 @@ class SteamActivity : AppCompatActivity() {
         options += "Saved games" to { navigate(GamesPage.SAVED) }
         options += "Other games" to { choose(OTHER_GAMES) }
         options += "Android game mode" to ::androidGameMode
+        options += "Game runtime" to ::gameRuntime
         options += "Steam account & purchases ↗" to ::account
         if (!hidden(HomeGames.client.key)) {
             options += "Sign in or view full Steam library" to { handoff(SteamAction.LIBRARY) }
@@ -1310,6 +1312,51 @@ class SteamActivity : AppCompatActivity() {
                     }
                 }
             }.showHome("Android game mode", colors)
+    }
+
+    private fun gameRuntime() {
+        val available = GameRuntime.available(this)
+        val current = GameRuntime.selected(this)
+        val activeNative = current == GameRuntime.NATIVE && available
+        val summary = when {
+            activeNative -> "Native · experimental is active for games launched from Home."
+            current == GameRuntime.NATIVE -> "Native is selected, but this device is using PRoot as fallback."
+            available -> "PRoot (default) is active for games."
+            else -> "PRoot (default) is active. Native requires ARM64 Android."
+        }
+        menu = AlertDialog.Builder(this)
+            .setMessage("$summary\n\n" +
+                "Native runs private Steam game windows and The Powder Toy directly through the ARM64 loader " +
+                "(TracerPid = 0, faster startup and lower syscall overhead). Desktop, Terminal, Agent and " +
+                "regular Linux apps stay on PRoot, and all Steam files and saves are shared.\n\n" +
+                "Changes apply on the next Play.")
+            .setNegativeButton("Cancel", null)
+            .apply {
+                if (activeNative || current == GameRuntime.NATIVE) {
+                    setPositiveButton("Use PRoot (default)") { _, _ ->
+                        GameRuntime.save(this@SteamActivity, GameRuntime.PROOT)
+                        Toast.makeText(this@SteamActivity, "Games will use PRoot on next Play.", Toast.LENGTH_SHORT).show()
+                    }
+                } else if (available) {
+                    setPositiveButton("Use Native (experimental)") { _, _ ->
+                        lifecycleScope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { GameRuntime.probe(applicationContext) }
+                            }
+                            result.onSuccess {
+                                GameRuntime.save(this@SteamActivity, GameRuntime.NATIVE)
+                                Toast.makeText(this@SteamActivity, "Native game runtime enabled for next Play.", Toast.LENGTH_SHORT).show()
+                            }.onFailure { error ->
+                                Toast.makeText(
+                                    this@SteamActivity,
+                                    error.message ?: "Native loader check failed. Keeping PRoot.",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        }
+                    }
+                }
+            }.showHome("Game runtime", colors)
     }
 
     private fun advanced() {

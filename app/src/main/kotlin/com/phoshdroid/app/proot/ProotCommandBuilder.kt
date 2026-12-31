@@ -3,6 +3,7 @@ package com.phoshdroid.app.proot
 import com.phoshdroid.app.GameGraphics
 import com.phoshdroid.app.GameRenderer
 import com.phoshdroid.app.DirectGame
+import com.phoshdroid.app.launch.GameRuntime
 import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
 import com.phoshdroid.app.storage.AgentStorage
@@ -27,6 +28,7 @@ class ProotCommandBuilder(
     private val runtimeName: String = "omarchy-runtime",
     private val joining: Boolean = false,
     private val homeLauncher: Boolean = false,
+    private val gameRuntime: GameRuntime = GameRuntime.PROOT,
 ) {
     private val prootPath = "$nativeLibDir/libproot.so"
     private val rootfsDir get() = "$prefixDir/var/lib/proot-distro/installed-rootfs/$distroName"
@@ -81,18 +83,23 @@ class ProotCommandBuilder(
     internal fun buildPowderCommand(renderer: GameRenderer, share: Boolean) =
         privateDisplay(listOf("powder", renderer.argument, "off"), share)
 
-    private fun privateDisplay(arguments: List<String>, share: Boolean) =
-        buildCommand(
+    private fun privateDisplay(arguments: List<String>, share: Boolean): List<String> {
+        val program = listOf(
+            "/usr/bin/dbus-run-session", "--", "/usr/bin/python3",
+            "/etc/phoshdroid/complete/steam_contained.py",
+        ) + arguments
+        if (gameRuntime == GameRuntime.NATIVE) {
+            return GameRuntime.nativeGameCommand(nativeLibDir, prefixDir, runtimeName, share, program)
+        }
+        return buildCommand(
             identityArgs = listOf("-i", "1000:1000"),
             workDir = "/home/omarchy",
-            program = listOf(
-                "/usr/bin/dbus-run-session", "--", "/usr/bin/python3",
-                "/etc/phoshdroid/complete/steam_contained.py",
-            ) + arguments,
+            program = program,
             bindSdcard = share,
             tmp = "$runtimeDir/tmp",
             extraBinds = listOf("-b", "/dev/null:/usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service"),
         )
+    }
 
     internal fun buildGameEnvironment(
         share: Boolean, gpu: GpuMode, source: String, graphics: DirectGame.Graphics = DirectGame.Graphics(),
@@ -105,6 +112,9 @@ class ProotCommandBuilder(
         put("OMDROID_GAME_WINDOW", "1")
         put("PULSE_SERVER", "tcp:127.0.0.1:4715")
         put("LD_LIBRARY_PATH", "/etc/phoshdroid/lib:" + getValue("LD_LIBRARY_PATH"))
+        if (gameRuntime == GameRuntime.NATIVE) {
+            GameRuntime.stripProotEnvironment(this, nativeLibDir)
+        }
     }
 
     /** Last storage report produced by [prepareHeadlessStorage] or [buildHeadlessCommand]. */

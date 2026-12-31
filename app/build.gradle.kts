@@ -124,8 +124,8 @@ android {
                 // Only ARM64 carries the host PRoot binaries and matching Arch guest.
                 ndk.abiFilters.add("arm64-v8a")
                 if (homePreview) {
-                    versionCode = 74
-                    versionNameSuffix = "-home.11.23"
+                    versionCode = 75
+                    versionNameSuffix = "-home.11.24"
                 } else {
                     versionNameSuffix = "-pc.1"
                 }
@@ -197,11 +197,31 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         jniLibs.useLegacyPackaging = true
+        if (homePreview) jniLibs.keepDebugSymbols.add("**/libomdroid-native.so")
     }
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+}
+
+if (homePreview) {
+    val runtime = rootProject.file("rootfs/native-runtime")
+    val jni = layout.buildDirectory.dir("generated/runtimeJni")
+    val ndk = androidComponents.sdkComponents.ndkDirectory
+    val loader = tasks.register<Exec>("compileNativeRuntime") {
+        inputs.dir(runtime.resolve("src"))
+        inputs.file(runtime.resolve("Makefile"))
+        inputs.file(ndk.map { it.file("source.properties") })
+        val output = jni.get().file("arm64-v8a/libomdroid-native.so").asFile
+        outputs.file(output)
+        commandLine("make", "-B", "-C", runtime, "NDK=" + ndk.get().asFile, "OUTPUT=$output")
+    }
+    android.sourceSets.getByName("omdroid").jniLibs.srcDir(jni.get().asFile)
+    tasks.matching {
+        (it.name.startsWith("mergeOmdroid") && it.name.endsWith("JniLibFolders")) ||
+            (it.name.contains("Omdroid") && it.name.contains("lint", ignoreCase = true))
+    }.configureEach { dependsOn(loader) }
 }
 
 kotlin {

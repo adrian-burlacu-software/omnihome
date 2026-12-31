@@ -445,6 +445,20 @@ when `running` resumes unless the user explicitly returned to Home controls.
 Surface release waits for the renderer. Setup, text prompts, controls and
 the guest lifetime remain with Home. No second guest or client is started.
 
+### Opt-in native game runtime in Home Preview 11.24
+
+Private game windows (`HomeWindowService` when `appId != null`) default to PRoot
+and can opt in to the packaged ARM64 native loader (`libomdroid-native.so`) via
+**Games menu → Game runtime** after a live `--probe` check passes. Only the
+private game window switches to `libomdroid-native.so --android <filesDir> <home-hex> game <share|private> /usr/bin/dbus-run-session -- /usr/bin/python3 /etc/phoshdroid/complete/steam_contained.py ...`;
+Desktop, Terminal, Agent, the fake-root broker and regular Linux app windows remain
+on PRoot. The `game` role binds `/tmp` and `/dev/shm` to `<runtime>/tmp` (isolated
+from Desktop's `/tmp`), shares the existing `omarchy` guest root and `.l2s` store,
+forwards Android 17 seccomp-denied `accept(2)` to `accept4(2)`, fast-paths hot and
+non-blocking signal/socket syscalls in BPF, protects `SIGSYS` across `rt_sigsuspend`
+and `ppoll` with signal masks, and strips `PROOT_*` and Android's `nativeLibraryDir`
+from the guest environment.
+
 The game seat advertises keyboard and pointer. Android translates taps and
 drags to mouse events and sends motion immediately after pointer entry.
 During gameplay, Android forwards mapped hardware keys before the input

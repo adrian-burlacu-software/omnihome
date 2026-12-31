@@ -18,6 +18,7 @@ import com.phoshdroid.app.GameGraphics
 import com.phoshdroid.app.SteamWindow
 import com.phoshdroid.app.extraction.GuestImage
 import com.phoshdroid.app.extraction.GuestImageInstaller
+import com.phoshdroid.app.launch.GameRuntime
 import com.phoshdroid.app.launch.GpuModeRule
 import com.phoshdroid.app.launch.HostRuntimeUpdate
 import com.phoshdroid.app.HomeActivity
@@ -101,7 +102,7 @@ class HomeWindowService : Service() {
         try {
             val requestedAt = SystemClock.elapsedRealtime()
             val acquiredAt: Long
-            val (builder, share) = WorkspaceResources.preparation.withLock {
+            val (builder, share, gameRuntime) = WorkspaceResources.preparation.withLock {
                 acquiredAt = SystemClock.elapsedRealtime()
                 check(!WorkspaceResources.draining) { "Previous workspace is stopping" }
                 val root = PhoneGuest.prepare(applicationContext)
@@ -117,10 +118,17 @@ class HomeWindowService : Service() {
                     }
                     WorkspaceAudio.acquire(this, client)
                 }
-                val builder = ProotCommandBuilder(applicationInfo.nativeLibraryDir, prefix.path, root.name, runtimeName = name)
+                val resolvedRuntime = if (appId != null) GameRuntime.effective(this, root.name) else GameRuntime.PROOT
+                val builder = ProotCommandBuilder(
+                    applicationInfo.nativeLibraryDir,
+                    prefix.path,
+                    root.name,
+                    runtimeName = name,
+                    gameRuntime = resolvedRuntime,
+                )
                 val share = ShareRule.resolve(PhoshdroidPreferences(this).bindSdcardMode, Environment.isExternalStorageManager())
                 WorkspaceResources.attach(this, client, builder, share, eager = false, windowId = client.id)
-                builder to share
+                Triple(builder, share, resolvedRuntime)
             }
             // attach() reserves the workspace and this runtime while the picker provider
             // streams its file. Other tasks can still launch and reuse the same guest.
@@ -151,7 +159,7 @@ class HomeWindowService : Service() {
                 redirectErrorStream(true)
                 redirectOutput(File("/dev/null"))
             }.start()
-            Log.d("OmdroidHome", "Window process started, wait=${acquiredAt - requestedAt}ms " +
+            Log.d("OmdroidHome", "Window process started, runtime=${gameRuntime.wire} wait=${acquiredAt - requestedAt}ms " +
                 "prepare=${preparedAt - acquiredAt}ms spawn=${SystemClock.elapsedRealtime() - preparedAt}ms")
             client.ready.complete(Unit)
             return process.awaitWindowExit()

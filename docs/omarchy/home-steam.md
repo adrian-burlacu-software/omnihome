@@ -163,12 +163,14 @@ is open, and applies immediately on Save. Temporal reconstruction would require
 game data such as motion vectors. GLES 3.0 uses bilinear scaling. If EGL is
 unavailable Home can still draw using the CPU.
 
-The task uses the installed PRoot environment with its own Wayland display,
-Xwayland and D-Bus session. It shares the Linux account, Steam installation,
-game files and saves with Desktop. Desktop remains the place for account
-setup, installing games and choosing compatibility tools. A private task
-changes how a game is displayed and controlled. Game and driver compatibility
-still depend on the installed runtime.
+The task uses the installed PRoot environment by default, or the opt-in ARM64
+native loader (**Games menu → Game runtime → Use Native (experimental)**) for
+private game windows only, with its own Wayland display, Xwayland, `/tmp` and
+D-Bus session. Desktop, Terminal, Agent and regular Linux windows stay on PRoot.
+Both modes share the Linux account, Steam installation, game files and saves.
+Desktop remains the place for account setup, installing games and choosing
+compatibility tools. A private task changes how a game is displayed and
+controlled. Game and driver compatibility still depend on the installed runtime.
 
 **Graphics** stores a preference per installed Steam ID on Android. Explicit
 limits apply to DXVK and to VKD3D in the private game window. The GPU, FPS,
