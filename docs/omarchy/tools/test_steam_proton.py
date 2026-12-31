@@ -241,6 +241,15 @@ class Proton(unittest.TestCase):
             low = proton_mod.game_environment(env)
         self.assertEqual(low["PROTON_NO_ESYNC"], "1")
         self.assertEqual(low["FEX_PROFILESTATS"], "0")
+        # If raising RLIMIT_NOFILE fails at launch with a low soft limit, fall back cleanly.
+        captured = {}
+        def fake_execve(path, argv, exec_env):
+            captured["env"] = exec_env
+        with (patch.object(proton_mod.resource, "getrlimit", return_value=(1024, 32768)),
+              patch.object(proton_mod.resource, "setrlimit", side_effect=OSError("EPERM")),
+              patch.object(proton_mod.os, "execve", side_effect=fake_execve)):
+            proton_mod.launch(self.target, ["run", "file.exe"], env)
+        self.assertEqual(captured["env"]["PROTON_NO_ESYNC"], "1")
 
     def test_refresh_launcher_updates_home_1127_wrapper(self):
         ge.install(self.root)

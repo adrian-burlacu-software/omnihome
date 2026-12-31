@@ -27,8 +27,13 @@ def _raise_nofile_for_esync():
         target = ESYNC_TARGET_NOFILE if hard == resource.RLIM_INFINITY else min(hard, ESYNC_TARGET_NOFILE)
         if soft < target:
             resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+            soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+        return soft
     except (OSError, ValueError):
-        pass
+        try:
+            return resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        except (OSError, ValueError):
+            return 0
 
 
 def read_profile(env):
@@ -113,7 +118,8 @@ def launch(tool, args, source):
         except (ImportError, OSError, ValueError, RuntimeError):
             pass  # Older overlays and unrecognised builds keep Steam's own route.
     if env.get("OMDROID_RUNTIME") == "native" and env.get("PROTON_NO_ESYNC") != "1":
-        _raise_nofile_for_esync()
+        if _raise_nofile_for_esync() < ESYNC_MIN_NOFILE:
+            env.setdefault("PROTON_NO_ESYNC", "1")
     proton = str(tool / "runtime/proton")
     os.execve(proton, [proton, *args], env)
 
