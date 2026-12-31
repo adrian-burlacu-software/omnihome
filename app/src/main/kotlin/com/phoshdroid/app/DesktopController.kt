@@ -10,6 +10,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.termux.x11.MainActivity
 import com.termux.x11.input.InputStub
+import java.io.File
 import kotlin.math.hypot
 
 private fun Int.hasSource(mask: Int) = this and mask == mask
@@ -142,8 +143,22 @@ internal class StickPointer {
 
 /** Session-only opt-in. Never intercept a keyboard, a mouse, or events in another activity. */
 internal object DesktopController {
-    // Steam game windows alone can override the shared keyboard and mouse layout.
     var steamInput = false
+        set(value) {
+            if (field != value) active?.release()
+            field = value
+        }
+
+    private var steamPad: SteamPad? = null
+        set(value) {
+            if (field !== value) active?.release()
+            field = value
+        }
+    val steamAttached get() = steamPad?.ready == true
+    private val nativePad get() = steamPad?.takeIf { steamInput && it.ready }?.input
+
+    fun startSteamPad(directory: File): DesktopSteamPad? =
+        if (steamInput) DesktopSteamPad(directory) { steamPad = it } else null
 
     var layout = ControllerLayout.OFF
         set(value) {
@@ -178,14 +193,15 @@ internal object DesktopController {
         private val choreographer = Choreographer.getInstance()
         private var previousFrame = 0L
         private var resumed = false
-        private val capturing get() = active === this && layout != ControllerLayout.OFF &&
-            activity.hasWindowFocus() && view != null
+        private val capturing get() = active === this && resumed && activity.hasWindowFocus() &&
+            (nativePad != null || layout != ControllerLayout.OFF) && view != null
 
         override fun onInputDeviceAdded(id: Int) = Unit
         override fun onInputDeviceChanged(id: Int) = release(id)
         override fun onInputDeviceRemoved(id: Int) = release(id)
 
         fun release(id: Int? = null) {
+            if (active === this) steamPad?.input?.release(id)
             keys.release(id)
             pointer.release(id)
             if (!pointer.moving) {
@@ -223,9 +239,9 @@ internal object DesktopController {
         }
 
         fun button(event: KeyEvent): Boolean {
-            if (layout == ControllerLayout.OFF || active !== this) return false
-            val key = layout.button(event.source, event.device.isPhysicalController(), event.keyCode) ?: return false
             if (!capturing) return false
+            nativePad?.let { return it.button(event) }
+            val key = layout.button(event.source, event.device.isPhysicalController(), event.keyCode) ?: return false
             keys.button(event.deviceId, event.keyCode, key, event.action == KeyEvent.ACTION_DOWN && !event.isCanceled)
             return true
         }
@@ -243,13 +259,16 @@ internal object DesktopController {
             val device = event.device
             if (event.actionMasked != MotionEvent.ACTION_MOVE || !device.isPhysicalController())
                 return original.dispatchGenericMotionEvent(event)
+            nativePad?.let { pad ->
+                pad.motion(event.deviceId, device.hasStandardRightStick()) { event.getAxisValue(it) }
+                return true
+            }
             for (i in 0 until event.historySize) {
                 layout.axes(keys, event.deviceId) { event.getHistoricalAxisValue(it, i) }
             }
             layout.axes(keys, event.deviceId) { event.getAxisValue(it) }
             if (layout == ControllerLayout.WASD) {
-                val standard = device?.getMotionRange(MotionEvent.AXIS_Z) != null &&
-                    device.getMotionRange(MotionEvent.AXIS_RZ) != null
+                val standard = device.hasStandardRightStick()
                 val moving = pointer.moving
                 pointer.aim(event.deviceId,
                     event.getAxisValue(if (standard) MotionEvent.AXIS_Z else MotionEvent.AXIS_RX),

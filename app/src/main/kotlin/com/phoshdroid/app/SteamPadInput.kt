@@ -1,8 +1,12 @@
 package com.phoshdroid.app
 
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import kotlin.math.roundToInt
+
+internal fun InputDevice?.hasStandardRightStick() =
+    this != null && getMotionRange(MotionEvent.AXIS_Z) != null && getMotionRange(MotionEvent.AXIS_RZ) != null
 
 /** XInput button bits, Android stick signs (positive Y points down), unsigned trigger travel. */
 internal data class SteamPadFrame(
@@ -21,6 +25,19 @@ internal class SteamPadInput(private val send: (SteamPadFrame) -> Unit) {
     private val held = mutableMapOf<Int, Int>()
     private var axes = SteamPadFrame()
     private var last = SteamPadFrame()
+
+    fun button(event: KeyEvent): Boolean {
+        val device = event.device
+        val analog = when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_L2 -> device?.getMotionRange(MotionEvent.AXIS_LTRIGGER) != null ||
+                device?.getMotionRange(MotionEvent.AXIS_BRAKE) != null
+            KeyEvent.KEYCODE_BUTTON_R2 -> device?.getMotionRange(MotionEvent.AXIS_RTRIGGER) != null ||
+                device?.getMotionRange(MotionEvent.AXIS_GAS) != null
+            else -> false
+        }
+        return button(event.deviceId, event.source, device.isPhysicalController(), event.keyCode,
+            event.action == KeyEvent.ACTION_DOWN && !event.isCanceled, event.repeatCount, analog)
+    }
 
     fun button(
         device: Int, source: Int, physical: Boolean, key: Int, down: Boolean, repeat: Int,

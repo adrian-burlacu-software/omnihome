@@ -136,7 +136,9 @@ static int configure(unsigned long request, uintptr_t arg) {
     case UI_DEV_CREATE:
         if (frame.active)
             return reject(EBUSY);
-        frame = (struct pad_state){ .active = 1 };
+        // Steam warms layouts even when the active binding is empty. A
+        // reservation alone must not silence the direct controller forever.
+        frame = (struct pad_state){ .active = PAD_WAITING };
         pad_publish(output, &frame);
         return 0;
     case UI_DEV_DESTROY:
@@ -245,8 +247,13 @@ static ssize_t submit(const void *data, size_t bytes) {
             axis(event.code, event.value);
         else if (event.type == EV_KEY)
             button(event.code, event.value);
-        else if (event.type == EV_SYN && event.code == SYN_REPORT)
+        else if (event.type == EV_SYN && event.code == SYN_REPORT) {
+            // One pending sequence per device. Once mapped, keep ownership
+            // through releases and deliberately neutral bindings.
+            if (frame.active == PAD_WAITING && !pad_engaged(&frame)) continue;
+            frame.active = PAD_MAPPED;
             pad_publish(output, &frame);
+        }
     }
     return bytes;
 }

@@ -254,25 +254,27 @@ the Steam directory. To retry from a terminal in an active Desktop session run
 ## Playing with a paired controller
 
 Pair the controller in Android and open **Home → Games → Controller**.
-**Connected** means Android sees a physical gamepad or joystick. A paired pad
+**Android · Controller connected** means Android sees a gamepad or joystick. A paired pad
 can still be idle in Home. Both the Steam Input checkbox and the keyboard
 layout start off and last until Home's process exits.
 
 ### Steam Input (experimental)
 
-1. Check **Steam Input** before launching a Steam game from Home. If the game
-   is already open, quit normally and launch again. Resuming a task keeps its
-   original controller connection.
+1. Check **Steam Input** before launching a game from Home or starting Desktop.
+   For the standalone Steam Client, start a fresh Desktop with this enabled.
+   If the game or Desktop was already open without it, quit normally and
+   launch again. Resuming a task keeps its original controller connection.
 2. For The Witcher 3, use the **Automatic** profile and Omdroid GE-Proton
    ARM64. Home presents one Xbox 360 pad to Steam. Your Steam settings
    determine which layout is used. The bridge supports both analogue sticks,
    both analogue triggers, the D-pad, face and shoulder buttons, stick clicks,
    Start and Select. It does not configure Steam preferences or vibration.
-3. Tap the game with two fingers. **Steam + Wine attached** means both libraries
-   opened a virtual pad. It does not confirm a particular Steam layout or
-   that the game responded. **Wine pad attached** alone can still provide
-   direct Xbox controls. The game gets Steam's virtual Xbox output when
-   available and the original controller state otherwise.
+3. Move a stick, wait a second and tap the game with two fingers. **Steam +
+   Wine attached** means both libraries opened a pad. **Steam read input**
+   means the Steam adapter saw a non-neutral state. **Wine direct** means
+   the Wine adapter saw Android input. **Wine received Steam output** means
+   it saw a mapped state. These are milestones since launch. To verify a
+   layout, check an action you deliberately remapped in the game.
 4. If the game stalls or needs keyboard input, uncheck **Steam Input** and
    select **WASD**. This switches input immediately in a running game. Quit
    and relaunch with the checkbox off to restore the original Wine startup
@@ -280,8 +282,12 @@ layout start off and last until Home's process exits.
 
 The game side targets Home's managed GE-Proton launcher. Other compatibility
 tools, custom launchers and native Linux games can have different input paths.
-The Steam checkbox has no effect on Desktop, The Powder Toy or non-game tasks.
-Leaving a game or disconnecting the controller releases all held controls.
+The standalone Steam Client supports menu navigation while the Android
+Desktop is focused. For Windows game input, launch the game from Home.
+The Powder Toy keeps its keyboard layouts. Leaving a game or disconnecting
+the controller releases held controls. When Steam first reserves an output,
+hold a direction briefly. A tap shorter than the 60 ms wait for Steam's
+first mapping can end before direct input begins.
 
 ### Keyboard and mouse layouts
 

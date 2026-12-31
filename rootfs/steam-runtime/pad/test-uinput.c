@@ -61,8 +61,13 @@ static void check_legacy(void) {
     pad.absmax[ABS_X] = 32767;
     pad.absmax[ABS_Z] = 1023;
     assert(write(fd, &pad, sizeof(pad)) == sizeof(pad));
-    assert(ioctl(fd, UI_DEV_CREATE) == 0 && out->active == 1);
+    assert(ioctl(fd, UI_DEV_CREATE) == 0 && out->active == PAD_WAITING);
     assert(ioctl(fd, UI_DEV_CREATE) < 0 && errno == EBUSY);
+    // The client can prepare an XInput slot while the active layout is empty.
+    submit(fd, EV_ABS, ABS_X, 0);
+    submit(fd, EV_KEY, BTN_A, 0);
+    submit(fd, EV_SYN, SYN_REPORT, 0);
+    assert(out->active == PAD_WAITING && !out->buttons);
     uint32_t first = out->seq;
     passthrough();
     submit(fd, EV_ABS, ABS_X, -32768);
@@ -78,7 +83,7 @@ static void check_legacy(void) {
     submit(fd, EV_KEY, BTN_TL, 1);
     assert(out->seq == first && out->lx == 0 && out->buttons == 0);
     submit(fd, EV_SYN, SYN_REPORT, 0);
-    assert(out->seq == first + 2 && out->seq == out->end);
+    assert(out->seq == first + 2 && out->seq == out->end && out->active == PAD_MAPPED);
     assert(out->lx == -32767 && out->ly == 15555 && out->rx == -300 && out->ry == 32767);
     assert(out->lt == 128 && out->rt == 42 && out->buttons == 0x4506);
 
@@ -112,7 +117,11 @@ static void check_modern(void) {
     submit(fd, EV_ABS, ABS_RZ, 40);
     submit(fd, EV_KEY, BTN_START, 1);
     submit(fd, EV_SYN, SYN_REPORT, 0);
-    assert(out->active && out->rt == 128 && out->buttons == 0x10);
+    assert(out->active == PAD_MAPPED && out->rt == 128 && out->buttons == 0x10);
+    submit(fd, EV_ABS, ABS_RZ, -10);
+    submit(fd, EV_KEY, BTN_START, 0);
+    submit(fd, EV_SYN, SYN_REPORT, 0);
+    assert(out->active == PAD_MAPPED && !out->rt && !out->buttons);
     assert(close(fd) == 0);
     check_idle();
 

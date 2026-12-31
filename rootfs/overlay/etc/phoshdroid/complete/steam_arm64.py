@@ -302,10 +302,11 @@ def _run(root, appid, direct, action, exclusive):
     fd = os.open(root.parent / ".omdroid-client.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+") as client:
         instance = None
+        desktop_owner = False
         try:
             fcntl.flock(client, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            if exclusive:
+            if exclusive or os.getenv("OMDROID_GAME_WINDOW") == "1":
                 raise
             # Steam accepts requests through a second invocation only
             # once its command pipe exists. Never read or write that pipe here.
@@ -323,6 +324,8 @@ def _run(root, appid, direct, action, exclusive):
         else:
             # A new client scans compatibility tools. Forwarding an action to
             # an existing client must not clear its pending restart.
+            desktop_owner = (not exclusive and os.getenv("OMDROID_HOME") == "1"
+                             and "OMDROID_GAME_WINDOW" not in os.environ)
             runtime = os.getenv("XDG_RUNTIME_DIR")
             if runtime and os.path.isabs(runtime):
                 try:
@@ -338,6 +341,10 @@ def _run(root, appid, direct, action, exclusive):
                 except OSError:
                     pass
         try:
+            # Never replace a live client's mapped pad when forwarding another
+            # request. The first Desktop process may start from any library URI.
+            if desktop_owner:
+                return launch(root, appid, direct=direct, action=action, desktop_owner=True)
             if action is not None:
                 return launch(root, None, action=action)
             if direct:
@@ -358,7 +365,7 @@ def client_tempdir():
     return tempfile.TemporaryDirectory(prefix=prefix)
 
 
-def launch(root, appid, *, direct=False, reopen=False, action=None):
+def launch(root, appid, *, direct=False, reopen=False, action=None, desktop_owner=False):
     print("Starting Steam. Keep Desktop open while Steam updates. Sign in only if the Steam window appears.", flush=True)
     args = [str(root / UPDATER)]
     if action is None:
@@ -377,12 +384,17 @@ def launch(root, appid, *, direct=False, reopen=False, action=None):
             raise ValueError("Steam updater unavailable. Check your Steam installation.")
         with client_tempdir() as libs:
             env = environment(root, Path(libs))
-            if direct:
+            pad_enabled = False
+            if desktop_owner or (direct and env.get("OMDROID_GAME_WINDOW") == "1"):
                 import steam_pad
-                steam_pad.client(env, appid)
-            code = subprocess.run(args, cwd=root, env=env,
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL).returncode
+                pad_enabled = steam_pad.client(env, None if desktop_owner else appid, desktop=desktop_owner)
+            try:
+                code = subprocess.run(args, cwd=root, env=env,
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL).returncode
+            finally:
+                if pad_enabled:
+                    steam_pad.clear_ready()
         if code != 42:
             if code == -11:
                 raise RuntimeError("Steam exited unexpectedly (SIGSEGV). Your installation was left in place.")

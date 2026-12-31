@@ -16,6 +16,8 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import com.phoshdroid.app.DesktopController
+import com.phoshdroid.app.DesktopSteamPad
 import com.phoshdroid.app.LauncherActivity
 import com.phoshdroid.app.PhoshdroidApp
 import com.phoshdroid.app.R
@@ -389,6 +391,7 @@ open class ProotService : Service() {
     private var userRequest: SessionAction? = null
     private var requestObserver: FileObserver? = null
     private var textFocusWatcher: TextFocusWatcher? = null
+    private var desktopSteamPad: DesktopSteamPad? = null
     private var imeBridge: ImeBridge? = null
     private val requestFinished = java.util.concurrent.atomic.AtomicBoolean(false)
     private var width = 0
@@ -674,6 +677,9 @@ open class ProotService : Service() {
 
         startRequestWatcher()
         startTextFocusWatcher()
+        if (packageName == "com.phoshdroid.home") {
+            desktopSteamPad = DesktopController.startSteamPad(File(commandBuilder!!.runtimeDir))
+        }
         imeBridge = ImeBridge(File(commandBuilder!!.runtimeDir)).also { it.start() }
         desktopService = java.lang.ref.WeakReference(this)
         androidControls =
@@ -734,6 +740,7 @@ open class ProotService : Service() {
                 dir,
                 onFocus = { focus -> applyTextFocus(focus) },
                 onReady = { readyEvents.release() },
+                onSteamPadChanged = { removed -> desktopSteamPad?.refresh(removed) },
             ).also { it.start() }
     }
 
@@ -1271,6 +1278,8 @@ open class ProotService : Service() {
         if (slot === desktop) {
             stopRequestWatcher()
             stopTextFocusWatcher()
+            desktopSteamPad?.close()
+            desktopSteamPad = null
         }
         imeBridge?.stop()
         imeBridge = null

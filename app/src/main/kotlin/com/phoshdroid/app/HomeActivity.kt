@@ -1351,7 +1351,8 @@ class HomeActivity : AppCompatActivity() {
                 "First setup downloads about 600 MB. Allow 4 GB free before games and Proton.\n\n" +
                 "Sign in only in Steam. Other Linux apps share the guest and can access your Steam files.\n\n" +
                 "For Windows games, install GE-Proton from the Linux game library in Games → Library. " +
-                "Games → Controller offers keyboard and mouse layouts or experimental Steam Input for game windows.")
+                "Enable Steam Input under Games → Controller before starting Desktop to navigate Steam. " +
+                "Launch games directly from Home for Xbox controls.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Open in Desktop") { _, _ ->
                 runCatching { WorkspaceRouting.desktopApp(this, HomeGames.STEAM_CLIENT_ID) }

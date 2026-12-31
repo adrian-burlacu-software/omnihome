@@ -31,6 +31,11 @@ static void update(void *context) {
     set_axis(joystick, 3, s.ry);
     set_axis(joystick, 4, s.lt * 257 - 32768);
     set_axis(joystick, 5, s.rt * 257 - 32768);
+    static int seen;
+    if (!seen && pad_engaged(&s)) {
+        seen = 1;
+        pad_mark(STEAM_INPUT);
+    }
 }
 
 static void cleanup(void *context) {
@@ -71,7 +76,7 @@ static void attach(void *sdl) {
             if (!joystick) remove_pad(id);
             else {
                 update(NULL);
-                pad_ready(0);
+                pad_mark(STEAM_READY);
             }
         }
     }

@@ -8,6 +8,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <SDL2/SDL.h>
 
 #include "pad.h"
@@ -17,6 +18,24 @@ static SDL_Joystick *stick;
 static typeof(SDL_JoystickSetVirtualAxis) *set_axis;
 static typeof(SDL_JoystickSetVirtualButton) *set_button;
 
+// Give Steam's first mapped frame a few polls to arrive before passing
+// through the physical action. Never block the SDL thread, time out an
+// established layout, or synthesize a press after focus was lost.
+static int awaiting_mapping(uint32_t reservation, const struct pad_state *physical) {
+    static uint32_t pending;
+    static uint64_t deadline;
+    if (pending != reservation) {
+        pending = reservation;
+        deadline = 0;
+    }
+    if (!pad_engaged(physical)) return 0;
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return 0;
+    uint64_t ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+    if (!deadline) deadline = ms + 60;
+    return ms < deadline;
+}
+
 static void update(void *unused) {
     (void)unused;
     if (!stick) return;
@@ -25,8 +44,17 @@ static void update(void *unused) {
     // Never combine the raw pad and Steam's remapped controller.
     static const struct pad_state *last;
     static uint32_t last_seq;
-    const struct pad_state *source = state.active ? output : raw;
-    if (source == raw && !pad_read(raw, &state)) return;
+    const struct pad_state *source = state.active == PAD_MAPPED ? output : raw;
+    if (source == raw) {
+        struct pad_state physical;
+        if (!pad_read(raw, &physical)) return;
+        if (state.active == PAD_WAITING && awaiting_mapping(state.seq, &physical)) {
+            // Release any previous mapping while waiting for this one.
+            source = output;
+        } else {
+            state = physical;
+        }
+    }
     if (last == source && last_seq == state.seq) return;
     last = source;
     last_seq = state.seq;
@@ -40,6 +68,12 @@ static void update(void *unused) {
     set_axis(stick, SDL_CONTROLLER_AXIS_RIGHTY, state.ry);
     set_axis(stick, SDL_CONTROLLER_AXIS_TRIGGERLEFT, state.lt * 257 - 32768);
     set_axis(stick, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, state.rt * 257 - 32768);
+    static int seen_raw, seen_mapped;
+    int *seen = source == raw ? &seen_raw : &seen_mapped;
+    if (!*seen && pad_engaged(&state)) {
+        *seen = 1;
+        pad_mark(source == raw ? WINE_INPUT : WINE_MAPPED);
+    }
 }
 
 static void attach(void *lib) {
@@ -71,7 +105,7 @@ static void attach(void *lib) {
         if (!stick) remove_pad(device);
         else {
             update(NULL);
-            pad_ready(1);
+            pad_mark(WINE_READY);
         }
     }
 }

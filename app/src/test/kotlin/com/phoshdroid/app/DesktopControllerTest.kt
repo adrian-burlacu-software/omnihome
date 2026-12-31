@@ -7,6 +7,7 @@ import com.termux.x11.input.InputStub
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -16,6 +17,60 @@ import java.nio.file.Files
 class DesktopControllerTest {
     private val events = mutableListOf<Pair<Int, Boolean>>()
     private val keys = ControllerKeys { key, state -> events.add(key to state) }
+
+    @Test fun `Desktop starts with a neutral pad only after opt in and detaches at shutdown`(@TempDir dir: File) {
+        val enabled = DesktopController.steamInput
+        try {
+            val raw = File(dir, "steam-pad")
+            val marker = File(dir, "steam-pad-ready").apply { createNewFile() }
+            DesktopController.steamInput = false
+            assertNull(DesktopController.startSteamPad(dir))
+            assertFalse(raw.exists())
+            DesktopController.steamInput = true
+            val session = checkNotNull(DesktopController.startSteamPad(dir))
+            session.use {
+                assertEquals(32L, raw.length())
+                assertTrue(raw.readBytes().slice(8..27).all { it == 0.toByte() })
+                assertTrue(DesktopController.steamAttached)
+                marker.delete()
+                session.refresh(removed = true)
+                assertFalse(DesktopController.steamAttached)
+                marker.createNewFile()
+                session.refresh()
+                assertTrue(DesktopController.steamAttached)
+            }
+            session.refresh()
+            assertFalse(DesktopController.steamAttached)
+        } finally {
+            DesktopController.steamInput = enabled
+        }
+    }
+
+    @Test fun `only a fresh empty Steam marker routes Desktop input and a restart keeps the writer`(@TempDir dir: File) {
+        var routed: SteamPad? = null
+        File(dir, "steam-pad-wine").createNewFile()
+        DesktopSteamPad(dir) { routed = it }.use { session ->
+            assertNull(routed)
+            val marker = File(dir, "steam-pad-ready")
+            marker.writeText("invalid")
+            session.refresh()
+            assertNull(routed)
+            marker.delete()
+            Files.createSymbolicLink(marker.toPath(), File(dir, "steam-pad-wine").toPath())
+            session.refresh()
+            assertNull(routed)
+            marker.delete()
+            marker.createNewFile()
+            session.refresh()
+            val first = checkNotNull(routed)
+            // A second Steam client can replace the first marker before the main thread handles DELETE.
+            session.refresh(removed = true)
+            assertNull(routed)
+            session.refresh()
+            assertSame(first, routed)
+        }
+        assertNull(routed)
+    }
 
     @Test fun `stick ignores drift and releases on reversal before pressing the opposite key`() {
         for (value in listOf(-0.22f, -0.61f, -0.48f, 0.91f, 0.50f, 0.0f)) keys.axis(4, 0, value, 21, 22)

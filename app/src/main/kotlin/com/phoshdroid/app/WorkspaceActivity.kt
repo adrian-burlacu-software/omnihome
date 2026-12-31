@@ -98,8 +98,11 @@ class WorkspaceActivity : AppCompatActivity() {
                 isChecked = DesktopController.steamInput
                 setOnCheckedChangeListener { _, checked -> DesktopController.steamInput = checked }
             })
-            column.addView(text("Enable before launching or restart the game. Uses one paired pad in Steam " +
-                "game windows. Turn off to use the keyboard layout below.", 12f, grey).apply {
+            val attached = DesktopController.steamInput && DesktopController.steamAttached
+            val description = if (attached) "Steam Client has a controller. " else
+                "Enable before starting a game or Desktop. Restart an open session to connect. "
+            column.addView(text(description + "Launch Windows games from Home for Xbox controls. " +
+                "Turn off to use the keyboard layout below.", 12f, grey).apply {
                 setPadding(8.dp, 0, 0, 8.dp)
             })
             column.addView(text("Keyboard and mouse layout", 14f, green).apply { setPadding(8.dp, 0, 0, 0) })
@@ -155,9 +158,9 @@ class WorkspaceActivity : AppCompatActivity() {
                     manager.getInputDevice(id).isPhysicalController()
                 }
                 status.text = when (connected) {
-                    0 -> "Controller · Disconnected"
-                    1 -> "Controller · Connected"
-                    else -> "Controllers · Connected ($connected)"
+                    0 -> "Android · No controller"
+                    1 -> "Android · Controller connected"
+                    else -> "Android · Controllers connected ($connected)"
                 }
             }
 

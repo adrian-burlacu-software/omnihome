@@ -466,12 +466,19 @@ existing working directory.
 
 #### Optional Steam controller
 
-Home creates `steam-pad` before launching the client only when the user
-has selected Steam Input for a new Steam game document. The path is relative
-to that document's private runtime, bound at `/run/user/1000`. The Android
-writer holds the original descriptor for the life of the task. It starts
-neutral and releases the state on focus loss, device removal and shutdown.
-No controller file is needed by the keyboard and mouse layouts.
+When Steam Input is selected, Home creates `steam-pad` before starting a new
+Steam game document or Home Desktop. Each session has its own runtime bound
+at `/run/user/1000`. The writer holds the original descriptor until teardown.
+It starts neutral and releases controls on focus loss, device removal and
+shutdown. The keyboard and mouse layouts need no controller files.
+
+In Home Desktop (`OMDROID_HOME=1`), only the Steam client lock owner
+initializes the adapter. A new client or updater restart clears the old
+attachment marker, and the launcher removes it on exit. Forwarded Library
+and reopen requests leave the running client and its output file alone.
+Desktop sends pad events only while Steam is attached and the Android X11
+window is resumed, focused and connected. This covers Steam Client navigation.
+Only a private Steam game document selects a Wine adapter by game ID.
 
 The guest creates `steam-pad-out` at each client startup for Steam's virtual
 Xbox output. Both files are 32-byte little-endian snapshots.
@@ -483,17 +490,25 @@ Xbox output. Both files are 32-byte little-endian snapshots.
 | 8 | Unsigned 32-bit XInput button mask, Guide at bit 10 |
 | 12 | Four signed 16-bit axes LX, LY, RX, RY from −32767 to 32767, positive Y down |
 | 20 | Unsigned 16-bit LT and RT, each 0 through 255 |
-| 24 | Unsigned 32-bit output active flag, always 0 in the Android record |
+| 24 | Unsigned 32-bit output state. 0 direct, 1 mapped, 2 waiting for first mapped input. Always 0 in the Android record |
 | 28 | Unsigned 32-bit copy of the sequence |
 
 Each file has a single writer. It marks the leading sequence odd before
 updating, writes the next even sequence at the end and commits it at the
 front. Readers keep the last good state across incomplete updates.
-Steam reads the Android snapshot via SDL3. Winebus reads the output while
-Steam owns a virtual gamepad, otherwise the Android snapshot. The client
-and managed GE-Proton tool verify their separate ARM64 libraries before use.
+Steam reads the Android snapshot via SDL3. Creating a virtual output starts
+state 2. Neutral synchronization packets leave that reservation unchanged.
+On the first physical input Winebus allows 60 ms for a mapping to respond,
+then passes through the current Android state if Steam is still silent.
+The first non-neutral Steam report selects state 1 through all subsequent
+releases until device destruction or close. The client and managed GE-Proton
+tool verify their separate ARM64 libraries before use.
 Empty `steam-pad-ready` and `steam-pad-wine` files report successful SDL
-attachment in Steam and Wine respectively. They carry no commands.
+attachment in Steam and Wine respectively. Empty `steam-pad-input`,
+`steam-pad-direct` and `steam-pad-mapped` record the first non-neutral
+state seen by the Steam adapter, the Wine adapter reading Android and the
+Wine adapter reading Steam respectively. They contain no input data and
+do not establish which action the game took.
 The game supervisor and the command-line arguments are unchanged.
 
 #### Game progress
@@ -581,7 +596,8 @@ process. Both the X11 window and filtered key path use the same mapping while
 Desktop has focus. Changing layouts, leaving Desktop or losing focus releases
 all keys and mouse buttons and stops the pointer. Disconnecting a controller
 releases its controls. The optional Steam Input checkbox takes precedence over
-these layouts only for a Steam game document opened with controller support.
+these layouts for an opted-in Steam game document or an attached Steam
+client in an opted-in Home Desktop session.
 
 * **Arrows** maps the left stick and D-pad to arrows, A to Enter, B to Escape,
   X to Space and Start to P.

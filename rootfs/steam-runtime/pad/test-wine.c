@@ -50,6 +50,33 @@ int main(int argc, char **argv) {
     SDL_GameController *pad = SDL_GameControllerOpen(id);
     assert(pad);
     assert(SDL_GameControllerGetVendor(pad) == 0x045e && SDL_GameControllerGetProduct(pad) == 0x028e);
+    // Steam creates a controller for a warmed layout but sends no gamepad output.
+    pad_publish(out, &(struct pad_state){ .active = PAD_WAITING });
+    pad_publish(raw, &(struct pad_state){ .buttons = 0x1000 });
+    SDL_PumpEvents();
+    assert(!SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A));
+    assert(access("steam-pad-direct", F_OK) < 0);
+    assert(access("steam-pad-mapped", F_OK) < 0);
+    SDL_Delay(120);
+    SDL_PumpEvents();
+    assert(SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A));
+    assert(access("steam-pad-direct", F_OK) == 0);
+    pad_publish(raw, &(struct pad_state){0});
+    SDL_PumpEvents();
+    assert(!SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A));
+    // A new device can map the first press before the fallback opens.
+    pad_publish(out, &(struct pad_state){ .active = PAD_WAITING });
+    pad_publish(raw, &(struct pad_state){ .buttons = 0x1000 });
+    SDL_PumpEvents();
+    assert(!SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A));
+    pad_publish(out, &(struct pad_state){ .active = PAD_MAPPED, .buttons = 0x8000 });
+    SDL_PumpEvents();
+    assert(access("steam-pad-mapped", F_OK) == 0);
+    assert(!SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A));
+    assert(SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_Y));
+    pad_publish(raw, &(struct pad_state){0});
+    pad_publish(out, &(struct pad_state){0});
+    SDL_PumpEvents();
     static const uint16_t bits[] = PAD_SDL_BUTTONS;
     for (int i = 0; i <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT; i++) {
         pad_publish(raw, &(struct pad_state){ .buttons = bits[i] });
@@ -67,7 +94,7 @@ int main(int argc, char **argv) {
     int trigger = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
     assert(trigger >= 16447 && trigger <= 16449);
 
-    pad_publish(out, &(struct pad_state){ .active = 1, .buttons = 0x8202, .ly = 7654, .rx = -20000, .rt = 255 });
+    pad_publish(out, &(struct pad_state){ .active = PAD_MAPPED, .buttons = 0x8202, .ly = 7654, .rx = -20000, .rt = 255 });
     SDL_PumpEvents();
     assert(!SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A));
     assert(SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_Y));
@@ -83,6 +110,13 @@ int main(int argc, char **argv) {
     SDL_PumpEvents();
     assert(!SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_X));
     assert(SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_Y));
+    // An intentional neutral release from an established mapping stays authoritative.
+    pad_publish(out, &(struct pad_state){ .active = PAD_MAPPED });
+    SDL_PumpEvents();
+    assert(!SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_X));
+    assert(!SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_Y));
+    pad_publish(out, &(struct pad_state){ .active = PAD_MAPPED, .buttons = 0x8000 });
+    SDL_PumpEvents();
     out->seq |= 1;
     out->buttons = 0;
     SDL_PumpEvents();

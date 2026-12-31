@@ -44,6 +44,7 @@ void check(int enabled) {
     assert(pad && SDL_GetGamepadVendor(pad) == 0x045e && SDL_GetGamepadProduct(pad) == 0x028e);
     SDL_PumpEvents();
     assert(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) == 0);
+    assert(access("steam-pad-input", F_OK) < 0);
     puts(SDL_GetGamepadName(pad));
     static const uint16_t bits[] = PAD_SDL_BUTTONS;
     for (int i = 0; i < 15; i++) {
@@ -51,6 +52,7 @@ void check(int enabled) {
             .buttons = bits[i], .lx = 12200, .ly = -25000, .rx = -7032, .ry = 32767, .lt = 128, .rt = 255
         });
         SDL_PumpEvents();
+        assert(access("steam-pad-input", F_OK) == 0);
         for (int j = 0; j < 15; j++) assert(SDL_GetGamepadButton(pad, j) == (i == j));
         assert(SDL_GetGamepadAxis(pad, 0) == 12200 && SDL_GetGamepadAxis(pad, 1) == -25000);
         assert(SDL_GetGamepadAxis(pad, 2) == -7032 && SDL_GetGamepadAxis(pad, 3) == 32767);

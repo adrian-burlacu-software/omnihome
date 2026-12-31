@@ -1,4 +1,4 @@
-"""One Android gamepad in one private Steam task. No Steam settings edits."""
+"""One Android gamepad for Home Desktop or a private game. No Steam settings edits."""
 import hashlib
 import os
 from pathlib import Path
@@ -10,8 +10,8 @@ import tempfile
 RUNTIME = Path("/run/user/1000")
 CLIENT = Path(__file__).with_name("steam-pad-arm64.so")
 WINE = Path(__file__).with_name("steam-pad-wine-arm64.so")
-CLIENT_SHA = "ab9eab282b1e1aa1b85d08a882cdcd3ba1247f8e09d4f5835d0657af5a20934e"
-WINE_SHA = "57581ded52fe390ec70423bdeafe98c0836d59080282a3f2c6fd236e54be3b1c"
+CLIENT_SHA = "c4f23759475ba6217118b33b3cbf14ac08a74937ef02c6524ff81534e0a0395b"
+WINE_SHA = "f78313ea8153b98aa03585417c1f986dd1d0909190ffd2898b04da1f82e55664"
 NEUTRAL = struct.pack("<III4h2HII", 0x3144504f, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2)
 
 
@@ -25,12 +25,27 @@ def verified(path, digest):
                 hashlib.file_digest(stream, "sha256").hexdigest() == digest)
 
 
-def client(env, appid):
-    """Called only for direct launches, including updater restarts."""
-    if (env.get("OMDROID_GAME_WINDOW") != "1" or env.get("XDG_RUNTIME_DIR") != str(RUNTIME)
-            or not appid or not re.fullmatch(r"[1-9][0-9]{0,9}", appid)):
-        return
+def clear_ready():
+    # This marker belongs to the client process, not the longer-lived Desktop.
     try:
+        (RUNTIME / "steam-pad-ready").unlink(missing_ok=True)
+    except OSError:
+        pass  # An unusable diagnostic path must not prevent Steam from starting.
+
+
+def client(env, appid, *, desktop=False):
+    """Prepare the owning client only. Desktop never selects a Wine application."""
+    if env.get("XDG_RUNTIME_DIR") != str(RUNTIME):
+        return
+    if desktop:
+        if appid is not None or env.get("OMDROID_HOME") != "1" or "OMDROID_GAME_WINDOW" in env:
+            return
+    elif (env.get("OMDROID_GAME_WINDOW") != "1" or not appid
+          or not re.fullmatch(r"[1-9][0-9]{0,9}", appid)):
+        return
+    clear_ready()
+    try:
+        (RUNTIME / "steam-pad-input").unlink(missing_ok=True)
         fd = os.open(RUNTIME / "steam-pad", os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDONLY)
         with os.fdopen(fd, "rb") as stream:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -45,9 +60,15 @@ def client(env, appid):
         os.replace(output.name, RUNTIME / "steam-pad-out")
     except OSError:
         return
-    env.update(OMDROID_STEAM_PAD="steam", OMDROID_STEAM_PAD_APP=appid,
+    if desktop:
+        env.pop("OMDROID_STEAM_PAD_APP", None)
+    else:
+        env["OMDROID_STEAM_PAD_APP"] = appid
+    env.update(OMDROID_STEAM_PAD="steam",
+               SDL_JOYSTICK_DISABLE_UDEV="1", SDL_HIDAPI_JOYSTICK_DISABLE_UDEV="1",
                SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="1",
                LD_PRELOAD=":".join(filter(None, (str(CLIENT), env.get("LD_PRELOAD")))))
+    return True
 
 
 def game(env):

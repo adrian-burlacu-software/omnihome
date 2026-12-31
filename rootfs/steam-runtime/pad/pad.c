@@ -13,9 +13,15 @@
 #endif
 
 // Diagnostics only. Never follow or overwrite a guest-provided target.
-void pad_ready(int wine) {
-    const char *path = wine ? PAD_RUNTIME "steam-pad-wine" : PAD_RUNTIME "steam-pad-ready";
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+void pad_mark(enum pad_marker marker) {
+    static const char *const paths[] = {
+        [STEAM_READY] = PAD_RUNTIME "steam-pad-ready",
+        [WINE_READY] = PAD_RUNTIME "steam-pad-wine",
+        [STEAM_INPUT] = PAD_RUNTIME "steam-pad-input",
+        [WINE_INPUT] = PAD_RUNTIME "steam-pad-direct",
+        [WINE_MAPPED] = PAD_RUNTIME "steam-pad-mapped",
+    };
+    int fd = open(paths[marker], O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd >= 0) close(fd);
 }
 
@@ -43,7 +49,7 @@ int pad_read(const struct pad_state *mapped, struct pad_state *state) {
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     if (seq != __atomic_load_n(&mapped->seq, __ATOMIC_RELAXED) ||
         seq != copy.end || copy.magic != PAD_MAGIC || copy.lt > 255 || copy.rt > 255 ||
-        copy.active > 1) return 0;
+        copy.active > PAD_WAITING) return 0;
     *state = copy;
     return 1;
 }

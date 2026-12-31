@@ -1,14 +1,15 @@
 # Home gamepad bridge
 
-The opt-in applies to a new Steam game document. Android owns one physical
+The opt-in applies to a new Steam game document or Home Desktop. Android owns one physical
 controller at a time. Its button, stick and trigger snapshots are described
 in the [launch contract](../../../docs/omarchy/launch-contract.md#optional-steam-controller).
 A neutral pad is present at launch, so a reconnect can acquire a new Android
 device ID while games keep the same controller slot.
 
 * `steam_pad.py` in the managed overlay verifies each helper against its
-  SHA-256 before use. Only Home's private direct launch receives the Steam
-  helper. There are no changes to Steam's saved input preferences.
+  SHA-256 before use. The original Steam client in an opted-in Home Desktop
+  or private launch receives the Steam helper. Only the selected private
+  game receives the Wine helper. Steam's saved input preferences are unchanged.
 * `sdl.c` attaches a standard Xbox 360 layout when the ARM64 client enumerates
   gamepads through its loaded SDL3. The descriptor supplies normal gamepad
   buttons and six axes. Input stays inside Steam's own event loop.
@@ -21,8 +22,9 @@ device ID while games keep the same controller slot.
   injection or new Android permission is needed.
 * `wine.c` attaches one pad to the SDL2 instance opened by GE-Proton's ARM64
   Winebus driver. The managed launcher uses the SDL backend to avoid a
-  second Wine controller path. Steam's virtual output takes precedence while
-  it exists. Otherwise the adapter presents the raw Android pad directly.
+  second Wine controller path. A reserved output gets 60 ms on the first
+  physical input to send a mapped action. A silent output allows direct
+  input. A mapped output keeps priority through neutral releases until closed.
   The Wine USB and Bluetooth drivers stay disabled. The Witcher profile also
   keeps its previous network-driver exclusion. Native game input still
   depends on the title, the compatibility tool and the user's Steam settings.

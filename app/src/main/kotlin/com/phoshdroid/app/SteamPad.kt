@@ -16,12 +16,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
-/** One opt-in per Steam document. Never reopen a path the guest can replace. */
+/** One writer per opted-in Desktop or game task. Never reopen the input path. */
 internal class SteamPad private constructor() {
     private val updates = Channel<SteamPadFrame>(Channel.CONFLATED)
     val input = SteamPadInput { updates.trySend(it) }
     @Volatile var ready = false
         private set
+    @Volatile var steamAttached = false
+        private set
+    @Volatile private var sentInput = false
 
     @Volatile private var status = "Waiting for Steam pad"
 
@@ -36,7 +39,16 @@ internal class SteamPad private constructor() {
         val valid = Files.isDirectory(dir, NOFOLLOW_LINKS)
         val steam = valid && attached("steam-pad-ready")
         val wine = valid && attached("steam-pad-wine")
+        steamAttached = steam
+        // These are milestones for this task, not proof the game handled a button.
+        val steamRead = steam && attached("steam-pad-input")
         status = when {
+            wine && attached("steam-pad-mapped") -> "Wine received Steam output"
+            wine && attached("steam-pad-direct") ->
+                if (steamRead) "Steam read input · Wine direct" else "Wine direct · Steam waiting"
+            steamRead -> if (wine) "Steam read input · Wine idle" else "Steam read input · No Wine pad"
+            sentInput && steam -> "Android sent input · Steam waiting"
+            sentInput && !wine -> "Android sent input · No pad attached"
             steam && wine -> "Steam + Wine attached"
             steam -> "Steam pad attached"
             wine -> "Wine pad attached"
@@ -56,7 +68,10 @@ internal class SteamPad private constructor() {
                     writer.publish(SteamPadFrame())
                     ready = true
                     try {
-                        for (frame in updates) writer.publish(frame)
+                        for (frame in updates) {
+                            writer.publish(frame)
+                            if (!sentInput && frame != SteamPadFrame()) sentInput = true
+                        }
                     } finally {
                         writer.publish(SteamPadFrame())
                     }
@@ -104,6 +119,8 @@ internal class SteamPad private constructor() {
     }
 
     companion object {
+        fun forDesktop() = SteamPad()
+
         fun forLaunch(id: String, enabled: Boolean) =
             if (enabled && id != SteamWindow.POWDER && SteamWindow.appId(id) != null) SteamPad() else null
 

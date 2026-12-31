@@ -15,6 +15,7 @@ GUEST = Path(__file__).resolve().parents[3] / "rootfs/overlay/etc/phoshdroid/com
 sys.path.insert(0, str(GUEST))
 import steam_arm64 as client
 import steam_library
+import steam_pad as pad
 
 
 class Installer(unittest.TestCase):
@@ -206,6 +207,81 @@ class Installer(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 client.run(self.root)
             self.assertEqual(4, run.call_count)
+
+    def test_home_desktop_client_owns_pad_across_updates_and_cleans_up_after_exit(self):
+        marker = self.home / "steam-pad-ready"
+        output = self.home / "steam-pad-out"
+        (self.home / "steam-pad").write_bytes(pad.NEUTRAL)
+        with (patch.dict(os.environ, OMDROID_HOME="1", XDG_RUNTIME_DIR=str(self.home)),
+              patch.object(pad, "RUNTIME", self.home), patch.object(client.subprocess, "run") as run):
+            def start(args, *, env, **kw):
+                self.assertEqual(env["OMDROID_STEAM_PAD"], "steam")
+                self.assertNotIn("OMDROID_STEAM_PAD_APP", env)
+                self.assertEqual(env["LD_PRELOAD"].split(":")[0], str(pad.CLIENT))
+                self.assertFalse(marker.exists())
+                self.assertEqual(output.read_bytes(), pad.NEUTRAL)
+                marker.touch()
+                output.write_bytes(b"stale")
+                if run.call_count == 3:
+                    raise OSError("client failed")
+                return client.subprocess.CompletedProcess(args, 42 if run.call_count == 1 else 0)
+
+            run.side_effect = start
+            marker.touch()
+            client.run(self.root, action="steam-library")
+            self.assertEqual(run.call_count, 2)
+            self.assertFalse(marker.exists())
+            with self.assertRaisesRegex(OSError, "client failed"):
+                client.run(self.root)
+            self.assertFalse(marker.exists())
+            self.assertNotIn("OMDROID_STEAM_PAD", os.environ)
+
+    def test_private_update_retains_its_selected_pad_and_releases_marker_on_crash(self):
+        client.bootstrap(self.root)
+        marker = self.home / "steam-pad-ready"
+        marker.touch()
+        (self.home / "steam-pad").write_bytes(pad.NEUTRAL)
+        with (patch.dict(os.environ, OMDROID_GAME_WINDOW="1", XDG_RUNTIME_DIR=str(self.home)),
+              patch.object(pad, "RUNTIME", self.home), patch.object(client.subprocess, "run") as run):
+            def start(args, *, env, **kw):
+                self.assertFalse(marker.exists())
+                self.assertEqual(env["OMDROID_STEAM_PAD_APP"], "123")
+                marker.touch()
+                return client.subprocess.CompletedProcess(args, 42 if run.call_count == 1 else -11)
+
+            run.side_effect = start
+            with self.assertRaisesRegex(RuntimeError, "SIGSEGV"):
+                client.launch(self.root, "123", direct=True)
+            self.assertEqual(run.call_count, 2)
+            self.assertFalse(marker.exists())
+
+    def test_desktop_forwarding_and_reopening_leave_the_live_client_pad_untouched(self):
+        client.bootstrap(self.root)
+        apps = self.root / "steamapps"
+        (apps / "common/Sample").mkdir(parents=True)
+        (apps / "appmanifest_123.acf").write_text(
+            '"AppState" {"appid" "123" "name" "Sample" "StateFlags" "4" "installdir" "Sample"}')
+        (self.home / ".steam").mkdir()
+        os.mkfifo(self.home / ".steam/steam.pipe")
+        (self.home / "steam-pad").write_bytes(pad.NEUTRAL)
+        marker = self.home / "steam-pad-ready"
+        marker.touch()
+        output = self.home / "steam-pad-out"
+        output.write_bytes(b"live")
+        with (patch.dict(os.environ, OMDROID_HOME="1", XDG_RUNTIME_DIR=str(self.home)),
+              patch.object(pad, "RUNTIME", self.home), patch.object(client.subprocess, "run") as run,
+              (self.root.parent / ".omdroid-client.lock").open("w") as lock):
+            client.fcntl.flock(lock, client.fcntl.LOCK_EX | client.fcntl.LOCK_NB)
+            run.return_value.returncode = 0
+            client.run(self.root)
+            client.run(self.root, action="steam-library")
+            client.run(self.root, "123", direct=True)
+            client.run(self.root, "123")
+            self.assertEqual(run.call_count, 4)
+            for call in run.call_args_list:
+                self.assertNotIn("OMDROID_STEAM_PAD", call.kwargs["env"])
+            self.assertTrue(marker.exists())
+            self.assertEqual(output.read_bytes(), b"live")
 
     def test_reserved_route_only_from_desktop(self):
         spec = importlib.util.spec_from_file_location("home", GUEST / "home-app.py")

@@ -50,6 +50,46 @@ class SteamPad(unittest.TestCase):
         self.assertEqual(env, self.env)
         self.assertFalse(self.output.exists())
 
+    def test_desktop_requires_home_opt_in_and_never_selects_a_wine_app(self):
+        desktop = dict(self.env, OMDROID_HOME="1", OMDROID_STEAM_PAD_APP="292030")
+        del desktop["OMDROID_GAME_WINDOW"]
+        self.raw.write_bytes(pad.NEUTRAL)
+        for appid, extra in ((None, {"OMDROID_HOME": "0"}), (None, {"OMDROID_GAME_WINDOW": "1"}),
+                             (None, {"OMDROID_GAME_WINDOW": "0"}), (None, {"XDG_RUNTIME_DIR": "/tmp"}),
+                             ("292030", {})):
+            source = dict(desktop, **extra)
+            env = source.copy()
+            self.assertFalse(pad.client(env, appid, desktop=True))
+            self.assertEqual(env, source)
+        self.assertFalse(pad.client(desktop, None))
+        self.assertFalse(self.output.exists())
+        self.assertTrue(pad.client(desktop, None, desktop=True))
+        self.assertEqual(desktop["OMDROID_STEAM_PAD"], "steam")
+        self.assertNotIn("OMDROID_STEAM_PAD_APP", desktop)
+        self.assertEqual(desktop["LD_PRELOAD"], f"{pad.CLIENT}:existing.so")
+        self.assertEqual(desktop["SDL_JOYSTICK_DISABLE_UDEV"], "1")
+        self.assertEqual(desktop["SDL_HIDAPI_JOYSTICK_DISABLE_UDEV"], "1")
+        self.assertEqual(self.output.read_bytes(), pad.NEUTRAL)
+        self.assertIs(pad.game(desktop), desktop)
+
+    def test_desktop_rejects_missing_or_invalid_opt_in_and_clears_stale_marker_safely(self):
+        env = dict(OMDROID_HOME="1", XDG_RUNTIME_DIR=str(self.runtime))
+        original = env.copy()
+        marker = self.runtime / "steam-pad-ready"
+        other = self.runtime / "other"
+        other.write_bytes(b"keep")
+        marker.symlink_to(other)
+        self.assertFalse(pad.client(env, None, desktop=True))
+        self.assertFalse(marker.exists())
+        self.assertEqual(other.read_bytes(), b"keep")
+        self.raw.write_bytes(b"x" * 32)
+        self.assertFalse(pad.client(env, None, desktop=True))
+        self.raw.write_bytes(pad.NEUTRAL)
+        with patch.object(pad, "CLIENT_SHA", "0" * 64):
+            self.assertFalse(pad.client(env, None, desktop=True))
+        self.assertEqual(env, original)
+        self.assertFalse(self.output.exists())
+
     def test_steam_update_restarts_start_neutral_and_keep_the_original_input(self):
         self.raw.write_bytes(pad.NEUTRAL)
         other = self.runtime / "keep"
@@ -67,6 +107,8 @@ class SteamPad(unittest.TestCase):
             self.assertEqual(env["LD_PRELOAD"], f"{pad.CLIENT}:existing.so")
             self.assertEqual(env["OMDROID_STEAM_PAD"], "steam")
             self.assertEqual(env["OMDROID_STEAM_PAD_APP"], "292030")
+            self.assertEqual(env["SDL_JOYSTICK_DISABLE_UDEV"], "1")
+            self.assertEqual(env["SDL_HIDAPI_JOYSTICK_DISABLE_UDEV"], "1")
             self.assertEqual(self.raw.read_bytes(), record)
             self.output.write_bytes(b"stale")
 
