@@ -53,6 +53,7 @@ internal class HomeWaylandSurface(
     context: Context,
     private val controls: () -> Unit,
     private val game: Boolean = false,
+    private val autoShowTerminal: Boolean = false,
     private val onDrawn: () -> Unit,
 ) :
     SurfaceView(context), SurfaceHolder.Callback, GameDisplay {
@@ -302,10 +303,18 @@ internal class HomeWaylandSurface(
             autoShown = false
             return@Runnable
         }
-        // Foot keeps a text input enabled even while displaying output. Wait
-        // for a tap there. Editors can ask for input with no cursor rectangle.
-        if (waitForTap || downHit != null || field.terminal && hit == null) return@Runnable
-        if (hit != null && hit.surface === window.surface && !field.acceptsTap(hit.y)) return@Runnable
+        // Display-only Foot tools (like Disk Usage or btop) keep text input enabled
+        // while showing output, so wait for a tap there. Interactive terminals open
+        // the keyboard right away, and tapping anywhere inside a terminal reopens it.
+        val tapY = if (hit != null && hit.surface === window.surface) hit.y else null
+        if (!field.shouldShowKeyboard(
+                waitForTap = waitForTap,
+                pointerDown = downHit != null,
+                autoShowTerminal = autoShowTerminal,
+                tapped = hit != null,
+                tapY = tapY,
+            )
+        ) return@Runnable
         if (keyboardVisible()) return@Runnable
         val action = ImeFocusRule.decide(
             TextFocus(field = true),
@@ -326,7 +335,10 @@ internal class HomeWaylandSurface(
 
     private fun showKeyboard() {
         requestFocus()
-        windowInsetsController?.show(android.view.WindowInsets.Type.ime())
+        val imm = context.getSystemService(InputMethodManager::class.java)
+        if (imm?.showSoftInput(this, 0) != true) {
+            windowInsetsController?.show(android.view.WindowInsets.Type.ime())
+        }
     }
 
     private fun hideKeyboard() {

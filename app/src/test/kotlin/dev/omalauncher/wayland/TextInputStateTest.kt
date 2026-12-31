@@ -27,7 +27,7 @@ class TextInputStateTest {
         }
     }
 
-    @Test fun `Foot identifies a prompt and moving it does not raise a dismissed keyboard`() {
+    @Test fun `Foot accepts taps anywhere in the terminal and moving its cursor does not raise a dismissed keyboard`() {
         input.enable()
         input.content(0, 13)
         input.cursor(14, 17)
@@ -35,10 +35,37 @@ class TextInputStateTest {
         val prompt = checkNotNull(input.field)
         assertTrue(prompt.terminal)
         assertTrue(prompt.acceptsTap(21f))
-        assertFalse(prompt.acceptsTap(130f))
+        assertTrue(prompt.acceptsTap(130f))
+        assertTrue(prompt.acceptsTap(950f))
         input.cursor(125, 17)
         assertFalse(input.commit())
         assertTrue(checkNotNull(input.field).acceptsTap(130f))
+    }
+
+    @Test fun `single-line non-terminal fields only accept taps near the active line`() {
+        input.enable()
+        input.content(0, 0)
+        input.cursor(40, 20)
+        assertTrue(input.commit())
+        val field = checkNotNull(input.field)
+        assertFalse(field.terminal)
+        assertTrue(field.acceptsTap(35f))
+        assertTrue(field.acceptsTap(50f))
+        assertFalse(field.acceptsTap(200f))
+        assertTrue(field.shouldShowKeyboard(waitForTap = false, pointerDown = false, autoShowTerminal = false, tapped = false, tapY = null))
+        assertTrue(field.shouldShowKeyboard(waitForTap = false, pointerDown = false, autoShowTerminal = false, tapped = true, tapY = 50f))
+        assertFalse(field.shouldShowKeyboard(waitForTap = false, pointerDown = false, autoShowTerminal = false, tapped = true, tapY = 200f))
+    }
+
+    @Test fun `interactive Foot opens the keyboard automatically while display-only Foot tools wait for any tap`() {
+        val terminal = TextField(hint = 0, purpose = 13, cursorY = 14, cursorHeight = 17)
+        assertTrue(terminal.shouldShowKeyboard(waitForTap = false, pointerDown = false, autoShowTerminal = true, tapped = false, tapY = null))
+        assertFalse(terminal.shouldShowKeyboard(waitForTap = false, pointerDown = false, autoShowTerminal = false, tapped = false, tapY = null))
+        assertTrue(terminal.shouldShowKeyboard(waitForTap = false, pointerDown = false, autoShowTerminal = false, tapped = true, tapY = 600f))
+        assertTrue(terminal.shouldShowKeyboard(waitForTap = false, pointerDown = false, autoShowTerminal = true, tapped = true, tapY = 600f))
+        assertTrue(terminal.shouldShowKeyboard(waitForTap = false, pointerDown = false, autoShowTerminal = false, tapped = true, tapY = null))
+        assertFalse(terminal.shouldShowKeyboard(waitForTap = true, pointerDown = false, autoShowTerminal = true, tapped = false, tapY = null))
+        assertFalse(terminal.shouldShowKeyboard(waitForTap = false, pointerDown = true, autoShowTerminal = true, tapped = true, tapY = 20f))
     }
 
     @Test fun `enable without an intervening disable replaces the old field and hints`() {

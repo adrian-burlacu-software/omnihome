@@ -13,7 +13,7 @@ Each Linux window has a stable URI such as `omdroid://window/omacalc.desktop`. T
 ## Controls and lifetime
 
 - **Back** hides the task after dismissing any software keyboard. Tap with two fingers, use the keyboard Menu key or press **Ctrl+Alt+Space** for controls. The Wayland client receives a touch cancellation if a second finger invokes the menu. The Android accessibility action is **Window controls**. Apps retain their own toolbars.
-- With **Keyboard follows text focus** enabled, the built-in display opens Android’s keyboard when a standalone app enables a Wayland text field. Back dismisses it. Tap the field again to reopen it, including below the last line of a multiline document. In Foot, tap the prompt. A physical keyboard in recent use suppresses automatic opening.
+- With **Keyboard follows text focus** enabled, the built-in display opens Android’s keyboard when a standalone app enables a Wayland text field. Back dismisses it. Tap the field again to reopen it, including below the last line of a multiline document. Foot and Neovim open the keyboard automatically, and tapping anywhere in a Foot terminal reopens it. A physical keyboard in recent use suppresses automatic opening.
 - For clients without Wayland text input, tap with two fingers and choose **Toggle keyboard**. This manual control remains available when automatic opening is disabled.
 - **Close window** asks the client to close so it can offer to save. Swiping a task away can lose unsaved edits. **Close** on the setup screen stops that launch.
 - Each app has a separate socket, D-Bus session, foreground service client and compositor. Secondary windows and dialogs stay with that app. **Next window** cycles through multiple windows.

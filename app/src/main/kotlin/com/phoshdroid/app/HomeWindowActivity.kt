@@ -48,6 +48,9 @@ internal fun canShowSteam(id: String, phase: SteamWindow.Phase?) =
         else -> false
     }
 
+internal fun autoShowsTerminalKeyboard(id: String) =
+    id == "foot.desktop" || id == "nvim.desktop"
+
 /** The document URI identifies the Linux application, never a command line. */
 class HomeWindowActivity : AppCompatActivity() {
     private lateinit var surface: HomeWaylandSurface
@@ -319,7 +322,7 @@ class HomeWindowActivity : AppCompatActivity() {
             reveal(state)
         }.apply { visibility = View.GONE }
         panel.addView(showSteam, panel.indexOfChild(close))
-        surface = HomeWaylandSurface(this, ::controls, game = game) {
+        surface = HomeWaylandSurface(this, ::controls, game = game, autoShowTerminal = autoShowsTerminalKeyboard(id)) {
             if (first && requested > 0) {
                 Log.i(TAG, "First Linux frame in ${SystemClock.elapsedRealtime() - requested} ms")
             }
