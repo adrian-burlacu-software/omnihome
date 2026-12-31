@@ -8,7 +8,6 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -105,12 +104,10 @@ internal class HomeSettingsDialog(
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestWindowFeature(Window.FEATURE_NO_TITLE)
-        window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        window?.setElevation(0f)
-        window?.applyHomeBlur(context.resources.displayMetrics.density)
+        val hostBackdrop = if (HomeGlass.crossWindowBlurEnabled(context)) null else host.findDialogBackdrop()
         val root = column().apply {
             setPadding(16.dp, 12.dp, 16.dp, 12.dp)
-            updates += { background = context.homeGlass(theme, HomeGlassTier.DIALOG) }
+            updates += { window?.applyDialogGlass(context, theme, hostBackdrop) }
         }
         val header = row()
         header.addView(ImageView(context).apply {

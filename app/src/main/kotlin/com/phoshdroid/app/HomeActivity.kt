@@ -80,11 +80,12 @@ class HomeActivity : AppCompatActivity() {
     private val ink get() = palette.background
     private fun tint(color: Int, alpha: Int) = (color and 0xffffff) or (alpha shl 24)
     private val wallpaper by lazy { ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP } }
-    private val backdrop by lazy { HomeBackdrop(drag) }
+    private val backdrop: HomeBackdrop by lazy { HomeBackdrop(drag) }
+    private val sheetBackdrop: HomeBackdrop by lazy { HomeBackdrop(drag) }
     private val drawer by lazy { HomeDrawer(this, homeAlpha(mint, 152)) }
     private val home by lazy { column() }
     private val workspace by lazy { HomeWorkspace(this, palette) }
-    private val drag by lazy { HomeDragLayer(this, workspace, dock) }
+    private val drag: HomeDragLayer by lazy { HomeDragLayer(this, workspace, dock) }
     private val header by lazy { row() }
     private val editHeader by lazy { row() }
     private val selectionTitle by lazy { label("", 14f).apply { typeface = bold } }
@@ -154,9 +155,9 @@ class HomeActivity : AppCompatActivity() {
             loadWallpaper()
         }
         root.addView(View(this).apply {
-            // A light top/bottom scrim protects the system bars and clock while letting wallpaper glow through glass.
+            // Keep only a light edge scrim so the wallpaper stays vivid right behind the frosted header and dock.
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(tint(ink, if (day) 118 else 136), tint(ink, 14), tint(ink, if (day) 106 else 124)))
+                intArrayOf(tint(ink, if (day) 64 else 76), tint(ink, 0), tint(ink, if (day) 54 else 68)))
         })
         val content = FrameLayout(this)
         root.addView(content)
@@ -313,23 +314,33 @@ class HomeActivity : AppCompatActivity() {
         val name = appearance.wallpaper.ifEmpty { return }
         backgroundJob = lifecycleScope.launch {
             val bounds = windowManager.currentWindowMetrics.bounds
-            val pair = withContext(Dispatchers.IO) {
+            val vw = bounds.width().takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+            val vh = bounds.height().takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            val density = resources.displayMetrics.density
+            val triple = withContext(Dispatchers.IO) {
                 runCatching {
                     val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(assets, name)) { decoder, info, _ ->
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        val scale = minOf(1.0, maxOf(bounds.width().toDouble() / info.size.width,
-                            bounds.height().toDouble() / info.size.height), 4096.0 / info.size.width)
+                        val scale = minOf(1.0, maxOf(vw.toDouble() / info.size.width,
+                            vh.toDouble() / info.size.height), 4096.0 / info.size.width)
                         decoder.setTargetSize((info.size.width * scale).roundToInt(), (info.size.height * scale).roundToInt())
                     }
-                    bitmap to HomeGlass.blurBitmap(bitmap)
+                    val chromeBlur = HomeGlass.blurViewport(bitmap, vw, vh, density, sigmaDp = 7.5f, vibrancy = 1.32f)
+                    val sheetBlur = HomeGlass.blurViewport(bitmap, vw, vh, density, sigmaDp = 14.5f, vibrancy = 1.24f)
+                    Triple(bitmap, chromeBlur, sheetBlur)
                 }.getOrNull()
             }
-            if (pair != null) {
-                wallpaper.setImageBitmap(pair.first)
-                backdrop.update(pair.second)
+            if (triple != null) {
+                wallpaper.setImageBitmap(triple.first)
+                backdrop.update(triple.second)
+                sheetBackdrop.update(triple.third)
             }
         }
     }
+
+    internal fun dialogBackdrop(): HomeBackdrop? =
+        HomeGlass.captureBackdrop(window.decorView, resources.displayMetrics.density, sigmaDp = 12.5f)
+            ?: sheetBackdrop.takeIf { it.bitmap != null }
 
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     private fun row() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -420,6 +431,7 @@ class HomeActivity : AppCompatActivity() {
             addView(editHeader)
             addView(drag.bar)
         }, -1, 48.dp)
+        drag.backdrop = backdrop
         drag.canUninstall = { apps.uninstallPackage(it) != null }
         drag.onStart = { item ->
             hideIme()
@@ -761,7 +773,7 @@ class HomeActivity : AppCompatActivity() {
         drawer.onDismiss = ::closeDrawer
         drawer.visibility = View.GONE
         drawer.setPadding(margin, 16.dp, margin, 2.dp)
-        drawer.applyGlass(palette, HomeGlassTier.SHEET, backdrop)
+        drawer.applyGlass(palette, HomeGlassTier.SHEET, sheetBackdrop)
         val input = row().apply { applyGlass(palette, HomeGlassTier.CONTROL, forcedFocus = false) }
         input.addView(iconButton(R.drawable.home_back, "Back to Home", ::closeDrawer))
         val shortcut = iconButton(R.drawable.home_terminal, "Home commands") {
@@ -1152,6 +1164,7 @@ class HomeActivity : AppCompatActivity() {
                 isSingleLine = false
                 maxLines = 2
                 includeFontPadding = false
+                setShadowLayer(1.5f * resources.displayMetrics.density, 0f, resources.displayMetrics.density * 0.5f, ink)
             }
             val source = label(if (item.route == HomeRoute.GAMES) "Steam" else caption(item), 11f, when {
                 needsDesktop -> amber
@@ -1160,6 +1173,7 @@ class HomeActivity : AppCompatActivity() {
             }).apply {
                 typeface = mono
                 includeFontPadding = false
+                setShadowLayer(1.5f * resources.displayMetrics.density, 0f, resources.displayMetrics.density * 0.5f, ink)
             }
             // GridView expects uniform row heights even when long names wrap.
             cell.addView(column().apply {
@@ -1407,7 +1421,6 @@ class HomeActivity : AppCompatActivity() {
         sheet.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val panel = column().apply {
             setPadding(12.dp, 10.dp, 12.dp, 12.dp)
-            applyGlass(palette, HomeGlassTier.DIALOG, crossWindowBlur = HomeGlass.crossWindowBlurEnabled(this@HomeActivity))
         }
         val top = row()
         top.addView(label(title, 17f, mint).apply {
@@ -1436,12 +1449,12 @@ class HomeActivity : AppCompatActivity() {
         }
         panel.addView(android.widget.ScrollView(this).apply { addView(list) },
             LinearLayout.LayoutParams(-1, -2, 1f))
+        val menuGravity = if (wide) Gravity.CENTER else Gravity.BOTTOM
+        val menuBackdrop = if (HomeGlass.crossWindowBlurEnabled(this)) null else dialogBackdrop()
         sheet.setContentView(panel)
         sheet.window?.apply {
-            setElevation(0f)
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            applyHomeBlur(resources.displayMetrics.density)
-            setGravity(if (wide) Gravity.CENTER else Gravity.BOTTOM)
+            applyDialogGlass(this@HomeActivity, palette, menuBackdrop, gravityHint = menuGravity)
+            setGravity(menuGravity)
             if (!wide) attributes = attributes.also { it.y = 18.dp }
             setLayout(minOf(450.dp, windowManager.currentWindowMetrics.bounds.width() - 32.dp), -2)
         }
@@ -1717,7 +1730,6 @@ class HomeActivity : AppCompatActivity() {
         dialog = sheet
         sheet.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val box = column().apply {
-            applyGlass(palette, HomeGlassTier.DIALOG, crossWindowBlur = HomeGlass.crossWindowBlurEnabled(this@HomeActivity))
             setPadding(16.dp, 14.dp, 16.dp, 18.dp)
         }
         val bar = row()
@@ -1761,11 +1773,10 @@ class HomeActivity : AppCompatActivity() {
             content.addView(line)
         }
         box.addView(android.widget.ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(-1, -2, 1f))
+        val folderBackdrop = if (HomeGlass.crossWindowBlurEnabled(this)) null else dialogBackdrop()
         sheet.setContentView(box)
         sheet.window?.apply {
-            setElevation(0f)
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            applyHomeBlur(resources.displayMetrics.density)
+            applyDialogGlass(this@HomeActivity, palette, folderBackdrop)
             setLayout(minOf(430.dp, windowManager.currentWindowMetrics.bounds.width() - 28.dp), -2)
         }
         sheet.show()

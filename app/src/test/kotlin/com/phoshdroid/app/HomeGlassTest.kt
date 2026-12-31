@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 class HomeGlassTest {
     @Test fun `separable blur preserves uniform colours and smooths sharp transitions`() {
@@ -25,6 +27,42 @@ class HomeGlassTest {
         assertEquals(0xff, (single[0] ushr 24) and 0xff)
     }
 
+    @Test fun `dp-calibrated box blur radii and viewport crop avoid over-blurring ultrawide wallpapers`() {
+        // 16:9 wallpaper (6016x3384) center-cropped to a portrait phone (720x1640) must crop width tightly.
+        val crop = HomeGlass.centerCropRect(6016, 3384, 720, 1640)
+        assertEquals(3384, crop.height)
+        assertTrue(crop.width in 1480..1490, "Unexpected portrait crop width=${crop.width}")
+        assertEquals((6016 - crop.width) / 2, crop.left)
+
+        // Verify 3-pass Kovesi radii match requested sigma within 0.4 px across chrome & sheet targets.
+        for (targetSigma in listOf(2.0f, 4.2f, 6.4f, 8.0f)) {
+            val radii = HomeGlass.boxBlurRadii(targetSigma, passes = 3)
+            assertEquals(3, radii.size)
+            val achievedSigma = sqrt(radii.sumOf { r -> r * (r + 1) } / 3.0).toFloat()
+            assertTrue(
+                abs(achievedSigma - targetSigma) < 0.45f,
+                "target=$targetSigma achieved=$achievedSigma radii=${radii.toList()}",
+            )
+        }
+
+        // Simulate a 180x410 viewport working bitmap (0.5 px/dp on 360x820dp phone) with a bright horizon band:
+        // blur at sigma=9.5dp must soften the sharp seam while preserving strong macro glow (not flat mud).
+        val w = 180
+        val h = 410
+        val pixels = IntArray(w * h) { idx ->
+            val y = idx / w
+            if (y in 180..240) 0xffff8855.toInt() else 0xff221838.toInt()
+        }
+        val radii = HomeGlass.boxBlurRadii(9.5f * 0.5f, passes = 3)
+        HomeGlass.blurPixels(pixels, w, h, radii, vibrancy = 1.25f)
+        val bandCenterR = (pixels[210 * w + 90] ushr 16) and 0xff
+        val farDarkR = (pixels[40 * w + 90] ushr 16) and 0xff
+        val seamBeforeR = (pixels[178 * w + 90] ushr 16) and 0xff
+        assertTrue(bandCenterR > 210, "Bright band should stay luminous, got red=$bandCenterR")
+        assertTrue(farDarkR < 50, "Dark region should stay deep, got red=$farDarkR")
+        assertTrue(seamBeforeR in 60..190, "Sharp edge should bloom smoothly, got red=$seamBeforeR")
+    }
+
     @Test fun `every Omarchy theme in day and night uses translucent glass and readable active tabs`() {
         for (variants in HomeAppearance.variants.values) {
             for ((isDay, palette) in listOf(true to variants.day, false to variants.night)) {
@@ -32,7 +70,7 @@ class HomeGlassTest {
                 for (tier in HomeGlassTier.entries) {
                     val spec = palette.glassSpec(tier, hasBackdrop = true)
                     val alpha = (spec.fill ushr 24) and 0xff
-                    assertTrue(alpha in 120..240, "${palette.name} $tier alpha=$alpha")
+                    assertTrue(alpha in 90..200, "${palette.name} $tier alpha=$alpha")
                     if (tier == HomeGlassTier.ACTIVE_TAB) {
                         assertEquals(palette.accent, spec.indicator)
                     } else {

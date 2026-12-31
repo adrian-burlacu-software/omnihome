@@ -8,6 +8,7 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
@@ -28,8 +29,12 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.phoshdroid.app.proot.ProotService
 import com.phoshdroid.app.proot.TerminalService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
@@ -46,13 +51,12 @@ class WorkspaceActivity : AppCompatActivity() {
             (intent.getBooleanExtra(CONTROLLER_ONLY, false) || intent.hasExtra(GAME_WITHOUT_PAD))
         if (controllerOnly) supportRequestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         else supportActionBar?.hide()
+        val homeAppearance = if (home) HomeAppearance.read(getSharedPreferences("home", MODE_PRIVATE).all) else null
         val colors = if (controllerOnly) {
-            HomeAppearance.read(getSharedPreferences("home", MODE_PRIVATE).all)
-                .palette(resources.configuration.isNightModeActive)
+            homeAppearance?.palette(resources.configuration.isNightModeActive)
         } else null
         val homeTheme = if (home && colors == null) {
-            HomeAppearance.read(getSharedPreferences("home", MODE_PRIVATE).all)
-                .palette(resources.configuration.isNightModeActive)
+            homeAppearance?.palette(resources.configuration.isNightModeActive)
         } else null
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -69,11 +73,38 @@ class WorkspaceActivity : AppCompatActivity() {
         val accent = activeTheme?.accent ?: Color.rgb(96, 235, 166)
         val body = activeTheme?.foreground ?: Color.rgb(178, 192, 206)
         val control = activeTheme?.foreground ?: Color.WHITE
+        val sheetBackdrop = if (activeTheme != null && !HomeGlass.crossWindowBlurEnabled(this) &&
+            homeAppearance != null && !homeAppearance.systemWallpaper && homeAppearance.wallpaper.isNotEmpty()
+        ) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            val vw = bounds.width().takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+            val vh = bounds.height().takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            val density = resources.displayMetrics.density
+            HomeBackdrop(fixedWidth = vw, fixedHeight = vh).also { backdrop ->
+                lifecycleScope.launch {
+                    val blurred = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val raw = ImageDecoder.decodeBitmap(ImageDecoder.createSource(assets, homeAppearance.wallpaper)) { decoder, info, _ ->
+                                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                                val scale = minOf(1.0, maxOf(vw.toDouble() / info.size.width,
+                                    vh.toDouble() / info.size.height), 2048.0 / info.size.width)
+                                decoder.setTargetSize(
+                                    (info.size.width * scale).roundToInt().coerceAtLeast(1),
+                                    (info.size.height * scale).roundToInt().coerceAtLeast(1),
+                                )
+                            }
+                            val out = HomeGlass.blurViewport(raw, vw, vh, density, sigmaDp = 13.5f, vibrancy = 1.24f)
+                            raw.recycle()
+                            out
+                        }.getOrNull()
+                    }
+                    if (blurred != null) backdrop.update(blurred)
+                }
+            }
+        } else null
         if (colors == null) {
             if (homeTheme != null) {
-                window.setBackgroundDrawable(homeGlass(homeTheme, HomeGlassTier.DIALOG))
-                window.setElevation(0f)
-                window.applyHomeBlur(resources.displayMetrics.density)
+                window.applyDialogGlass(this, homeTheme, sheetBackdrop)
             }
             column.addView(text("OMDROID   /   WORKSPACE", 13f, accent).apply {
                 setPadding(8.dp, 0, 0, 12.dp)
@@ -117,9 +148,7 @@ class WorkspaceActivity : AppCompatActivity() {
                 if (home) startActivity(gamesIntent(this)) else WorkspaceRouting.desktop(this, games = true)
             }
         } else {
-            window.setBackgroundDrawable(homeGlass(colors, HomeGlassTier.DIALOG))
-            window.setElevation(0f)
-            window.applyHomeBlur(resources.displayMetrics.density)
+            window.applyDialogGlass(this, colors, sheetBackdrop)
             column.addView(text("Controller", 19f, accent).apply {
                 typeface = resources.getFont(R.font.jetbrains_mono_bold)
                 isAccessibilityHeading = true

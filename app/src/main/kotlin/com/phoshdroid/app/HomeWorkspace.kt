@@ -177,14 +177,7 @@ internal class HomeWorkspace(context: Context, private val theme: HomeTheme) : V
         val rightEdge = l + width
         for (i in 0 until childCount) {
             val child = getChildAt(i)
-            if (child.right >= l && child.left <= rightEdge) invalidateGlass(child)
-        }
-    }
-
-    private fun invalidateGlass(view: View) {
-        if (view.background is HomeGlassDrawable) view.invalidate()
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) invalidateGlass(view.getChildAt(i))
+            if (child.right >= l && child.left <= rightEdge) child.invalidateGlassTree()
         }
     }
 

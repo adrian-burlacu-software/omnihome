@@ -83,6 +83,8 @@ class SteamActivity : AppCompatActivity() {
     private val region = SteamStore.country(Locale.getDefault().country)
     private val browser by lazy { column() }
     private val panel by lazy { column() }
+    private val stage by lazy { FrameLayout(this).apply { setBackgroundColor(ink) } }
+    private val gamesBackdrop by lazy { HomeBackdrop(stage) }
     private val tabs by lazy { row() }
     private val tools by lazy { column() }
     private val filters by lazy { row() }
@@ -139,33 +141,41 @@ class SteamActivity : AppCompatActivity() {
         super.onCreate(state)
         window.setBackgroundDrawable(ink.toDrawable())
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val stage = FrameLayout(this).apply { setBackgroundColor(ink) }
         if (!appearance.systemWallpaper && appearance.wallpaper.isNotEmpty()) {
             val backdropImage = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
             stage.addView(backdropImage, -1, -1)
             stage.addView(View(this).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(homeAlpha(ink, if (day) 196 else 180), homeAlpha(ink, if (day) 216 else 204)),
+                    intArrayOf(homeAlpha(ink, if (day) 118 else 104), homeAlpha(ink, if (day) 142 else 128)),
                 )
             }, -1, -1)
             lifecycleScope.launch {
-                val blurred = withContext(Dispatchers.IO) {
+                val bounds = windowManager.currentWindowMetrics.bounds
+                val vw = bounds.width().takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+                val vh = bounds.height().takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+                val density = resources.displayMetrics.density
+                val pair = withContext(Dispatchers.IO) {
                     runCatching {
                         val raw = ImageDecoder.decodeBitmap(ImageDecoder.createSource(assets, appearance.wallpaper)) { decoder, info, _ ->
                             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                            val scale = minOf(1.0, 480.0 / maxOf(info.size.width, info.size.height))
+                            val scale = minOf(1.0, maxOf(vw.toDouble() / info.size.width,
+                                vh.toDouble() / info.size.height), 2048.0 / info.size.width)
                             decoder.setTargetSize(
                                 (info.size.width * scale).roundToInt().coerceAtLeast(1),
                                 (info.size.height * scale).roundToInt().coerceAtLeast(1),
                             )
                         }
-                        val blur = HomeGlass.blurBitmap(raw, maxSide = 220, radius = 8)
+                        val ambient = HomeGlass.blurViewport(raw, vw, vh, density, sigmaDp = 4.5f, vibrancy = 1.16f)
+                        val frosted = HomeGlass.blurViewport(raw, vw, vh, density, sigmaDp = 14.5f, vibrancy = 1.28f)
                         raw.recycle()
-                        blur
+                        ambient to frosted
                     }.getOrNull()
                 }
-                if (blurred != null) backdropImage.setImageBitmap(blurred)
+                if (pair != null) {
+                    backdropImage.setImageBitmap(pair.first)
+                    gamesBackdrop.update(pair.second)
+                }
             }
         } else {
             stage.addView(View(this).apply {
@@ -203,6 +213,7 @@ class SteamActivity : AppCompatActivity() {
             else addView(label("GAMES", 18, accent, true).apply {
                 isAccessibilityHeading = true
                 letterSpacing = .08f
+                setShadowLayer(2f * resources.displayMetrics.density, 0f, resources.displayMetrics.density, ink)
             }, flex())
             addView(icon(R.drawable.home_games, "Controller") {
                 startActivity(WorkspaceActivity.controller(this@SteamActivity))
@@ -218,7 +229,7 @@ class SteamActivity : AppCompatActivity() {
         if (!short) browser.addView(tabs, -1, -2)
         browser.addView(tools, -1, -2)
         tools.addView(searchBar.apply {
-            background = homeGlass(colors, HomeGlassTier.CONTROL, forcedFocus = false)
+            applyGlass(colors, HomeGlassTier.CONTROL, gamesBackdrop, forcedFocus = false)
             search.apply {
                 homeField(colors)
                 background = null
@@ -231,7 +242,7 @@ class SteamActivity : AppCompatActivity() {
                 setText(state?.getString("draft") ?: query)
                 setSelection(length())
                 setOnFocusChangeListener { _, focused ->
-                    searchBar.background = homeGlass(colors, HomeGlassTier.CONTROL, forcedFocus = focused)
+                    searchBar.applyGlass(colors, HomeGlassTier.CONTROL, gamesBackdrop, forcedFocus = focused)
                 }
                 setOnEditorActionListener { _, _, event ->
                     if (event == null || event.action == KeyEvent.ACTION_DOWN) submit()
@@ -250,6 +261,12 @@ class SteamActivity : AppCompatActivity() {
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
             adapter = this@SteamActivity.adapter
             setOnItemClickListener { _, _, pos, _ -> visible.getOrNull(pos)?.let(::show) }
+            setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+                override fun onScroll(view: android.widget.AbsListView?, first: Int, visible: Int, total: Int) {
+                    grid.invalidateGlassTree()
+                }
+                override fun onScrollStateChanged(view: android.widget.AbsListView?, scrollState: Int) = Unit
+            })
             isVerticalScrollBarEnabled = false
         }
         browser.addView(grid, fill())
@@ -261,7 +278,7 @@ class SteamActivity : AppCompatActivity() {
         page = state?.getInt("libraryPage") ?: 0
         managing = state?.getString("managing")?.takeIf(DirectGame::validAppId)
         libraryBar.apply {
-            background = homeGlass(colors, HomeGlassTier.CONTROL, forcedFocus = false)
+            applyGlass(colors, HomeGlassTier.CONTROL, gamesBackdrop, forcedFocus = false)
             addView(icon(R.drawable.home_search, "Find in library") {
                 librarySearch.requestFocus()
                 getSystemService(InputMethodManager::class.java).showSoftInput(librarySearch, 0)
@@ -277,7 +294,7 @@ class SteamActivity : AppCompatActivity() {
                 imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
                 setText(state?.getString("librarySearch").orEmpty())
                 setOnFocusChangeListener { _, focused ->
-                    libraryBar.background = homeGlass(colors, HomeGlassTier.CONTROL, forcedFocus = focused)
+                    libraryBar.applyGlass(colors, HomeGlassTier.CONTROL, gamesBackdrop, forcedFocus = focused)
                 }
                 setOnEditorActionListener { _, _, _ -> hideKeyboard(); true }
                 doAfterTextChanged {
@@ -294,12 +311,17 @@ class SteamActivity : AppCompatActivity() {
         }
         browser.addView(libraryBar, LinearLayout.LayoutParams(-1, 50.dp).apply { topMargin = 8.dp })
         libraryScroll.addView(library)
+        libraryScroll.setOnScrollChangeListener { _, _, _, _, _ -> library.invalidateGlassTree() }
         browser.addView(libraryScroll, fill())
         onBackPressedDispatcher.addCallback(this) { back() }
         unselect()
         refresh()
         SteamStore.restore(state?.getString("selected")).firstOrNull()?.let(::show)
     }
+
+    internal fun dialogBackdrop(): HomeBackdrop? =
+        HomeGlass.captureBackdrop(window.decorView, resources.displayMetrics.density, sigmaDp = 12.5f)
+            ?: gamesBackdrop.takeIf { it.bitmap != null }
 
     override fun onResume() {
         super.onResume()
@@ -482,7 +504,7 @@ class SteamActivity : AppCompatActivity() {
                 setTextColor(paper)
                 textSize = if (this@SteamActivity.width < 360) 12f else 14f
                 setPadding(2.dp, 6.dp, 2.dp, 6.dp)
-                background = homeGlass(colors, if (active) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL)
+                applyGlass(colors, if (active) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL, gamesBackdrop)
             }, LinearLayout.LayoutParams(0, -2, if (item == GamesPage.DOWNLOADS) 1.25f else 1f).apply {
                 if (item != GamesPage.LIBRARY) marginStart = 4.dp
             })
@@ -528,6 +550,7 @@ class SteamActivity : AppCompatActivity() {
                 foreground = homeFocusForeground(colors.selection, accent)
                 isSelected = chosen
                 setTextColor(if (chosen) accent else paper)
+                setShadowLayer(2f * resources.displayMetrics.density, 0f, resources.displayMetrics.density, ink)
                 setPadding(2.dp, 4.dp, 2.dp, 4.dp)
                 textSize = if (this@SteamActivity.width < 360) 12f else 13f
                 if (chosen) paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
@@ -623,9 +646,13 @@ class SteamActivity : AppCompatActivity() {
         detailStatus = status
         val previousY = panel.getChildAt(0)?.scrollY ?: 0
         panel.removeAllViews()
-        val info = column()
+        val info = column().apply {
+            applyGlass(colors, HomeGlassTier.CARD, gamesBackdrop)
+            setPadding(12.dp, 12.dp, 12.dp, 12.dp)
+        }
         panel.addView(ScrollView(this).apply {
             addView(info)
+            setOnScrollChangeListener { _, _, _, _, _ -> info.invalidateGlassTree() }
             if (previousY > 0) post { scrollTo(0, previousY) }
         }, fill())
         info.addView(cover(item), -1, (if (wide) (width / 2 - 24) else width - 24).coerceIn(160, 530).times(.467f).roundToInt().dp)
@@ -768,6 +795,7 @@ class SteamActivity : AppCompatActivity() {
                         isSelected = active
                         textSize = if (this@SteamActivity.width < 360) 12f else 13f
                         setTextColor(if (active) accent else paper)
+                        setShadowLayer(2f * resources.displayMetrics.density, 0f, resources.displayMetrics.density, ink)
                         setPadding(4.dp, 2.dp, 4.dp, 2.dp)
                         if (active) paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
                     }, LinearLayout.LayoutParams(-2, -2).apply { if (installed) marginStart = 12.dp })
@@ -850,6 +878,7 @@ class SteamActivity : AppCompatActivity() {
             isEnabled = !refreshing && pendingControl == null && connection.current == null
             setPadding(6.dp, 2.dp, 6.dp, 2.dp)
             setTextColor(accent)
+            setShadowLayer(2f * resources.displayMetrics.density, 0f, resources.displayMetrics.density, ink)
             background = null
             foreground = homeFocusForeground(colors.selection, accent)
         }
@@ -1077,7 +1106,7 @@ class SteamActivity : AppCompatActivity() {
     }
 
     private fun gameCard(item: LibraryGame, client: Boolean, live: Boolean) = column().apply {
-        background = homeGlass(colors, HomeGlassTier.CARD)
+        applyGlass(colors, HomeGlassTier.CARD, gamesBackdrop)
         setPadding(12.dp, 12.dp, 12.dp, 12.dp)
         val transfer = item.transfer
         val game = item.installed
@@ -1434,7 +1463,7 @@ class SteamActivity : AppCompatActivity() {
             val detail = if (state != null && tab == GamesPage.STORE) item.offer else ""
             return column().apply {
                 tag = signature
-                background = homeGlass(colors, HomeGlassTier.CARD, forcedFocus = active && wide)
+                applyGlass(colors, HomeGlassTier.CARD, gamesBackdrop, forcedFocus = active && wide)
                 foreground = homeRipple(colors.selection)
                 setPadding(0, 0, 0, 6.dp)
                 addView(cover(item, tile = true), -1, -2)
