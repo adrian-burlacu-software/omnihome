@@ -238,20 +238,28 @@ typedef struct {
     int width, height;
     ARect clip;
     bool tried_gl;
+    bool gl_current;
     EGLDisplay display;
     EGLSurface surface;
     EGLContext context;
     ApexGL gl;
 } Window;
 
-// The wl-render thread makes this context current only between gameBegin and
-// gameEnd. SurfaceHolder can then release it under WindowRenderer's lock on
-// the UI thread, without replacing a context already current on that thread.
+// The wl-render thread keeps this context current across game frames to avoid
+// per-frame eglMakeCurrent teardown. WindowRenderer dispatches windowRelease
+// back to wl-render before freeing or reconfiguring the surface so EGL unbinds
+// and destroys on the owning thread.
 static void release_gl(Window *win) {
     if (!win->display) return;
+    if (win->gl_current || eglGetCurrentContext() == win->context) {
+        eglMakeCurrent(win->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        win->gl_current = false;
+    }
     if (win->surface) eglDestroySurface(win->display, win->surface);
     if (win->context) eglDestroyContext(win->display, win->context);
     eglTerminate(win->display);
+    win->surface = EGL_NO_SURFACE;
+    win->context = EGL_NO_CONTEXT;
     win->display = EGL_NO_DISPLAY;
 }
 
@@ -271,8 +279,10 @@ static bool open_gl(Window *win) {
     if (!win->context) return false;
     win->surface = eglCreateWindowSurface(d, config, win->window, NULL);
     if (!win->surface || !eglMakeCurrent(d, win->surface, win->surface, win->context)) return false;
+    win->gl_current = true;
     if (apex_init(&win->gl)) return true;
     eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    win->gl_current = false;
     return false;
 }
 
@@ -295,9 +305,12 @@ JNIEXPORT jboolean JNICALL FN(gameBegin)(JNIEnv *env, jclass cls, jlong ptr,
         }
     } else {
         if (!win->display) return JNI_FALSE;
-        if (!eglMakeCurrent(win->display, win->surface, win->surface, win->context)) {
-            use_software(win);
-            return JNI_FALSE;
+        if (!win->gl_current) {
+            if (!eglMakeCurrent(win->display, win->surface, win->surface, win->context)) {
+                use_software(win);
+                return JNI_FALSE;
+            }
+            win->gl_current = true;
         }
     }
     apex_begin(win->height, x, y, w, h);
@@ -314,11 +327,7 @@ JNIEXPORT jboolean JNICALL FN(gameBlit)(JNIEnv *env, jclass cls, jlong ptr, jlon
 
 JNIEXPORT jboolean JNICALL FN(gameEnd)(JNIEnv *env, jclass cls, jlong ptr) {
     Window *win = (Window *) (intptr_t) ptr;
-    bool ok = glGetError() == GL_NO_ERROR && eglSwapBuffers(win->display, win->surface);
-    if (!eglMakeCurrent(win->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)) {
-        eglReleaseThread();
-        ok = false;
-    }
+    bool ok = eglSwapBuffers(win->display, win->surface) == EGL_TRUE;
     if (!ok) use_software(win);
     return ok;
 }

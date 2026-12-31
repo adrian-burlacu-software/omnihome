@@ -74,8 +74,10 @@ int main(int argc, char **argv) {
     void *original = dlopen(soname, RTLD_NOW | RTLD_NOLOAD);
     assert(original);
     assert((dlsym(original, "SDL_Init") != SDL_Init) == managed);
-    assert(dlsym(original, "SDL_WaitEventTimeout") == SDL_WaitEventTimeout);
+    assert((dlsym(original, "SDL_WaitEventTimeout") != SDL_WaitEventTimeout) == managed);
+    assert(dlsym(original, "SDL_WasInit") == SDL_WasInit);
     assert(dlsym(RTLD_DEFAULT, "SDL_Init") == (global ? SDL_Init : NULL));
+    assert(dlsym(RTLD_DEFAULT, "SDL_WaitEventTimeout") == (global ? SDL_WaitEventTimeout : NULL));
     assert(dlclose(original) == 0);
 
     const Uint32 flags = SDL_INIT_GAMECONTROLLER | (managed ? SDL_INIT_HAPTIC : 0);
@@ -114,6 +116,7 @@ int main(int argc, char **argv) {
     LOAD(SDL_GameControllerGetAxis);
     LOAD(SDL_GameControllerClose);
     LOAD(SDL_PumpEvents);
+    LOAD(SDL_PushEvent);
     LOAD(SDL_Delay);
     assert(id >= 0 && SDL_IsGameController(id));
     SDL_GameController *pad = SDL_GameControllerOpen(id);
@@ -197,6 +200,41 @@ int main(int argc, char **argv) {
         assert(!SDL_GameControllerGetButton(pad, i));
     for (int i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++)
         assert(!SDL_GameControllerGetAxis(pad, i));
+
+    // Verify SDL_WaitEventTimeout drains cleanly while idle, wakes on pad input,
+    // triggers the 60 ms PAD_WAITING fallback, and delivers pushed SDL_QUIT events.
+    while (SDL_WaitEventTimeout(&event, 0)) {}
+    assert(SDL_WaitEventTimeout(&event, 10) == 0);
+    pad_publish(raw, &(struct pad_state){ .buttons = 0x1000 });
+    int saw_btn_down = 0;
+    for (int i = 0; i < 64 && SDL_WaitEventTimeout(&event, 20); i++) {
+        if (event.type == SDL_JOYBUTTONDOWN && event.jbutton.button == SDL_CONTROLLER_BUTTON_A) {
+            saw_btn_down = 1;
+            break;
+        }
+    }
+    assert(saw_btn_down);
+    pad_publish(raw, &(struct pad_state){0});
+    while (SDL_WaitEventTimeout(&event, 5)) {}
+    pad_publish(out, &(struct pad_state){ .active = PAD_WAITING });
+    pad_publish(raw, &(struct pad_state){ .buttons = 0x2000 });
+    int saw_fallback = 0;
+    for (int i = 0; i < 20; i++) {
+        if (SDL_WaitEventTimeout(&event, 10)) {
+            if (event.type == SDL_JOYBUTTONDOWN && event.jbutton.button == SDL_CONTROLLER_BUTTON_B) {
+                saw_fallback = 1;
+                break;
+            }
+        }
+    }
+    assert(saw_fallback);
+    pad_publish(raw, &(struct pad_state){0});
+    pad_publish(out, &(struct pad_state){0});
+    while (SDL_WaitEventTimeout(&event, 5)) {}
+    SDL_Event quit = { .type = SDL_QUIT };
+    assert(SDL_PushEvent(&quit) == 1);
+    assert(SDL_WaitEventTimeout(&event, 10) == 1 && event.type == SDL_QUIT);
+
     SDL_GameControllerClose(pad);
     SDL_Quit();
     assert(dlclose(lib) == 0);

@@ -69,6 +69,8 @@ class SteamPad(unittest.TestCase):
         self.assertEqual(desktop["LD_PRELOAD"], f"{pad.CLIENT}:existing.so")
         self.assertEqual(desktop["SDL_JOYSTICK_DISABLE_UDEV"], "1")
         self.assertEqual(desktop["SDL_HIDAPI_JOYSTICK_DISABLE_UDEV"], "1")
+        self.assertEqual(desktop["SDL_HIDAPI_LIBUSB"], "0")
+        self.assertEqual(desktop["SDL_HIDAPI_UDEV"], "0")
         self.assertEqual(self.output.read_bytes(), pad.NEUTRAL)
         self.assertIs(pad.game(desktop), desktop)
 
@@ -124,6 +126,8 @@ class SteamPad(unittest.TestCase):
         self.assertEqual(game["LD_PRELOAD"], f"{pad.WINE}:existing.so")
         self.assertEqual(game["WINEDLLOVERRIDES"], "wineusb.sys,winebth.sys=d")
         self.assertEqual(game["PROTON_PREFER_SDL"], "1")
+        self.assertEqual(game["SDL_HIDAPI_LIBUSB"], "0")
+        self.assertEqual(game["SDL_HIDAPI_UDEV"], "0")
         self.assertEqual(env["OMDROID_STEAM_PAD"], "steam")
         self.output.unlink()
         self.output.symlink_to(self.raw)

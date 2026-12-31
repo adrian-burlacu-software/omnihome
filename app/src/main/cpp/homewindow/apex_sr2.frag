@@ -3,10 +3,10 @@
 // with seamless per-texel contrast-adaptive sharpening (RCAS-style) on the 4x4
 // green-luma neighbourhood. Single pass, no temporal history.
 // The source is an opaque RGBA8 Wayland layer with linear, clamp-to-edge sampling.
-precision highp float;
-uniform highp sampler2D scene_tex;
+precision mediump float;
+uniform mediump sampler2D scene_tex;
 uniform float sr2_sharp;
-in vec2 uv;
+in highp vec2 uv;
 out vec4 colour;
 
 vec3 sr2_safe(vec3 c) {
@@ -66,12 +66,12 @@ float sr2_rcas_delta(float mid, float top, float left, float right, float bot, f
     return outY - mid;
 }
 
-vec3 sr2_resolve(vec2 uv) {
-    vec2 size = vec2(textureSize(scene_tex, 0));
-    vec2 inv = 1.0 / size;
+vec3 sr2_resolve(highp vec2 uv) {
+    highp vec2 size = vec2(textureSize(scene_tex, 0));
+    highp vec2 inv = 1.0 / size;
     vec3 rgb = sr2_safe(textureLod(scene_tex, uv, 0.0).rgb);
-    vec2 p = uv * size - 0.5;
-    vec2 base = floor(p);
+    highp vec2 p = uv * size - 0.5;
+    highp vec2 base = floor(p);
     vec2 f = p - base;
 
     // 4x4 green-luma neighbourhood via four non-overlapping textureGather calls.
@@ -101,7 +101,7 @@ vec3 sr2_resolve(vec2 uv) {
     sr2_dir(dir, len, f.x * f.y, c10, c01, c11, t21, t12);
 
     float dir2 = dot(dir, dir);
-    if (dir2 < 1e-5) {
+    if (dir2 < 1e-4) {
         dir = vec2(1.0, 0.0);
         len = 0.0;
     } else {

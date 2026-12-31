@@ -70,8 +70,13 @@ extern struct config cfg __attribute__((visibility("hidden")));
 struct scratch {
     char alias_a[PATH], alias_b[PATH];
     char guest[PATH], rest[PATH], link[PATH], a[PATH], b[PATH], aux[PATH];
+    bool used_dcache;
 };
 int resolve(struct scratch *, int dir, const char *path, bool follow, char *out);
+void dcache_invalidate(void);
+bool non_l2s_check(uint64_t ino, int64_t ctime_sec, uint32_t ctime_nsec);
+void non_l2s_record(uint64_t ino, int64_t ctime_sec, uint32_t ctime_nsec);
+void non_l2s_invalidate(uint64_t ino);
 int virtual_path(char *out, const char *host);
 bool is_self_exe(const char *path);
 int nested_root(const char *path);

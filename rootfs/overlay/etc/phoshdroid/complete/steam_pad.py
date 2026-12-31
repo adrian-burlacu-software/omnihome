@@ -11,9 +11,9 @@ RUNTIME = Path("/run/user/1000")
 CLIENT = Path(__file__).with_name("steam-pad-arm64.so")
 WINE = Path(__file__).with_name("steam-pad-wine-arm64.so")
 WINE_SDL = Path(__file__).with_name("steam-pad-sdl2-arm64.so")
-WINE_SDL_SHA = "e13558287a52b0284754844a847617fa4d06b9859f9078730844c183855101e0"
+WINE_SDL_SHA = "fc8b6b3dbe918c64cce46582f8e5f56dfe1691310407878d97abbcb8f8ace835"
 CLIENT_SHA = "c4f23759475ba6217118b33b3cbf14ac08a74937ef02c6524ff81534e0a0395b"
-WINE_SHA = "048782b1a58383b4f79f1d870c0bc36823a07797c41dcf08d7e73e6a13d48b71"
+WINE_SHA = "06746b95b61950942266cac382486896cf0d2e5a888a5b51eb16b19d92826a3d"
 NEUTRAL = struct.pack("<III4h2HII", 0x3144504f, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2)
 
 
@@ -68,6 +68,7 @@ def client(env, appid, *, desktop=False):
         env["OMDROID_STEAM_PAD_APP"] = appid
     env.update(OMDROID_STEAM_PAD="steam",
                SDL_JOYSTICK_DISABLE_UDEV="1", SDL_HIDAPI_JOYSTICK_DISABLE_UDEV="1",
+               SDL_HIDAPI_LIBUSB="0", SDL_HIDAPI_UDEV="0",
                SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="1",
                LD_PRELOAD=":".join(filter(None, (str(CLIENT), env.get("LD_PRELOAD")))))
     return True
@@ -92,6 +93,7 @@ def game(env):
     libs = [str(WINE)] + [p for p in inherited if p and p not in (str(CLIENT), str(WINE))]
     return dict(env, OMDROID_STEAM_PAD="game", LD_PRELOAD=":".join(libs),
                 SDL_JOYSTICK_HIDAPI="0", SDL_JOYSTICK_LINUX_CLASSIC="0",
+                SDL_HIDAPI_LIBUSB="0", SDL_HIDAPI_UDEV="0",
                 PROTON_DISABLE_HIDRAW="1", PROTON_PREFER_SDL="1",
                 SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS="1",
                 WINEDLLOVERRIDES="wineusb.sys,winebth.sys=d")
