@@ -7,9 +7,27 @@ static struct record {
     int pid;
     char root[PATH];
 } *roots;
+static uint32_t dcache_gen_local;
+static uint32_t *dcache_gen_ptr;
+
 void setup_paths(void) {
     roots = pages(sizeof(*roots) * MAX_ROOTS, MAP_SHARED);
     if (!roots) fail("root registry", ENOMEM);
+    if (!cfg.run[0]) return;
+    char gen_path[PATH];
+    if (join(gen_path, cfg.run, "/.omdroid-dcache-gen") < 0) return;
+    int fd = call(openat, AT_FDCWD, gen_path,
+                  O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600, 0);
+    if (fd < 0) return;
+    struct stat st;
+    size_t map_size = cfg.page ? (size_t)cfg.page : 4096;
+    if (call(fstat, fd, &st, 0, 0, 0) == 0 && S_ISREG(st.st_mode) &&
+        st.st_uid == cfg.real_uid &&
+        (st.st_size >= (long)map_size || call(ftruncate, fd, map_size, 0, 0, 0) == 0)) {
+        long p = raw(__NR_mmap, 0, map_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (p >= 0) dcache_gen_ptr = (uint32_t *)p;
+    }
+    closefd(fd);
 }
 int nested_root(const char *path) {
     struct stat st;
@@ -25,6 +43,7 @@ int nested_root(const char *path) {
         TRY(join(roots[i].root, path, ""));
         TRY(join(cfg.root, path, ""));
         cfg.nested = true;
+        dcache_invalidate();
         __atomic_store_n(&roots[i].pid, pid, __ATOMIC_RELEASE);
         return 0;
     }
@@ -154,10 +173,164 @@ static void pop(char *s) {
 
 static int legacy_target(struct scratch *, char *);
 
+// Lock-free per-process directory prefix cache for verified non-symlink parent
+// directories. Every slot uses a try-locked seqlock (never spins) so concurrent
+// threads and nested SA_NODEFER SIGSYS traps are always wait-free and signal-safe.
+#define DCACHE_SLOTS 64
+#define DCACHE_MAX 512
+
+struct dcache_entry {
+    uint32_t seq;
+    uint32_t gen;
+    uint16_t len;
+    char guest[DCACHE_MAX];
+};
+
+static struct dcache_entry dcache[DCACHE_SLOTS];
+
+static inline uint32_t *dcache_gen_slot(void) {
+    return dcache_gen_ptr ? dcache_gen_ptr : &dcache_gen_local;
+}
+
+static inline uint32_t dcache_current_gen(void) {
+    uint32_t g = __atomic_load_n(dcache_gen_slot(), __ATOMIC_ACQUIRE) + 1u;
+    return g ? g : 1u;
+}
+
+void dcache_invalidate(void) {
+    uint32_t *slot = dcache_gen_slot();
+    if (__atomic_add_fetch(slot, 1, __ATOMIC_ACQ_REL) == ~0u)
+        __atomic_fetch_add(slot, 1, __ATOMIC_ACQ_REL);
+}
+
+static uint32_t dcache_hash(const char *s, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) {
+        h ^= (unsigned char)s[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static bool dcache_split(const char *path, size_t *dir_len_out) {
+    if (path[0] != '/') return false;
+    size_t last_slash = 0, i = 0;
+    while (path[i]) {
+        if (path[i] != '/') return false;
+        size_t slash = i++;
+        if (!path[i] || path[i] == '/') return false;
+        size_t start = i;
+        while (path[i] && path[i] != '/')
+            i++;
+        size_t clen = i - start;
+        if (clen == 1 && path[start] == '.') return false;
+        if (clen == 2 && path[start] == '.' && path[start + 1] == '.') return false;
+        if (clen == 4 && path[start] == '.' && path[start + 1] == 'l' &&
+            path[start + 2] == '2' && path[start + 3] == 's')
+            return false;
+        last_slash = slash;
+    }
+    if (!last_slash || last_slash >= DCACHE_MAX) return false;
+    *dir_len_out = last_slash;
+    return true;
+}
+
+static bool dcache_eligible(const char *path) {
+    if (under(path, "/tmp") || under(path, "/dev") || under(path, "/run") ||
+        under(path, "/proc") || under(path, "/sys") || under(path, "/sdcard") ||
+        under(path, "/.l2s"))
+        return false;
+    if (cfg.share && under(path, "/home/omarchy/Phone")) return false;
+    if (cfg.models && under(path, "/home/omarchy/models")) return false;
+    if (cfg.agent && under(path, "/home/omarchy/.local/share/tensorfold")) return false;
+    if (cfg.android && under(path, "/usr/share/wine/nls")) return false;
+    return true;
+}
+
+static bool dcache_hit(const char *path, size_t dir_len) {
+    uint32_t idx = dcache_hash(path, dir_len) & (DCACHE_SLOTS - 1);
+    uint32_t gen = dcache_current_gen();
+    struct dcache_entry *e = &dcache[idx];
+    uint32_t s1 = __atomic_load_n(&e->seq, __ATOMIC_ACQUIRE);
+    if (s1 & 1u) return false;
+    bool match = e->gen == gen && e->len == dir_len;
+    if (match) {
+        for (size_t i = 0; i < dir_len; i++) {
+            if (e->guest[i] != path[i]) {
+                match = false;
+                break;
+            }
+        }
+    }
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    uint32_t s2 = __atomic_load_n(&e->seq, __ATOMIC_RELAXED);
+    return match && s1 == s2 && dcache_current_gen() == gen;
+}
+
+static void dcache_put(const char *guest, size_t dir_len, uint32_t gen_before) {
+    if (cfg.nested || !dir_len || dir_len >= DCACHE_MAX) return;
+    if (dcache_current_gen() != gen_before) return;
+    uint32_t idx = dcache_hash(guest, dir_len) & (DCACHE_SLOTS - 1);
+    struct dcache_entry *e = &dcache[idx];
+    uint32_t s = __atomic_load_n(&e->seq, __ATOMIC_RELAXED);
+    if (s & 1u) return;
+    if (!__atomic_compare_exchange_n(&e->seq, &s, s + 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+        return;
+    // Order publishing the odd seqlock count before mutating payload on ARM64.
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    e->len = (uint16_t)dir_len;
+    memcpy(e->guest, guest, dir_len);
+    e->gen = gen_before;
+    __atomic_store_n(&e->seq, s + 2u, __ATOMIC_RELEASE);
+}
+
+// Direct-mapped lock-free cache of regular inodes verified not to be .l2s
+// hard-link backing files. Mixing ctime into the tag detects rename/exchange
+// into .l2s even from another process; local new_pair() also invalidates.
+#define NON_L2S_BITS 10
+#define NON_L2S_SIZE (1u << NON_L2S_BITS)
+static uint64_t non_l2s_table[NON_L2S_SIZE];
+
+static inline uint64_t mix64(uint64_t x) {
+    x ^= x >> 30;
+    x *= 0xbf58476d1ce4e5b9ULL;
+    x ^= x >> 27;
+    x *= 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
+static inline size_t non_l2s_slot(uint64_t ino) {
+    return (size_t)((ino ^ (ino >> NON_L2S_BITS)) & (NON_L2S_SIZE - 1));
+}
+
+static inline uint64_t non_l2s_tag(uint64_t ino, int64_t ctime_sec, uint32_t ctime_nsec) {
+    uint64_t h = mix64(ino ^ 0x9e3779b97f4a7c15ULL);
+    h = mix64(h ^ (uint64_t)ctime_sec);
+    h = mix64(h ^ (((uint64_t)ctime_nsec << 32) | (uint64_t)ctime_nsec));
+    return h ? h : 1;
+}
+
+bool non_l2s_check(uint64_t ino, int64_t ctime_sec, uint32_t ctime_nsec) {
+    uint64_t tag = non_l2s_tag(ino, ctime_sec, ctime_nsec);
+    return __atomic_load_n(&non_l2s_table[non_l2s_slot(ino)], __ATOMIC_RELAXED) == tag;
+}
+
+void non_l2s_record(uint64_t ino, int64_t ctime_sec, uint32_t ctime_nsec) {
+    uint64_t tag = non_l2s_tag(ino, ctime_sec, ctime_nsec);
+    __atomic_store_n(&non_l2s_table[non_l2s_slot(ino)], tag, __ATOMIC_RELAXED);
+}
+
+void non_l2s_invalidate(uint64_t ino) {
+    __atomic_store_n(&non_l2s_table[non_l2s_slot(ino)], 0, __ATOMIC_RELEASE);
+}
+
 // Walk links before "..". Absolute links restart at the guest root, and a
 // relative dirfd is converted back through the bind table. No string prefix
 // substitution of unchecked caller input.
 int resolve(struct scratch *s, int dir, const char *path, bool follow, char *out) {
+    bool allow_dcache = true;
+retry_resolve:
+    s->used_dcache = false;
     if (out == s->a) s->alias_a[0] = 0;
     if (out == s->b) s->alias_b[0] = 0;
     if (!path) return -EFAULT;
@@ -168,12 +341,27 @@ int resolve(struct scratch *s, int dir, const char *path, bool follow, char *out
     char *g = s->guest;
     TRY(join(s->rest, path, ""));
     g[0] = 0;
+    char *p = s->rest;
+    uint32_t gen_before = 0;
+    size_t cache_dir_len = 0;
+    bool can_cache = false;
+    bool pending_cache = false;
     if (*path != '/') {
         TRY(relative_base(s, dir));
         if (equal(g, "/")) g[0] = 0;
+    } else if (allow_dcache && !cfg.nested && dcache_split(path, &cache_dir_len) &&
+               dcache_eligible(path)) {
+        if (dcache_hit(path, cache_dir_len)) {
+            memcpy(g, path, cache_dir_len);
+            g[cache_dir_len] = 0;
+            p = s->rest + cache_dir_len + 1;
+            s->used_dcache = true;
+        } else {
+            gen_before = dcache_current_gen();
+            can_cache = true;
+        }
     }
     int count = 0;
-    char *p = s->rest;
     while (*p) {
         if (*p == '/') {
             p++;
@@ -198,6 +386,13 @@ int resolve(struct scratch *s, int dir, const char *path, bool follow, char *out
         if (!*p && !follow) {
             if (!cfg.nested && (under(out, cfg.root) || (cfg.android && under(out, cfg.tmp)))) {
                 int size = call(readlinkat, AT_FDCWD, out, s->link, PATH, 0);
+                if (size == -ENOTDIR && s->used_dcache && allow_dcache) {
+                    allow_dcache = false;
+                    dcache_invalidate();
+                    goto retry_resolve;
+                }
+                if (pending_cache && (size >= 0 || size == -EINVAL || size == -ENOENT))
+                    dcache_put(g, cache_dir_len, gen_before);
                 if (size > 0 && size < PATH) {
                     s->link[size] = 0;
                     TRY(legacy_target(s, out));
@@ -211,17 +406,43 @@ int resolve(struct scratch *s, int dir, const char *path, bool follow, char *out
             // or at the observed child root, including any guest binds.
             TRY(virtual_path(g, out));
             if (equal(g, "/")) g[0] = 0;
+            can_cache = false;
+            pending_cache = false;
             continue;
         }
         // Keep the kernel's special fd, pipe, device and proc links intact.
         if ((cfg.share && under(out, "/sdcard")) || under(out, "/proc") || under(out, "/dev") ||
-            under(out, "/sys"))
+            under(out, "/sys")) {
+            can_cache = false;
+            pending_cache = false;
             continue;
+        }
         int size = call(readlinkat, AT_FDCWD, out, s->link, PATH, 0);
-        if (size == -EINVAL || size == -ENOENT) continue;
+        if (size == -ENOTDIR && s->used_dcache && allow_dcache) {
+            allow_dcache = false;
+            dcache_invalidate();
+            goto retry_resolve;
+        }
+        if (pending_cache && (size >= 0 || size == -EINVAL || size == -ENOENT)) {
+            dcache_put(g, cache_dir_len, gen_before);
+            pending_cache = false;
+        }
+        if (size == -EINVAL) {
+            if (can_cache && *p && prefix + 1 + n == cache_dir_len) {
+                pending_cache = true;
+                can_cache = false;
+            }
+            continue;
+        }
+        if (size == -ENOENT) {
+            can_cache = false;
+            continue;
+        }
         if (size < 0) return size;
         if (size == PATH) return -ENAMETOOLONG;
         if (++count > 40) return -ELOOP;
+        can_cache = false;
+        pending_cache = false;
         s->link[size] = 0;
         if (!*p && !cfg.nested) {
             int legacy = legacy_target(s, out);

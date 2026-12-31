@@ -6,6 +6,7 @@ import android.os.PowerManager
 import android.view.Choreographer
 import android.view.Display
 import androidx.annotation.AnyThread
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -175,6 +176,7 @@ class WindowRenderer(
     private var choreographer: Choreographer? = null
     private val frameRequested = AtomicBoolean(false)
 
+    private val lifecycleLock = ReentrantLock()
     private val lock = ReentrantLock()
     private var native = 0L
     private var width = 0
@@ -243,23 +245,31 @@ class WindowRenderer(
         switching: Boolean = false,
     ): Boolean {
         if (!surface.isValid || w <= 0 || h <= 0) return false
-        val ready = lock.withLock {
+        val ready = lifecycleLock.withLock {
             // Only retain the local window when moving to a different producer.
             // On resize a new Java Surface can still wrap the same buffer queue.
-            // Disconnect EGL first in that case, before configuring its buffers.
-            if (!switching) releaseWindow()
+            // Disconnect EGL first on wl-render before configuring its buffers.
+            if (!switching) {
+                val old = lock.withLock { takeWindow() }
+                releaseNative(old)
+            }
             val next = try {
                 Native.windowCreate(surface, w, h, translucent)
             } catch (_: RuntimeException) {
                 0L // The remote owner may already have removed its Surface.
             }
             if (next == 0L) return@withLock false
-            if (switching) releaseWindow()
-            native = next
-            width = w
-            height = h
-            buffers = BufferDamage()
-            redrawAll = true
+            if (switching) {
+                val old = lock.withLock { takeWindow() }
+                releaseNative(old)
+            }
+            lock.withLock {
+                native = next
+                width = w
+                height = h
+                buffers = BufferDamage()
+                redrawAll = true
+            }
             true
         }
         if (!ready) {
@@ -276,10 +286,41 @@ class WindowRenderer(
         return true
     }
 
-    private fun releaseWindow() {
-        if (native != 0L) Native.windowRelease(native)
+    private fun takeWindow(): Long {
+        val old = native
         native = 0L
         apexActive = false
+        return old
+    }
+
+    private fun releaseNative(old: Long) {
+        if (old == 0L) return
+        if (Thread.currentThread() === thread) {
+            Native.windowRelease(old)
+            return
+        }
+        val done = CountDownLatch(1)
+        val posted = handler.post {
+            try {
+                Native.windowRelease(old)
+            } finally {
+                done.countDown()
+            }
+        }
+        if (posted) {
+            var interrupted = false
+            while (true) {
+                try {
+                    done.await()
+                    break
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt()
+        } else {
+            Native.windowRelease(old)
+        }
     }
 
     /** SurfaceHolder requires that no frame uses the surface once this returns. */
@@ -290,7 +331,10 @@ class WindowRenderer(
             listener = null
             runCatching { powerManager?.removeThermalStatusListener(callback) }
         }
-        lock.withLock { releaseWindow() }
+        lifecycleLock.withLock {
+            val old = lock.withLock { takeWindow() }
+            releaseNative(old)
+        }
     }
 
     fun release() {

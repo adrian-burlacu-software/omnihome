@@ -3,8 +3,37 @@
 import os
 from pathlib import Path
 import re
+import resource
 import stat
 import sys
+
+ESYNC_MIN_NOFILE = 8192
+ESYNC_TARGET_NOFILE = 524288
+
+
+def _esync_nofile_limit():
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    except (OSError, ValueError):
+        return 0
+    if hard == resource.RLIM_INFINITY:
+        return ESYNC_TARGET_NOFILE
+    return max(soft, min(hard, ESYNC_TARGET_NOFILE))
+
+
+def _raise_nofile_for_esync():
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        target = ESYNC_TARGET_NOFILE if hard == resource.RLIM_INFINITY else min(hard, ESYNC_TARGET_NOFILE)
+        if soft < target:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+            soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+        return soft
+    except (OSError, ValueError):
+        try:
+            return resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        except (OSError, ValueError):
+            return 0
 
 
 def read_profile(env):
@@ -54,10 +83,14 @@ def game_environment(source):
                 env.pop(key, None)
             else:
                 env[key] = original
-    # Use wineserver synchronization. Skip device probes that blocked startup in PRoot.
-    # The Android controller profile generates keyboard and mouse input.
-    for key in ("PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "PROTONFIXES_DISABLE"):
+    # Use eventfd ESYNC under the Native runtime when the fd limit allows it;
+    # keep wineserver sync under PRoot. FSYNC (futex_waitv) and NTSYNC stay off.
+    if env.get("OMDROID_RUNTIME") != "native" or _esync_nofile_limit() < ESYNC_MIN_NOFILE:
+        env.setdefault("PROTON_NO_ESYNC", "1")
+    for key in ("PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "PROTONFIXES_DISABLE"):
         env.setdefault(key, "1")
+    # GE-Proton's bundled FEX Config.json enables live ProfileStats output to /tmp.
+    env.setdefault("FEX_PROFILESTATS", "0")
     env.setdefault("WINEDLLOVERRIDES", "winebus.sys,wineusb.sys,winebth.sys=d")
     # Keep DXVK available to the Adreno profile. Use WineD3D on software Mesa.
     if env.get("OMDROID_GPU") != "kgsl":
@@ -84,6 +117,9 @@ def launch(tool, args, source):
                 steam_compat.report(phase)
         except (ImportError, OSError, ValueError, RuntimeError):
             pass  # Older overlays and unrecognised builds keep Steam's own route.
+    if env.get("OMDROID_RUNTIME") == "native" and env.get("PROTON_NO_ESYNC") != "1":
+        if _raise_nofile_for_esync() < ESYNC_MIN_NOFILE:
+            env.setdefault("PROTON_NO_ESYNC", "1")
     proton = str(tool / "runtime/proton")
     os.execve(proton, [proton, *args], env)
 

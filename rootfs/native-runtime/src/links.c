@@ -31,8 +31,10 @@ static int new_pair(int fd, struct scratch *s) {
     if (r < 0) goto remove_middle;
     // Swap a prepared alias with the source. Even if interrupted, the
     // original data remains accessible at the original name.
+    non_l2s_invalidate(st.st_ino);
     r = exchange(fd, data, s->a);
     if (!r) {
+        non_l2s_invalidate(st.st_ino);
         r = call(symlinkat, s->link, AT_FDCWD, s->b, 0, 0);
         if (!r) return 0;
         TRY(exchange(fd, data, s->a));
@@ -124,6 +126,7 @@ long change_links(struct scratch *s, long nr, word *args) {
     int r = call(rt_sigprocmask, SIG_BLOCK, &mask, 0, sizeof(word), 0);
     if (!r) r = call(flock, fd, LOCK_EX, 0, 0, 0);
     if (!r) r = change(fd, s, nr, args);
+    if (nr != __NR_linkat) dcache_invalidate();
     closefd(fd);
     return r;
 }

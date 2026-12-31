@@ -306,6 +306,21 @@ static void owner(unsigned *uid, unsigned *gid) {
     if (*gid == cfg.real_gid) *gid = cfg.uid;
 }
 
+static inline unsigned long encode_dev(uint32_t major, uint32_t minor) {
+    return ((unsigned long)(minor & 0xffu)) |
+           (((unsigned long)(major & 0xfffu)) << 8) |
+           (((unsigned long)(minor & ~0xffu)) << 12) |
+           (((unsigned long)(major & ~0xfffu)) << 32);
+}
+
+static unsigned cached_descriptor_count(int fd, uint64_t ino, int64_t ctime_sec,
+                                        uint32_t ctime_nsec) {
+    if (non_l2s_check(ino, ctime_sec, ctime_nsec)) return 0;
+    unsigned links = descriptor_count(fd);
+    if (!links) non_l2s_record(ino, ctime_sec, ctime_nsec);
+    return links;
+}
+
 static long translate(long nr, word *a, struct scratch *s) {
     if (cfg.android && !cfg.nested &&
         (nr == __NR_linkat || nr == __NR_unlinkat || nr == __NR_renameat || nr == __NR_renameat2))
@@ -391,9 +406,12 @@ static long translate(long nr, word *a, struct scratch *s) {
     default:
         return -ENOSYS;
     }
-    TRY(resolve(s, dir, (void *)a[pos], follow, s->a));
+    word orig_path = a[pos];
+    bool retried = false;
+    bool two_path = nr == __NR_linkat || nr == __NR_renameat || nr == __NR_renameat2;
+retry_path:
+    TRY(resolve(s, dir, (void *)orig_path, follow, s->a));
     unsigned links = backing_count(s->a);
-    if (!s->a[0] && (nr == __NR_newfstatat || nr == __NR_statx)) links = descriptor_count(dir);
     if (links && !cfg.android) {
         switch (nr) {
         case __NR_statx:
@@ -410,14 +428,45 @@ static long translate(long nr, word *a, struct scratch *s) {
     }
     a[pos] = (word)s->a;
     long r = invoke(nr, a);
+    if (r == -ENOTDIR && s->used_dcache && !retried && !two_path) {
+        retried = true;
+        dcache_invalidate();
+        goto retry_path;
+    }
+    if (nr == __NR_unlinkat || nr == __NR_symlinkat || nr == __NR_renameat || nr == __NR_renameat2)
+        dcache_invalidate();
     if (r == 0 && nr == __NR_newfstatat) {
         struct stat *st = (void *)a[2];
         owner(&st->st_uid, &st->st_gid);
+        if (!s->a[0]) {
+            if (S_ISREG(st->st_mode) && st->st_nlink == 1 && st->st_dev == cfg.l2s_dev)
+                links = cached_descriptor_count(dir, st->st_ino, st->st_ctime,
+                                                (uint32_t)st->st_ctime_nsec);
+        } else if (!links && S_ISREG(st->st_mode) && st->st_nlink == 1 &&
+                   st->st_dev == cfg.l2s_dev) {
+            non_l2s_record(st->st_ino, st->st_ctime, (uint32_t)st->st_ctime_nsec);
+        }
         if (links) st->st_nlink = links;
     }
     if (r == 0 && nr == __NR_statx) {
         struct statx *st = (void *)a[4];
         owner(&st->stx_uid, &st->stx_gid);
+        bool reg_l2s_dev = (st->stx_mask & (STATX_TYPE | STATX_NLINK | STATX_INO | STATX_CTIME)) ==
+                               (STATX_TYPE | STATX_NLINK | STATX_INO | STATX_CTIME) &&
+                           S_ISREG(st->stx_mode) && st->stx_nlink == 1 &&
+                           encode_dev(st->stx_dev_major, st->stx_dev_minor) == cfg.l2s_dev;
+        if (!s->a[0]) {
+            if (reg_l2s_dev) {
+                links = cached_descriptor_count(dir, st->stx_ino, st->stx_ctime.tv_sec,
+                                                st->stx_ctime.tv_nsec);
+            } else if ((st->stx_mask & STATX_NLINK) && st->stx_nlink == 1 &&
+                       encode_dev(st->stx_dev_major, st->stx_dev_minor) == cfg.l2s_dev &&
+                       (!(st->stx_mask & STATX_TYPE) || S_ISREG(st->stx_mode))) {
+                links = descriptor_count(dir);
+            }
+        } else if (!links && reg_l2s_dev) {
+            non_l2s_record(st->stx_ino, st->stx_ctime.tv_sec, st->stx_ctime.tv_nsec);
+        }
         if (links) st->stx_nlink = links;
     }
     return r;
@@ -465,17 +514,32 @@ static long signals(long nr, word *a, struct ucontext *u) {
 
 // Reuse a bounded set of private buffers. Concurrent and reentrant
 // calls spill to anonymous memory. Never retain a slot across vfork/exec.
-static struct slot {
-    int busy;
-    struct scratch work;
-} pool[4];
+// 32 slots cover multithreaded Wine/FEX games without taking mmap_lock.
+#define POOL_SLOTS 32
+static uint32_t pool_mask;
+static struct scratch pool[POOL_SLOTS];
+
+static int acquire_slot(void) {
+    uint32_t m = __atomic_load_n(&pool_mask, __ATOMIC_RELAXED);
+    while (m != ~0u) {
+        unsigned i = (unsigned)__builtin_ctz(~m);
+        if (__atomic_compare_exchange_n(&pool_mask, &m, m | (1u << i), true, __ATOMIC_ACQUIRE,
+                                        __ATOMIC_RELAXED))
+            return (int)i;
+    }
+    return -1;
+}
+
+static void release_slot(int i) {
+    __atomic_fetch_and(&pool_mask, ~(1u << (unsigned)i), __ATOMIC_RELEASE);
+}
 
 static long translate_call(long nr, word *a) {
     if (nr == __NR_execve) return reexec((void *)a[0], (void *)a[1], (void *)a[2]);
-    for (size_t i = 0; i < sizeof(pool) / sizeof(pool[0]); i++) {
-        if (__atomic_exchange_n(&pool[i].busy, 1, __ATOMIC_ACQUIRE)) continue;
-        long result = translate(nr, a, &pool[i].work);
-        __atomic_store_n(&pool[i].busy, 0, __ATOMIC_RELEASE);
+    int slot = acquire_slot();
+    if (slot >= 0) {
+        long result = translate(nr, a, &pool[slot]);
+        release_slot(slot);
         return result;
     }
     struct scratch *s = pages(sizeof(*s), MAP_PRIVATE);
@@ -572,7 +636,8 @@ static void trap(int signo, int *info, struct ucontext *u) {
         if (!r) {
             owner(&st->st_uid, &st->st_gid);
             if (S_ISREG(st->st_mode) && st->st_nlink == 1 && st->st_dev == cfg.l2s_dev) {
-                unsigned links = descriptor_count(a[0]);
+                unsigned links = cached_descriptor_count(a[0], st->st_ino, st->st_ctime,
+                                                         (uint32_t)st->st_ctime_nsec);
                 if (links) st->st_nlink = links;
             }
         }

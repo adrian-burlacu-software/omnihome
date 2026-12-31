@@ -203,14 +203,64 @@ class Proton(unittest.TestCase):
         for key in ("PROTON_USE_WINED3D", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC",
                     "PROTON_NO_NTSYNC", "PROTONFIXES_DISABLE"):
             self.assertEqual(forwarded[key], "1")
+        self.assertEqual(forwarded["FEX_PROFILESTATS"], "0")
         self.assertIn("winebus.sys", forwarded["WINEDLLOVERRIDES"])
-        env.update(OMDROID_GPU="kgsl", PROTON_NO_FSYNC="0", WINEDLLOVERRIDES="user")
+        env.update(OMDROID_GPU="kgsl", PROTON_NO_FSYNC="0", FEX_PROFILESTATS="1", WINEDLLOVERRIDES="user")
         gpu_result = subprocess.run([str(launcher), "run", "file.exe"], env=env, cwd=game, capture_output=True)
         self.assertEqual(gpu_result.returncode, 17)
         _, gpu, _ = json.loads(gpu_result.stdout)
         self.assertNotIn("PROTON_USE_WINED3D", gpu)
         self.assertEqual(gpu["PROTON_NO_FSYNC"], "0")
+        self.assertEqual(gpu["FEX_PROFILESTATS"], "1")
         self.assertEqual(gpu["WINEDLLOVERRIDES"], "user")
+
+    def test_native_runtime_enables_esync_and_disables_fex_profile_stats(self):
+        ge.install(self.root)
+        launcher = self.target / "omdroid-proton"
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.root / "steamapps/compatdata/234"),
+                   STEAM_COMPAT_CLIENT_INSTALL_PATH=str(self.root), SteamGameId="234",
+                   OMDROID_GPU="kgsl", OMDROID_RUNTIME="native")
+        result = subprocess.run([str(launcher), "run", "file.exe"], env=env, capture_output=True)
+        self.assertEqual(result.returncode, 17)
+        _, forwarded, _ = json.loads(result.stdout)
+        self.assertNotIn("PROTON_NO_ESYNC", forwarded)
+        self.assertEqual(forwarded["PROTON_NO_FSYNC"], "1")
+        self.assertEqual(forwarded["PROTON_NO_NTSYNC"], "1")
+        self.assertEqual(forwarded["FEX_PROFILESTATS"], "0")
+        # Explicit opt-out stays respected even under Native.
+        manual = subprocess.run([str(launcher), "run", "file.exe"],
+                                env=dict(env, PROTON_NO_ESYNC="1"), capture_output=True)
+        self.assertEqual(manual.returncode, 17)
+        _, manual_env, _ = json.loads(manual.stdout)
+        self.assertEqual(manual_env["PROTON_NO_ESYNC"], "1")
+        # Low fd limits fall back to wineserver sync safely even under Native.
+        mod_spec = importlib.util.spec_from_file_location("omdroid_proton_mod", ge.LAUNCHER)
+        proton_mod = importlib.util.module_from_spec(mod_spec)
+        mod_spec.loader.exec_module(proton_mod)
+        with patch.object(proton_mod, "_esync_nofile_limit", return_value=1024):
+            low = proton_mod.game_environment(env)
+        self.assertEqual(low["PROTON_NO_ESYNC"], "1")
+        self.assertEqual(low["FEX_PROFILESTATS"], "0")
+        # If raising RLIMIT_NOFILE fails at launch with a low soft limit, fall back cleanly.
+        captured = {}
+        def fake_execve(path, argv, exec_env):
+            captured["env"] = exec_env
+        with (patch.object(proton_mod.resource, "getrlimit", return_value=(1024, 32768)),
+              patch.object(proton_mod.resource, "setrlimit", side_effect=OSError("EPERM")),
+              patch.object(proton_mod.os, "execve", side_effect=fake_execve)):
+            proton_mod.launch(self.target, ["run", "file.exe"], env)
+        self.assertEqual(captured["env"]["PROTON_NO_ESYNC"], "1")
+
+    def test_refresh_launcher_updates_home_1127_wrapper(self):
+        ge.install(self.root)
+        launcher = self.target / "omdroid-proton"
+        prior = b"# simulated prior Home 11.27 launcher\n"
+        prior_sha = hashlib.sha256(prior).hexdigest()
+        launcher.write_bytes(prior)
+        with patch.object(ge, "PRIOR_LAUNCHERS", ge.PRIOR_LAUNCHERS | {prior_sha}):
+            ge.refresh_launcher(self.root)
+        self.assertEqual(launcher.read_bytes(), ge.LAUNCHER.read_bytes())
+        self.assertIn("5f0b5f66cb1e02ec94303e65affc43ae68433741341daf2f550721f8d9c6189b", ge.PRIOR_LAUNCHERS)
 
     def test_adreno_profile_is_restored_for_a_game_after_software_steam_ui(self):
         ge.install(self.root)
