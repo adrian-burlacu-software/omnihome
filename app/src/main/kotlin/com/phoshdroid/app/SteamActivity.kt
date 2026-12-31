@@ -1,7 +1,11 @@
 package com.phoshdroid.app
 
+import android.app.WallpaperManager
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.PixelFormat
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -14,6 +18,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
@@ -50,6 +55,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import java.util.function.Consumer
 import kotlin.math.roundToInt
 
 /** Private Home screen. Steam handles all account, ownership and payment flows. */
@@ -70,6 +76,14 @@ class SteamActivity : AppCompatActivity() {
     private val prefs by lazy { getSharedPreferences("home", MODE_PRIVATE) }
     private val day by lazy { appearance.isDay(resources.configuration.isNightModeActive) }
     private val appearance by lazy { HomeAppearance.read(prefs.all) }
+    private val usingSystemWallpaper by lazy {
+        appearance.systemWallpaper && runCatching {
+            getSystemService(WallpaperManager::class.java)?.isWallpaperSupported == true
+        }.getOrDefault(false)
+    }
+    private var liveCrossWindowBlur = false
+    private var blurListener: Consumer<Boolean>? = null
+    private var systemBackdropLayer: View? = null
     private val colors by lazy { appearance.theme.forDay(day) }
     private val ink get() = colors.background
     private val accent get() = colors.accent
@@ -136,12 +150,53 @@ class SteamActivity : AppCompatActivity() {
     private var detailStatus = ""
     private var initialPosition = 0
 
+    private fun applySystemWallpaperBackdrop() {
+        val layer = systemBackdropLayer ?: return
+        if (liveCrossWindowBlur) {
+            stage.background = null
+            layer.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(homeAlpha(ink, if (day) 118 else 104), homeAlpha(ink, if (day) 142 else 128)),
+            )
+            window.setSystemWallpaperBlur(22.dp.coerceIn(1, HomeGlass.MAX_WINDOW_BLUR_PX))
+        } else {
+            stage.setBackgroundColor(ink)
+            layer.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(homeBlend(ink, accent, if (day) 0.08f else 0.14f), ink),
+            )
+            window.setSystemWallpaperBlur(0)
+        }
+    }
+
     override fun onCreate(state: Bundle?) {
-        if (day) setTheme(com.google.android.material.R.style.Theme_Material3_Light_NoActionBar)
+        when {
+            usingSystemWallpaper && day -> setTheme(R.style.Theme_OmdroidHome_Light_Wallpaper)
+            usingSystemWallpaper -> setTheme(R.style.Theme_OmdroidHome_Wallpaper)
+            day -> setTheme(R.style.Theme_OmdroidHome_Light)
+        }
         super.onCreate(state)
-        window.setBackgroundDrawable(ink.toDrawable())
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (!appearance.systemWallpaper && appearance.wallpaper.isNotEmpty()) {
+        val wallpaperSource = if (usingSystemWallpaper) null else HomeWallpapers.decodeSource(this, appearance)
+        if (usingSystemWallpaper) {
+            liveCrossWindowBlur = HomeGlass.crossWindowBlurEnabled(this)
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window.setFormat(PixelFormat.TRANSLUCENT)
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            systemBackdropLayer = View(this).also { stage.addView(it, -1, -1) }
+            applySystemWallpaperBackdrop()
+            if (Build.VERSION.SDK_INT >= 31) {
+                val listener = Consumer<Boolean> { enabled ->
+                    if (liveCrossWindowBlur != enabled) {
+                        liveCrossWindowBlur = enabled
+                        applySystemWallpaperBackdrop()
+                    }
+                }
+                blurListener = listener
+                runCatching { windowManager.addCrossWindowBlurEnabledListener(mainExecutor, listener) }
+            }
+        } else if (wallpaperSource != null) {
+            window.setBackgroundDrawable(ink.toDrawable())
             val backdropImage = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
             stage.addView(backdropImage, -1, -1)
             stage.addView(View(this).apply {
@@ -157,7 +212,7 @@ class SteamActivity : AppCompatActivity() {
                 val density = resources.displayMetrics.density
                 val pair = withContext(Dispatchers.IO) {
                     runCatching {
-                        val raw = ImageDecoder.decodeBitmap(ImageDecoder.createSource(assets, appearance.wallpaper)) { decoder, info, _ ->
+                        val raw = ImageDecoder.decodeBitmap(wallpaperSource) { decoder, info, _ ->
                             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                             val scale = minOf(1.0, maxOf(vw.toDouble() / info.size.width,
                                 vh.toDouble() / info.size.height), 2048.0 / info.size.width)
@@ -178,6 +233,7 @@ class SteamActivity : AppCompatActivity() {
                 }
             }
         } else {
+            window.setBackgroundDrawable(ink.toDrawable())
             stage.addView(View(this).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
@@ -320,8 +376,12 @@ class SteamActivity : AppCompatActivity() {
     }
 
     internal fun dialogBackdrop(): HomeBackdrop? =
-        HomeGlass.captureBackdrop(window.decorView, resources.displayMetrics.density, sigmaDp = 12.5f)
-            ?: gamesBackdrop.takeIf { it.bitmap != null }
+        HomeGlass.captureBackdrop(
+            window.decorView,
+            resources.displayMetrics.density,
+            sigmaDp = 12.5f,
+            fallbackBaseColor = ink,
+        ) ?: gamesBackdrop.takeIf { it.bitmap != null }
 
     override fun onResume() {
         super.onResume()
@@ -435,6 +495,12 @@ class SteamActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            blurListener?.let { listener ->
+                runCatching { windowManager.removeCrossWindowBlurEnabledListener(listener) }
+            }
+            blurListener = null
+        }
         menu?.dismiss()
         super.onDestroy()
     }

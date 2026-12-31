@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.os.UserHandle
@@ -35,6 +36,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.addCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.edit
@@ -54,6 +56,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.function.Consumer
 import kotlin.math.roundToInt
 
 @SuppressLint("SetTextI18n")
@@ -69,6 +72,14 @@ class HomeActivity : AppCompatActivity() {
     private val launchers by lazy { getSystemService(LauncherApps::class.java) }
     private val ime by lazy { getSystemService(InputMethodManager::class.java) }
     internal val appearance by lazy { HomeAppearance.read(settings.all) }
+    private val usingSystemWallpaper by lazy {
+        appearance.systemWallpaper && runCatching {
+            getSystemService(WallpaperManager::class.java)?.isWallpaperSupported == true
+        }.getOrDefault(false)
+    }
+    private var liveCrossWindowBlur = false
+    private var blurListener: Consumer<Boolean>? = null
+    private var importingPhoto: Job? = null
     // Home is recreated on uiMode changes. Keep the override local to this activity
     // so the Linux windows, terminal and Agent can choose their own appearance.
     private val day by lazy { appearance.isDay(resources.configuration.isNightModeActive) }
@@ -133,23 +144,40 @@ class HomeActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        if (day) setTheme(com.google.android.material.R.style.Theme_Material3_Light_NoActionBar)
+        when {
+            usingSystemWallpaper && day -> setTheme(R.style.Theme_OmdroidHome_Light_Wallpaper)
+            usingSystemWallpaper -> setTheme(R.style.Theme_OmdroidHome_Wallpaper)
+            day -> setTheme(R.style.Theme_OmdroidHome_Light)
+        }
         super.onCreate(savedInstanceState)
         // Android can reuse the window on recreate(). Keep the surface translucent
         // from the first draw so switching from an opaque image clears its old pixels.
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.setFormat(PixelFormat.TRANSLUCENT)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        liveCrossWindowBlur = HomeGlass.crossWindowBlurEnabled(this)
         pendingUninstall = savedInstanceState?.getString("pendingUninstall")
         val root = drag
-        if (appearance.systemWallpaper && getSystemService(WallpaperManager::class.java).isWallpaperSupported) {
+        if (usingSystemWallpaper) {
             // Android draws its own static or live wallpaper. No file or media permission needed.
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            if (android.os.Build.VERSION.SDK_INT >= 34) {
+            if (Build.VERSION.SDK_INT >= 34) {
                 window.attributes = window.attributes.apply { setWallpaperTouchEventsEnabled(false) }
+            }
+            if (Build.VERSION.SDK_INT >= 31) {
+                val listener = Consumer<Boolean> { enabled ->
+                    if (liveCrossWindowBlur != enabled) {
+                        liveCrossWindowBlur = enabled
+                        refreshDrawerGlass()
+                        updateSystemWallpaperBlur(drawer.isVisible)
+                    }
+                }
+                blurListener = listener
+                runCatching { windowManager.addCrossWindowBlurEnabledListener(mainExecutor, listener) }
             }
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setSystemWallpaperBlur(0)
             root.setBackgroundColor(ink)
             root.addView(wallpaper, -1, -1)
             loadWallpaper()
@@ -279,6 +307,13 @@ class HomeActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            blurListener?.let { listener ->
+                runCatching { windowManager.removeCrossWindowBlurEnabledListener(listener) }
+            }
+            blurListener = null
+        }
+        importingPhoto?.cancel()
         launchers.unregisterCallback(changes)
         dialog?.dismiss()
         super.onDestroy()
@@ -311,7 +346,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun loadWallpaper() {
         backgroundJob?.cancel()
-        val name = appearance.wallpaper.ifEmpty { return }
+        val source = HomeWallpapers.decodeSource(this, appearance) ?: return
         backgroundJob = lifecycleScope.launch {
             val bounds = windowManager.currentWindowMetrics.bounds
             val vw = bounds.width().takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
@@ -319,11 +354,14 @@ class HomeActivity : AppCompatActivity() {
             val density = resources.displayMetrics.density
             val triple = withContext(Dispatchers.IO) {
                 runCatching {
-                    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(assets, name)) { decoder, info, _ ->
+                    val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                         val scale = minOf(1.0, maxOf(vw.toDouble() / info.size.width,
                             vh.toDouble() / info.size.height), 4096.0 / info.size.width)
-                        decoder.setTargetSize((info.size.width * scale).roundToInt(), (info.size.height * scale).roundToInt())
+                        decoder.setTargetSize(
+                            (info.size.width * scale).roundToInt().coerceAtLeast(1),
+                            (info.size.height * scale).roundToInt().coerceAtLeast(1),
+                        )
                     }
                     val chromeBlur = HomeGlass.blurViewport(bitmap, vw, vh, density, sigmaDp = 7.5f, vibrancy = 1.32f)
                     val sheetBlur = HomeGlass.blurViewport(bitmap, vw, vh, density, sigmaDp = 14.5f, vibrancy = 1.24f)
@@ -339,8 +377,12 @@ class HomeActivity : AppCompatActivity() {
     }
 
     internal fun dialogBackdrop(): HomeBackdrop? =
-        HomeGlass.captureBackdrop(window.decorView, resources.displayMetrics.density, sigmaDp = 12.5f)
-            ?: sheetBackdrop.takeIf { it.bitmap != null }
+        HomeGlass.captureBackdrop(
+            window.decorView,
+            resources.displayMetrics.density,
+            sigmaDp = 12.5f,
+            fallbackBaseColor = ink,
+        ) ?: sheetBackdrop.takeIf { it.bitmap != null }
 
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     private fun row() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -437,6 +479,7 @@ class HomeActivity : AppCompatActivity() {
             hideIme()
             drawer.resetDrag()
             drawer.visibility = View.INVISIBLE
+            updateSystemWallpaperBlur(false)
             home.isVisible = true
             header.isVisible = false
             tile(item, false, docked = true)
@@ -446,6 +489,7 @@ class HomeActivity : AppCompatActivity() {
             if (restoreDrawer) {
                 home.visibility = View.INVISIBLE
                 drawer.isVisible = true
+                updateSystemWallpaperBlur(true)
             } else {
                 closeDrawer()
                 when (action) {
@@ -764,6 +808,34 @@ class HomeActivity : AppCompatActivity() {
         menu("${title(cell)}  ·  ${cell.w} × ${cell.h}", actions)
     }
 
+    private fun refreshDrawerGlass() {
+        if (usingSystemWallpaper) {
+            drawer.applyGlass(
+                palette,
+                HomeGlassTier.SHEET,
+                backdrop = null,
+                crossWindowBlur = liveCrossWindowBlur,
+            )
+        } else {
+            drawer.applyGlass(
+                palette,
+                HomeGlassTier.SHEET,
+                backdrop = if (appearance.wallpaper.isNotEmpty()) sheetBackdrop else null,
+                crossWindowBlur = false,
+            )
+        }
+    }
+
+    private fun updateSystemWallpaperBlur(active: Boolean) {
+        if (!usingSystemWallpaper) return
+        val radius = if (active && liveCrossWindowBlur) {
+            24.dp.coerceIn(1, HomeGlass.MAX_WINDOW_BLUR_PX)
+        } else {
+            0
+        }
+        window.setSystemWallpaperBlur(radius)
+    }
+
     private fun buildDrawer() {
         drawer.canDismiss = { !grid.canScrollVertically(-1) }
         drawer.onDrag = { dragging ->
@@ -773,7 +845,7 @@ class HomeActivity : AppCompatActivity() {
         drawer.onDismiss = ::closeDrawer
         drawer.visibility = View.GONE
         drawer.setPadding(margin, 16.dp, margin, 2.dp)
-        drawer.applyGlass(palette, HomeGlassTier.SHEET, sheetBackdrop)
+        refreshDrawerGlass()
         val input = row().apply { applyGlass(palette, HomeGlassTier.CONTROL, forcedFocus = false) }
         input.addView(iconButton(R.drawable.home_back, "Back to Home", ::closeDrawer))
         val shortcut = iconButton(R.drawable.home_terminal, "Home commands") {
@@ -1214,9 +1286,7 @@ class HomeActivity : AppCompatActivity() {
         shelf = category
         home.visibility = View.INVISIBLE
         drawer.isVisible = true
-        if (appearance.systemWallpaper && android.os.Build.VERSION.SDK_INT >= 31) {
-            runCatching { window.setBackgroundBlurRadius(24.dp) }
-        }
+        updateSystemWallpaperBlur(true)
         filter()
         if (keyboard) {
             search.requestFocus()
@@ -1231,9 +1301,7 @@ class HomeActivity : AppCompatActivity() {
         drawer.resetDrag()
         hideIme()
         drawer.isVisible = false
-        if (appearance.systemWallpaper && android.os.Build.VERSION.SDK_INT >= 31) {
-            runCatching { window.setBackgroundBlurRadius(0) }
-        }
+        updateSystemWallpaperBlur(false)
         adding = false
         search.text.clear()
         search.clearFocus()
@@ -1461,14 +1529,32 @@ class HomeActivity : AppCompatActivity() {
         sheet.show()
     }
 
+    private val pickCustomPhoto = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        importingPhoto?.cancel()
+        importingPhoto = lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) { HomeWallpapers.importToDraft(applicationContext, uri) }
+            if (ok) {
+                (dialog as? HomeSettingsDialog)?.onCustomPhotoImported()
+            } else {
+                note("Could not load that image.")
+            }
+        }
+    }
+
     internal fun options() = showOptions(null)
 
     private fun showOptions(saved: Bundle?) {
         dialog?.dismiss()
+        if (saved == null) HomeWallpapers.clearDraft(this)
         val current = appearance.forLayout(layout)
         dialog = HomeSettingsDialog(
             this, current, saved,
-            applySettings = { selected, resetPins, links ->
+            pickCustomPhoto = {
+                runCatching { pickCustomPhoto.launch(arrayOf("image/*")) }
+                    .onFailure { note("No photo picker available on this device.") }
+            },
+            applySettings = { selected, resetPins, links, photoAction ->
                 var next = layout
                 if (resetPins) next = next?.resetApps(defaultPins())
                 if (selected.clock != current.clock) {
@@ -1482,21 +1568,43 @@ class HomeActivity : AppCompatActivity() {
                     note("No space. Free a page before applying changes.")
                     return@HomeSettingsDialog
                 }
+                val finalSelection = when (photoAction) {
+                    CustomPhotoAction.COMMIT_DRAFT -> {
+                        if (HomeWallpapers.commitDraft(this)) {
+                            selected
+                        } else {
+                            note("Could not save custom photo.")
+                            if (selected.isCustomPhoto && !HomeWallpapers.hasCommitted(this)) {
+                                selected.copy(wallpaper = selected.theme.wallpaper)
+                            } else {
+                                selected
+                            }
+                        }
+                    }
+                    CustomPhotoAction.REMOVE -> {
+                        HomeWallpapers.removeCommitted(this)
+                        if (selected.isCustomPhoto) selected.copy(wallpaper = selected.theme.wallpaper) else selected
+                    }
+                    CustomPhotoAction.KEEP -> {
+                        HomeWallpapers.clearDraft(this)
+                        selected
+                    }
+                }
                 runCatching { links.save(this) }.onFailure { note("Could not change web link settings.") }
                 settings.edit {
-                    selected.values().forEach { (key, value) ->
+                    finalSelection.values().forEach { (key, value) ->
                         // Hiding a clock removes only this profile’s cell. Keep the shared time format.
-                        if (key == "clock" && selected.clock == HomeClock.HIDDEN) return@forEach
+                        if (key == "clock" && finalSelection.clock == HomeClock.HIDDEN) return@forEach
                         when (value) {
                             is Boolean -> putBoolean(key, value)
                             is String -> putString(key, value)
                         }
                     }
                     if (resetPins) remove("pins")
-                    if (selected.swipeSearch != appearance.swipeSearch) remove("gesture/UP")
+                    if (finalSelection.swipeSearch != appearance.swipeSearch) remove("gesture/UP")
                 }
                 if (next != layout) save(next)
-                if (selected != current) recreate()
+                if (finalSelection != current || photoAction != CustomPhotoAction.KEEP) recreate()
             },
             shortcuts = listOf(
                 "Launcher settings" to controls::options,

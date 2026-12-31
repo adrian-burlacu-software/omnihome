@@ -80,13 +80,16 @@ internal data class HomeAppearance(
 
     fun palette(systemNight: Boolean) = theme.forDay(isDay(systemNight))
 
-    // Remember the local paper while Android supplies the wallpaper.
+    val isCustomPhoto get() = !systemWallpaper && wallpaper == CUSTOM_PHOTO
+
+    // Remember the local paper while Android supplies the wallpaper or a custom photo is active.
     fun themed(palette: HomeTheme) = copy(
         theme = palette.forDay(false),
-        wallpaper = if (systemWallpaper) wallpaper else palette.wallpaper,
+        wallpaper = if (systemWallpaper || wallpaper == CUSTOM_PHOTO) wallpaper else palette.wallpaper,
     )
 
     companion object {
+        const val CUSTOM_PHOTO = "@custom-photo"
         val variants = listOf(
             HomeTheme("tokyo-night", "Tokyo Night", "0-winding-road.webp", "Winding Road",
                 0xff1a1b26.toInt(), 0xff24283b.toInt(), 0xffc0caf5.toInt(), 0xff7aa2f7.toInt(),
@@ -143,7 +146,7 @@ internal data class HomeAppearance(
             // Old releases used an integer index into the three Tokyo Night wallpapers.
             val paper = when (val value = values["homePaper"] ?: values["wallpaper"]) {
                 is Int -> originals.getOrNull(value)?.first
-                is String -> value.takeIf { name -> papers.any { it.first == name } }
+                is String -> value.takeIf { name -> name == CUSTOM_PHOTO || papers.any { it.first == name } }
                 else -> null
             }
             // Preview 3 and older always rendered saved themes and wallpapers in night mode.

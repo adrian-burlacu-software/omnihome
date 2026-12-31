@@ -73,8 +73,9 @@ class WorkspaceActivity : AppCompatActivity() {
         val accent = activeTheme?.accent ?: Color.rgb(96, 235, 166)
         val body = activeTheme?.foreground ?: Color.rgb(178, 192, 206)
         val control = activeTheme?.foreground ?: Color.WHITE
+        val wallpaperSource = homeAppearance?.let { HomeWallpapers.decodeSource(this, it) }
         val sheetBackdrop = if (activeTheme != null && !HomeGlass.crossWindowBlurEnabled(this) &&
-            homeAppearance != null && !homeAppearance.systemWallpaper && homeAppearance.wallpaper.isNotEmpty()
+            wallpaperSource != null
         ) {
             val bounds = windowManager.currentWindowMetrics.bounds
             val vw = bounds.width().takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
@@ -84,7 +85,7 @@ class WorkspaceActivity : AppCompatActivity() {
                 lifecycleScope.launch {
                     val blurred = withContext(Dispatchers.IO) {
                         runCatching {
-                            val raw = ImageDecoder.decodeBitmap(ImageDecoder.createSource(assets, homeAppearance.wallpaper)) { decoder, info, _ ->
+                            val raw = ImageDecoder.decodeBitmap(wallpaperSource) { decoder, info, _ ->
                                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                                 val scale = minOf(1.0, maxOf(vw.toDouble() / info.size.width,
                                     vh.toDouble() / info.size.height), 2048.0 / info.size.width)

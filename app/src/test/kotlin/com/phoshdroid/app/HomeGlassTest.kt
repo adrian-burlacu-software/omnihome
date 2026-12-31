@@ -112,4 +112,19 @@ class HomeGlassTest {
             }
         }
     }
+
+    @Test fun `sheet glass stays translucent under live system blur and raises opacity when blur is off`() {
+        for (variants in HomeAppearance.variants.values) {
+            for (palette in listOf(variants.day, variants.night)) {
+                val live = palette.glassSpec(HomeGlassTier.SHEET, hasBackdrop = false, crossWindowBlur = true)
+                val fallback = palette.glassSpec(HomeGlassTier.SHEET, hasBackdrop = false, crossWindowBlur = false)
+                val liveAlpha = (live.fallbackFill ushr 24) and 0xff
+                val fallbackAlpha = (fallback.fallbackFill ushr 24) and 0xff
+                assertEquals((live.fill ushr 24) and 0xff, liveAlpha, "${palette.name} live sheet alpha")
+                assertTrue(fallbackAlpha - liveAlpha >= 50, "${palette.name} fallback=$fallbackAlpha live=$liveAlpha")
+                assertTrue(liveAlpha in 120..170, "${palette.name} live alpha=$liveAlpha")
+                assertTrue(fallbackAlpha in 195..225, "${palette.name} fallback alpha=$fallbackAlpha")
+            }
+        }
+    }
 }

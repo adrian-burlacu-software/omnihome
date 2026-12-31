@@ -113,7 +113,10 @@ internal fun HomeTheme.glassSpec(
         )
         HomeGlassTier.SHEET -> HomeGlassSpec(
             fill = homeAlpha(background, if (light) 154 else 136),
-            fallbackFill = homeAlpha(background, if (light) 214 else 204),
+            fallbackFill = homeAlpha(
+                background,
+                if (crossWindowBlur) (if (light) 154 else 136) else (if (light) 214 else 204),
+            ),
             sheenTop = if (light) 0x3cffffff else 0x18ffffff,
             sheenBottom = if (light) 0x10ffffff else 0x04ffffff,
             focusEdge = Color.TRANSPARENT,
@@ -493,6 +496,7 @@ internal class HomeFocusFrameDrawable(
 }
 
 internal object HomeGlass {
+    internal const val MAX_WINDOW_BLUR_PX = 120
     private const val GRAIN_SIZE = 64
     private var grainShader: BitmapShader? = null
 
@@ -699,6 +703,7 @@ internal object HomeGlass {
         sigmaDp: Float = 12.5f,
         vibrancy: Float = 1.20f,
         maxSide: Int = 360,
+        fallbackBaseColor: Int = Color.TRANSPARENT,
     ): HomeBackdrop? {
         val vw = root.width
         val vh = root.height
@@ -712,6 +717,9 @@ internal object HomeGlass {
             val th = (heightDp * desiredScale).roundToInt().coerceAtLeast(1)
             val out = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
+            if (fallbackBaseColor != Color.TRANSPARENT) {
+                canvas.drawColor(fallbackBaseColor or 0xff000000.toInt())
+            }
             canvas.scale(tw.toFloat() / vw, th.toFloat() / vh)
             root.draw(canvas)
             val actualPxPerDp = tw / widthDp.coerceAtLeast(1f)
@@ -739,9 +747,31 @@ internal fun Window.applyHomeBlur(density: Float, behindDp: Int = 16, surfaceDp:
     runCatching {
         addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
         attributes = attributes.apply {
-            blurBehindRadius = (behindDp * density).roundToInt()
+            blurBehindRadius = (behindDp * density).roundToInt().coerceIn(0, HomeGlass.MAX_WINDOW_BLUR_PX)
         }
-        setBackgroundBlurRadius((surfaceDp * density).roundToInt())
+        setBackgroundBlurRadius((surfaceDp * density).roundToInt().coerceIn(0, HomeGlass.MAX_WINDOW_BLUR_PX))
+    }
+}
+
+/** Toggle live SurfaceFlinger blur behind a FLAG_SHOW_WALLPAPER activity window.
+ * Uses FLAG_BLUR_BEHIND + blurBehindRadius (honored by WindowState.applyDims even when
+ * windowIsTranslucent is false) with dimAmount = 0 so only our Omarchy glass tint shades the surface. */
+internal fun Window.setSystemWallpaperBlur(radiusPx: Int) {
+    if (Build.VERSION.SDK_INT < 31) return
+    runCatching {
+        val clamped = radiusPx.coerceIn(0, HomeGlass.MAX_WINDOW_BLUR_PX)
+        attributes = attributes.apply {
+            if (clamped > 0) {
+                flags = (flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND) and
+                    WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv()
+                dimAmount = 0f
+                blurBehindRadius = clamped
+            } else {
+                flags = flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                blurBehindRadius = 0
+            }
+        }
+        setBackgroundBlurRadius(0)
     }
 }
 

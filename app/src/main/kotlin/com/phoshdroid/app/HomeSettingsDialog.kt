@@ -35,7 +35,8 @@ internal class HomeSettingsDialog(
     private val host: AppCompatActivity,
     original: HomeAppearance,
     private val saved: Bundle?,
-    private val applySettings: (HomeAppearance, Boolean, WebLinkSettings) -> Unit,
+    private val pickCustomPhoto: () -> Unit,
+    private val applySettings: (HomeAppearance, Boolean, WebLinkSettings, CustomPhotoAction) -> Unit,
     private val shortcuts: List<Pair<String, () -> Unit>>,
 ) : Dialog(host) {
     private val Int.dp get() = (this * context.resources.displayMetrics.density).roundToInt()
@@ -44,9 +45,23 @@ internal class HomeSettingsDialog(
     private var draft = saved?.let { state ->
         HomeAppearance.read(state.keySet().associateWith { state.get(it) })
     } ?: original
+    private var lastOmarchyPaper = saved?.getString("lastOmarchyPaper")
+        ?.takeIf { path -> HomeAppearance.papers.any { it.first == path } }
+        ?: original.wallpaper.takeIf { it != HomeAppearance.CUSTOM_PHOTO }
+        ?: original.theme.wallpaper
+    private var draftPhotoStaged = saved?.getBoolean("draftPhotoStaged") ?: false
+    private var removeCommittedPhoto = saved?.getBoolean("removeCommittedPhoto") ?: false
     private val systemNight = host.resources.configuration.isNightModeActive
     private val day get() = draft.isDay(systemNight)
     private val theme get() = draft.palette(systemNight)
+    private val hasCustomPhoto: Boolean
+        get() = HomeWallpapers.previewFile(host, preferDraft = draftPhotoStaged, ignoreCommitted = removeCommittedPhoto) != null
+    private val activeWallpaperTab: Int
+        get() = when {
+            draft.systemWallpaper -> 2
+            draft.wallpaper == HomeAppearance.CUSTOM_PHOTO -> 1
+            else -> 0
+        }
     private var resetPins = saved?.getBoolean("resetPins") ?: false
     private var links = WebLinkSettings(
         saved?.getBoolean("toAndroid") ?: WebLinkSettings.sending(host),
@@ -56,13 +71,26 @@ internal class HomeSettingsDialog(
     private val content = column()
     private val updates = mutableListOf<() -> Unit>()
     private val previews = mutableMapOf<String, MutableList<ImageView>>()
+    private var customPhotoPreview: ImageView? = null
     private var decode: Job? = null
+    private var photoDecode: Job? = null
 
     fun draftState() = bundleOf(*draft.values().map { it.toPair() }.toTypedArray()).apply {
+        putString("lastOmarchyPaper", lastOmarchyPaper)
+        putBoolean("draftPhotoStaged", draftPhotoStaged)
+        putBoolean("removeCommittedPhoto", removeCommittedPhoto)
         putBoolean("resetPins", resetPins)
         putBoolean("toAndroid", links.toAndroid)
         putBoolean("toOmarchy", links.toOmarchy)
         putInt("scroll", scroll.scrollY)
+    }
+
+    fun onCustomPhotoImported() {
+        draftPhotoStaged = true
+        removeCommittedPhoto = false
+        draft = draft.copy(systemWallpaper = false, wallpaper = HomeAppearance.CUSTOM_PHOTO)
+        loadCustomPhotoPreview()
+        updates.forEach { it() }
     }
 
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -104,6 +132,7 @@ internal class HomeSettingsDialog(
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestWindowFeature(Window.FEATURE_NO_TITLE)
+        setOnCancelListener { HomeWallpapers.clearDraft(host) }
         val hostBackdrop = if (HomeGlass.crossWindowBlurEnabled(context)) null else host.findDialogBackdrop()
         val root = column().apply {
             setPadding(16.dp, 12.dp, 16.dp, 12.dp)
@@ -114,7 +143,7 @@ internal class HomeSettingsDialog(
             setImageResource(R.drawable.home_close)
             scaleType = ImageView.ScaleType.CENTER
             updates += { setColorFilter(theme.foreground) }
-            button("Cancel changes", focusBorder = true) { dismiss() }
+            button("Cancel changes", focusBorder = true) { cancel() }
         }, 48.dp, 48.dp)
         header.addView(text("Home settings", if (wide) 21f else 16f).apply {
             typeface = resources.getFont(R.font.jetbrains_mono_bold)
@@ -123,7 +152,19 @@ internal class HomeSettingsDialog(
         }, share())
         header.addView(text("Apply", 14f).apply {
             typeface = resources.getFont(R.font.jetbrains_mono_bold)
-            button("Apply") { dismiss(); applySettings(draft, resetPins, links) }
+            button("Apply") {
+                if (draft.isCustomPhoto && !hasCustomPhoto) {
+                    Toast.makeText(host, "Choose a photo first", Toast.LENGTH_SHORT).show()
+                    return@button
+                }
+                val photoAction = when {
+                    draftPhotoStaged && HomeWallpapers.hasDraft(host) -> CustomPhotoAction.COMMIT_DRAFT
+                    removeCommittedPhoto -> CustomPhotoAction.REMOVE
+                    else -> CustomPhotoAction.KEEP
+                }
+                dismiss()
+                applySettings(draft, resetPins, links, photoAction)
+            }
             updates += {
                 setTextColor(theme.background)
                 background = context.homeAccentButton(theme)
@@ -189,6 +230,7 @@ internal class HomeSettingsDialog(
         window?.setLayout(minOf(600.dp, bounds.width() - 24.dp), minOf(800.dp, bounds.height() - 76.dp))
         scroll.post { scroll.scrollTo(0, saved?.getInt("scroll") ?: 0) }
         loadPreviews()
+        if (hasCustomPhoto) loadCustomPhotoPreview()
     }
 
     private fun preview(path: String) = ImageView(context).apply {
@@ -204,7 +246,12 @@ internal class HomeSettingsDialog(
             for (palette in group) {
                 val card = column().apply {
                     setPadding(6.dp, 6.dp, 6.dp, 9.dp)
-                    button(palette.name) { draft = draft.themed(palette) }
+                    button(palette.name) {
+                        draft = draft.themed(palette)
+                        if (!draft.systemWallpaper && !draft.isCustomPhoto) {
+                            lastOmarchyPaper = draft.wallpaper
+                        }
+                    }
                     updates += {
                         val colors = palette.forDay(day)
                         isSelected = palette.id == theme.id
@@ -233,20 +280,117 @@ internal class HomeSettingsDialog(
     private fun papers() {
         section("Wallpaper")
         val manager = host.getSystemService(WallpaperManager::class.java)
-        val supported = manager.isWallpaperSupported
-        if (supported || draft.systemWallpaper) {
-            choices(listOf("Omarchy", "System wallpaper"), { if (draft.systemWallpaper) 1 else 0 }) {
-                draft = draft.copy(systemWallpaper = it == 1)
+        val supported = manager?.isWallpaperSupported == true
+        val showSystemTab = supported || draft.systemWallpaper
+        val tabLabels = if (showSystemTab) listOf("Omarchy", "Photo", "System") else listOf("Omarchy", "Photo")
+        choices(tabLabels, { activeWallpaperTab.coerceAtMost(tabLabels.lastIndex) }) { index ->
+            when (index) {
+                0 -> draft = draft.copy(systemWallpaper = false, wallpaper = lastOmarchyPaper)
+                1 -> {
+                    draft = draft.copy(systemWallpaper = false, wallpaper = HomeAppearance.CUSTOM_PHOTO)
+                    if (hasCustomPhoto) loadCustomPhotoPreview()
+                }
+                else -> draft = draft.copy(systemWallpaper = true)
             }
+        }
+        val strip = row()
+        val horizontal = HorizontalScrollView(context)
+        horizontal.isHorizontalScrollBarEnabled = false
+        updates += { horizontal.isVisible = activeWallpaperTab == 0 }
+        HomeAppearance.papers.forEach { (path, name) ->
+            val card = column().apply {
+                setPadding(5.dp, 5.dp, 5.dp, 6.dp)
+                button(name) {
+                    lastOmarchyPaper = path
+                    draft = draft.copy(systemWallpaper = false, wallpaper = path)
+                }
+                updates += {
+                    val selected = activeWallpaperTab == 0 && path == draft.wallpaper
+                    val changed = isSelected != selected
+                    isSelected = selected
+                    background = context.homeGlass(theme, if (isSelected) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL)
+                    if (changed && isSelected) post { horizontal.smoothScrollTo(left, 0) }
+                }
+            }
+            card.addView(preview(path), -1, 70.dp)
+            card.addView(text(name, 13f).apply { setPadding(0, 6.dp, 0, 0) })
+            strip.addView(card, LayoutParams(118.dp, -2).apply { marginEnd = 6.dp })
+        }
+        horizontal.addView(strip)
+        content.addView(horizontal, LayoutParams(-1, -2).apply { topMargin = 10.dp })
+
+        val photoPanel = column().apply {
+            setPadding(2.dp, 10.dp, 2.dp, 0)
+            updates += { isVisible = activeWallpaperTab == 1 }
+        }
+        val photoPreview = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            contentDescription = "Custom photo preview"
+            updates += { isVisible = hasCustomPhoto }
+        }
+        customPhotoPreview = photoPreview
+        photoPanel.addView(photoPreview, LayoutParams(-1, 124.dp).apply { bottomMargin = 10.dp })
+        photoPanel.addView(text("", 13f).apply {
+            gravity = Gravity.START
+            updates += {
+                text = if (hasCustomPhoto) {
+                    "Stored privately in Omdroid Home with full frosted glass blur across Home, Drawer, and Games."
+                } else {
+                    "Pick any photo from your device for full frosted glass blur behind Home bars, tiles, Drawer, and Games."
+                }
+            }
+        }, LayoutParams(-1, -2).apply { bottomMargin = 10.dp })
+        val choosePhotoBtn = text("Choose photo…", 14f).apply {
+            typeface = resources.getFont(R.font.jetbrains_mono_bold)
+            button("Choose custom photo") { pickCustomPhoto() }
+            updates += {
+                isVisible = !hasCustomPhoto
+                setTextColor(theme.background)
+                background = context.homeAccentButton(theme)
+            }
+        }
+        photoPanel.addView(choosePhotoBtn, LayoutParams(-1, 48.dp))
+        val managePhotoRow = row().apply {
+            updates += { isVisible = hasCustomPhoto }
+        }
+        managePhotoRow.addView(text("Change photo…", 14f).apply {
+            typeface = resources.getFont(R.font.jetbrains_mono_bold)
+            button("Change custom photo") { pickCustomPhoto() }
+            updates += {
+                setTextColor(theme.foreground)
+                background = context.homeGlass(theme, HomeGlassTier.CONTROL)
+            }
+        }, share(48.dp).apply { marginEnd = 6.dp })
+        managePhotoRow.addView(text("Remove", 14f).apply {
+            typeface = resources.getFont(R.font.jetbrains_mono_bold)
+            button("Remove custom photo") {
+                HomeWallpapers.clearDraft(host)
+                draftPhotoStaged = false
+                removeCommittedPhoto = true
+                customPhotoPreview?.setImageDrawable(null)
+                draft = draft.copy(wallpaper = lastOmarchyPaper)
+            }
+            updates += {
+                setTextColor(theme.foreground)
+                background = context.homeGlass(theme, HomeGlassTier.CONTROL)
+            }
+        }, LayoutParams(96.dp, 48.dp))
+        photoPanel.addView(managePhotoRow, LayoutParams(-1, -2))
+        content.addView(photoPanel)
+
+        if (showSystemTab) {
             val system = column().apply {
-                updates += { isVisible = draft.systemWallpaper }
+                updates += { isVisible = activeWallpaperTab == 2 }
                 setPadding(6.dp, 10.dp, 6.dp, 0)
             }
-            system.addView(text(if (supported) "Home follows your Android wallpaper, including live wallpapers."
-                else "System wallpaper is unavailable. Home will show your last Omarchy wallpaper.", 13f).apply {
+            system.addView(text(if (supported) {
+                "Follows your Android static or live wallpaper. App Drawer and Games blur it live when Android window blur is enabled. For per-pane blur on Home, choose Photo."
+            } else {
+                "System wallpaper is unavailable. Home will show your last Omarchy wallpaper."
+            }, 13f).apply {
                 gravity = Gravity.START
             })
-            if (supported && manager.isSetWallpaperAllowed) {
+            if (supported && manager?.isSetWallpaperAllowed == true) {
                 system.addView(text("Change Android wallpaper ↗", 15f).apply {
                     gravity = Gravity.START or Gravity.CENTER_VERTICAL
                     minimumHeight = 48.dp
@@ -260,28 +404,6 @@ internal class HomeSettingsDialog(
             }
             content.addView(system)
         }
-        val strip = row()
-        val horizontal = HorizontalScrollView(context)
-        horizontal.isHorizontalScrollBarEnabled = false
-        updates += { horizontal.isVisible = !draft.systemWallpaper }
-        HomeAppearance.papers.forEach { (path, name) ->
-            val card = column().apply {
-                setPadding(5.dp, 5.dp, 5.dp, 6.dp)
-                button(name) { draft = draft.copy(wallpaper = path) }
-                updates += {
-                    val selected = !draft.systemWallpaper && path == draft.wallpaper
-                    val changed = isSelected != selected
-                    isSelected = selected
-                    background = context.homeGlass(theme, if (isSelected) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL)
-                    if (changed && isSelected) post { horizontal.smoothScrollTo(left, 0) }
-                }
-            }
-            card.addView(preview(path), -1, 70.dp)
-            card.addView(text(name, 13f).apply { setPadding(0, 6.dp, 0, 0) })
-            strip.addView(card, LayoutParams(118.dp, -2).apply { marginEnd = 6.dp })
-        }
-        horizontal.addView(strip)
-        content.addView(horizontal, LayoutParams(-1, -2).apply { topMargin = 10.dp })
     }
 
     private fun choices(labels: List<String>, selected: () -> Int, change: (Int) -> Unit) {
@@ -336,8 +458,23 @@ internal class HomeSettingsDialog(
         }
     }
 
+    private fun loadCustomPhotoPreview() {
+        val target = customPhotoPreview ?: return
+        val file = HomeWallpapers.previewFile(host, preferDraft = draftPhotoStaged, ignoreCommitted = removeCommittedPhoto)
+        if (file == null) {
+            target.setImageDrawable(null)
+            return
+        }
+        photoDecode?.cancel()
+        photoDecode = host.lifecycleScope.launch {
+            val bitmap = withContext(Dispatchers.IO) { HomeWallpapers.decodePreview(file) }
+            if (bitmap != null) target.setImageBitmap(bitmap)
+        }
+    }
+
     override fun onStop() {
         decode?.cancel()
+        photoDecode?.cancel()
         super.onStop()
     }
 }

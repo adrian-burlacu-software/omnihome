@@ -149,4 +149,27 @@ class HomeAppearanceTest {
         assertEquals(listOf("desktop", "agent", "terminal", "games"), swapped.map { it.key })
         assertEquals(pins, swapped.reordered(2, 1))
     }
+
+    @Test fun `custom photo wallpaper persists through theme switches and rejects raw paths or URIs`() {
+        val photo = HomeAppearance(wallpaper = HomeAppearance.CUSTOM_PHOTO, mode = HomeMode.NIGHT)
+        assertTrue(photo.isCustomPhoto)
+        assertEquals(photo, HomeAppearance.read(photo.values()))
+
+        val rethemed = photo.themed(HomeAppearance.themes.last().forDay(true))
+        assertTrue(rethemed.isCustomPhoto)
+        assertEquals(HomeAppearance.CUSTOM_PHOTO, rethemed.wallpaper)
+        assertEquals(HomeAppearance.themes.last().id, rethemed.theme.id)
+        assertEquals(rethemed, HomeAppearance.read(rethemed.values()))
+
+        val systemOverPhoto = rethemed.copy(systemWallpaper = true)
+        assertFalse(systemOverPhoto.isCustomPhoto)
+        assertEquals(HomeAppearance.CUSTOM_PHOTO, systemOverPhoto.wallpaper)
+        assertEquals(systemOverPhoto, HomeAppearance.read(systemOverPhoto.values()))
+
+        for (bad in listOf("file:///etc/passwd", "content://media/external/images/1", "@custom-photo/../x", "/sdcard/pic.jpg")) {
+            val parsed = HomeAppearance.read(mapOf("homePaper" to bad))
+            assertEquals(HomeAppearance().wallpaper, parsed.wallpaper, "Should reject $bad")
+            assertFalse(parsed.isCustomPhoto)
+        }
+    }
 }
