@@ -30,14 +30,24 @@ jobs:
       - name: Committed ELF hash pins
         run: python3 docs/omarchy/tools/check-elf-pins.py
 
-      - name: Install Lua and accessibility bus test dependencies
-        run: sudo apt-get update && sudo apt-get install -y lua5.4 at-spi2-core libglib2.0-bin dbus-daemon python3-gi gir1.2-atspi-2.0 libatspi2.0-dev pkg-config
+      - name: Install Lua, accessibility bus, and GLES shader test dependencies
+        run: sudo apt-get update && sudo apt-get install -y lua5.4 at-spi2-core libglib2.0-bin dbus-daemon python3-gi gir1.2-atspi-2.0 libatspi2.0-dev pkg-config cmake libegl-dev libgles-dev libgl1-mesa-dri xdg-utils
 
       - name: Accessibility bus startup contract
         run: python3 docs/omarchy/tools/test_a11y_startup.py -v
 
       - name: Watcher, fit rule, session env, share hook
         run: bash docs/omarchy/tools/run-guest-tests.sh
+
+      - name: Home launcher, web links, and Steam guest harnesses
+        run: |
+          python3 docs/omarchy/tools/test_home_apps.py
+          python3 docs/omarchy/tools/test_web_links.py
+          python3 docs/omarchy/tools/test_pc_games.py
+          python3 -m unittest discover -s docs/omarchy/tools -p 'test_steam*.py'
+
+      - name: Apex SR2 GLES shader and swizzle checks
+        run: bash docs/omarchy/tools/apexsr/check.sh
 
       - name: Cursor SHM bounds (ASan and UBSan)
         run: bash rootfs/test-text-focus-cursor.sh
@@ -80,8 +90,8 @@ jobs:
           python3 docs/omarchy/tools/test_shell_portal_environment.py
           python3 docs/omarchy/tools/test_startup_widgets.py
 
-      - name: Lint (app only — submodules carry upstream warnings we don't own)
-        run: ./gradlew -Dorg.gradle.jvmargs="$CI_GRADLE_JVMARGS" -Dkotlin.daemon.jvm.options="$CI_KOTLIN_JVMARGS" --max-workers=2 :app:lintDebug
+      - name: Lint (app and games — submodules carry upstream warnings we don't own)
+        run: ./gradlew -Dorg.gradle.jvmargs="$CI_GRADLE_JVMARGS" -Dkotlin.daemon.jvm.options="$CI_KOTLIN_JVMARGS" --max-workers=2 :app:lintDebug :games:lintDebug
 
       - name: Check project notices staged for both APKs
         run: |
@@ -93,6 +103,14 @@ jobs:
 
       - name: Unit tests
         run: ./gradlew -Dorg.gradle.jvmargs="$CI_GRADLE_JVMARGS" -Dkotlin.daemon.jvm.options="$CI_KOTLIN_JVMARGS" --max-workers=2 :app:test
+
+      - name: Home preview package-ID override parity
+        run: ./gradlew -Dorg.gradle.jvmargs="$CI_GRADLE_JVMARGS" -Dkotlin.daemon.jvm.options="$CI_KOTLIN_JVMARGS" --max-workers=2 -PhomePreview=true :app:testOmdroidDebugUnitTest --tests com.phoshdroid.app.ai.TensorFoldManifestAndOverlayTest --tests com.phoshdroid.app.ai.TensorFoldLaunchDecisionTest --tests com.phoshdroid.app.launch.GameRuntimeTest
+
+      - name: Native game runtime ARM64 hot-path checks
+        run: |
+          sudo apt-get update && sudo apt-get install -y qemu-user
+          ANDROID_NDK_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/27.2.12479018" bash rootfs/native-runtime/test-hotpaths.sh
 
       - name: Embedded X11 and terminal tests
         run: ./gradlew -Dorg.gradle.jvmargs="$CI_GRADLE_JVMARGS" -Dkotlin.daemon.jvm.options="$CI_KOTLIN_JVMARGS" --max-workers=2 :termux-x11-app:testDebugUnitTest :terminal-emulator:testDebugUnitTest
@@ -115,8 +133,11 @@ jobs:
         run: |
           node docs/omarchy/tools/test-bluetooth-model.cjs
           python3 docs/omarchy/tools/test_bluetooth_panel.py
-      - name: Omdroid App Store model tests
-        run: node docs/omarchy/tools/test-store-model.cjs
+      - name: Omdroid App Store tests
+        run: |
+          node docs/omarchy/tools/test-store-model.cjs
+          python3 docs/omarchy/tools/test_store_plugin.py
+          python3 docs/omarchy/tools/test_store_backend.py
       - name: Agent integration tests
         run: |
           python3 docs/omarchy/tools/test_agents.py
