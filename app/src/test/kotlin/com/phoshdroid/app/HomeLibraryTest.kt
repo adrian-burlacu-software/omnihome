@@ -45,7 +45,7 @@ class HomeLibraryTest {
     }
 
     @Test fun `all bundled and newly discovered applications open independently of the fast path hint`() {
-        val asset = Path.of("src/homePreview/assets/home-apps.json")
+        val asset = Path.of("src/omdroid/assets/home-apps.json")
         val raw = Files.readString(if (Files.exists(asset)) asset else Path.of("app").resolve(asset))
         val entries = Regex("\"id\"\\s*:\\s*\"([^\"]+)\"").findAll(raw)
             .map { HomeItem("app/" + it.groupValues[1], "Entry", "Linux") }.toList()

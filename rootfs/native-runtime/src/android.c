@@ -1,7 +1,12 @@
 #include "native.h"
 
 // Android's uid selects the data user. Do not take a raw guest path or a
-// caller-supplied mount table. This adapter is only for the signed, local Home test.
+// caller-supplied mount table. Only the signed Omdroid Home packages are accepted.
+static const char ANDROID_PACKAGES[][24] = {
+    "com.phoshdroid.app",
+    "com.phoshdroid.home",
+};
+
 static void directory(const char *path) {
     struct stat st;
     if (call(newfstatat, AT_FDCWD, path, &st, AT_SYMLINK_NOFOLLOW, 0) < 0 || !S_ISDIR(st.st_mode) ||
@@ -45,20 +50,29 @@ static bool window_name(const char *name) {
 void android_config(char **args) {
     const char *files = args[2], *runtime = args[3], *role = args[4];
     unsigned user = cfg.real_uid / 100000, app = cfg.real_uid % 100000;
-    char path[PATH], id[24];
-    join(path, "/data/user/", decimal(id + sizeof(id), user));
-    join(path, path, "/com.phoshdroid.home/files");
-    if (app < 10000 || app > 19999 || cfg.real_gid != cfg.real_uid ||
-        (!equal(files, path) &&
-         (user || !equal(files, "/data/data/com.phoshdroid.home/files"))))
-        fail("app identity", EPERM);
+    char path[PATH], legacy[PATH], id[24];
+    if (app < 10000 || app > 19999 || cfg.real_gid != cfg.real_uid) fail("app identity", EPERM);
+    bool matched = false;
+    for (size_t i = 0; i < sizeof(ANDROID_PACKAGES) / sizeof(ANDROID_PACKAGES[0]); i++) {
+        join(path, "/data/user/", decimal(id + sizeof(id), user));
+        join(path, path, "/");
+        join(path, path, ANDROID_PACKAGES[i]);
+        join(path, path, "/files");
+        join(legacy, "/data/data/", ANDROID_PACKAGES[i]);
+        join(legacy, legacy, "/files");
+        if (equal(files, path) || (!user && equal(files, legacy))) {
+            matched = true;
+            break;
+        }
+    }
+    if (!matched) fail("app identity", EPERM);
 
     if (!user) {
         directory(files);
-        files = canonical_files(files, equal(files, path)
-                                           ? "/data/data/com.phoshdroid.home/files"
-                                           : "/data/user/0/com.phoshdroid.home/files");
+        files = canonical_files(files, equal(files, path) ? legacy : path);
     }
+    join(cfg.base, files, "");
+    files = cfg.base;
     join(cfg.storage, "/storage/emulated/", decimal(id + sizeof(id), user));
     cfg.android = true;
     cfg.agent = equal(role, "agent") || equal(role, "models");
@@ -74,7 +88,6 @@ void android_config(char **args) {
                       : equal(role, "user") && (equal(runtime, "omarchy-runtime") ||
                                                 equal(runtime, "omdroid-terminal"))))
         fail("session profile", EINVAL);
-    join(cfg.base, files, "");
     join(cfg.runtime, runtime, "");
     join(cfg.role, role, "");
     directory(files);

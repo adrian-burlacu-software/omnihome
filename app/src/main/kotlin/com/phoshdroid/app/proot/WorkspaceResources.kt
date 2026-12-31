@@ -75,7 +75,7 @@ internal object WorkspaceResources {
         // Same secret in each private runtime. Recreating a client directory never
         // removes the broker's own token or changes a pending approval.
         RootBrokerAuth.installToken(File(client.runtimeDir), checkNotNull(token))
-        if (app.packageName == "com.phoshdroid.home" && File(client.runtimeDir).name != "omdroid-agent") {
+        if (com.phoshdroid.app.BuildConfig.HOME_ENABLED && File(client.runtimeDir).name != "omdroid-agent") {
             val bridge = WebLinkBridge(app, File(client.runtimeDir), windowId)
             runCatching { bridge.start() }.onSuccess { links[owner] = bridge }.onFailure {
                 bridge.close()

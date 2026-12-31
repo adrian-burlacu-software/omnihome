@@ -43,7 +43,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        if (callingActivity != GameLink.host || GameLink.partner(this, GameLink.library) == null) {
+        val caller = callingActivity
+        if (caller == null || caller !in GameLink.hosts || GameLink.partner(this, GameLink.library(caller.packageName)) == null) {
             finish()
             return
         }

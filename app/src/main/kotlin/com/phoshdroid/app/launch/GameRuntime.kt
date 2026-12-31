@@ -16,9 +16,11 @@ enum class GameRuntime(val wire: String, val label: String) {
     companion object {
         const val PREF_KEY = "games.runtime"
         const val LOADER = "libomdroid-native.so"
+        const val APP_PACKAGE = "com.phoshdroid.app"
         const val HOME_PACKAGE = "com.phoshdroid.home"
+        val SUPPORTED_PACKAGES = setOf(APP_PACKAGE, HOME_PACKAGE)
         const val DEFAULT_DISTRO = "omarchy"
-        private val FILES_PATH = Regex("""/data/(?:data|user/[0-9]+)/com\.phoshdroid\.home/files""")
+        private val FILES_PATH = Regex("""/data/(?:data|user/[0-9]+)/com\.phoshdroid\.(?:app|home)/files""")
         private val WINDOW_RUNTIME = Regex("""home-[0-9a-f]{16}""")
 
         fun saved(raw: String?): GameRuntime = entries.firstOrNull { it.wire == raw } ?: PROOT
@@ -34,7 +36,7 @@ enum class GameRuntime(val wire: String, val label: String) {
             executable: Boolean,
             arm64Primary: Boolean,
         ): GameRuntime =
-            if (packageName == HOME_PACKAGE &&
+            if (packageName in SUPPORTED_PACKAGES &&
                 saved(requested) == NATIVE &&
                 distroName == DEFAULT_DISTRO &&
                 executable &&
@@ -49,8 +51,9 @@ enum class GameRuntime(val wire: String, val label: String) {
             context.applicationContext.getSharedPreferences("home", Context.MODE_PRIVATE)
 
         fun available(context: Context): Boolean =
-            BuildConfig.APPLICATION_ID == HOME_PACKAGE &&
-                context.packageName == HOME_PACKAGE &&
+            BuildConfig.HOME_ENABLED &&
+                BuildConfig.APPLICATION_ID in SUPPORTED_PACKAGES &&
+                context.packageName in SUPPORTED_PACKAGES &&
                 nativePlatform(Build.SUPPORTED_64_BIT_ABIS) &&
                 File(context.applicationInfo.nativeLibraryDir, LOADER).let { it.isFile && it.canExecute() }
 

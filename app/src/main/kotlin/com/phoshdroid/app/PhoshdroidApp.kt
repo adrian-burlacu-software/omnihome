@@ -10,7 +10,7 @@ class PhoshdroidApp : com.termux.x11.LorieApp() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        if (packageName == "com.phoshdroid.home") {
+        if (BuildConfig.HOME_ENABLED) {
             DesktopController.restoreSteamInput(getSharedPreferences("home", MODE_PRIVATE))
         }
         if (resources.getBoolean(R.bool.desktop_mode_enabled)) {

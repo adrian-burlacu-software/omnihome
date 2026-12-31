@@ -46,7 +46,7 @@ class WorkspaceActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Workspace shortcuts also use VIEW. Only Games and the game window request this panel.
-        val home = packageName == "com.phoshdroid.home"
+        val home = BuildConfig.HOME_ENABLED
         val controllerOnly = home && intent.action == Intent.ACTION_VIEW &&
             (intent.getBooleanExtra(CONTROLLER_ONLY, false) || intent.hasExtra(GAME_WITHOUT_PAD))
         if (controllerOnly) supportRequestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
@@ -302,7 +302,7 @@ class WorkspaceActivity : AppCompatActivity() {
             Intent(context, activity).setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
         private fun gamesIntent(context: Context): Intent {
-            val games = if (context.packageName == "com.phoshdroid.home") HomeActivity::class.java else LauncherActivity::class.java
+            val games = if (BuildConfig.HOME_ENABLED) HomeActivity::class.java else LauncherActivity::class.java
             return target(context, games).setAction(WorkspaceRouting.GAMES)
         }
 

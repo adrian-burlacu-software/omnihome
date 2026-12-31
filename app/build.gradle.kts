@@ -51,6 +51,8 @@ val guestImageOverlayNames: List<String> =
 
 val homePreview = providers.gradleProperty("homePreview").orNull == "true"
 val pcPreview = providers.gradleProperty("pcPreview").orNull == "true"
+val foldPreview = providers.gradleProperty("foldPreview").orNull == "true"
+val homeMode = !pcPreview && !foldPreview
 
 android {
     namespace = "com.phoshdroid.app"
@@ -64,24 +66,26 @@ android {
 
     defaultConfig {
         // Xlorie also reads defaultConfig.applicationId when building its connection broadcast.
-        val fold = providers.gradleProperty("foldPreview").orNull == "true"
-        require(listOf(fold, pcPreview, homePreview).count { it } <= 1) { "Choose one preview package" }
+        require(listOf(foldPreview, pcPreview, homePreview).count { it } <= 1) { "Choose one preview package" }
         applicationId = when {
             homePreview -> "com.phoshdroid.home"
             pcPreview -> "com.phoshdroid.pc"
-            fold -> "com.phoshdroid.fold"
+            foldPreview -> "com.phoshdroid.fold"
             else -> "com.phoshdroid.app"
         }
         manifestPlaceholders["workspaceLabel"] = when {
             homePreview -> "Omdroid Home"
             pcPreview -> "Omdroid PC"
-            fold -> "Omdroid Fold"
+            foldPreview -> "Omdroid Fold"
             else -> "@string/app_name"
         }
         minSdk = 31
         targetSdk = 35
         versionCode = 39
         versionName = "0.0.39-alpha"
+        // Only ARM64 carries the host PRoot binaries, matching Arch guest and native game loader.
+        ndk.abiFilters.add("arm64-v8a")
+        buildConfigField("boolean", "HOME_ENABLED", homeMode.toString())
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
         // The generation of the guest-script overlay this APK carries in its assets, read from
         // rootfs/overlay/GENERATION above. A downloaded overlay is used only while its generation is higher,
@@ -116,19 +120,17 @@ android {
 
     flavorDimensions += "product"
     productFlavors {
-        // The Home preview also exposes a separate Android home screen.
+        // Mixed Android / Omarchy Home + full Omarchy Desktop in one APK.
+        // -PhomePreview=true remains a thin package-ID override (com.phoshdroid.home)
+        // for in-place updates on existing preview devices.
         create("omdroid") {
             dimension = "product"
             isDefault = true
-            if (pcPreview || homePreview) {
-                // Only ARM64 carries the host PRoot binaries and matching Arch guest.
-                ndk.abiFilters.add("arm64-v8a")
-                if (homePreview) {
-                    versionCode = 79
-                    versionNameSuffix = "-home.11.28"
-                } else {
-                    versionNameSuffix = "-pc.1"
-                }
+            if (homePreview) {
+                versionCode = 79
+                versionNameSuffix = "-home.11.28"
+            } else if (pcPreview) {
+                versionNameSuffix = "-pc.1"
             }
         }
         // Standalone TensorFold APK: own applicationId, adaptive icon and label, with
@@ -136,6 +138,7 @@ android {
         create("tensorfold") {
             dimension = "product"
             applicationId = "com.phoshdroid.tensorfold"
+            buildConfigField("boolean", "HOME_ENABLED", "false")
             // The standalone app has its own release line: the APK must report the version
             // of the release it was published under, not Omdroid's. versionCode stays in
             // step so an update still replaces an older install in place.
@@ -151,16 +154,21 @@ android {
         }
     }
 
-    if (homePreview) {
+    if (homeMode) {
         ndkVersion = "27.2.12479018"
         externalNativeBuild.cmake.path = file("src/main/cpp/homewindow/CMakeLists.txt")
+    }
+    if (homePreview) {
+        sourceSets.getByName("omdroid").res.directories.add("src/homePreview/res")
+    }
+    if (pcPreview || foldPreview) {
         sourceSets.getByName("omdroid").apply {
-            manifest.srcFile("src/homePreview/AndroidManifest.xml")
-            res.directories.add("src/homePreview/res")
-            assets.directories.add("src/homePreview/assets")
+            manifest.srcFile("src/pcPreview/AndroidManifest.xml")
+            res.directories.clear()
+            if (pcPreview) res.directories.add("src/pcPreview/res")
+            assets.directories.clear()
         }
     }
-    if (pcPreview) sourceSets.getByName("omdroid").res.directories.add("src/pcPreview/res")
 
     androidResources {
         noCompress += listOf("zst", "gz", "tar", "bin")
@@ -197,7 +205,7 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         jniLibs.useLegacyPackaging = true
-        if (homePreview) jniLibs.keepDebugSymbols.add("**/libomdroid-native.so")
+        if (homeMode) jniLibs.keepDebugSymbols.add("**/libomdroid-native.so")
     }
 
     testOptions {
@@ -205,7 +213,7 @@ android {
     }
 }
 
-if (homePreview) {
+if (homeMode) {
     val runtime = rootProject.file("rootfs/native-runtime")
     val jni = layout.buildDirectory.dir("generated/runtimeJni")
     val ndk = androidComponents.sdkComponents.ndkDirectory

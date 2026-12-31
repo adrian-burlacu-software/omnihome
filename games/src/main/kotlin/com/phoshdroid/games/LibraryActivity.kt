@@ -11,8 +11,8 @@ class LibraryActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         try {
-            check(GameLink.partner(this, GameLink.library) != null)
-            startActivity(Intent(GameLink.ACTION).setComponent(GameLink.library)
+            val target = checkNotNull(GameLink.resolveLibrary(this))
+            startActivity(Intent(GameLink.ACTION).setComponent(target)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: RuntimeException) {
             Toast.makeText(this, R.string.missing_home, Toast.LENGTH_LONG).show()

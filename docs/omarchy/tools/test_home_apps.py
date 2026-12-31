@@ -167,7 +167,7 @@ class HomeApps(unittest.TestCase):
                 self.home.launch(key, False)
 
     def test_exact_window_ids_agree_across_guest_and_starter_catalogue(self):
-        starter = ROOT.parents[3] / "app/src/homePreview/assets/home-apps.json"
+        starter = ROOT.parents[3] / "app/src/omdroid/assets/home-apps.json"
         bundled = {r["id"] for r in json.loads(starter.read_bytes()) if r["window"]}
         script = (ROOT / "complete/home-window.sh").read_text()
         cases = set(re.findall(r"^    ([\w.]+\.desktop)\)$", script, flags=re.M))

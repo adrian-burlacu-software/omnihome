@@ -231,7 +231,7 @@ internal class GamePresentation(
 
     companion object {
         const val ENABLED = "games.player"
-        fun available(context: Context) = context.packageName == GameLink.HOME &&
+        fun available(context: Context) = context.packageName in GameLink.HOME_PACKAGES &&
             GameLink.partner(context, GameLink.player) != null
 
         fun modeName(mode: Int?) = when (mode) {

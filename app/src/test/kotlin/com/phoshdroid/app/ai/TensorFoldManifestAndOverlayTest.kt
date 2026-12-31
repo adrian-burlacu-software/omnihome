@@ -73,7 +73,8 @@ class TensorFoldManifestAndOverlayTest {
                 (categories.item(it) as Element).getAttributeNS(androidNs, "name") == "android.intent.category.HOME"
             }
         }
-        if (packageName == "com.phoshdroid.home") {
+        val homeExpected = packageName == "com.phoshdroid.app" || packageName == "com.phoshdroid.home"
+        if (homeExpected) {
             assertEquals("com.phoshdroid.app.HomeActivity", home.single().getAttributeNS(androidNs, "name"))
             assertEquals("true", home.single().getAttributeNS(androidNs, "exported"))
             assertEquals("$packageName.home", home.single().getAttributeNS(androidNs, "taskAffinity"))
@@ -100,7 +101,7 @@ class TensorFoldManifestAndOverlayTest {
             "com.phoshdroid.app", "com.phoshdroid.fold", "com.phoshdroid.pc", "com.phoshdroid.home" -> {
                 assertEquals("@style/Theme.Phoshdroid", appElement.getAttributeNS(androidNs, "theme"))
                 val expected = mutableSetOf("com.phoshdroid.app.WorkspaceEntryActivity")
-                if (packageName == "com.phoshdroid.home") expected.add("com.phoshdroid.app.HomeActivity")
+                if (homeExpected) expected.add("com.phoshdroid.app.HomeActivity")
                 assertEquals(expected, launcherNames)
                 val mainLauncher = activities.single { it.getAttributeNS(androidNs, "name") == "com.phoshdroid.app.LauncherActivity" }
                 assertEquals("singleTask", mainLauncher.getAttributeNS(androidNs, "launchMode"))

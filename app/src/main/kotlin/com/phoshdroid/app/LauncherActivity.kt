@@ -862,7 +862,7 @@ class LauncherActivity : AppCompatActivity() {
                         thresholdInches = sessionPrefs.uiModeThreshold,
                         requested = WorkspaceRouting.mode(applicationContext, effectiveDock),
                     )
-                if (packageName == "com.phoshdroid.home") {
+                if (BuildConfig.HOME_ENABLED) {
                     runCatching {
                         val homePrefs = getSharedPreferences("home", MODE_PRIVATE)
                         val homeAppearance = HomeAppearance.read(homePrefs.all)

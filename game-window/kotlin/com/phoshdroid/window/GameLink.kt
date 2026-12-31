@@ -8,13 +8,19 @@ import android.content.pm.PackageManager
 /** Both apps share a signing certificate. Only a matching foreground player
  * can receive a session binder. The ordinary launcher entry has no binder. */
 internal object GameLink {
+    const val APP = "com.phoshdroid.app"
     const val HOME = "com.phoshdroid.home"
+    val HOME_PACKAGES = listOf(APP, HOME)
     const val GAMES = "com.phoshdroid.games"
     const val SESSION = "com.phoshdroid.games.session.1"
     const val ACTION = "com.phoshdroid.app.GAMES"
     val player = ComponentName(GAMES, "com.phoshdroid.games.PlayerActivity")
-    val host = ComponentName(HOME, "com.phoshdroid.app.HomeWindowActivity")
-    val library = ComponentName(HOME, "com.phoshdroid.app.HomeActivity")
+    fun host(packageName: String) = ComponentName(packageName, "com.phoshdroid.app.HomeWindowActivity")
+    fun library(packageName: String) = ComponentName(packageName, "com.phoshdroid.app.HomeActivity")
+    val hosts = HOME_PACKAGES.map(::host).toSet()
+
+    fun resolveLibrary(context: Context): ComponentName? =
+        HOME_PACKAGES.map(::library).firstOrNull { partner(context, it) != null }
 
     @Suppress("DEPRECATION")
     fun partner(context: Context, component: ComponentName): Int? {

@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class HomeWebAppsTest {
-    private val catalog = listOf(File("src/homePreview/assets"), File("app/src/homePreview/assets"))
+    private val catalog = listOf(File("src/omdroid/assets"), File("app/src/omdroid/assets"))
         .first { it.isDirectory }.resolve("home-apps.json").readText()
 
     @Test fun `all bundled web shortcuts resolve to trusted titles and HTTPS origins`() {

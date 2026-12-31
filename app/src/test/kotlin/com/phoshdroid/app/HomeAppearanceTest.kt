@@ -105,7 +105,7 @@ class HomeAppearanceTest {
     @Test fun `only known wallpaper assets are accepted and each ships with the launcher`() {
         val papers = HomeAppearance.papers.map { it.first }
         assertEquals(papers.size, papers.distinct().size)
-        val assets = listOf(File("src/homePreview/assets"), File("app/src/homePreview/assets")).first { it.isDirectory }
+        val assets = listOf(File("src/omdroid/assets"), File("app/src/omdroid/assets")).first { it.isDirectory }
         papers.filter { it.isNotEmpty() }.forEach { path ->
             assertTrue(File(assets, path).isFile, path)
         }

@@ -430,7 +430,7 @@ open class ProotService : Service() {
                 distroName = GuestRuntimeAccess.selectedRoot(this).name,
                 runtimeName = slot.runtime,
                 joining = WorkspaceResources.attached,
-                homeLauncher = packageName == "com.phoshdroid.home",
+                homeLauncher = com.phoshdroid.app.BuildConfig.HOME_ENABLED,
             )
         commandBuilder = builder
         manager =
@@ -677,7 +677,7 @@ open class ProotService : Service() {
 
         startRequestWatcher()
         startTextFocusWatcher()
-        if (packageName == "com.phoshdroid.home") {
+        if (com.phoshdroid.app.BuildConfig.HOME_ENABLED) {
             desktopSteamPad = DesktopController.startSteamPad(File(commandBuilder!!.runtimeDir))
         }
         imeBridge = ImeBridge(File(commandBuilder!!.runtimeDir)).also { it.start() }
@@ -1224,10 +1224,12 @@ open class ProotService : Service() {
 
     /**
      * A phantom kill or a dead tracer can leave a daemonised guest worker (Chromium's zygote)
-     * parented to init, outside the tree PRoot's stop signals. The desktop is over: kill every
-     * orphaned same-uid process now so it does not outlive the session.
+     * parented to init, outside the tree PRoot's stop signals. When no other shared-workspace
+     * session (Agent, Terminal, or standalone Home windows) remains active, kill every orphaned
+     * same-uid process now so it does not outlive the desktop session.
      */
     private fun killOrphanedGuestProcesses() {
+        if (phoneRunning() || WorkspaceResources.attached) return
         val myUid = android.os.Process.myUid()
         val myPid = android.os.Process.myPid()
         ProcTree.orphaned(myUid)

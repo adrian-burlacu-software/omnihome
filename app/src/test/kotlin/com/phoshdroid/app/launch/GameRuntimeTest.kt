@@ -33,7 +33,15 @@ class GameRuntimeTest {
 
         assertEquals(
             GameRuntime.NATIVE,
+            GameRuntime.resolve("com.phoshdroid.app", "native", "omarchy", executable = true, arm64Primary = true),
+        )
+        assertEquals(
+            GameRuntime.NATIVE,
             GameRuntime.resolve("com.phoshdroid.home", "native", "omarchy", executable = true, arm64Primary = true),
+        )
+        assertEquals(
+            GameRuntime.PROOT,
+            GameRuntime.resolve("com.phoshdroid.app", "proot", "omarchy", executable = true, arm64Primary = true),
         )
         assertEquals(
             GameRuntime.PROOT,
@@ -41,20 +49,54 @@ class GameRuntimeTest {
         )
         assertEquals(
             GameRuntime.PROOT,
-            GameRuntime.resolve("com.phoshdroid.home", "native", "omarchy-v75", executable = true, arm64Primary = true),
+            GameRuntime.resolve("com.phoshdroid.app", "native", "omarchy-v75", executable = true, arm64Primary = true),
         )
         assertEquals(
             GameRuntime.PROOT,
-            GameRuntime.resolve("com.phoshdroid.app", "native", "omarchy", executable = true, arm64Primary = true),
+            GameRuntime.resolve("com.phoshdroid.tensorfold", "native", "omarchy", executable = true, arm64Primary = true),
         )
         assertEquals(
             GameRuntime.PROOT,
-            GameRuntime.resolve("com.phoshdroid.home", "native", "omarchy", executable = false, arm64Primary = true),
+            GameRuntime.resolve("com.phoshdroid.pc", "native", "omarchy", executable = true, arm64Primary = true),
         )
         assertEquals(
             GameRuntime.PROOT,
-            GameRuntime.resolve("com.phoshdroid.home", "native", "omarchy", executable = true, arm64Primary = false),
+            GameRuntime.resolve("com.phoshdroid.app", "native", "omarchy", executable = false, arm64Primary = true),
         )
+        assertEquals(
+            GameRuntime.PROOT,
+            GameRuntime.resolve("com.phoshdroid.app", "native", "omarchy", executable = true, arm64Primary = false),
+        )
+    }
+
+    @Test
+    fun `native game command accepts both default omdroid and home preview files directories`() {
+        val appCmd = GameRuntime.nativeGameCommand(
+            nativeDir,
+            "/data/user/0/com.phoshdroid.app/files/usr",
+            runtime,
+            share = false,
+            program = listOf("/bin/true"),
+        )
+        assertEquals("/data/user/0/com.phoshdroid.app/files", appCmd[2])
+        val legacyDataCmd = GameRuntime.nativeGameCommand(
+            nativeDir,
+            "/data/data/com.phoshdroid.app/files/usr",
+            runtime,
+            share = true,
+            program = listOf("/bin/true"),
+        )
+        assertEquals("/data/data/com.phoshdroid.app/files", legacyDataCmd[2])
+        assertEquals("share", legacyDataCmd[5])
+        assertThrows(IllegalArgumentException::class.java) {
+            GameRuntime.nativeGameCommand(
+                nativeDir,
+                "/data/user/0/com.phoshdroid.tensorfold/files/usr",
+                runtime,
+                share = false,
+                program = listOf("/bin/true"),
+            )
+        }
     }
 
     @Test

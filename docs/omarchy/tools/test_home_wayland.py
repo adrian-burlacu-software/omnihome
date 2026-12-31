@@ -21,7 +21,7 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 SERVER = ROOT / "docs/omarchy/home-wayland-lab/serve.sh"
 OVERLAY = ROOT / "rootfs/overlay/etc/phoshdroid"
-BASELINE = ROOT / "app/src/homePreview/assets/home-apps.json"
+BASELINE = ROOT / "app/src/omdroid/assets/home-apps.json"
 
 
 def guest_command(guest, runtime, desktop_id, mounts=()):
