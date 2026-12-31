@@ -65,7 +65,7 @@ internal fun AlertDialog.Builder.showHome(title: String, colors: HomeTheme): Ale
     })
     val dialog = show()
     dialog.window?.apply {
-        val backdrop = if (HomeGlass.crossWindowBlurEnabled(context)) null else context.findDialogBackdrop()
+        val backdrop = if (HomeGlass.dialogLiveBlurEnabled(context)) null else context.findDialogBackdrop()
         applyDialogGlass(context, colors, backdrop)
     }
     dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(colors.foreground)

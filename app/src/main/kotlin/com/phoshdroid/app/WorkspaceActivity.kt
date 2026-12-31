@@ -74,7 +74,7 @@ class WorkspaceActivity : AppCompatActivity() {
         val body = activeTheme?.foreground ?: Color.rgb(178, 192, 206)
         val control = activeTheme?.foreground ?: Color.WHITE
         val wallpaperSource = homeAppearance?.let { HomeWallpapers.decodeSource(this, it) }
-        val sheetBackdrop = if (activeTheme != null && !HomeGlass.crossWindowBlurEnabled(this) &&
+        val sheetBackdrop = if (activeTheme != null && !HomeGlass.dialogLiveBlurEnabled(this) &&
             wallpaperSource != null
         ) {
             val bounds = windowManager.currentWindowMetrics.bounds
@@ -104,9 +104,6 @@ class WorkspaceActivity : AppCompatActivity() {
             }
         } else null
         if (colors == null) {
-            if (homeTheme != null) {
-                window.applyDialogGlass(this, homeTheme, sheetBackdrop)
-            }
             column.addView(text("OMDROID   /   WORKSPACE", 13f, accent).apply {
                 setPadding(8.dp, 0, 0, 12.dp)
             })
@@ -149,7 +146,6 @@ class WorkspaceActivity : AppCompatActivity() {
                 if (home) startActivity(gamesIntent(this)) else WorkspaceRouting.desktop(this, games = true)
             }
         } else {
-            window.applyDialogGlass(this, colors, sheetBackdrop)
             column.addView(text("Controller", 19f, accent).apply {
                 typeface = resources.getFont(R.font.jetbrains_mono_bold)
                 isAccessibilityHeading = true
@@ -241,6 +237,9 @@ class WorkspaceActivity : AppCompatActivity() {
                 }
             })
             setContentView(ScrollView(this).apply { addView(column) })
+            if (homeTheme != null) {
+                window.applyDialogGlass(this, homeTheme, sheetBackdrop)
+            }
         } else {
             val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             panel.addView(ScrollView(this).apply { addView(column) }, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -258,6 +257,7 @@ class WorkspaceActivity : AppCompatActivity() {
                 setOnClickListener { finish() }
             }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(16.dp, 0, 16.dp, 16.dp) })
             setContentView(panel)
+            window.applyDialogGlass(this, colors, sheetBackdrop)
         }
         window.setLayout(minOf(408.dp, (resources.configuration.screenWidthDp - 24).coerceAtLeast(160).dp),
             ViewGroup.LayoutParams.WRAP_CONTENT)

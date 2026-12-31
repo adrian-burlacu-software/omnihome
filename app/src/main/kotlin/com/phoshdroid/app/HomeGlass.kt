@@ -1,5 +1,6 @@
 package com.phoshdroid.app
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -7,16 +8,17 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
-import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Shader
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -24,13 +26,15 @@ import android.view.Window
 import android.view.WindowManager
 import androidx.core.graphics.drawable.toDrawable
 import java.lang.ref.WeakReference
+import java.lang.reflect.Constructor
+import java.lang.reflect.Method
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** Glass tiers keep every Omarchy surface square, borderless at rest, and sharp on focus. */
+/** Glass tiers keep every Omarchy surface flat, square, borderless at rest, and sharp on focus. */
 internal enum class HomeGlassTier {
     CHROME,
     SHEET,
@@ -40,6 +44,13 @@ internal enum class HomeGlassTier {
     TILE,
     PILL,
     ACTIVE_TAB,
+}
+
+/** Per-view hardware background-blur backends exposed as public framework SDK APIs on OEM ROMs. */
+internal enum class LiveViewBlurBackend {
+    NONE,
+    SAMSUNG,
+    XIAOMI,
 }
 
 internal tailrec fun Context.findDialogBackdrop(): HomeBackdrop? = when (this) {
@@ -89,11 +100,8 @@ internal fun homeFocusBorder(fill: Int, colors: HomeTheme): Int {
 internal data class HomeGlassSpec(
     val fill: Int,
     val fallbackFill: Int,
-    val sheenTop: Int,
-    val sheenBottom: Int,
     val indicator: Int = Color.TRANSPARENT,
     val focusEdge: Int = Color.TRANSPARENT,
-    val grainAlpha: Int = 0,
 )
 
 internal fun HomeTheme.glassSpec(
@@ -104,98 +112,74 @@ internal fun HomeTheme.glassSpec(
     val light = isLight
     return when (tier) {
         HomeGlassTier.CHROME -> HomeGlassSpec(
-            fill = homeAlpha(background, if (light) 130 else 102),
-            fallbackFill = homeAlpha(background, if (light) 200 else 184),
-            sheenTop = if (light) 0x4cffffff else 0x24ffffff,
-            sheenBottom = if (light) 0x14ffffff else 0x06ffffff,
+            fill = homeAlpha(background, if (light) 148 else 116),
+            fallbackFill = homeAlpha(background, if (light) 206 else 188),
             focusEdge = accent,
-            grainAlpha = if (light) 7 else 9,
         )
         HomeGlassTier.SHEET -> HomeGlassSpec(
-            fill = homeAlpha(background, if (light) 154 else 136),
+            fill = homeAlpha(background, if (light) 168 else 144),
             fallbackFill = homeAlpha(
                 background,
-                if (crossWindowBlur) (if (light) 154 else 136) else (if (light) 214 else 204),
+                if (crossWindowBlur) (if (light) 168 else 144) else (if (light) 218 else 208),
             ),
-            sheenTop = if (light) 0x3cffffff else 0x18ffffff,
-            sheenBottom = if (light) 0x10ffffff else 0x04ffffff,
             focusEdge = Color.TRANSPARENT,
-            grainAlpha = if (light) 6 else 8,
         )
         HomeGlassTier.DIALOG -> HomeGlassSpec(
             fill = homeAlpha(
                 background,
-                if (hasBackdrop || crossWindowBlur) (if (light) 168 else 148) else (if (light) 238 else 232),
+                if (hasBackdrop || crossWindowBlur) (if (light) 182 else 156) else (if (light) 240 else 234),
             ),
             fallbackFill = homeAlpha(
                 background,
-                if (crossWindowBlur) (if (light) 168 else 148) else (if (light) 238 else 232),
+                if (crossWindowBlur) (if (light) 182 else 156) else (if (light) 240 else 234),
             ),
-            sheenTop = if (light) 0x44ffffff else 0x1effffff,
-            sheenBottom = if (light) 0x12ffffff else 0x05ffffff,
             focusEdge = Color.TRANSPARENT,
-            grainAlpha = if (light) 6 else 8,
         )
         HomeGlassTier.CARD -> HomeGlassSpec(
-            fill = homeAlpha(background, if (light) 146 else 128),
-            fallbackFill = homeAlpha(if (light) background else panel, if (light) 188 else 156),
-            sheenTop = if (light) 0x42ffffff else 0x1effffff,
-            sheenBottom = if (light) 0x12ffffff else 0x05ffffff,
+            fill = homeAlpha(background, if (light) 162 else 136),
+            fallbackFill = homeAlpha(if (light) background else panel, if (light) 196 else 164),
             focusEdge = accent,
-            grainAlpha = if (light) 6 else 8,
         )
         HomeGlassTier.CONTROL -> HomeGlassSpec(
             fill = if (hasBackdrop) {
-                homeAlpha(if (light) background else homeBlend(background, foreground, 0.10f), if (light) 152 else 124)
+                homeAlpha(if (light) background else homeBlend(background, foreground, 0.10f), if (light) 162 else 128)
             } else {
-                homeAlpha(if (light) homeBlend(panel, foreground, 0.04f) else homeBlend(background, foreground, 0.15f), if (light) 132 else 130)
+                homeAlpha(if (light) homeBlend(panel, foreground, 0.04f) else homeBlend(background, foreground, 0.15f), if (light) 136 else 130)
             },
             fallbackFill = homeAlpha(
                 if (light) homeBlend(panel, foreground, 0.04f) else homeBlend(background, foreground, 0.15f),
-                if (light) 132 else 130,
+                if (light) 136 else 130,
             ),
-            sheenTop = if (light) 0x34ffffff else 0x1affffff,
-            sheenBottom = if (light) 0x0cffffff else 0x04ffffff,
             focusEdge = accent,
-            grainAlpha = if (light) 5 else 6,
         )
         HomeGlassTier.TILE -> HomeGlassSpec(
             fill = if (hasBackdrop) {
-                homeAlpha(if (light) background else panel, if (light) 118 else 92)
+                homeAlpha(if (light) background else panel, if (light) 136 else 104)
             } else {
-                homeAlpha(if (light) background else homeBlend(background, foreground, 0.14f), if (light) 136 else 118)
+                homeAlpha(if (light) background else homeBlend(background, foreground, 0.14f), if (light) 144 else 122)
             },
             fallbackFill = homeAlpha(
                 if (light) background else homeBlend(background, foreground, 0.14f),
-                if (light) 148 else 128,
+                if (light) 152 else 128,
             ),
-            sheenTop = if (light) 0x44ffffff else 0x22ffffff,
-            sheenBottom = if (light) 0x10ffffff else 0x06ffffff,
             focusEdge = accent,
-            grainAlpha = if (light) 6 else 8,
         )
         HomeGlassTier.PILL -> HomeGlassSpec(
-            fill = homeAlpha(background, if (light) 138 else 114),
-            fallbackFill = homeAlpha(background, if (light) 174 else 156),
-            sheenTop = if (light) 0x34ffffff else 0x18ffffff,
-            sheenBottom = 0,
+            fill = homeAlpha(background, if (light) 152 else 124),
+            fallbackFill = homeAlpha(background, if (light) 178 else 160),
             focusEdge = Color.TRANSPARENT,
-            grainAlpha = 0,
         )
         HomeGlassTier.ACTIVE_TAB -> HomeGlassSpec(
             fill = homeAlpha(
                 homeBlend(background, accent, if (light) 0.16f else 0.22f),
-                if (hasBackdrop) (if (light) 168 else 148) else (if (light) 178 else 156),
+                if (hasBackdrop) (if (light) 176 else 154) else (if (light) 184 else 160),
             ),
             fallbackFill = homeAlpha(
                 homeBlend(background, accent, if (light) 0.16f else 0.22f),
-                if (light) 178 else 156,
+                if (light) 184 else 160,
             ),
-            sheenTop = if (light) 0x46ffffff else 0x26ffffff,
-            sheenBottom = if (light) 0x10ffffff else 0x06ffffff,
             indicator = accent,
             focusEdge = accent,
-            grainAlpha = if (light) 5 else 6,
         )
     }
 }
@@ -204,26 +188,17 @@ internal fun HomeTheme.tintedTileSpec(tintColor: Int, hasBackdrop: Boolean): Hom
     val light = isLight
     val blended = homeBlend(background, tintColor, if (light) 0.12f else 0.16f)
     return HomeGlassSpec(
-        fill = homeAlpha(blended, if (hasBackdrop) (if (light) 138 else 112) else (if (light) 144 else 122)),
-        fallbackFill = homeAlpha(blended, if (light) 160 else 138),
-        sheenTop = if (light) 0x46ffffff else 0x24ffffff,
-        sheenBottom = if (light) 0x10ffffff else 0x06ffffff,
+        fill = homeAlpha(blended, if (hasBackdrop) (if (light) 150 else 120) else (if (light) 152 else 126)),
+        fallbackFill = homeAlpha(blended, if (light) 164 else 142),
         focusEdge = accent,
-        grainAlpha = if (light) 6 else 8,
     )
 }
 
-internal fun HomeTheme.accentButtonSpec(fillColor: Int = accent): HomeGlassSpec {
-    val light = isLight
-    return HomeGlassSpec(
-        fill = homeAlpha(fillColor, 236),
-        fallbackFill = homeAlpha(fillColor, 242),
-        sheenTop = if (light) 0x26ffffff else 0x24ffffff,
-        sheenBottom = 0x00ffffff,
-        focusEdge = homeFocusBorder(fillColor, this),
-        grainAlpha = 0,
-    )
-}
+internal fun HomeTheme.accentButtonSpec(fillColor: Int = accent): HomeGlassSpec = HomeGlassSpec(
+    fill = homeAlpha(fillColor, 240),
+    fallbackFill = homeAlpha(fillColor, 246),
+    focusEdge = homeFocusBorder(fillColor, this),
+)
 
 /** Shared per-activity blurred backdrop state so every floating glass sheet refracts its exact background. */
 internal class HomeBackdrop(
@@ -253,9 +228,8 @@ internal class HomeBackdrop(
     }
 }
 
-/** Square frosted glass drawable: viewport-calibrated blurred refraction + translucent theme tint +
- * subtle sandblasted frost grain + specular sheen, borderless at rest with a sharp square accent border
- * strictly on focus. */
+/** Flat square frosted glass drawable: viewport-calibrated blurred refraction + uniform flat theme tint,
+ * borderless at rest with a sharp square accent border strictly on focus. */
 internal class HomeGlassDrawable(
     private val density: Float,
     private val spec: HomeGlassSpec,
@@ -264,16 +238,10 @@ internal class HomeGlassDrawable(
     private val forcedFocus: Boolean = false,
     private val forcedEdge: Int = Color.TRANSPARENT,
     private val dialogGravity: Int = Gravity.CENTER,
+    private val liveBackdrop: Boolean = false,
 ) : Drawable() {
     private val backdropPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
     private val fillPaint = Paint()
-    private val grainPaint = Paint().apply {
-        if (spec.grainAlpha > 0) {
-            shader = HomeGlass.frostGrainShader()
-            alpha = spec.grainAlpha
-        }
-    }
-    private val sheenPaint = Paint()
     private val indicatorPaint = Paint()
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -284,7 +252,6 @@ internal class HomeGlassDrawable(
     private val viewLoc = IntArray(2)
     private var shaderBitmap: Bitmap? = null
     private var shader: BitmapShader? = null
-    private var sheenHeight = -1
     private var focused = false
     private var drawableAlpha = 255
 
@@ -328,7 +295,7 @@ internal class HomeGlassDrawable(
             val scale = maxOf(rwf / bw, rhf / bh)
             val dx = (rwf - bw * scale) * 0.5f
             val dy = (rhf - bh * scale) * 0.5f
-            val root = backdrop?.root
+            val root = backdrop.root
             val ox: Float
             val oy: Float
             when {
@@ -363,28 +330,11 @@ internal class HomeGlassDrawable(
             refracted = true
         }
 
-        fillPaint.color = if (refracted) spec.fill else spec.fallbackFill
+        fillPaint.color = if (refracted || liveBackdrop) spec.fill else spec.fallbackFill
         if (drawableAlpha < 255) {
             fillPaint.alpha = (Color.alpha(fillPaint.color) * drawableAlpha) / 255
         }
         canvas.drawRect(b, fillPaint)
-
-        if (spec.grainAlpha > 0) {
-            grainPaint.alpha = (spec.grainAlpha * drawableAlpha) / 255
-            canvas.drawRect(b, grainPaint)
-        }
-
-        if (spec.sheenTop != 0 || spec.sheenBottom != 0) {
-            if (sheenHeight != b.height()) {
-                sheenHeight = b.height()
-                sheenPaint.shader = LinearGradient(
-                    0f, b.top.toFloat(), 0f, b.bottom.toFloat(),
-                    spec.sheenTop, spec.sheenBottom, Shader.TileMode.CLAMP,
-                )
-            }
-            sheenPaint.alpha = drawableAlpha
-            canvas.drawRect(b, sheenPaint)
-        }
 
         if (spec.indicator != Color.TRANSPARENT) {
             val bar = (2f * density).roundToInt().coerceAtLeast(2)
@@ -419,11 +369,6 @@ internal class HomeGlassDrawable(
             else -> ((rootHeight - height) * 0.5f).coerceAtLeast(0f)
         }
 
-    override fun onBoundsChange(bounds: Rect) {
-        super.onBoundsChange(bounds)
-        sheenHeight = -1
-    }
-
     override fun setAlpha(alpha: Int) {
         drawableAlpha = alpha.coerceIn(0, 255)
         backdropPaint.alpha = drawableAlpha
@@ -438,6 +383,82 @@ internal class HomeGlassDrawable(
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
+
+/** Draws only the active-tab bar and focus border on foreground when a platform blur owns view.background. */
+internal class HomeGlassEdgeDrawable(
+    private val density: Float,
+    private val indicator: Int,
+    private val focusEdge: Int,
+    private val forcedFocus: Boolean = false,
+    private val forcedEdge: Int = Color.TRANSPARENT,
+) : Drawable() {
+    private val indicatorPaint = Paint()
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = (1.5f * density).roundToInt().coerceAtLeast(2).toFloat()
+    }
+    private var focused = false
+    private var drawableAlpha = 255
+
+    private val activeFocusEdge: Int
+        get() = when {
+            forcedEdge != Color.TRANSPARENT -> forcedEdge
+            forcedFocus -> focusEdge
+            focused -> focusEdge
+            else -> Color.TRANSPARENT
+        }
+
+    override fun isStateful(): Boolean = focusEdge != Color.TRANSPARENT
+
+    override fun onStateChange(state: IntArray): Boolean {
+        val next = android.R.attr.state_focused in state
+        if (next == focused) return false
+        focused = next
+        invalidateSelf()
+        return true
+    }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.isEmpty) return
+        if (indicator != Color.TRANSPARENT) {
+            val bar = (2f * density).roundToInt().coerceAtLeast(2)
+            indicatorPaint.color = indicator
+            if (drawableAlpha < 255) {
+                indicatorPaint.alpha = (Color.alpha(indicator) * drawableAlpha) / 255
+            }
+            canvas.drawRect(b.left.toFloat(), (b.bottom - bar).toFloat(), b.right.toFloat(), b.bottom.toFloat(), indicatorPaint)
+        }
+        val edge = activeFocusEdge
+        if (edge != Color.TRANSPARENT) {
+            strokePaint.color = edge
+            if (drawableAlpha < 255) {
+                strokePaint.alpha = (Color.alpha(edge) * drawableAlpha) / 255
+            }
+            val half = strokePaint.strokeWidth * 0.5f
+            canvas.drawRect(b.left + half, b.top + half, b.right - half, b.bottom - half, strokePaint)
+        }
+    }
+
+    override fun setAlpha(alpha: Int) {
+        drawableAlpha = alpha.coerceIn(0, 255)
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        indicatorPaint.colorFilter = colorFilter
+        strokePaint.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+private class HomeGlassForegroundLayer(
+    val base: Drawable?,
+    val overlay: HomeGlassEdgeDrawable,
+) : LayerDrawable(if (base != null) arrayOf(base, overlay) else arrayOf(overlay))
 
 /** Draws a sharp square focus border strictly while android.R.attr.state_focused is active. */
 internal class HomeFocusFrameDrawable(
@@ -497,24 +518,65 @@ internal class HomeFocusFrameDrawable(
 
 internal object HomeGlass {
     internal const val MAX_WINDOW_BLUR_PX = 120
-    private const val GRAIN_SIZE = 64
-    private var grainShader: BitmapShader? = null
+    private val ZERO_CORNERS = floatArrayOf(0f, 0f, 0f, 0f)
 
-    /** Native-resolution deterministic frosted micro-grain shader (tiled 1:1 with screen pixels). */
-    fun frostGrainShader(): BitmapShader {
-        grainShader?.let { return it }
-        val bmp = Bitmap.createBitmap(GRAIN_SIZE, GRAIN_SIZE, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(GRAIN_SIZE * GRAIN_SIZE)
-        var state = 0x5f3759df
-        for (i in pixels.indices) {
-            state = state xor (state shl 13)
-            state = state xor (state ushr 17)
-            state = state xor (state shl 5)
-            val v = state and 0xff
-            pixels[i] = (v shl 24) or 0x00ffffff
-        }
-        bmp.setPixels(pixels, 0, GRAIN_SIZE, 0, 0, GRAIN_SIZE, GRAIN_SIZE)
-        return BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).also { grainShader = it }
+    private class SamsungBlurApi(
+        val builderCtor: Constructor<*>,
+        val setRadius: Method,
+        val setBackgroundColor: Method,
+        val setCornerRadius: Method,
+        val build: Method,
+        val semSetBlurInfo: Method,
+    )
+
+    private class XiaomiBlurApi(
+        val setBackgroundBlur: Method,
+    )
+
+    private val samsungBlurApi: SamsungBlurApi? by lazy(::loadSamsungBlurApi)
+    private val samsungFeatureSupported: Boolean by lazy(::loadSamsungFeatureSupported)
+    private val xiaomiBlurApi: XiaomiBlurApi? by lazy(::loadXiaomiBlurApi)
+
+    @SuppressLint("PrivateApi")
+    private fun loadSamsungBlurApi(): SamsungBlurApi? {
+        if (Build.VERSION.SDK_INT < 31) return null
+        return runCatching {
+            val infoClass = Class.forName("android.view.SemBlurInfo")
+            val builderClass = Class.forName("android.view.SemBlurInfo\$Builder")
+            SamsungBlurApi(
+                builderCtor = builderClass.getConstructor(Int::class.javaPrimitiveType),
+                setRadius = builderClass.getMethod("setRadius", Int::class.javaPrimitiveType),
+                setBackgroundColor = builderClass.getMethod("setBackgroundColor", Int::class.javaPrimitiveType),
+                setCornerRadius = builderClass.getMethod("setBackgroundCornerRadius", Float::class.javaPrimitiveType),
+                build = builderClass.getMethod("build"),
+                semSetBlurInfo = View::class.java.getMethod("semSetBlurInfo", infoClass),
+            )
+        }.getOrNull()
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun loadSamsungFeatureSupported(): Boolean {
+        if (samsungBlurApi == null) return false
+        return runCatching {
+            val floatingClass = Class.forName("com.samsung.android.feature.SemFloatingFeature")
+            val instance = floatingClass.getMethod("getInstance").invoke(null) ?: return false
+            val getBoolean = floatingClass.getMethod("getBoolean", String::class.java)
+            getBoolean.invoke(instance, "SEC_FLOATING_FEATURE_GRAPHICS_SUPPORT_3D_SURFACE_TRANSITION_FLAG") == true
+        }.getOrDefault(false)
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun loadXiaomiBlurApi(): XiaomiBlurApi? {
+        if (Build.VERSION.SDK_INT < 31) return null
+        return runCatching {
+            XiaomiBlurApi(
+                setBackgroundBlur = View::class.java.getMethod(
+                    "setBackgroundBlur",
+                    Int::class.javaPrimitiveType,
+                    FloatArray::class.java,
+                ),
+            )
+        }.getOrNull()
     }
 
     /** Optimal 3-pass separable box-blur radii approximating a Gaussian of standard deviation [sigmaPx]. */
@@ -738,6 +800,129 @@ internal object HomeGlass {
             context.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
         }.getOrDefault(false)
     }
+
+    private fun samsungReduceTransparencyEnabled(context: Context): Boolean = runCatching {
+        Settings.System.getInt(context.contentResolver, "accessibility_reduce_transparency", 0) != 0
+    }.getOrDefault(false)
+
+    /** Detect active per-view live background-blur backend (Samsung One UI SemBlurInfo or Xiaomi HyperOS). */
+    fun liveViewBlurBackend(context: Context): LiveViewBlurBackend {
+        if (Build.VERSION.SDK_INT < 31) return LiveViewBlurBackend.NONE
+        if (samsungFeatureSupported && !samsungReduceTransparencyEnabled(context)) {
+            return LiveViewBlurBackend.SAMSUNG
+        }
+        if (xiaomiBlurApi != null && crossWindowBlurEnabled(context)) {
+            return LiveViewBlurBackend.XIAOMI
+        }
+        return LiveViewBlurBackend.NONE
+    }
+
+    fun perViewLiveBlurEnabled(context: Context): Boolean =
+        liveViewBlurBackend(context) != LiveViewBlurBackend.NONE
+
+    fun dialogLiveBlurEnabled(context: Context): Boolean =
+        crossWindowBlurEnabled(context) || liveViewBlurBackend(context) == LiveViewBlurBackend.SAMSUNG
+
+    /** Calibrated live hardware blur radius in SurfaceFlinger pixels for each tier and backend. */
+    fun liveBlurRadiusPx(tier: HomeGlassTier, density: Float, backend: LiveViewBlurBackend): Int {
+        val dens = density.coerceAtLeast(0.5f)
+        return when (backend) {
+            LiveViewBlurBackend.SAMSUNG -> when (tier) {
+                HomeGlassTier.CHROME, HomeGlassTier.TILE, HomeGlassTier.PILL ->
+                    (36f * dens).roundToInt().coerceIn(54, 130)
+                HomeGlassTier.SHEET, HomeGlassTier.DIALOG, HomeGlassTier.CARD,
+                HomeGlassTier.CONTROL, HomeGlassTier.ACTIVE_TAB ->
+                    (64f * dens).roundToInt().coerceIn(96, 220)
+            }
+            LiveViewBlurBackend.XIAOMI -> when (tier) {
+                HomeGlassTier.CHROME, HomeGlassTier.TILE, HomeGlassTier.PILL ->
+                    (26f * dens).roundToInt().coerceIn(32, 110)
+                HomeGlassTier.SHEET, HomeGlassTier.DIALOG, HomeGlassTier.CARD,
+                HomeGlassTier.CONTROL, HomeGlassTier.ACTIVE_TAB ->
+                    (48f * dens).roundToInt().coerceIn(64, 180)
+            }
+            LiveViewBlurBackend.NONE -> 0
+        }
+    }
+
+    /** Ambient full-screen wallpaper blur radius for Games when System Wallpaper is active. */
+    fun liveAmbientBlurRadiusPx(density: Float, backend: LiveViewBlurBackend): Int {
+        val dens = density.coerceAtLeast(0.5f)
+        return when (backend) {
+            LiveViewBlurBackend.SAMSUNG -> (48f * dens).roundToInt().coerceIn(72, 180)
+            LiveViewBlurBackend.XIAOMI -> (36f * dens).roundToInt().coerceIn(48, 140)
+            LiveViewBlurBackend.NONE -> 0
+        }
+    }
+
+    /** Apply Samsung One UI public SDK per-view window blur (SemBlurInfo.BLUR_MODE_WINDOW) with flat tint. */
+    fun applySamsungViewBlur(view: View, radiusPx: Int, fillColor: Int): Boolean {
+        val api = samsungBlurApi ?: return false
+        if (radiusPx <= 0) return false
+        return runCatching {
+            if (view.background is HomeGlassDrawable) view.background = null
+            val builder = api.builderCtor.newInstance(0) // SemBlurInfo.BLUR_MODE_WINDOW = 0
+            api.setRadius.invoke(builder, radiusPx)
+            api.setBackgroundColor.invoke(builder, fillColor)
+            api.setCornerRadius.invoke(builder, 0f)
+            val info = api.build.invoke(builder) ?: return@runCatching false
+            api.semSetBlurInfo.invoke(view, info)
+            view.setTag(R.id.home_live_blur_tag, LiveViewBlurBackend.SAMSUNG)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Apply Xiaomi HyperOS public SDK per-view background blur (wraps BackgroundBlurDrawable behind background). */
+    fun applyXiaomiViewBlur(view: View, radiusPx: Int): Boolean {
+        val api = xiaomiBlurApi ?: return false
+        if (radiusPx <= 0) return false
+        clearXiaomiAttachListener(view)
+        val applyNow = {
+            runCatching {
+                api.setBackgroundBlur.invoke(view, radiusPx, ZERO_CORNERS) == true
+            }.getOrDefault(false)
+        }
+        view.setTag(R.id.home_live_blur_tag, LiveViewBlurBackend.XIAOMI)
+        if (view.isAttachedToWindow) {
+            applyNow()
+        } else {
+            val listener = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    applyNow()
+                }
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            }
+            view.setTag(R.id.home_xiaomi_blur_listener, listener)
+            view.addOnAttachStateChangeListener(listener)
+        }
+        return true
+    }
+
+    private fun clearXiaomiAttachListener(view: View) {
+        val existing = view.getTag(R.id.home_xiaomi_blur_listener) as? View.OnAttachStateChangeListener
+        if (existing != null) {
+            view.removeOnAttachStateChangeListener(existing)
+            view.setTag(R.id.home_xiaomi_blur_listener, null)
+        }
+    }
+
+    /** Remove any previously attached platform per-view live blur from [view]. */
+    fun clearLiveViewBlur(view: View) {
+        clearXiaomiAttachListener(view)
+        view.setHomeGlassEdgeOverlay(null)
+        when (view.getTag(R.id.home_live_blur_tag) as? LiveViewBlurBackend) {
+            LiveViewBlurBackend.SAMSUNG -> {
+                runCatching { samsungBlurApi?.semSetBlurInfo?.invoke(view, null) }
+            }
+            LiveViewBlurBackend.XIAOMI -> {
+                if (view.isAttachedToWindow) {
+                    runCatching { xiaomiBlurApi?.setBackgroundBlur?.invoke(view, 0, ZERO_CORNERS) }
+                }
+            }
+            null, LiveViewBlurBackend.NONE -> Unit
+        }
+        view.setTag(R.id.home_live_blur_tag, null)
+    }
 }
 
 internal fun Window.applyHomeBlur(density: Float, behindDp: Int = 16, surfaceDp: Int = 28) {
@@ -755,7 +940,7 @@ internal fun Window.applyHomeBlur(density: Float, behindDp: Int = 16, surfaceDp:
 
 /** Toggle live SurfaceFlinger blur behind a FLAG_SHOW_WALLPAPER activity window.
  * Uses FLAG_BLUR_BEHIND + blurBehindRadius (honored by WindowState.applyDims even when
- * windowIsTranslucent is false) with dimAmount = 0 so only our Omarchy glass tint shades the surface. */
+ * windowIsTranslucent is false) with dimAmount = 0 so only our flat Omarchy glass tint shades the surface. */
 internal fun Window.setSystemWallpaperBlur(radiusPx: Int) {
     if (Build.VERSION.SDK_INT < 31) return
     runCatching {
@@ -775,8 +960,9 @@ internal fun Window.setSystemWallpaperBlur(radiusPx: Int) {
     }
 }
 
-/** Apply frosted glass directly onto a modal window background so Android 12+ setBackgroundBlurRadius
- * activates on hardware, and seamlessly refract [hostBackdrop] when cross-window blur is unavailable. */
+/** Apply flat frosted glass onto a modal window so Android 12+ setBackgroundBlurRadius (AOSP/HyperOS)
+ * or SemBlurInfo (Samsung One UI) activates live blur on hardware, and seamlessly refract [hostBackdrop]
+ * whenever OS live blur is unavailable. */
 internal fun Window.applyDialogGlass(
     context: Context,
     colors: HomeTheme,
@@ -784,20 +970,36 @@ internal fun Window.applyDialogGlass(
     gravityHint: Int = Gravity.CENTER,
 ) {
     val density = context.resources.displayMetrics.density
-    val liveBlur = HomeGlass.crossWindowBlurEnabled(context)
+    val aospLiveBlur = HomeGlass.crossWindowBlurEnabled(context)
+    val samsungLiveBlur = !aospLiveBlur && HomeGlass.liveViewBlurBackend(context) == LiveViewBlurBackend.SAMSUNG
+    val liveBlur = aospLiveBlur || samsungLiveBlur
     val fallbackBackdrop = if (liveBlur) null else hostBackdrop
-    applyHomeBlur(density)
+    val spec = colors.glassSpec(
+        HomeGlassTier.DIALOG,
+        hasBackdrop = fallbackBackdrop != null || liveBlur,
+        crossWindowBlur = liveBlur,
+    )
+    setFormat(PixelFormat.TRANSLUCENT)
+    setElevation(0f)
+    if (samsungLiveBlur) {
+        val target = findViewById<View>(android.R.id.content) ?: decorView
+        val radiusPx = HomeGlass.liveBlurRadiusPx(HomeGlassTier.DIALOG, density, LiveViewBlurBackend.SAMSUNG)
+        setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        if (HomeGlass.applySamsungViewBlur(target, radiusPx, spec.fill)) {
+            return
+        }
+    }
+    if (aospLiveBlur) {
+        applyHomeBlur(density)
+    }
     setBackgroundDrawable(
         HomeGlassDrawable(
             density = density,
-            spec = colors.glassSpec(
-                HomeGlassTier.DIALOG,
-                hasBackdrop = fallbackBackdrop != null,
-                crossWindowBlur = liveBlur,
-            ),
+            spec = spec,
             host = decorView,
             backdrop = fallbackBackdrop,
             dialogGravity = gravityHint,
+            liveBackdrop = aospLiveBlur,
         ),
     )
     fallbackBackdrop?.attach(decorView)
@@ -810,6 +1012,18 @@ internal fun View.invalidateGlassTree() {
     }
 }
 
+private fun View.setHomeGlassEdgeOverlay(overlay: HomeGlassEdgeDrawable?) {
+    val current = foreground
+    val base = if (current is HomeGlassForegroundLayer) current.base else current
+    foreground = if (overlay != null) HomeGlassForegroundLayer(base, overlay) else base
+}
+
+/** Update a view's interactive foreground (ripple / focus frame) while preserving any active live-blur edge overlay. */
+internal fun View.setHomeForeground(drawable: Drawable?) {
+    val existingOverlay = (foreground as? HomeGlassForegroundLayer)?.overlay
+    foreground = if (existingOverlay != null) HomeGlassForegroundLayer(drawable, existingOverlay) else drawable
+}
+
 internal fun View.applyGlass(
     colors: HomeTheme,
     tier: HomeGlassTier,
@@ -817,19 +1031,16 @@ internal fun View.applyGlass(
     forcedFocus: Boolean = false,
     forcedEdge: Int = Color.TRANSPARENT,
     crossWindowBlur: Boolean = true,
-): HomeGlassDrawable {
-    val drawable = HomeGlassDrawable(
-        density = resources.displayMetrics.density,
-        spec = colors.glassSpec(tier, hasBackdrop = backdrop != null, crossWindowBlur = crossWindowBlur),
-        host = this,
-        backdrop = backdrop,
-        forcedFocus = forcedFocus,
-        forcedEdge = forcedEdge,
+    liveBlur: Boolean = false,
+): Drawable {
+    val backend = if (liveBlur && backdrop == null) HomeGlass.liveViewBlurBackend(context) else LiveViewBlurBackend.NONE
+    val effectiveLive = backend != LiveViewBlurBackend.NONE
+    val spec = colors.glassSpec(
+        tier,
+        hasBackdrop = backdrop != null || effectiveLive,
+        crossWindowBlur = crossWindowBlur || effectiveLive,
     )
-    backdrop?.attach(this)
-    if (Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
-    background = drawable
-    return drawable
+    return applyGlassInternal(spec, tier, backdrop, forcedFocus, forcedEdge, backend)
 }
 
 internal fun View.applyGlassSpec(
@@ -837,18 +1048,55 @@ internal fun View.applyGlassSpec(
     backdrop: HomeBackdrop? = null,
     forcedFocus: Boolean = false,
     forcedEdge: Int = Color.TRANSPARENT,
-): HomeGlassDrawable {
+    liveBlur: Boolean = false,
+    tier: HomeGlassTier = HomeGlassTier.TILE,
+): Drawable {
+    val backend = if (liveBlur && backdrop == null) HomeGlass.liveViewBlurBackend(context) else LiveViewBlurBackend.NONE
+    return applyGlassInternal(spec, tier, backdrop, forcedFocus, forcedEdge, backend)
+}
+
+private fun View.applyGlassInternal(
+    spec: HomeGlassSpec,
+    tier: HomeGlassTier,
+    backdrop: HomeBackdrop?,
+    forcedFocus: Boolean,
+    forcedEdge: Int,
+    backend: LiveViewBlurBackend,
+): Drawable {
+    val density = resources.displayMetrics.density
+    if (Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+    if (backend == LiveViewBlurBackend.SAMSUNG) {
+        val radiusPx = HomeGlass.liveBlurRadiusPx(tier, density, backend)
+        if (HomeGlass.applySamsungViewBlur(this, radiusPx, spec.fill)) {
+            val needsEdge = spec.indicator != Color.TRANSPARENT || forcedEdge != Color.TRANSPARENT ||
+                (forcedFocus && spec.focusEdge != Color.TRANSPARENT) || spec.focusEdge != Color.TRANSPARENT
+            val overlay = if (needsEdge) {
+                HomeGlassEdgeDrawable(density, spec.indicator, spec.focusEdge, forcedFocus, forcedEdge)
+            } else {
+                null
+            }
+            setHomeGlassEdgeOverlay(overlay)
+            return background ?: overlay ?: ColorDrawable(spec.fill)
+        }
+    }
+    setHomeGlassEdgeOverlay(null)
+    val useXiaomi = backend == LiveViewBlurBackend.XIAOMI
+    if (!useXiaomi) HomeGlass.clearLiveViewBlur(this)
     val drawable = HomeGlassDrawable(
-        density = resources.displayMetrics.density,
+        density = density,
         spec = spec,
         host = this,
         backdrop = backdrop,
         forcedFocus = forcedFocus,
         forcedEdge = forcedEdge,
+        liveBackdrop = useXiaomi,
     )
     backdrop?.attach(this)
-    if (Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
     background = drawable
+    if (useXiaomi) {
+        val radiusPx = HomeGlass.liveBlurRadiusPx(tier, density, backend)
+        HomeGlass.applyXiaomiViewBlur(this, radiusPx)
+    }
     return drawable
 }
 

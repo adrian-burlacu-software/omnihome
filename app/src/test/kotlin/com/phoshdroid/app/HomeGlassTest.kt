@@ -121,10 +121,28 @@ class HomeGlassTest {
                 val liveAlpha = (live.fallbackFill ushr 24) and 0xff
                 val fallbackAlpha = (fallback.fallbackFill ushr 24) and 0xff
                 assertEquals((live.fill ushr 24) and 0xff, liveAlpha, "${palette.name} live sheet alpha")
-                assertTrue(fallbackAlpha - liveAlpha >= 50, "${palette.name} fallback=$fallbackAlpha live=$liveAlpha")
-                assertTrue(liveAlpha in 120..170, "${palette.name} live alpha=$liveAlpha")
-                assertTrue(fallbackAlpha in 195..225, "${palette.name} fallback alpha=$fallbackAlpha")
+                assertTrue(fallbackAlpha - liveAlpha >= 45, "${palette.name} fallback=$fallbackAlpha live=$liveAlpha")
+                assertTrue(liveAlpha in 135..175, "${palette.name} live alpha=$liveAlpha")
+                assertTrue(fallbackAlpha in 200..225, "${palette.name} fallback alpha=$fallbackAlpha")
             }
+        }
+    }
+
+    @Test fun `live per-view blur radii scale by tier and density for Samsung and Xiaomi backends`() {
+        for (density in listOf(2.0f, 2.33f, 2.81f, 3.5f)) {
+            for (backend in listOf(LiveViewBlurBackend.SAMSUNG, LiveViewBlurBackend.XIAOMI)) {
+                val chrome = HomeGlass.liveBlurRadiusPx(HomeGlassTier.CHROME, density, backend)
+                val sheet = HomeGlass.liveBlurRadiusPx(HomeGlassTier.SHEET, density, backend)
+                val dialog = HomeGlass.liveBlurRadiusPx(HomeGlassTier.DIALOG, density, backend)
+                val ambient = HomeGlass.liveAmbientBlurRadiusPx(density, backend)
+                assertTrue(chrome in 32..130, "$backend density=$density chrome=$chrome")
+                assertTrue(sheet in 64..220, "$backend density=$density sheet=$sheet")
+                assertEquals(sheet, dialog, "$backend density=$density dialog matches sheet")
+                assertTrue(sheet > chrome, "$backend sheet ($sheet) must blur more deeply than chrome ($chrome)")
+                assertTrue(ambient in 48..180, "$backend density=$density ambient=$ambient")
+            }
+            assertEquals(0, HomeGlass.liveBlurRadiusPx(HomeGlassTier.CHROME, density, LiveViewBlurBackend.NONE))
+            assertEquals(0, HomeGlass.liveAmbientBlurRadiusPx(density, LiveViewBlurBackend.NONE))
         }
     }
 }

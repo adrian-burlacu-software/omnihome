@@ -21,6 +21,7 @@ internal class HomeDragLayer(
     private val dock: LinearLayout,
 ) : FrameLayout(host) {
     var backdrop: HomeBackdrop? = null
+    var liveBlur: Boolean = false
     enum class Action { CANCEL, REMOVE, UNINSTALL }
     private class Hold(val item: HomeItem, val drawer: Boolean, val menu: (() -> Unit)?)
     private val colors = host.palette
@@ -62,9 +63,10 @@ internal class HomeDragLayer(
     private fun highlight(action: Action?) {
         fun paint(view: TextView, color: Int, active: Boolean) {
             if (active) {
+                HomeGlass.clearLiveViewBlur(view)
                 view.background = HomeGlassDrawable(density, colors.accentButtonSpec(color), forcedFocus = true)
             } else {
-                view.applyGlass(colors, HomeGlassTier.CHROME, backdrop)
+                view.applyGlass(colors, HomeGlassTier.CHROME, backdrop, liveBlur = liveBlur)
             }
             view.setTextColor(if (active) colors.background else color)
             view.isSelected = active

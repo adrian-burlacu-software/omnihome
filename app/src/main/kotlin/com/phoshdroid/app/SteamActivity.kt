@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -82,6 +81,7 @@ class SteamActivity : AppCompatActivity() {
         }.getOrDefault(false)
     }
     private var liveCrossWindowBlur = false
+    private var livePerViewBlur = false
     private var blurListener: Consumer<Boolean>? = null
     private var systemBackdropLayer: View? = null
     private val colors by lazy { appearance.theme.forDay(day) }
@@ -152,20 +152,37 @@ class SteamActivity : AppCompatActivity() {
 
     private fun applySystemWallpaperBackdrop() {
         val layer = systemBackdropLayer ?: return
-        if (liveCrossWindowBlur) {
-            stage.background = null
-            layer.background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(homeAlpha(ink, if (day) 118 else 104), homeAlpha(ink, if (day) 142 else 128)),
-            )
-            window.setSystemWallpaperBlur(22.dp.coerceIn(1, HomeGlass.MAX_WINDOW_BLUR_PX))
-        } else {
-            stage.setBackgroundColor(ink)
-            layer.background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(homeBlend(ink, accent, if (day) 0.08f else 0.14f), ink),
-            )
-            window.setSystemWallpaperBlur(0)
+        val backend = if (livePerViewBlur) HomeGlass.liveViewBlurBackend(this) else LiveViewBlurBackend.NONE
+        val flatScrim = homeAlpha(ink, if (day) 128 else 112)
+        when {
+            backend == LiveViewBlurBackend.SAMSUNG -> {
+                stage.background = null
+                window.setSystemWallpaperBlur(0)
+                val radiusPx = HomeGlass.liveAmbientBlurRadiusPx(resources.displayMetrics.density, backend)
+                if (!HomeGlass.applySamsungViewBlur(layer, radiusPx, flatScrim)) {
+                    stage.setBackgroundColor(ink)
+                    layer.setBackgroundColor(ink)
+                }
+            }
+            backend == LiveViewBlurBackend.XIAOMI -> {
+                stage.background = null
+                window.setSystemWallpaperBlur(0)
+                layer.setBackgroundColor(flatScrim)
+                val radiusPx = HomeGlass.liveAmbientBlurRadiusPx(resources.displayMetrics.density, backend)
+                HomeGlass.applyXiaomiViewBlur(layer, radiusPx)
+            }
+            liveCrossWindowBlur -> {
+                HomeGlass.clearLiveViewBlur(layer)
+                stage.background = null
+                layer.setBackgroundColor(flatScrim)
+                window.setSystemWallpaperBlur(22.dp.coerceIn(1, HomeGlass.MAX_WINDOW_BLUR_PX))
+            }
+            else -> {
+                HomeGlass.clearLiveViewBlur(layer)
+                stage.setBackgroundColor(ink)
+                layer.setBackgroundColor(ink)
+                window.setSystemWallpaperBlur(0)
+            }
         }
     }
 
@@ -180,6 +197,7 @@ class SteamActivity : AppCompatActivity() {
         val wallpaperSource = if (usingSystemWallpaper) null else HomeWallpapers.decodeSource(this, appearance)
         if (usingSystemWallpaper) {
             liveCrossWindowBlur = HomeGlass.crossWindowBlurEnabled(this)
+            livePerViewBlur = HomeGlass.perViewLiveBlurEnabled(this)
             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             window.setFormat(PixelFormat.TRANSLUCENT)
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
@@ -187,8 +205,10 @@ class SteamActivity : AppCompatActivity() {
             applySystemWallpaperBackdrop()
             if (Build.VERSION.SDK_INT >= 31) {
                 val listener = Consumer<Boolean> { enabled ->
-                    if (liveCrossWindowBlur != enabled) {
+                    val nextPerView = HomeGlass.perViewLiveBlurEnabled(this)
+                    if (liveCrossWindowBlur != enabled || livePerViewBlur != nextPerView) {
                         liveCrossWindowBlur = enabled
+                        livePerViewBlur = nextPerView
                         applySystemWallpaperBackdrop()
                     }
                 }
@@ -200,10 +220,7 @@ class SteamActivity : AppCompatActivity() {
             val backdropImage = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
             stage.addView(backdropImage, -1, -1)
             stage.addView(View(this).apply {
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(homeAlpha(ink, if (day) 118 else 104), homeAlpha(ink, if (day) 142 else 128)),
-                )
+                setBackgroundColor(homeAlpha(ink, if (day) 128 else 112))
             }, -1, -1)
             lifecycleScope.launch {
                 val bounds = windowManager.currentWindowMetrics.bounds
@@ -235,10 +252,7 @@ class SteamActivity : AppCompatActivity() {
         } else {
             window.setBackgroundDrawable(ink.toDrawable())
             stage.addView(View(this).apply {
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(homeBlend(ink, accent, if (day) 0.08f else 0.14f), ink),
-                )
+                setBackgroundColor(ink)
             }, -1, -1)
         }
         val root = column()
@@ -385,6 +399,13 @@ class SteamActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (usingSystemWallpaper) {
+            val nextPerView = HomeGlass.perViewLiveBlurEnabled(this)
+            if (nextPerView != livePerViewBlur) {
+                livePerViewBlur = nextPerView
+                applySystemWallpaperBackdrop()
+            }
+        }
         foreground = true
         synced = false
         controlNotice = null
@@ -1529,8 +1550,8 @@ class SteamActivity : AppCompatActivity() {
             val detail = if (state != null && tab == GamesPage.STORE) item.offer else ""
             return column().apply {
                 tag = signature
-                applyGlass(colors, HomeGlassTier.CARD, gamesBackdrop, forcedFocus = active && wide)
                 foreground = homeRipple(colors.selection)
+                applyGlass(colors, HomeGlassTier.CARD, gamesBackdrop, forcedFocus = active && wide)
                 setPadding(0, 0, 0, 6.dp)
                 addView(cover(item, tile = true), -1, -2)
                 addView(label(item.name, 14, paper, true).apply {

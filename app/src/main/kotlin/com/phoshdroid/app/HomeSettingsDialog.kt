@@ -133,7 +133,7 @@ internal class HomeSettingsDialog(
         super.onCreate(savedInstanceState)
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         setOnCancelListener { HomeWallpapers.clearDraft(host) }
-        val hostBackdrop = if (HomeGlass.crossWindowBlurEnabled(context)) null else host.findDialogBackdrop()
+        val hostBackdrop = if (HomeGlass.dialogLiveBlurEnabled(context)) null else host.findDialogBackdrop()
         val root = column().apply {
             setPadding(16.dp, 12.dp, 16.dp, 12.dp)
             updates += { window?.applyDialogGlass(context, theme, hostBackdrop) }
@@ -224,8 +224,8 @@ internal class HomeSettingsDialog(
                 updates += { background = context.homeGlass(theme, HomeGlassTier.CONTROL) }
             }, LayoutParams(-1, -2).apply { bottomMargin = 6.dp })
         }
-        updates.forEach { it() }
         setContentView(root)
+        updates.forEach { it() }
         val bounds = host.windowManager.currentWindowMetrics.bounds
         window?.setLayout(minOf(600.dp, bounds.width() - 24.dp), minOf(800.dp, bounds.height() - 76.dp))
         scroll.post { scroll.scrollTo(0, saved?.getInt("scroll") ?: 0) }
@@ -383,11 +383,16 @@ internal class HomeSettingsDialog(
                 updates += { isVisible = activeWallpaperTab == 2 }
                 setPadding(6.dp, 10.dp, 6.dp, 0)
             }
-            system.addView(text(if (supported) {
-                "Follows your Android static or live wallpaper. App Drawer and Games blur it live when Android window blur is enabled. For per-pane blur on Home, choose Photo."
-            } else {
-                "System wallpaper is unavailable. Home will show your last Omarchy wallpaper."
-            }, 13f).apply {
+            val systemSummary = when {
+                !supported -> "System wallpaper is unavailable. Home will show your last Omarchy wallpaper."
+                HomeGlass.perViewLiveBlurEnabled(host) ->
+                    "Follows your Android static or live wallpaper with live frosted blur across Home, Drawer, Games, and dialogs."
+                HomeGlass.crossWindowBlurEnabled(host) ->
+                    "Follows your Android static or live wallpaper. App Drawer, Games, and dialogs blur it live. For per-pane blur on Home, choose Photo."
+                else ->
+                    "Follows your Android static or live wallpaper. System blur is currently off on this device; choose Photo or Omarchy for frosted blur."
+            }
+            system.addView(text(systemSummary, 13f).apply {
                 gravity = Gravity.START
             })
             if (supported && manager?.isSetWallpaperAllowed == true) {

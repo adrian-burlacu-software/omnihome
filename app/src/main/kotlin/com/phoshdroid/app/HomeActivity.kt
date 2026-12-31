@@ -10,7 +10,6 @@ import android.graphics.ImageDecoder
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -78,6 +77,9 @@ class HomeActivity : AppCompatActivity() {
         }.getOrDefault(false)
     }
     private var liveCrossWindowBlur = false
+    private var livePerViewBlur = false
+    private val liveHomeBlur get() = usingSystemWallpaper && livePerViewBlur
+    private val paneBackdrop get() = if (usingSystemWallpaper || appearance.wallpaper.isEmpty()) null else backdrop
     private var blurListener: Consumer<Boolean>? = null
     private var importingPhoto: Job? = null
     // Home is recreated on uiMode changes. Keep the override local to this activity
@@ -156,6 +158,7 @@ class HomeActivity : AppCompatActivity() {
         window.setFormat(PixelFormat.TRANSLUCENT)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         liveCrossWindowBlur = HomeGlass.crossWindowBlurEnabled(this)
+        livePerViewBlur = HomeGlass.perViewLiveBlurEnabled(this)
         pendingUninstall = savedInstanceState?.getString("pendingUninstall")
         val root = drag
         if (usingSystemWallpaper) {
@@ -166,6 +169,13 @@ class HomeActivity : AppCompatActivity() {
             }
             if (Build.VERSION.SDK_INT >= 31) {
                 val listener = Consumer<Boolean> { enabled ->
+                    val nextPerView = HomeGlass.perViewLiveBlurEnabled(this)
+                    if (livePerViewBlur != nextPerView) {
+                        liveCrossWindowBlur = enabled
+                        livePerViewBlur = nextPerView
+                        recreate()
+                        return@Consumer
+                    }
                     if (liveCrossWindowBlur != enabled) {
                         liveCrossWindowBlur = enabled
                         refreshDrawerGlass()
@@ -182,11 +192,6 @@ class HomeActivity : AppCompatActivity() {
             root.addView(wallpaper, -1, -1)
             loadWallpaper()
         }
-        root.addView(View(this).apply {
-            // Keep only a light edge scrim so the wallpaper stays vivid right behind the frosted header and dock.
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(tint(ink, if (day) 64 else 76), tint(ink, 0), tint(ink, if (day) 54 else 68)))
-        })
         val content = FrameLayout(this)
         root.addView(content)
         val layouts = HomeProfiles.read(settings.all)
@@ -261,6 +266,14 @@ class HomeActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (usingSystemWallpaper) {
+            val nextPerView = HomeGlass.perViewLiveBlurEnabled(this)
+            if (nextPerView != livePerViewBlur) {
+                livePerViewBlur = nextPerView
+                recreate()
+                return
+            }
+        }
         reload(false)
         if (appearance.prewarm) lifecycleScope.launch { PhoneGuest.prewarm(applicationContext) }
     }
@@ -392,7 +405,7 @@ class HomeActivity : AppCompatActivity() {
         contentDescription = description
         isFocusable = true
         if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
-        foreground = if (focusBorder) homeFocusForeground(tint(fog, 48), mint) else homeRipple(tint(fog, 48))
+        setHomeForeground(if (focusBorder) homeFocusForeground(tint(fog, 48), mint) else homeRipple(tint(fog, 48)))
         setOnClickListener { tap() }
     }
 
@@ -419,7 +432,7 @@ class HomeActivity : AppCompatActivity() {
         home.setPadding(margin, if (compact) 0 else 10.dp, margin, if (compact) 4.dp else 18.dp)
         home.gravity = Gravity.CENTER_HORIZONTAL
         home.setOnLongClickListener { pageOptions(); true }
-        header.applyGlass(palette, HomeGlassTier.CHROME, backdrop)
+        header.applyGlass(palette, HomeGlassTier.CHROME, paneBackdrop, liveBlur = liveHomeBlur)
         header.addView(row().apply {
             action("Home commands") { perform("commands") }
             tooltipText = "Commands  ·  Ctrl + /"
@@ -453,7 +466,7 @@ class HomeActivity : AppCompatActivity() {
         header.addView(iconButton(R.drawable.home_settings, "Home settings", ::options).apply {
             setColorFilter(mint)
         }, 48.dp, 48.dp)
-        editHeader.applyGlass(palette, HomeGlassTier.CHROME, backdrop)
+        editHeader.applyGlass(palette, HomeGlassTier.CHROME, paneBackdrop, liveBlur = liveHomeBlur)
         selectionTitle.apply {
             ellipsize = TextUtils.TruncateAt.MIDDLE
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -473,7 +486,8 @@ class HomeActivity : AppCompatActivity() {
             addView(editHeader)
             addView(drag.bar)
         }, -1, 48.dp)
-        drag.backdrop = backdrop
+        drag.backdrop = paneBackdrop
+        drag.liveBlur = liveHomeBlur
         drag.canUninstall = { apps.uninstallPackage(it) != null }
         drag.onStart = { item ->
             hideIme()
@@ -522,13 +536,13 @@ class HomeActivity : AppCompatActivity() {
         val barWidth = minOf(520.dp, resources.configuration.screenWidthDp.dp - 2 * margin)
         dock.apply {
             gravity = Gravity.CENTER
-            applyGlass(palette, HomeGlassTier.CHROME, backdrop)
+            applyGlass(palette, HomeGlassTier.CHROME, paneBackdrop, liveBlur = liveHomeBlur)
             setPadding(4.dp, 0, 4.dp, 0)
             isVisible = false
         }
         home.addView(dock, barWidth, if (compact) 48.dp else 62.dp)
         val strip = row().apply {
-            applyGlass(palette, HomeGlassTier.CHROME, backdrop)
+            applyGlass(palette, HomeGlassTier.CHROME, paneBackdrop, liveBlur = liveHomeBlur)
             setPadding(4.dp, 0, 4.dp, 0)
         }
         val input = row()
@@ -623,7 +637,7 @@ class HomeActivity : AppCompatActivity() {
                     val pad = if (compact) 2.dp else 6.dp
                     setPadding(pad, pad, pad, pad)
                     addView(HomeBattery(context, palette).apply {
-                        applyGlass(palette, HomeGlassTier.CHROME, backdrop)
+                        applyGlass(palette, HomeGlassTier.CHROME, paneBackdrop, liveBlur = liveHomeBlur)
                         action("Battery", focusBorder = false) { startActivityIfAvailable(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)) }
                     })
                 }
@@ -681,7 +695,7 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun missingCell(cell: HomeCell) = label("Unavailable", 12f, fog).apply {
-        applyGlass(palette, HomeGlassTier.CHROME, backdrop)
+        applyGlass(palette, HomeGlassTier.CHROME, paneBackdrop, liveBlur = liveHomeBlur)
         action("Unavailable · ${cell.key}", focusBorder = false) { cellOptions(cell) }
     }
 
@@ -814,7 +828,8 @@ class HomeActivity : AppCompatActivity() {
                 palette,
                 HomeGlassTier.SHEET,
                 backdrop = null,
-                crossWindowBlur = liveCrossWindowBlur,
+                crossWindowBlur = liveCrossWindowBlur || livePerViewBlur,
+                liveBlur = livePerViewBlur,
             )
         } else {
             drawer.applyGlass(
@@ -822,13 +837,16 @@ class HomeActivity : AppCompatActivity() {
                 HomeGlassTier.SHEET,
                 backdrop = if (appearance.wallpaper.isNotEmpty()) sheetBackdrop else null,
                 crossWindowBlur = false,
+                liveBlur = false,
             )
         }
     }
 
     private fun updateSystemWallpaperBlur(active: Boolean) {
         if (!usingSystemWallpaper) return
-        val radius = if (active && liveCrossWindowBlur) {
+        // When per-view blur is active (Samsung One UI / Xiaomi HyperOS), the drawer blurs its own
+        // surface cleanly as it slides, so window-level FLAG_BLUR_BEHIND stays off.
+        val radius = if (active && liveCrossWindowBlur && !livePerViewBlur) {
             24.dp.coerceIn(1, HomeGlass.MAX_WINDOW_BLUR_PX)
         } else {
             0
@@ -1131,14 +1149,7 @@ class HomeActivity : AppCompatActivity() {
             val vertical = if (detail) 6.dp else 2.dp
             if (!thumbnail) setPadding(2.dp, vertical, 2.dp, vertical)
             if (large) {
-                backdrop.attach(this)
-                background = android.graphics.drawable.InsetDrawable(
-                    HomeGlassDrawable(
-                        resources.displayMetrics.density,
-                        palette.glassSpec(HomeGlassTier.CHROME, hasBackdrop = true),
-                        host = this,
-                        backdrop = backdrop,
-                    ), 5.dp)
+                applyGlass(palette, HomeGlassTier.CHROME, paneBackdrop, liveBlur = liveHomeBlur)
             }
             contentDescription = if (item.key == "desktop") item.launcherName else "${item.name}, ${caption(item)}"
         }
@@ -1174,8 +1185,15 @@ class HomeActivity : AppCompatActivity() {
             // Keep a tinted frosted glass tile on the wallpaper, in the drawer, in a drag and for custom icons.
             val flat = flatGlyph && override == null
             if (!flat) {
-                val liveBackdrop = if (!detail && !docked && !thumbnail) backdrop else null
-                icon.applyGlassSpec(palette.tintedTileSpec(glyph.second, hasBackdrop = liveBackdrop != null), liveBackdrop)
+                val onHome = !detail && !docked && !thumbnail
+                val liveBackdrop = if (onHome) paneBackdrop else null
+                val useLive = onHome && liveHomeBlur
+                icon.applyGlassSpec(
+                    palette.tintedTileSpec(glyph.second, hasBackdrop = liveBackdrop != null || useLive),
+                    liveBackdrop,
+                    liveBlur = useLive,
+                    tier = HomeGlassTier.TILE,
+                )
             }
             icon.setImageResource(glyph.first)
             icon.setColorFilter(glyph.second)
@@ -1188,8 +1206,10 @@ class HomeActivity : AppCompatActivity() {
         } else {
             icon.setImageResource(R.drawable.ic_launcher_foreground)
             if (!item.android) {
-                val liveBackdrop = if (!detail && !docked && !thumbnail) backdrop else null
-                icon.applyGlass(palette, HomeGlassTier.TILE, liveBackdrop)
+                val onHome = !detail && !docked && !thumbnail
+                val liveBackdrop = if (onHome) paneBackdrop else null
+                val useLive = onHome && liveHomeBlur
+                icon.applyGlass(palette, HomeGlassTier.TILE, liveBackdrop, liveBlur = useLive)
                 val pad = when {
                     thumbnail -> 1.dp
                     compact && placement != null && !large -> 2.dp
@@ -1254,6 +1274,13 @@ class HomeActivity : AppCompatActivity() {
                 addView(source, -1, -2)
             }, -1, 6.dp + 2 * name.lineHeight + source.lineHeight)
         } else if (appearance.labels && !docked && !thumbnail) cell.addCaption(item.name)
+        if (large) {
+            return FrameLayout(this).apply {
+                setPadding(5.dp, 5.dp, 5.dp, 5.dp)
+                contentDescription = cell.contentDescription
+                addView(cell, -1, -1)
+            }
+        }
         return cell
     }
 
@@ -1263,7 +1290,7 @@ class HomeActivity : AppCompatActivity() {
             includeFontPadding = false
             setPadding(6.dp, 2.dp, 6.dp, 2.dp)
             setShadowLayer(2f * resources.displayMetrics.density, 0f, resources.displayMetrics.density, ink)
-            applyGlass(palette, HomeGlassTier.PILL, backdrop)
+            applyGlass(palette, HomeGlassTier.PILL, paneBackdrop, liveBlur = liveHomeBlur)
         }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 4.dp })
     }
 
@@ -1518,7 +1545,7 @@ class HomeActivity : AppCompatActivity() {
         panel.addView(android.widget.ScrollView(this).apply { addView(list) },
             LinearLayout.LayoutParams(-1, -2, 1f))
         val menuGravity = if (wide) Gravity.CENTER else Gravity.BOTTOM
-        val menuBackdrop = if (HomeGlass.crossWindowBlurEnabled(this)) null else dialogBackdrop()
+        val menuBackdrop = if (HomeGlass.dialogLiveBlurEnabled(this)) null else dialogBackdrop()
         sheet.setContentView(panel)
         sheet.window?.apply {
             applyDialogGlass(this@HomeActivity, palette, menuBackdrop, gravityHint = menuGravity)
@@ -1785,7 +1812,7 @@ class HomeActivity : AppCompatActivity() {
     private fun folderTile(cell: HomeCell, catalog: Map<String, HomeItem>): View {
         val folder = checkNotNull(cell.folder)
         val face = column().apply {
-            applyGlass(palette, HomeGlassTier.CHROME, backdrop)
+            applyGlass(palette, HomeGlassTier.CHROME, paneBackdrop, liveBlur = liveHomeBlur)
             setPadding(5.dp, 5.dp, 5.dp, 5.dp)
         }
         val rows = if (folder.members.size <= 2) 1 else 2
@@ -1881,7 +1908,7 @@ class HomeActivity : AppCompatActivity() {
             content.addView(line)
         }
         box.addView(android.widget.ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(-1, -2, 1f))
-        val folderBackdrop = if (HomeGlass.crossWindowBlurEnabled(this)) null else dialogBackdrop()
+        val folderBackdrop = if (HomeGlass.dialogLiveBlurEnabled(this)) null else dialogBackdrop()
         sheet.setContentView(box)
         sheet.window?.apply {
             applyDialogGlass(this@HomeActivity, palette, folderBackdrop)
