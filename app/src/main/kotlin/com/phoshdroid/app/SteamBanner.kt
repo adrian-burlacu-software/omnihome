@@ -11,11 +11,11 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 /** A single focus target. The dark backing keeps type legible over the skyline in day mode. */
-internal fun Context.steamBanner(title: String, action: String, open: () -> Unit) = FrameLayout(this).apply {
+internal fun Context.steamBanner(title: String, action: String, colors: HomeTheme, open: () -> Unit) = FrameLayout(this).apply {
     val density = resources.displayMetrics.density
     fun dp(size: Int) = (size * density).roundToInt()
     val sky = 0xff191931.toInt()
-    val mint = 0xff96ffec.toInt()
+    val mint = colors.forDay(false).accent
     setBackgroundColor(sky)
     addView(ImageView(context).apply {
         setImageResource(R.drawable.home_arcade)
@@ -34,7 +34,7 @@ internal fun Context.steamBanner(title: String, action: String, open: () -> Unit
     addView(LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(16), dp(14), dp(12), dp(14))
-        addView(line("OMARCHY  /  LOCAL", 11, mint))
+        addView(line("OMDROID  /  GAMES", 11, mint))
         addView(line(title, if (resources.configuration.screenWidthDp >= 600) 26 else 20, 0xffffffff.toInt())
             .apply { setPadding(0, dp(3), 0, dp(12)) })
         addView(line(action, 14, sky).apply {

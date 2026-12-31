@@ -120,8 +120,10 @@ installed games in Steam's standard libraries and libraryfolders.vdf paths.
 A reserved `omdroid-steam-<id>.desktop` entry covers an installed game without a
 shortcut. On tap the helper checks the manifest again and asks Steam to run the
 numeric app ID. These entries carry no execution paths from their manifests.
-Steam Link is a separate Android streaming option. The image contains no Steam
-client or games downloaded from Steam.
+Home's Games tile and Android shortcut open the private Android library.
+The exported Home activity handles the Games action as navigation only and
+never forwards caller extras. The image contains no Steam client or games
+downloaded from Steam.
 
 The Desktop tile and eligible installed Steam games can open X11 from the drawer.
 The Powder Toy, older Steam shortcuts, the explicit Desktop option and the full

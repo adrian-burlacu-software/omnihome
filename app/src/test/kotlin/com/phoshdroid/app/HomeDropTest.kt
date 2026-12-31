@@ -114,7 +114,7 @@ class HomeDropTest {
 
     @Test fun `search commands files and synthetic entries cannot become app pins or folder members`() {
         for (bad in listOf("@command/options", "@file/1", "@steam/portal", "@widget/8",
-            HomeLayout.CLOCK, "@folder/id", HomeGames.link.key, "", "bad\nname")) {
+            HomeLayout.CLOCK, "@folder/id", HomeGames.RETIRED_STREAM, "", "bad\nname")) {
             assertNull(initial.dropApp(bad, spot.copy(key = bad), false), bad)
             assertNull(initial.dropApp(bad, initial[linux]!!, true), bad)
             assertNull(initial.dropDock(bad, 0), bad)

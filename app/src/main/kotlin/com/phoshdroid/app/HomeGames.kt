@@ -1,11 +1,6 @@
 package com.phoshdroid.app
 
-import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.view.View
 import java.io.File
-import kotlin.random.Random
 import org.json.JSONObject
 
 /** The renderer is an enumerated choice, never a command or an argument from the registry. */
@@ -21,14 +16,20 @@ internal enum class GameRenderer(val title: String, val id: String, val argument
 }
 
 internal object HomeGames {
-    const val LINK_PACKAGE = "com.valvesoftware.steamlink"
-    const val LINK_URL = "https://play.google.com/store/apps/details?id=$LINK_PACKAGE"
+    // Retired pseudo-app. Preserve old backups but never allow the stale key to be dragged.
+    const val RETIRED_STREAM = "steam-link"
+
     val powder = HomeItem("app/${GameRenderer.AUTO.id}", "The Powder Toy", "Steam build", game = true)
     const val STEAM_CLIENT_ID = "steam-arm64"
     val client = HomeItem("app/$STEAM_CLIENT_ID", "Steam Client", "Omarchy", game = true)
-    val library = HomeItem("steam-shelf", "Steam Library", "Omarchy", game = true)
-    val store = HomeItem("steam-store", "Steam Store", "Browse", game = true)
-    val link = HomeItem("steam-link", "Steam Link", "Stream PC", game = true)
+    val library = HomeItem("steam-shelf", "Steam Library", "Android", game = true)
+    val store = HomeItem("steam-store", "Steam Store", "Android", game = true)
+
+    // Installed Android apps remain ordinary launcher entries. Streaming is not a local game.
+    fun androidGame(packageName: String, game: Boolean) = game && packageName != "com.valvesoftware.steamlink"
+
+    fun otherGame(item: HomeItem) = item.game && item.steamId == null && item.route in
+        setOf(HomeRoute.ANDROID, HomeRoute.WINDOW, HomeRoute.POWDER, HomeRoute.CONFIRM_DESKTOP)
 
     // Only fixed strings reach the Android interface. Guest-provided diagnostics remain in Linux.
     fun status(files: File): String? = runCatching {
@@ -48,27 +49,4 @@ internal object HomeGames {
             else -> null
         }
     }.getOrNull()
-}
-
-/** Decorative sand grains drawn in the active theme. Layout is stable across repaints. */
-internal class SandArt(context: Context, private val theme: HomeTheme) : View(context) {
-    private val paint = Paint()
-    private val grains = listOf(theme.yellow, theme.orange, theme.purple, theme.foreground, theme.accent)
-
-    override fun onDraw(canvas: Canvas) {
-        val rng = Random(1148350)
-        val unit = height / 46f
-        for (x in 0..64) {
-            val distance = kotlin.math.abs(x - 21)
-            val level = (26 - distance * 0.72f + rng.nextInt(3)).toInt()
-            for (y in 0..45) {
-                if (y > level && (distance > rng.nextInt(1, 7) || !rng.nextBoolean())) continue
-                paint.color = grains[(rng.nextInt(3) + y / 7) % grains.size]
-                paint.alpha = if (y > level) 185 else rng.nextInt(130, 256)
-                val left = width - (x + 1) * unit
-                val bottom = height - y * unit
-                canvas.drawRect(left, bottom - unit, left + unit, bottom, paint)
-            }
-        }
-    }
 }

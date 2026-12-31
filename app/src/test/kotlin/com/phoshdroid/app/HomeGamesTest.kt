@@ -35,14 +35,21 @@ class HomeGamesTest {
         assertEquals(GameRenderer.AUTO, GameRenderer.saved(null))
     }
 
-    @Test fun `local and streamed games use different routes on every shelf`() {
-        val entries = listOf(HomeGames.link, HomeGames.powder, HomeLibrary.vectorRun)
-        assertEquals(HomeGames.link, HomeLibrary.filter(entries, Shelf.GAMES, "Steam").first())
-        assertEquals(listOf(HomeGames.powder), HomeLibrary.filter(entries, Shelf.LINUX, "steam"))
-        assertEquals(listOf(HomeGames.link), HomeLibrary.filter(entries, Shelf.ALL, "stream"))
+    @Test fun `Games uses Android and leaves local apps accessible without a streaming shortcut`() {
+        val games = HomeLibrary.dock.last()
+        assertEquals(HomeRoute.GAMES, games.route)
+        assertTrue(games in HomeLibrary.filter(listOf(games), Shelf.PHONE, "games"))
+        assertFalse(games in HomeLibrary.filter(listOf(games), Shelf.LINUX, "games"))
+        assertFalse(HomeGames.androidGame("com.valvesoftware.steamlink", true))
+        assertTrue(HomeGames.androidGame("com.android.example", true))
+        assertFalse(HomeGames.androidGame("com.android.example", false))
+        val android = HomeItem("android/0/arcade", "Arcade", "Android", game = true)
+        val steam = HomeItem("app/title.desktop", "Local", "Steam", game = true, steam = true, steamId = "5")
+        val entries = listOf(games, HomeGames.client, HomeGames.library, HomeGames.store, HomeGames.powder,
+            HomeLibrary.vectorRun, android, steam)
+        assertEquals(listOf(HomeGames.powder, HomeLibrary.vectorRun, android), entries.filter(HomeGames::otherGame))
+        assertTrue(HomeLibrary.filter(entries, Shelf.ALL, "stream").isEmpty())
         assertEquals(HomeRoute.POWDER, HomeLibrary.pinned(entries, listOf(HomeGames.powder.key)).single().route)
-        assertEquals(HomeRoute.STREAM, HomeGames.link.route)
-        assertTrue(HomeLibrary.filter(entries, Shelf.PHONE, "").isEmpty())
     }
 
     @Test fun `game report reads are bounded and never follow symlinks`(@TempDir dir: Path) {

@@ -1,49 +1,48 @@
 # Steam in Omdroid Home
 
-## Home Preview 11.16
+## Home Preview 11.20
 
-**Games → Steam Library** opens the native Android library. Long-press the
-banner and choose **Pin to Home** for a one-tap shortcut. Installed Steam
-games can be pinned individually. **Games → Downloads** opens the queue
-filter directly. Steam Store, Steam Link, The Powder Toy and Controller
-are separate actions.
+**Games** in the dock, drawer or Android shortcut opens **Library** directly.
+The gamepad icon opens **Controller**. The sliders open the **Games menu**.
+Use **Other games** there for Android games, The Powder Toy, Vector Run and
+older local shortcuts. **Advanced** contains the Linux game library, Steam
+Big Picture and Steam's own download manager.
 
-1. Choose **Connect Steam** on a new installation. Omdroid starts Omarchy
-   on the device and opens Valve’s ARM64 Linux client. Sign in only inside
-   Steam, approve any Steam Guard prompt and let the Library load. If Steam
-   is already set up, **Full library** opens the same client. There is no
-   second Android sign-in or requirement to install Valve’s mobile app.
-2. Return to Home and open Steam Library. With Desktop running, the screen
-   refreshes automatically. Search here is local. **Installed** lists
-   complete installs and their reported disk size. **Downloads** separates
-   Steam’s saved checkpoints from current activity. **All** includes cached
-   titles for the last identifiable Steam profile. Cover images come from
-   Steam’s local cache. A missing cover leaves the game icon in place.
-   Closing Desktop stops the downloads. The last snapshot can remain
-   visible until the next desktop session.
-3. Tap **Install** on a cached game while Steam is running and synced.
-   Choose **Install** in Android to request an immediate download into
-   Steam’s default library. **Review in Steam** lets you see the size and
-   choose a destination first. With Steam closed, tap **Start Steam** on
-   a cached game. Android waits for the client and asks for confirmation
-   again before requesting a download. Store-only games open in Steam.
-4. **Pause all** and **Resume all** request changes to the whole queue
-   without switching apps. For one title or to change the order, use
-   **Open Downloads**. A request can reach Steam and still have no effect.
-   Open the queue if nothing changes. Steam handles licences, account
-   prompts, purchases and any additional confirmation.
-5. **Play** opens a complete install in its own Android task.
-   **Graphics** adjusts Apex SR 2 and the next launch’s DXVK settings. **Manage** shows recovery actions,
-   settings before a first install and the **Open in Desktop** alternative
-   for installed games. **Dismiss local request** only clears the waiting
-   indicator.
+- **Library** puts installed games first. Search stays on this device.
+  Tap **Installed** to filter, **All** to clear the filter, or **Sync** to
+  refresh. Tapping **Play** or **Resume** opens a separate game window.
+  **Manage** contains graphics, compatibility and explicit desktop actions.
+- **Store** browses public Steam listings on Android. No account or running
+  desktop is needed. Select a game for details or save it on this device.
+  **View on Steam** opens the official listing for purchases.
+- **Downloads** always shows the whole visible queue, even while a library
+  search or filter is active. It distinguishes saved progress from current
+  activity. **Pause all** and **Resume all** control the whole queue. Choose
+  **Manage queue in Steam** for a single game or to change the order.
 
-Once Steam is installed, **Games → Downloads → Start Steam** can start
-Desktop in the background and return to Android. Existing downloads may
-resume. **Stop waiting** dismisses the pending request. Steam may continue
-running. The queue buttons appear when the client and a web helper are
-running. Use **Full library** for sign-in. These checks do not confirm
-authentication, a visible window or progress on a transfer.
+### Sign in and download
+
+1. On a new installation choose **Connect Steam**. Omdroid opens Valve's
+   ARM64 Steam client in Omarchy. Sign in there, approve Steam Guard privately
+   and let the library load. Come back to **Games**. For later sign-ins, use
+   **Games menu → Sign in or view full Steam library**.
+2. For a game in the current Steam profile cache, choose **Download** in
+   Library or on its Store page. If Steam is closed, **Start Steam** starts
+   the managed client in the background. Existing downloads may resume.
+   Home checks the current profile, game and queue before prompting again.
+3. Confirm **Download** in Android to request an immediate install to Steam's
+   default library. **Review in Steam** lets you check size and destination.
+   After a successful request Home opens Downloads. Only Steam's transfer
+   records confirm that a download started. Steam may need another prompt.
+   **Dismiss local request** only clears Home's waiting indicator.
+
+Browsing and viewing the last library snapshot run on Android. Steam's Linux
+client still handles sign-in, licences and file transfers. Closing Desktop
+stops those downloads. **Connect** in Downloads can restart the background
+client. **Stop waiting** cancels the wait and leaves any started processes
+running. For games missing from the snapshot, use **Review install in Steam**
+on the Store page or open the full library in Steam. The Android UI never
+treats a public listing or cover as proof of ownership.
 
 The experimental queue controls and default-library install use fixed
 [Steam client commands](https://gist.github.com/Ne3tCode/afeb2e53171069d4a64329b64a637a94).
@@ -66,7 +65,7 @@ after 90 seconds without a fresh event. Steam’s FEX translation tool is
 excluded from game cards. These changes do not install an x86 Linux system
 for FEX or enable game execution on their own.
 
-**Full library** in the Steam client is authoritative. Android can only
+Steam’s full library is authoritative. Android can only
 name profile titles for which Steam has written usable game metadata and
 at least one of a per-user cache entry, positive play history or a user tag. Cached titles can be missing or stale and
 do not prove ownership. Shared installations and transfers are device-wide.
@@ -106,10 +105,10 @@ these hints. Other early failures may still have no status.
 
 If Steam is frozen, save your other desktop work. Try exiting Steam normally.
 **Close Desktop** in the Omdroid notification also stops every other Linux
-app and download. From **Games → Steam Library → Manage**, open **Properties
+app and download. From **Games → Library → Manage**, open **Properties
 in Steam** and check **Compatibility**. If Steam chose standard Proton for
 a Windows game, try a tool explicitly labelled ARM64. If Properties does
-not open, use **Full library** and the game’s own Properties menu. Return
+not open, use **Sign in or view full Steam library** and the game’s own Properties menu. Return
 to Android to retry after choosing the tool. Steam requires a signed-in client to install the game.
 
 ## Playing in a game window
@@ -225,12 +224,12 @@ and simulated compositor responses. A real Steam game is a separate test.
 
 ## Steam Client on this device
 
-In Home, select **Games → Steam Library → Connect Steam**.
-For Big Picture use **Steam Big Picture…** in Tools.
+In Home, select **Games → Connect Steam**.
+For Big Picture use **Games menu → Advanced → Steam Big Picture**.
 You can also pin **Steam Client** from All apps or use the button in Desktop’s
 Games library. Confirm **Open in Desktop** for Big Picture. This starts Omarchy and
-runs Valve’s ARM64 Linux desktop client locally. The public Store, Steam Link
-and the standalone Powder Toy launcher are independent.
+runs Valve’s ARM64 Linux desktop client locally. The public Store and
+the standalone Powder Toy launcher work independently.
 
 Use Wi-Fi and leave at least 4 GB free in addition to the desktop and your games.
 First setup downloads roughly 500–600 MB, including a 123 MB installer package.
@@ -310,8 +309,8 @@ game menu, then press Back to return.
 
 ## Optional ARM64 tool for Windows games
 
-1. Let Steam Client finish updating. Choose **Games → Steam Library → Manage →
-   Set up GE-Proton ARM64** and review the size before confirming. With
+1. Let Steam Client finish updating. Choose **Games → Library → Manage →
+   Windows compatibility → Set up GE-Proton ARM64** and review the size before confirming. With
    Desktop already running you can stay on Android and watch setup status.
    The same option is available in the Linux game library.
    This downloads the [GE-Proton11-20 AArch64 release](https://github.com/GloriousEggroll/proton-ge-custom/releases/tag/GE-Proton11-20)
@@ -341,7 +340,7 @@ manifest, shortcut and process launch checks using a disposable tool fixture.
 
 ## Browse
 
-- **Store** lists Steam deals, top sellers, new releases and upcoming titles. Scroll the category row for more filters. **Linux** filters the current results using Steam's platform metadata.
+- **Store** lists Steam deals, top sellers, new releases and upcoming titles. **Games menu → Show Linux games only** filters the current results using Steam's platform metadata.
 - Enter a title and tap the magnifying glass or press Enter. **All results** opens the complete search on Steam. Steam returns a limited selection of apps to the native search. Packages and bundles are excluded because their identifiers belong to different catalogues.
 - From Home, type `>steam portal` and activate the result. The Games shelf also offers a search row below local matches. Home does not send keystrokes, installed titles or local file search results to Steam.
 - Tap an entry to see its description, developer, release date, platform and controller information when available. On wide displays the listing stays beside the results. Ctrl+K focuses Store search. Back and Escape dismiss the detail view.
@@ -349,11 +348,9 @@ manifest, shortcut and process launch checks using a disposable tool fixture.
 
 ## Account and play
 
-**Account** offers the client and links to Steam's own account page, games, wishlist, cart and store. **View on Steam** opens a game page. The web options use HTTPS. Sign-in, Steam Guard, purchases, downloads and account changes stay with Steam. Omdroid does not ask for credentials, collect tokens or hold a Steam Web API key. Prices in Home use the device locale's country code, falling back to US when unavailable. Steam's final price and availability can differ. The public listing does not include personal account preferences or ownership.
+**Games menu → Steam account & purchases** links to Steam's own account page, games, wishlist, cart and store. **View on Steam** opens a game page. The web options use HTTPS. Sign-in, Steam Guard, purchases, downloads and account changes stay with Steam. Omdroid does not ask for credentials, collect tokens or hold a Steam Web API key. Prices in Home use the device locale's country code, falling back to US when unavailable. Steam's final price and availability can differ. The public listing does not include personal account preferences or ownership.
 
 **Library** combines local installs, transfers and the last profile’s cached game list. The Powder Toy uses the [existing reviewed Linux build and renderer selector](steam-play.md). It can run in its own game window and downloads dependencies on first use. Linux Steam shortcuts and installed games come from the guest catalogue published by Desktop. Open Steam and return to the library for a fresh scan. A working guest Steam client and the correct licence are required for client-managed games. Home rechecks the local catalogue on selection. Managed games offer direct Play and a separate Desktop option. A Linux label on Steam alone cannot enable a local launch.
-
-**Steam Link** launches Valve's Android app, or offers its Google Play listing if missing. Pair with a PC running Steam and select the game there. Steam Link is independent of the local client and needs a paired PC.
 
 ## Implementation
 

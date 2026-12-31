@@ -133,7 +133,7 @@ class SteamStoreTest {
         val game = HomeItem("app/omdroid-steam-620.desktop", "Alias", "Steam", game = true, steam = true)
         val android = game.copy(key = "android/0/620", name = title.name)
         val unknown = game.copy(key = "app/../foo.desktop")
-        val items = listOf(unknown, android, HomeGames.store, HomeGames.link, HomeLibrary.vectorRun, HomeGames.powder, game)
+        val items = listOf(unknown, android, HomeGames.store, HomeGames.library, HomeLibrary.vectorRun, HomeGames.powder, game)
         assertEquals(listOf(HomeGames.powder, game), SteamStore.local(items))
         assertEquals(game.key, title.localKey)
         assertEquals(HomeRoute.CONFIRM_DESKTOP, game.route)

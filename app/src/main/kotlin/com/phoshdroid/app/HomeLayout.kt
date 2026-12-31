@@ -94,7 +94,7 @@ internal data class HomeLayout(
     /** A drawer drop moves the existing pin, even from a folder or the dock. Never
      * search for another free spot or change the original layout on a rejected drop. */
     fun dropApp(source: String, to: HomeCell, group: Boolean): HomeLayout? {
-        if (!homeKey(source) || source == HomeGames.link.key) return null
+        if (!homeKey(source) || source == HomeGames.RETIRED_STREAM) return null
         val old = get(source)
         if (!group) {
             if (to.key != source || to.folder != null || !to.valid(columns, rows) || to.page > pages) return null
@@ -140,7 +140,7 @@ internal data class HomeLayout(
         if (dockVisible) placeDock(key, slot) else null
 
     private fun placeDock(key: String, slot: Int): HomeLayout? {
-        if (!homeKey(key) || key == HomeGames.link.key) return null
+        if (!homeKey(key) || key == HomeGames.RETIRED_STREAM) return null
         val keys = (dock - key).toMutableList()
         if (keys.size >= MAX_DOCK || slot !in 0..keys.size) return null
         keys.add(slot, key)

@@ -68,8 +68,6 @@ internal fun steamBytes(value: Long): String = when {
     else -> "$value B"
 }
 
-internal enum class LibraryFilter(val label: String) { ALL("All"), READY("Installed"), QUEUE("Downloads") }
-
 internal data class LibraryGame(
     val id: String, val name: String, val installed: HomeItem? = null, val transfer: SteamDownload? = null,
     val setup: SteamSetup? = null,

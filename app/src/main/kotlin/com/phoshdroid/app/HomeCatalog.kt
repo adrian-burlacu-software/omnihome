@@ -67,7 +67,7 @@ internal class HomeCatalog(private val app: Context) {
                     val name = activity.label.toString().replace(Regex("\\s+"), " ").take(90)
                     val info = activity.applicationInfo
                     HomeItem(key, name, if (activity.user == Process.myUserHandle()) "Android" else "Profile",
-                        info.category == ApplicationInfo.CATEGORY_GAME || info.packageName == HomeGames.LINK_PACKAGE)
+                        HomeGames.androidGame(info.packageName, info.category == ApplicationInfo.CATEGORY_GAME))
                 }.getOrNull()
             }.sortedBy { it.name.lowercase() }
         }
@@ -80,9 +80,7 @@ internal class HomeCatalog(private val app: Context) {
             previous = live
             cache.evictAll()
         }
-        val stream = if (phone.any { it.key.contains("/${HomeGames.LINK_PACKAGE}/") }) emptyList()
-            else listOf(HomeGames.link)
-        return HomeLibrary.dock + HomeLibrary.vectorRun + HomeGames.powder + HomeGames.library + HomeGames.store + HomeGames.client + stream + phone + entries
+        return HomeLibrary.dock + HomeLibrary.vectorRun + HomeGames.powder + HomeGames.library + HomeGames.store + HomeGames.client + phone + entries
     }
 
     private fun parse(raw: String): List<HomeItem> {

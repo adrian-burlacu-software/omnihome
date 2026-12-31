@@ -16,7 +16,7 @@ import androidx.core.content.ContextCompat
 import kotlin.math.roundToInt
 
 /** Sized by the allocated rows and columns, including on the narrow cover display. */
-internal class HomeTime(context: Context, clock: HomeClock, cell: HomeCell, textColor: Int) : LinearLayout(context) {
+internal class HomeTime(context: Context, clock: HomeClock, cell: HomeCell, theme: HomeTheme) : LinearLayout(context) {
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER
@@ -26,7 +26,9 @@ internal class HomeTime(context: Context, clock: HomeClock, cell: HomeCell, text
         fun text(format: String, maxSize: Int) = TextClock(context).apply {
             format12Hour = format
             format24Hour = format
-            setTextColor(textColor)
+            setTextColor(theme.foreground)
+            // A matching halo keeps the clock legible on a bright patch of wallpaper in either mode.
+            setShadowLayer(3 * density, 0f, density, theme.background)
             typeface = resources.getFont(R.font.jetbrains_mono_regular)
             gravity = Gravity.CENTER
             includeFontPadding = false

@@ -104,7 +104,6 @@ class HomeActivity : AppCompatActivity() {
     private var adding = false
     private val addHint by lazy { label("", 14f, mint) }
     private val search by lazy { EditText(this) }
-    private val arcade by lazy { column() }
     private val tabs by lazy { row() }
     private val grid by lazy { GridView(this) }
     private val empty by lazy { label("No matches", 16f, fog) }
@@ -206,6 +205,7 @@ class HomeActivity : AppCompatActivity() {
         }
         savedInstanceState?.getBundle("homeOptions")?.let(::showOptions)
         launchers.registerCallback(changes)
+        if (savedInstanceState == null) openGamesShortcut(intent)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 HomeBadges.packages.collect { keys ->
@@ -243,6 +243,14 @@ class HomeActivity : AppCompatActivity() {
         dialog?.dismiss()
         workspace.select(null)
         closeDrawer()
+        openGamesShortcut(intent)
+    }
+
+    private fun openGamesShortcut(request: Intent) {
+        // Treat external intents as navigation only. Never forward extras to Steam.
+        if (request.action == WorkspaceRouting.GAMES && !hidden("games")) {
+            open(HomeLibrary.dock.first { it.route == HomeRoute.GAMES })
+        }
     }
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -352,16 +360,32 @@ class HomeActivity : AppCompatActivity() {
         home.gravity = Gravity.CENTER_HORIZONTAL
         home.setOnLongClickListener { pageOptions(); true }
         header.background = homeBox(ink, mint)
-        header.setPadding(6.dp, 0, 1.dp, 0)
-        header.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_launcher_foreground)
-            setColorFilter(mint)
-        }, 40.dp, 40.dp)
-        header.addView(label("OMDROID", 13f).apply {
-            typeface = bold
-            letterSpacing = 0.16f
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        }, flex())
+        header.addView(row().apply {
+            action("Home commands") { perform("commands") }
+            tooltipText = "Commands  ·  Ctrl + /"
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_launcher_foreground)
+                setColorFilter(mint)
+            }, 48.dp, 48.dp)
+            if (wide) addView(label("OMDROID", 13f).apply {
+                typeface = bold
+                letterSpacing = 0.14f
+                setPadding(0, 0, 14.dp, 0)
+            })
+        })
+        header.addView(View(this).apply { setBackgroundColor(palette.rule) }, 1.dp, 22.dp)
+        // Keep full-size page buttons even on a narrow cover with all nine pages.
+        header.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            pages.gravity = Gravity.CENTER
+            addView(pages, -2, -1)
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                val tab = pages.getChildAt(workspace.page) ?: return@addOnLayoutChangeListener
+                val maxScroll = (pages.width - width).coerceAtLeast(0)
+                scrollTo(((tab.left + tab.right - width) / 2).coerceIn(0, maxScroll), 0)
+            }
+        }, LinearLayout.LayoutParams(0, -1, 1f))
         header.addView(label("+", 28f, mint).apply {
             action("Add to Home", ::pageOptions)
         }, 48.dp, 48.dp)
@@ -435,35 +459,34 @@ class HomeActivity : AppCompatActivity() {
         val barWidth = minOf(520.dp, resources.configuration.screenWidthDp.dp - 2 * margin)
         dock.apply {
             gravity = Gravity.CENTER
-            background = homeBox(ink, mint)
+            background = homeBox(ink, palette.rule)
             setPadding(4.dp, 0, 4.dp, 0)
             isVisible = false
         }
-        home.addView(dock, barWidth, if (compact) 48.dp else 66.dp)
-        pages.gravity = Gravity.CENTER
-        home.addView(pages, -1, if (compact) 24.dp else 38.dp)
+        home.addView(dock, barWidth, if (compact) 48.dp else 62.dp)
         val strip = row().apply {
             background = homeBox(ink, mint)
             setPadding(4.dp, 0, 4.dp, 0)
         }
         val input = row()
         input.addView(ImageView(this).apply { setImageResource(R.drawable.home_search); setColorFilter(mint); scaleType = ImageView.ScaleType.CENTER }, 48.dp, 48.dp)
-        input.addView(label("Apps, files and commands", 14f).apply {
+        input.addView(label(if (resources.configuration.screenWidthDp < 360) "Search Home" else "Apps, files and commands", 14f).apply {
             typeface = mono
-            fitSearchHint()
+            fitControlLabel()
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
         }, flex())
         input.action("Apps, files and commands") { openDrawer(keyboard = true) }
+        input.tooltipText = "Search Home  ·  Ctrl + K"
         strip.addView(input, LinearLayout.LayoutParams(0, -1, 1f))
         strip.addView(View(this).apply { setBackgroundColor(palette.rule) }, 1.dp, 22.dp)
         strip.addView(iconButton(R.drawable.home_drawer, "All apps") { openDrawer() }, 50.dp, 48.dp)
-        home.addView(strip, LinearLayout.LayoutParams(barWidth, if (compact) 48.dp else 56.dp).apply {
-            topMargin = if (compact) 2.dp else 4.dp
+        home.addView(strip, LinearLayout.LayoutParams(barWidth, if (compact) 48.dp else 52.dp).apply {
+            topMargin = if (compact) 4.dp else 8.dp
         })
     }
 
-    private fun TextView.fitSearchHint() {
-        // Only the hint scales. Typed queries keep their full size and scroll with the caret.
+    private fun TextView.fitControlLabel() {
+        // Only static labels scale. Typed queries keep their full size and scroll with the caret.
         maxLines = 1
         setHorizontallyScrolling(false)
         androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
@@ -471,21 +494,27 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun pageNumbers(index: Int) {
-        pages.removeAllViews()
         val count = maxOf(workspace.model.pages, index + 1)
-        val span = minOf(36.dp, (resources.configuration.screenWidthDp.dp - 2 * margin) / count)
+        if (pages.childCount != count) {
+            pages.removeAllViews()
+            for (i in 0 until count) {
+                pages.addView(label((i + 1).toString(), 14f).apply {
+                    typeface = bold
+                    includeFontPadding = false
+                    action("Page ${i + 1} of $count") { workspace.showPage(i) }
+                }, 48.dp, 48.dp)
+            }
+        }
         for (i in 0 until count) {
             val active = i == index
-            val tab = FrameLayout(this).apply {
-                action("Page ${i + 1} of $count") { workspace.showPage(i) }
+            (pages.getChildAt(i) as TextView).apply {
                 isSelected = active
-                addView(label((i + 1).toString(), 13f, if (active) ink else fog).apply {
-                    typeface = bold
-                    background = homeBox(if (active) mint else ink)
-                }, FrameLayout.LayoutParams(minOf(span - 2.dp, 26.dp), if (compact) 20.dp else 24.dp, Gravity.CENTER))
+                setTextColor(if (active) ink else fog)
+                background = if (active) android.graphics.drawable.InsetDrawable(homeBox(mint), 8.dp) else null
             }
-            pages.addView(tab, span, -1)
         }
+        // Recenter after layout for a swipe, Ctrl + left/right, or a new page.
+        pages.requestLayout()
     }
 
     private fun defaultPins() = HomeLibrary.pinned(items, null).map { it.key }
@@ -510,7 +539,7 @@ class HomeActivity : AppCompatActivity() {
         dock.isVisible = state.dockVisible && state.dock.isNotEmpty()
         if (dock.isVisible) for (key in state.dock) {
             val item = catalog[key]
-            val view = item?.let { tile(it, false, docked = true) } ?: label("?", 20f)
+            val view = item?.let { tile(it, false, docked = true, flatGlyph = true) } ?: label("?", 20f)
             view.action("${item?.name ?: "Unavailable"}, dock") {
                 if (item != null) open(item) else controls.dockOptions(key)
             }
@@ -524,7 +553,7 @@ class HomeActivity : AppCompatActivity() {
             val item = catalog[cell.key]
             val id = cell.widgetId
             when {
-                cell.key == HomeLayout.CLOCK -> HomeTime(this, appearance.clock, cell, fog).apply {
+                cell.key == HomeLayout.CLOCK -> HomeTime(this, appearance.clock, cell, palette).apply {
                     action("Clock and date") { startActivityIfAvailable(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)) }
                 }
                 cell.key == HomeLayout.BATTERY -> FrameLayout(this).apply {
@@ -728,15 +757,24 @@ class HomeActivity : AppCompatActivity() {
         drawer.background = homeBox(ink, mint)
         val input = row().apply { background = homeBox(palette.panel, palette.rule) }
         input.addView(iconButton(R.drawable.home_back, "Back to Home", ::closeDrawer))
+        val shortcut = iconButton(R.drawable.home_terminal, "Home commands") {
+            if (search.text.isEmpty()) perform("commands") else search.text.clear()
+        }.apply { setColorFilter(mint) }
         search.apply {
             background = null
-            hint = "Apps, files and commands"
+            hint = if (resources.configuration.screenWidthDp < 360) "Search Home" else "Apps, files and commands"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             homeField(palette)
             textSize = if (resources.configuration.screenWidthDp < 365) 12f else 14f
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
-            doAfterTextChanged { filter() }
+            doAfterTextChanged {
+                val blank = it.isNullOrEmpty()
+                shortcut.isVisible = !adding || !blank
+                shortcut.setImageResource(if (blank) R.drawable.home_terminal else R.drawable.home_close)
+                shortcut.contentDescription = if (blank) "Home commands" else "Clear search"
+                filter()
+            }
             setOnFocusChangeListener { _, focused ->
                 input.background = homeBox(palette.panel, if (focused) mint else palette.rule)
                 filter()
@@ -760,23 +798,45 @@ class HomeActivity : AppCompatActivity() {
             }
         }
         input.addView(search, LinearLayout.LayoutParams(0, -1, 1f))
-        input.addView(iconButton(R.drawable.home_close, "Clear search") { search.text.clear() })
-        drawer.addView(input, -1, 54.dp)
+        input.addView(shortcut)
+        drawer.addView(input, -1, 52.dp)
         Shelf.entries.forEach { category ->
-            val tab = label(category.title, 13f).apply { typeface = bold }
+            val tab = label(category.title, 13f).apply {
+                typeface = bold
+                fitControlLabel()
+            }
             tab.action(category.title) {
+                if (category == Shelf.GAMES && !adding && !hidden(HomeGames.library.key) && !hidden("games")) {
+                    hideIme()
+                    steamLibrary()
+                    return@action
+                }
                 shelf = category
                 if (search.text.isBlank()) { search.clearFocus(); hideIme() }
                 filter()
             }
-            tabs.addView(tab, LinearLayout.LayoutParams(0, 48.dp, 1f).apply {
+            tabs.addView(tab, LinearLayout.LayoutParams(0, HomeDrawerSpace.TAB_HEIGHT.dp, 1f).apply {
                 if (category != Shelf.ALL) marginStart = 3.dp
             })
         }
-        drawer.addView(tabs, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10.dp; bottomMargin = 14.dp })
-        drawer.addView(addHint, -1, 38.dp)
-        buildArcade()
-        drawer.addView(arcade, -1, -2)
+        drawer.addView(tabs, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = HomeDrawerSpace.TAB_GAP.dp
+            bottomMargin = HomeDrawerSpace.TAB_GAP.dp
+        })
+        drawer.addView(addHint, -1, HomeDrawerSpace.HINT_HEIGHT.dp)
+        // Measure after system insets. A landscape keyboard can leave less room
+        // than screenHeightDp suggests. Keep a result tappable as the IME moves.
+        drawer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            // Changing visibility during layout can leave the old space reserved.
+            drawer.post {
+                if (!drawer.isVisible) return@post
+                val available = drawer.height - drawer.paddingTop - drawer.paddingBottom - input.height
+                val space = HomeDrawerSpace((available / resources.displayMetrics.density).roundToInt(), adding)
+                tabs.isVisible = space.tabs
+                addHint.isVisible = space.hint
+                shortcut.isVisible = !adding || search.text.isNotEmpty()
+            }
+        }
         grid.apply {
             numColumns = appearance.density.columns(resources.configuration.screenWidthDp)
             verticalSpacing = 8.dp
@@ -791,110 +851,13 @@ class HomeActivity : AppCompatActivity() {
                 }
             })
         }
-        drawer.addView(empty, -1, 80.dp)
+        drawer.addView(empty, fill())
         grid.emptyView = empty
         drawer.addView(grid, fill())
     }
 
     private val gameStatus by lazy { label("", 14f, fog) }
     private fun renderer() = GameRenderer.saved(settings.getString(GameRenderer.PREFERENCE, null))
-
-    private fun buildArcade() {
-        arcade.visibility = View.GONE
-        if (!hidden(HomeGames.library.key)) {
-            val banner = steamBanner("Steam Library", "My games", ::steamLibrary)
-            banner.contentDescription = "Steam Library"
-            banner.setOnLongClickListener { holdDrawerItem(HomeGames.library); true }
-            arcade.addView(banner, -1, if (wide) 166.dp else 140.dp)
-        } else {
-            powderCard()
-        }
-        buildArcadeButtons()
-    }
-
-    private fun powderCard() {
-        val card = FrameLayout(this).apply {
-            background = homeBox(palette.panel, palette.rule)
-            clipToOutline = true
-            action("Play The Powder Toy") { open(HomeGames.powder) }
-            setOnLongClickListener { holdDrawerItem(HomeGames.powder); true }
-        }
-        card.addView(SandArt(this, palette), FrameLayout.LayoutParams(-1, -1).apply {
-            marginStart = if (wide) 340.dp else 220.dp
-            marginEnd = 1.dp
-            bottomMargin = 1.dp
-        })
-        val info = column().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(18.dp, 0, 4.dp, 0)
-        }
-        info.addView(label("LOCAL   /   STEAM BUILD", 11f, mint).apply {
-            gravity = Gravity.START
-            typeface = bold
-        })
-        info.addView(label(HomeGames.powder.name, if (wide) 32f else 25f).apply {
-            gravity = Gravity.START
-            typeface = bold
-        })
-        info.addView(gameStatus.apply { gravity = Gravity.START })
-        info.addView(label("Play", 15f, ink).apply { background = homeBox(mint) },
-            LinearLayout.LayoutParams(96.dp, 40.dp).apply { topMargin = 12.dp })
-        card.addView(info)
-        arcade.addView(card, -1, if (wide) 186.dp else 162.dp)
-    }
-
-    private fun buildArcadeButtons() {
-        var bar = row()
-        val split = resources.configuration.screenWidthDp < 460
-        fun button(title: String, description: String, launch: () -> Unit) {
-            val button = label(title, if (resources.configuration.screenWidthDp < 390) 12f else 14f, fog)
-            button.action(description, launch)
-            button.background = homeBox(palette.panel, palette.rule)
-            bar.addView(button, LinearLayout.LayoutParams(0, 50.dp, 1f).apply {
-                marginEnd = 3.dp
-                marginStart = 3.dp
-            })
-        }
-        if (!hidden(HomeGames.store.key)) {
-            button("Steam Store", "Steam Store") { open(HomeGames.store) }
-            bar.getChildAt(0).apply {
-                background = homeBox(palette.panel, mint)
-                setOnLongClickListener { holdDrawerItem(HomeGames.store); true }
-            }
-        }
-        button("Steam Link", "Stream from a PC with Steam Link", ::streamGames)
-        if (split && bar.childCount == 2) {
-            arcade.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10.dp })
-            bar = row()
-        }
-        if (hidden(HomeGames.library.key)) {
-            button("Library", "Open Linux game library in Desktop", ::confirmLibrary)
-        } else {
-            button("Downloads", "Steam downloads") {
-                steam.launch(Intent(this, SteamActivity::class.java)
-                    .putExtra(SteamActivity.LIBRARY, true).putExtra(SteamActivity.DOWNLOADS, true))
-            }
-        }
-        button("Controller", "Controller settings") { target(WorkspaceActivity::class.java) }
-        arcade.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12.dp; bottomMargin = 12.dp })
-        gameStatus.text = "Game window  ·  ${renderer().title}"
-    }
-
-    private fun streamGames() {
-        val link = packageManager.getLaunchIntentForPackage(HomeGames.LINK_PACKAGE)
-        if (link != null) {
-            runCatching { startActivity(link) }.onFailure { note("Steam Link could not start.") }
-            return
-        }
-        dialog?.dismiss()
-        dialog = AlertDialog.Builder(this)
-            .setMessage("Use Valve’s Steam Link app to pair with a computer running Steam. Your games run on that computer. For local play, choose an installed game in Games.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("View on Google Play") { _, _ ->
-                val store = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(HomeGames.LINK_URL))
-                runCatching { startActivity(store) }.onFailure { note("Open Google Play and search for Steam Link.") }
-            }.showHome("Stream from your PC", palette)
-    }
 
     private fun playPowder() {
         dialog?.dismiss()
@@ -956,12 +919,7 @@ class HomeActivity : AppCompatActivity() {
 
     internal fun filter() {
         if (!drawer.isVisible) return
-        val feature = !adding && !compact && shelf == Shelf.GAMES && search.text.isBlank() && !search.hasFocus() &&
-            (!hidden(HomeGames.powder.key) || !hidden(HomeGames.library.key)) && !hidden(HomeGames.link.key) && !hidden("games")
-        arcade.isVisible = feature
-        empty.text = if (feature) "Installed Android and Linux games appear here." else "No matches"
-        empty.isSingleLine = !feature
-        empty.textSize = if (feature) 14f else 16f
+        empty.text = if (shelf == Shelf.GAMES && search.text.isBlank()) "No games found" else "No matches"
         val query = search.text.toString()
         resultIndex = 0
         val rows = query.isNotBlank()
@@ -979,10 +937,9 @@ class HomeActivity : AppCompatActivity() {
             }
         }
         matches = HomeLibrary.filter(items, shelf, query).filterNot {
-            hidden(it.key) || (adding && (it.key == HomeGames.link.key || layout?.pinned(it.key) == true)) ||
-                (feature && (it.key == HomeGames.library.key || it.key == HomeGames.store.key ||
-                    (hidden(HomeGames.library.key) && it.key == HomeGames.powder.key) ||
-                    it.key == HomeGames.link.key || it.key == "games"))
+            hidden(it.key) || (adding && layout?.pinned(it.key) == true) ||
+                (shelf == Shelf.GAMES && !adding && !hidden(HomeGames.library.key) && !hidden("games") &&
+                    !HomeGames.otherGame(it))
         } + extras
         Shelf.entries.forEachIndexed { index, tab ->
             val selected = shelf == tab
@@ -1017,7 +974,7 @@ class HomeActivity : AppCompatActivity() {
         val source = caption(item)
         contentDescription = "${item.name}, $source"
         setPadding(4.dp, 2.dp, 12.dp, 2.dp)
-        addView(tile(item, false, docked = true).apply {
+        addView(tile(item, false, docked = true, flatGlyph = true).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }, 50.dp, 50.dp)
         addView(column().apply {
@@ -1028,7 +985,10 @@ class HomeActivity : AppCompatActivity() {
                 gravity = Gravity.START
                 if (item.key.startsWith("@file/")) ellipsize = TextUtils.TruncateAt.MIDDLE
             }, -1, -2)
-            addView(label(source, 12f, fog).apply { gravity = Gravity.START }, -1, -2)
+            if (!command) addView(label(source, 12f, mint).apply {
+                typeface = mono
+                gravity = Gravity.START
+            }, -1, -2)
         }, flex())
     }
 
@@ -1044,7 +1004,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun tile(
         item: HomeItem, detail: Boolean, placement: HomeCell? = null,
-        docked: Boolean = false, thumbnail: Boolean = false,
+        docked: Boolean = false, thumbnail: Boolean = false, flatGlyph: Boolean = false,
     ): View {
         val large = placement != null && (placement.w > 1 || placement.h > 1)
         val cell = object : LinearLayout(this) {
@@ -1056,7 +1016,11 @@ class HomeActivity : AppCompatActivity() {
                     val labelRoom = (caption as? TextView)?.let { it.lineHeight + 8.dp } ?: 0
                     val show = caption != null && height >= 40.dp + labelRoom
                     caption?.isVisible = show
-                    val space = if (large || workspace.selection?.key == item.key) 21.dp else 8.dp
+                    val space = when {
+                        large || workspace.selection?.key == item.key -> 21.dp
+                        compact && placement != null -> 4.dp
+                        else -> 8.dp
+                    }
                     val side = if (thumbnail) (minOf(width, height) - 2.dp).coerceAtLeast(1)
                         else minOf(if (large) 102.dp else if (wide) 60.dp else 54.dp,
                             width - 12.dp, height - space - if (show) labelRoom else 0).coerceAtLeast(12.dp)
@@ -1097,7 +1061,6 @@ class HomeActivity : AppCompatActivity() {
             HomeGames.client.key -> R.drawable.home_games to mint
             HomeGames.library.key -> R.drawable.home_games to palette.purple
             HomeGames.store.key -> R.drawable.home_store to palette.green
-            HomeGames.link.key -> R.drawable.home_desktop to mint
             "app/vector-run", "app_play" -> R.drawable.home_play to palette.purple
             else -> when {
                 item.key.startsWith("@steam/") -> R.drawable.home_store to palette.green
@@ -1108,16 +1071,27 @@ class HomeActivity : AppCompatActivity() {
             }
         }
         if (glyph != null && (override == null || override.startsWith("glyph.") || pack == null)) {
-            icon.background = homeBox(glyph.second)
+            // Built-in glyphs sit directly on the dock or result background.
+            // Keep their panel on the wallpaper, in a drag and for custom icons.
+            val flat = flatGlyph && override == null
+            if (!flat) icon.background = homeBox(glyph.second)
             icon.setImageResource(glyph.first)
-            icon.setColorFilter(ink)
-            val pad = (size / 5).dp
+            icon.setColorFilter(if (flat) glyph.second else ink)
+            val pad = when {
+                flat -> (size / 7).dp
+                compact && placement != null && !large -> 3.dp
+                else -> (size / 5).dp
+            }
             icon.setPadding(pad, pad, pad, pad)
         } else {
             icon.setImageResource(R.drawable.ic_launcher_foreground)
             if (!item.android) {
                 icon.background = homeBox(palette.panel, palette.rule)
-                val pad = if (thumbnail) 1.dp else 6.dp
+                val pad = when {
+                    thumbnail -> 1.dp
+                    compact && placement != null && !large -> 2.dp
+                    else -> 6.dp
+                }
                 icon.setPadding(pad, pad, pad, pad)
             }
             lifecycleScope.launch {
@@ -1150,13 +1124,31 @@ class HomeActivity : AppCompatActivity() {
             tile.addView(badge, FrameLayout.LayoutParams(width, width, Gravity.END or gravity))
             cell.addView(tile, size.dp, size.dp)
         } else cell.addView(icon, size.dp, size.dp)
-        if (detail) cell.addView(label(item.name, 13f).apply { setPadding(0, 6.dp, 0, 0) }, -1, -2)
-        else if (appearance.labels && !docked && !thumbnail) cell.addCaption(item.name)
-        if (detail) cell.addView(label(caption(item), 11f, when {
-            needsDesktop -> amber
-            item.android -> fog
-            else -> mint
-        }))
+        if (detail) {
+            // Browser links already have a source line. Preserve custom aliases and
+            // keep the full catalogue title in search results and accessibility.
+            val title = if (item.route == HomeRoute.WEB && item.name == HomeWebApps.title(item.desktopId))
+                item.name.removeSuffix(" (Web)") else item.name
+            val name = label(title, 13f).apply {
+                isSingleLine = false
+                maxLines = 2
+                includeFontPadding = false
+            }
+            val source = label(if (item.route == HomeRoute.GAMES) "Steam" else caption(item), 11f, when {
+                needsDesktop -> amber
+                item.android -> fog
+                else -> mint
+            }).apply {
+                typeface = mono
+                includeFontPadding = false
+            }
+            // GridView expects uniform row heights even when long names wrap.
+            cell.addView(column().apply {
+                setPadding(0, 6.dp, 0, 0)
+                addView(name, -1, -2)
+                addView(source, -1, -2)
+            }, -1, 6.dp + 2 * name.lineHeight + source.lineHeight)
+        } else if (appearance.labels && !docked && !thumbnail) cell.addCaption(item.name)
         return cell
     }
 
@@ -1194,7 +1186,7 @@ class HomeActivity : AppCompatActivity() {
             search.post { if (search.isShown) ime.showSoftInput(search, 0) }
         } else {
             search.clearFocus()
-            if (arcade.isVisible) arcade.getChildAt(0).requestFocus() else grid.requestFocus()
+            grid.requestFocus()
         }
     }
 
@@ -1217,11 +1209,10 @@ class HomeActivity : AppCompatActivity() {
                         .putExtra(SteamActivity.QUERY, item.key.removePrefix("@steam/")))
                 } else controls.run(item)
                 HomeRoute.DESKTOP -> WorkspaceRouting.desktop(this)
-                HomeRoute.STREAM -> streamGames()
                 HomeRoute.STORE -> if (item.key == HomeGames.library.key) steamLibrary() else steam.launch(Intent(this, SteamActivity::class.java))
                 HomeRoute.STEAM_CLIENT -> confirmSteamClient()
                 HomeRoute.POWDER -> playPowder()
-                HomeRoute.GAMES -> {
+                HomeRoute.GAMES -> if (!hidden(HomeGames.library.key)) steamLibrary() else {
                     search.text.clear()
                     openDrawer(Shelf.GAMES)
                 }
@@ -1246,7 +1237,10 @@ class HomeActivity : AppCompatActivity() {
         val data = result.data ?: return@registerForActivityResult
         when (val key = data.getStringExtra(SteamActivity.ACTION)) {
             HomeGames.client.key -> if (!hidden(HomeGames.client.key)) confirmSteamClient()
-            HomeGames.link.key -> streamGames()
+            SteamActivity.OTHER_GAMES -> {
+                search.text.clear()
+                openDrawer(Shelf.GAMES)
+            }
             "games" -> if (!hidden("games")) confirmLibrary()
             null -> Unit
             else -> selectGame(key, data.getStringExtra(SteamActivity.STEAM_ID),
@@ -1350,7 +1344,7 @@ class HomeActivity : AppCompatActivity() {
             .setMessage("Open Valve’s ARM64 client in Omarchy Desktop on this device. " +
                 "First setup downloads about 600 MB. Allow 4 GB free before games and Proton.\n\n" +
                 "Sign in only in Steam. Other Linux apps share the guest and can access your Steam files.\n\n" +
-                "For Windows games, install GE-Proton from the Linux game library in Games → Library. " +
+                "For Windows games, check compatibility under Games → Manage. " +
                 "Enable Steam Input under Games → Controller before starting Desktop to navigate Steam. " +
                 "Launch games directly from Home for Xbox controls.")
             .setNegativeButton("Cancel", null)
@@ -1486,7 +1480,7 @@ class HomeActivity : AppCompatActivity() {
             actions += "Unpin from Home" to { layout?.let { save(it.remove(item.key)) }; closeDrawer() }
         } else if (layout?.pinned(item.key) == true) {
             actions += "Move to this page" to { extract(item.key) }
-        } else if (item.key != HomeGames.link.key) {
+        } else {
             actions += "Pin to Home" to { addCell(item.key) }
         }
         actions.addAll(launchActions(item))
@@ -1501,7 +1495,11 @@ class HomeActivity : AppCompatActivity() {
             if (item.key != HomeGames.library.key && !hidden(HomeGames.library.key)) actions += "Steam library" to ::steamLibrary
         }
         if (item.key == "games") {
-            if (!hidden(HomeGames.library.key)) actions += "Steam library" to ::steamLibrary
+            if (!hidden(HomeGames.store.key)) actions += "Steam Store" to { open(HomeGames.store) }
+            if (!hidden(HomeGames.library.key)) actions += "Downloads" to {
+                steam.launch(Intent(this, SteamActivity::class.java).putExtra(SteamActivity.DOWNLOADS, true))
+            }
+            actions += "Controller" to { startActivity(WorkspaceActivity.controller(this)) }
             actions += "Linux game library" to ::confirmLibrary
         }
         if (item.route == HomeRoute.WINDOW || item.route == HomeRoute.WEB) {
@@ -1513,7 +1511,7 @@ class HomeActivity : AppCompatActivity() {
             if (apps.uninstallPackage(item.key) != null) actions += "Uninstall…" to { requestUninstall(item.key) }
         }
         layout?.let { state ->
-            if (item.key != HomeGames.link.key && item.key !in state.dock && state.dock.size < HomeLayout.MAX_DOCK) {
+            if (item.key !in state.dock && state.dock.size < HomeLayout.MAX_DOCK) {
                 actions += "Move to dock" to {
                     state.pinDock(item.key)?.let { save(it); closeDrawer() }
                 }
@@ -1622,7 +1620,7 @@ class HomeActivity : AppCompatActivity() {
     }
 
     internal fun chooseApp(title: String, exclude: List<String> = emptyList(), choose: (HomeItem) -> Unit) {
-        val choices = items.filterNot { it.key == HomeGames.link.key || hidden(it.key) || it.key in exclude }
+        val choices = items.filterNot { hidden(it.key) || it.key in exclude }
             .sortedBy { it.name.lowercase() }
         if (choices.isEmpty()) return note("No available apps")
         menu(title, choices.map { item -> "${item.name}  ·  ${caption(item)}" to { choose(item) } })

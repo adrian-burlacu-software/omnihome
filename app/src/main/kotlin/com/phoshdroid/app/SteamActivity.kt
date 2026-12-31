@@ -17,7 +17,6 @@ import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.GridView
 import android.widget.ProgressBar
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -26,6 +25,7 @@ import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.content.edit
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.widget.doAfterTextChanged
@@ -52,6 +52,7 @@ class SteamActivity : AppCompatActivity() {
     companion object {
         private val requests = SteamRequests()
         private var pendingControl: PendingControl? = null
+        internal const val OTHER_GAMES = "steam.otherGames"
         internal const val ACTION = "steam.selection"
         internal const val STEAM_ID = "steam.localId"
         internal const val DESKTOP = "steam.desktop"
@@ -61,7 +62,6 @@ class SteamActivity : AppCompatActivity() {
         internal const val DOWNLOADS = "steam.downloads"
     }
 
-    private enum class Tab(val label: String) { STORE("Store"), SAVED("Saved"), LIBRARY("Library") }
     private val prefs by lazy { getSharedPreferences("home", MODE_PRIVATE) }
     private val day by lazy { appearance.isDay(resources.configuration.isNightModeActive) }
     private val appearance by lazy { HomeAppearance.read(prefs.all) }
@@ -71,6 +71,7 @@ class SteamActivity : AppCompatActivity() {
     private val paper get() = colors.foreground
     private val width get() = resources.configuration.screenWidthDp
     private val wide get() = width >= 680
+    private val short get() = width >= 520 && resources.configuration.screenHeightDp <= 420
     private val Int.dp get() = (this * resources.displayMetrics.density).roundToInt()
     private val mono by lazy { resources.getFont(R.font.jetbrains_mono_regular) }
     private val bold by lazy { resources.getFont(R.font.jetbrains_mono_bold) }
@@ -80,6 +81,7 @@ class SteamActivity : AppCompatActivity() {
     private val tabs by lazy { row() }
     private val tools by lazy { column() }
     private val filters by lazy { row() }
+    private val searchBar by lazy { row() }
     private val search by lazy { EditText(this) }
     private val notice by lazy { column() }
     private val grid by lazy { GridView(this) }
@@ -100,7 +102,12 @@ class SteamActivity : AppCompatActivity() {
     private val libraryBar by lazy { row() }
     private var shelf = SteamShelf()
     private var games = emptyList<LibraryGame>()
-    private var filter = LibraryFilter.ALL
+    private var installedOnly = false
+    private var loaded = false
+    private var showCompatibility = false
+    private var libraryPage = 0
+    private var libraryY = 0
+    private var restoreY: Int? = null
     private var page = 0
     private var managing: String? = null
     private var geRequestedAt: Long? = null
@@ -113,7 +120,7 @@ class SteamActivity : AppCompatActivity() {
     private var visible = emptyList<SteamTitle>()
     private var selection: SteamTitle? = null
     private var query = ""
-    private var tab = Tab.STORE
+    private var tab = GamesPage.STORE
     private var feed = SteamFeed.DEALS
     private var linux = false
     private var listJob: Job? = null
@@ -140,12 +147,9 @@ class SteamActivity : AppCompatActivity() {
             isAppearanceLightNavigationBars = day
         }
         saved = SteamStore.restore(prefs.getString(SteamStore.SAVED, null))
-        tab = when {
-            state != null -> Tab.entries.getOrElse(state.getInt("tab")) { Tab.STORE }
-            intent.getBooleanExtra(SAVED, false) -> Tab.SAVED
-            intent.getBooleanExtra(LIBRARY, false) -> Tab.LIBRARY
-            else -> Tab.STORE
-        }
+        tab = GamesPage.entries.find { it.name == state?.getString("page") } ?: GamesPage.start(
+            intent.getBooleanExtra(SAVED, false), intent.getBooleanExtra(LIBRARY, false),
+            intent.getBooleanExtra(DOWNLOADS, false))
         feed = SteamFeed.entries.getOrElse(state?.getInt("feed") ?: 0) { SteamFeed.DEALS }
         query = state?.getString("query")
             ?: SteamStore.clean(intent.getStringExtra(QUERY).orEmpty(), SteamStore.MAX_QUERY)
@@ -153,19 +157,25 @@ class SteamActivity : AppCompatActivity() {
         initialPosition = state?.getInt("first") ?: 0
         root.addView(row().apply {
             addView(icon(R.drawable.home_back, "Back", ::back))
-            addView(label("STEAM", 20, accent, true).apply { letterSpacing = .09f }, flex())
-            addView(label(region, 12, paper, true).apply { setPadding(0, 0, 12.dp, 0) })
-            addView(button("Account", false, ::account))
-        }, -1, 56.dp)
+            if (short) addView(tabs, flex())
+            else addView(label("GAMES", 18, accent, true).apply {
+                isAccessibilityHeading = true
+                letterSpacing = .08f
+            }, flex())
+            addView(icon(R.drawable.home_games, "Controller") {
+                startActivity(WorkspaceActivity.controller(this@SteamActivity))
+            })
+            addView(icon(R.drawable.home_settings, "Games menu", ::gamesMenu))
+        }, -1, 54.dp)
         root.addView(row().apply {
             addView(browser, LinearLayout.LayoutParams(0, -1, 1f))
             addView(panel, LinearLayout.LayoutParams(0, -1, 1f).apply {
                 if (wide) marginStart = 12.dp
             })
         }, fill())
-        browser.addView(tabs, -1, -2)
+        if (!short) browser.addView(tabs, -1, -2)
         browser.addView(tools, -1, -2)
-        tools.addView(row().apply {
+        tools.addView(searchBar.apply {
             background = homeBox(colors.panel, colors.rule)
             search.apply {
                 homeField(colors)
@@ -187,7 +197,7 @@ class SteamActivity : AppCompatActivity() {
             addView(search, flex())
             addView(icon(R.drawable.home_close, "Clear search") { search.text.clear(); submit() })
         }, LinearLayout.LayoutParams(-1, 50.dp).apply { topMargin = 8.dp })
-        tools.addView(HorizontalScrollView(this).apply { addView(filters) }, -1, 52.dp)
+        tools.addView(filters, -1, -2)
         browser.addView(notice, -1, -2)
         grid.apply {
             verticalSpacing = 7.dp
@@ -198,8 +208,11 @@ class SteamActivity : AppCompatActivity() {
             isVerticalScrollBarEnabled = false
         }
         browser.addView(grid, fill())
-        filter = if (state == null && intent.getBooleanExtra(DOWNLOADS, false)) LibraryFilter.QUEUE
-            else LibraryFilter.entries.getOrElse(state?.getInt("libraryFilter") ?: 0) { LibraryFilter.ALL }
+        installedOnly = state?.getBoolean("installed") == true
+        showCompatibility = state?.getBoolean("compatibility") == true
+        libraryPage = state?.getInt("priorPage") ?: 0
+        libraryY = state?.getInt("priorScroll") ?: 0
+        if (tab.shelf) restoreY = state?.getInt("scroll")
         page = state?.getInt("libraryPage") ?: 0
         managing = state?.getString("managing")?.takeIf(DirectGame::validAppId)
         libraryBar.apply {
@@ -221,6 +234,7 @@ class SteamActivity : AppCompatActivity() {
                 setOnEditorActionListener { _, _, _ -> hideKeyboard(); true }
                 doAfterTextChanged {
                     page = 0
+                    managing = null
                     libraryScroll.scrollTo(0, 0)
                     renderLibrary()
                 }
@@ -275,7 +289,7 @@ class SteamActivity : AppCompatActivity() {
         libraryJob = lifecycleScope.launch {
             readShelf()
             var first = true
-            while (foreground && (tab == Tab.LIBRARY || selection != null) && ProotService.isDesktopRunning()) {
+            while (foreground && (tab.shelf || selection != null) && ProotService.isDesktopRunning()) {
                 if (first && rescan) {
                     refreshing = true
                     renderLibrary()
@@ -326,14 +340,19 @@ class SteamActivity : AppCompatActivity() {
         local = snapshot.first
         shelf = snapshot.second
         games = snapshot.third
-        if (tab == Tab.LIBRARY) renderLibrary()
+        loaded = true
+        if (tab.shelf) renderLibrary() else adapter.notifyDataSetChanged()
         selection?.let { drawDetail(it, detailStatus) }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putInt("tab", tab.ordinal)
-        outState.putInt("libraryFilter", filter.ordinal)
+        outState.putString("page", tab.name)
+        outState.putBoolean("installed", installedOnly)
+        outState.putBoolean("compatibility", showCompatibility)
+        outState.putInt("scroll", libraryScroll.scrollY)
+        outState.putInt("priorPage", libraryPage)
+        outState.putInt("priorScroll", libraryY)
         outState.putInt("libraryPage", page)
         outState.putString("managing", managing)
         outState.putString("librarySearch", librarySearch.text.toString())
@@ -354,8 +373,7 @@ class SteamActivity : AppCompatActivity() {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) { back(); return true }
             if (event.isCtrlPressed && event.keyCode == KeyEvent.KEYCODE_K) {
-                unselect()
-                if (tab != Tab.STORE) { tab = Tab.STORE; refresh() }
+                navigate(GamesPage.STORE)
                 search.requestFocus()
                 search.selectAll()
                 return true
@@ -367,7 +385,10 @@ class SteamActivity : AppCompatActivity() {
     private fun back() {
         when {
             selection != null -> unselect()
-            tab == Tab.STORE && query.isNotEmpty() -> { search.text.clear(); submit() }
+            managing != null -> { managing = null; renderLibrary() }
+            tab == GamesPage.SAVED -> navigate(GamesPage.STORE)
+            tab == GamesPage.LIBRARY && librarySearch.text.isNotBlank() -> librarySearch.text.clear()
+            tab == GamesPage.STORE && query.isNotEmpty() -> { search.text.clear(); submit() }
             else -> finish()
         }
     }
@@ -387,30 +408,50 @@ class SteamActivity : AppCompatActivity() {
         refresh(true)
     }
 
+    private fun navigate(next: GamesPage) {
+        hideKeyboard()
+        unselect()
+        if (tab == next) return
+        if (tab == GamesPage.LIBRARY) {
+            libraryPage = page
+            libraryY = libraryScroll.scrollY
+        }
+        managing = null
+        showCompatibility = false
+        tab = next
+        page = if (tab == GamesPage.LIBRARY) libraryPage else 0
+        restoreY = if (tab == GamesPage.LIBRARY) libraryY else 0
+        refresh()
+    }
+
     private fun refresh(force: Boolean = false) {
         listJob?.cancel()
         tabs.removeAllViews()
-        for (item in listOf(Tab.LIBRARY, Tab.STORE, Tab.SAVED)) {
-            tabs.addView(button(item.label, item == tab) {
-                hideKeyboard()
-                unselect()
-                tab = item
-                refresh(true)
-            }, flex())
+        for (item in GamesPage.tabs) {
+            val active = item == tab.selectedTab
+            tabs.addView(button(item.label, active) { navigate(item) }.apply {
+                isSelected = active
+                textSize = if (this@SteamActivity.width < 360) 12f else 14f
+                setPadding(2.dp, 6.dp, 2.dp, 6.dp)
+                background = homeBox(if (active) accent else colors.panel)
+            }, LinearLayout.LayoutParams(0, -2, if (item == GamesPage.DOWNLOADS) 1.25f else 1f).apply {
+                if (item != GamesPage.LIBRARY) marginStart = 3.dp
+            })
         }
-        tools.isVisible = tab == Tab.STORE
-        grid.isVisible = tab != Tab.LIBRARY
-        libraryScroll.isVisible = tab == Tab.LIBRARY
-        libraryBar.isVisible = tab == Tab.LIBRARY
+        tools.isVisible = !tab.shelf
+        searchBar.isVisible = tab == GamesPage.STORE
+        grid.isVisible = !tab.shelf
+        libraryScroll.isVisible = tab.shelf
+        libraryBar.isVisible = tab == GamesPage.LIBRARY && games.isNotEmpty()
         loadLibrary()
         notice.removeAllViews()
         results = emptyList()
         visible = emptyList()
         adapter.notifyDataSetChanged()
         when (tab) {
-            Tab.SAVED -> display()
-            Tab.LIBRARY -> renderLibrary()
-            Tab.STORE -> {
+            GamesPage.SAVED -> { renderFilters(); display() }
+            GamesPage.LIBRARY, GamesPage.DOWNLOADS -> renderLibrary()
+            GamesPage.STORE -> {
                 renderFilters()
                 notice.addView(note("Loading Steam…"))
                 listJob = lifecycleScope.launch {
@@ -432,29 +473,48 @@ class SteamActivity : AppCompatActivity() {
 
     private fun renderFilters() {
         filters.removeAllViews()
-        if (query.isEmpty()) {
+        fun choice(name: String, chosen: Boolean, weight: Float = 1f, action: () -> Unit) {
+            filters.addView(button(name, action = action).apply {
+                background = homeBox(ink)
+                isSelected = chosen
+                setTextColor(if (chosen) accent else paper)
+                setPadding(2.dp, 4.dp, 2.dp, 4.dp)
+                textSize = if (this@SteamActivity.width < 360) 12f else 13f
+                if (chosen) paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            }, LinearLayout.LayoutParams(0, -2, weight))
+        }
+        if (query.isEmpty() || tab == GamesPage.SAVED) {
             for (category in SteamFeed.entries) {
-                filters.addView(button(category.label, category == feed) {
+                val label = when (category) {
+                    SteamFeed.TOP -> "Top"
+                    SteamFeed.UPCOMING -> "Upcoming"
+                    else -> category.label
+                }
+                choice(label, tab == GamesPage.STORE && category == feed,
+                    if (category == SteamFeed.UPCOMING) 1.45f else 1f) {
                     hideKeyboard()
                     unselect()
                     feed = category
-                    refresh()
-                })
+                    if (tab == GamesPage.SAVED) {
+                        query = ""
+                        search.text.clear()
+                        navigate(GamesPage.STORE)
+                    } else refresh()
+                }
             }
         } else {
-            filters.addView(button("All results ↗") { link(SteamStore.searchPage(query)) })
+            choice("All results ↗", false, 2f) { link(SteamStore.searchPage(query)) }
         }
-        filters.addView(button("Linux", linux) {
-            linux = !linux
-            renderFilters()
-            display()
-        })
+        choice("Saved", tab == GamesPage.SAVED) { navigate(GamesPage.SAVED) }
     }
 
     private fun display() {
         notice.removeAllViews()
-        visible = if (tab == Tab.SAVED) saved else results.filter { !linux || "Linux" in it.platforms }
-        if (tab == Tab.SAVED) {
+        visible = if (tab == GamesPage.SAVED) saved else results.filter { !linux || "Linux" in it.platforms }
+        if (tab == GamesPage.STORE && linux) {
+            notice.addView(button("Linux only  ×") { linux = false; display() }, -1, -2)
+        }
+        if (tab == GamesPage.SAVED) {
             notice.addView(note(if (saved.isEmpty()) "Open a listing and choose Save to keep it here."
                 else "Saved on this device  ·  ${saved.size}"))
         } else if (visible.isEmpty()) {
@@ -476,21 +536,24 @@ class SteamActivity : AppCompatActivity() {
         detailJob?.cancel()
         panel.removeAllViews()
         panel.isVisible = false
+        if (selection != null) managing = null
         selection = null
         browser.isVisible = true
-        grid.numColumns = if (wide) 2 else 1
+        grid.numColumns = storeColumns(width, false, short)
         adapter.notifyDataSetChanged()
     }
 
     private fun show(item: SteamTitle) {
         hideKeyboard()
         detailJob?.cancel()
+        managing = null
+        showCompatibility = false
         selection = item
         panel.removeAllViews()
         loadLibrary()
         browser.isVisible = wide
         panel.isVisible = true
-        grid.numColumns = 1
+        grid.numColumns = storeColumns(width, wide, short)
         adapter.notifyDataSetChanged()
         drawDetail(item, "Loading details…")
         detailJob = lifecycleScope.launch {
@@ -519,30 +582,37 @@ class SteamActivity : AppCompatActivity() {
         info.addView(label(item.name, 21, paper, true).padded())
         val localItem = SteamStore.match(item, local)
         val id = item.id.toString()
-        val current = games.firstOrNull { it.id == id } ?: LibraryGame(id, item.name)
+        val current = games.firstOrNull { it.id == id } ?: LibraryGame(id, item.name, localItem?.takeIf { it.steamId == id })
         val client = !hidden(HomeGames.client.key)
-        when {
-            current.inQueue || current.setup != null -> {
+        val action = current.action(client, shelf, games)
+        when (action) {
+            GameAction.QUEUE -> {
                 info.addView(label(current.transfer?.phase ?: current.setup!!.step.label, 14, colors.orange, true).padded())
-                current.transfer?.activity(canControl(), System.currentTimeMillis() / 1000)?.let { info.addView(note(it)) }
                 current.transfer?.progress?.let { info.addView(note("Saved · $it")) }
+                info.addView(button("View downloads", true) { navigate(GamesPage.DOWNLOADS) }, -1, -2)
             }
-            localItem?.steamId != null -> info.addView(gameActions(localItem), -1, -2)
-            !hidden(HomeGames.client.key) -> {
-                info.addView(button("Install with Steam", true) {
-                    install(current)
-                }, -1, -2)
-                info.addView(note("Steam checks your licence before downloading."))
+            GameAction.PLAY -> {
+                val game = checkNotNull(current.installed)
+                info.addView(button(playLabel(game), true) { choose(game.key, game.steamId) }, -1, -2)
             }
+            GameAction.DOWNLOAD -> info.addView(button("Download", true) { install(current) }, -1, -2)
+            GameAction.REVIEW -> {
+                info.addView(button("View on Steam ↗", true) { link(item.listing) }, -1, -2)
+            }
+            GameAction.NONE -> Unit
         }
-        if (client) {
+        if ((client && action != GameAction.REVIEW) || current.installed != null) {
             info.addView(manageButton(current), -1, -2)
             if (managing == id) info.addView(management(current), -1, -2)
         }
         if (item.offer.isNotEmpty()) info.addView(label(item.offer, 18, colors.green, true).padded())
         val kept = saved.any { it.id == item.id }
         info.addView(row().apply {
-            addView(button("View on Steam ↗") { link(item.listing) }, LinearLayout.LayoutParams(0, -2, 2f))
+            if (action != GameAction.REVIEW) {
+                addView(button("View on Steam ↗") { link(item.listing) }, LinearLayout.LayoutParams(0, -2, 2f))
+            } else {
+                addView(button("Review install in Steam") { install(current) }, LinearLayout.LayoutParams(0, -2, 2f))
+            }
             addView(button(if (kept) "Unsave" else "Save") {
                 if (!kept && saved.size >= SteamStore.MAX_SAVED) {
                     Toast.makeText(this@SteamActivity, "Remove a saved game first", Toast.LENGTH_SHORT).show()
@@ -550,17 +620,16 @@ class SteamActivity : AppCompatActivity() {
                 }
                 saved = if (kept) saved.filterNot { it.id == item.id } else listOf(item) + saved
                 prefs.edit { putString(SteamStore.SAVED, SteamStore.encode(saved)) }
-                if (tab == Tab.SAVED) display() else adapter.notifyDataSetChanged()
+                if (tab == GamesPage.SAVED) display() else adapter.notifyDataSetChanged()
                 drawDetail(item, status)
             }, flex())
         })
         if (status.isNotBlank()) info.addView(if (status.endsWith("retry.")) button(status) { show(item) } else note(status))
         if (item.platforms.isNotEmpty()) info.addView(label(item.platforms.joinToString("  /  "), 13, accent, true).padded())
-        if (localItem != null && localItem.steamId == null) {
-            info.addView(button("Play in Desktop…") { choose(localItem.key) }, -1, -2)
+        if (localItem != null && localItem.steamId == null && !current.inQueue) {
+            val title = if (localItem.route == HomeRoute.POWDER) "Play standalone" else "Open local shortcut"
+            info.addView(button(title) { choose(localItem.key) }, -1, -2)
         }
-        if (!hidden(HomeGames.client.key)) info.addView(button("Open Steam Client…") { choose(HomeGames.client.key) }, -1, -2)
-        if (!hidden(HomeGames.link.key)) info.addView(button("Open Steam Link  ·  PC") { choose(HomeGames.link.key) }, -1, -2)
         val meta = listOf(item.studio, item.release, item.genres, item.controller).filter(String::isNotEmpty)
         if (meta.isNotEmpty()) info.addView(note(meta.joinToString("\n")))
         if (item.blurb.isNotEmpty()) info.addView(label(item.blurb, 15).apply {
@@ -573,20 +642,7 @@ class SteamActivity : AppCompatActivity() {
     private fun playLabel(game: HomeItem) =
         if (SteamWindow.live(game, HomeWindowTasks.live.running.value)) "Resume" else "Play"
 
-    private fun gameActions(item: HomeItem) = row().apply {
-        fun action(name: String, weight: Float, primary: Boolean = false, click: () -> Unit) {
-            addView(button(name, primary, click).apply {
-                contentDescription = "$name · ${item.name}"
-            }, LinearLayout.LayoutParams(0, -2, weight).apply {
-                if (!primary) marginStart = 4.dp
-            })
-        }
-        action(playLabel(item), 1f, true) { choose(item.key, item.steamId) }
-        action("Graphics", 1.3f) { menu = GameGraphics.show(this@SteamActivity, item, colors) }
-        action("Open in Desktop", 2f) { choose(item.key, item.steamId, desktop = true) }
-    }
-
-    private fun handoff(action: String, disclosed: Boolean = false) {
+    private fun handoff(action: String) {
         if (!SteamAction.valid(action) || hidden(HomeGames.client.key)) return
         hideKeyboard()
         fun open() {
@@ -594,13 +650,13 @@ class SteamActivity : AppCompatActivity() {
                 WorkspaceRouting.desktopApp(this, action)
                 SteamAction.installId(action)?.let {
                     requests.record(it, SystemClock.elapsedRealtime())
-                    managing = it
+                    managing = null
                 }
             }.onFailure {
                 Toast.makeText(this, "Could not open Steam in Omarchy.", Toast.LENGTH_LONG).show()
             }
         }
-        if (shelf.managed || disclosed || local.any { it.steamId != null }) {
+        if (shelf.managed || local.any { it.steamId != null }) {
             open()
         } else {
             menu = AlertDialog.Builder(this)
@@ -613,132 +669,145 @@ class SteamActivity : AppCompatActivity() {
     }
 
     private fun renderLibrary(focusGame: String? = null) {
-        if (tab != Tab.LIBRARY) return
-        val previousY = libraryScroll.scrollY
+        if (!tab.shelf) return
+        val queue = tab == GamesPage.DOWNLOADS
+        val previousY = restoreY ?: libraryScroll.scrollY
         var focusRow: View? = null
         library.removeAllViews()
+        if (!loaded) {
+            library.addView(note("Reading library…"))
+            return
+        }
+        restoreY = null
         val client = !hidden(HomeGames.client.key)
         val desktop = ProotService.isDesktopRunning()
         val live = desktop && synced && shelf.running && warning == null
-        val subtitle = when {
-            refreshing -> "Syncing with Omarchy…"
-            !desktop -> "Desktop closed"
-            warning != null -> "Status unavailable"
-            !shelf.managed -> "Steam setup"
-            live && !shelf.controlReady -> "Steam starting…"
-            live -> "Steam open in Omarchy"
-            else -> "Steam closed"
-        }
-        val setup = games.isEmpty() && shelf.profile == null && filter != LibraryFilter.QUEUE
-        libraryBar.isVisible = !setup
-        library.addView(row().apply {
-            addView(column().apply {
-                addView(label(shelf.profile?.let { "Last profile · $it" } ?: "Omarchy", 15, paper, true).apply {
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                })
-                addView(label(subtitle, 12, if (live) colors.green else accent))
-            }, flex())
-            if (desktop) addView(button(if (this@SteamActivity.width < 420) "↻" else "Refresh") {
-                loadLibrary()
-            }.apply {
-                isEnabled = !refreshing
-                contentDescription = "Refresh library"
-                if (text == "↻") textSize = 22f
-            })
-            if (client && !setup) addView(button("Full library") { handoff(SteamAction.LIBRARY) })
-        }.apply { setPadding(2.dp, 10.dp, 0, 10.dp) })
-        warning?.let { library.addView(note(it)) }
-        if (client && setup) {
-            library.addView(steamBanner("Your games", "Connect Steam") {
-                handoff(SteamAction.LIBRARY, disclosed = true)
-            }, -1, 146.dp)
-            library.addView(note(if (shelf.managed) "Sign in inside Steam, let your library load, then return here."
-                else "Sign in inside Steam, then return here. First setup downloads about 600 MB and needs 4 GB free before games. Linux apps share your Omarchy files."))
-        }
-        if (!setup) {
-            val installed = games.count { it.installed != null }
-            val downloading = games.count { it.inQueue }
-            val counts = listOf(games.size, installed, downloading)
+        val setup = games.isEmpty() && shelf.profile == null
+        libraryBar.isVisible = !queue && !setup
+        val display = tab.rows(games, librarySearch.text.toString(), installedOnly)
+        if (setup && client && !queue) {
+            library.addView(steamBanner("Steam Library", "Connect Steam", colors) {
+                handoff(SteamAction.LIBRARY)
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12.dp })
+            library.addView(note("Sign in through Steam to see your games here. You can browse the Store without signing in."))
+            library.addView(button("Browse Steam Store") { navigate(GamesPage.STORE) }, -1, -2)
+            library.addView(button("Other games") { choose(OTHER_GAMES) }, -1, -2)
+        } else if (queue) {
             library.addView(row().apply {
-                for (item in LibraryFilter.entries) {
-                    val count = counts[item.ordinal]
-                    val text = if (this@SteamActivity.width < 370 && item != LibraryFilter.ALL) item.label else "${item.label} $count"
-                    addView(button(text, item == filter) {
-                        filter = item
+                addView(section(if (live) "Steam connected" else "Last known progress"), flex())
+                if (client && shelf.managed) addView(syncButton())
+            })
+            if (client) library.addView(queueControls(live))
+            if (!live && display.isNotEmpty()) library.addView(note("Connect Steam to check progress and control downloads."))
+        } else {
+            library.addView(row().apply {
+                val count = games.count { it.installed != null }
+                fun option(text: String, installed: Boolean) {
+                    val active = installedOnly == installed
+                    addView(button(text) {
+                        installedOnly = installed
+                        managing = null
                         page = 0
                         hideKeyboard()
                         libraryScroll.scrollTo(0, 0)
                         renderLibrary()
                     }.apply {
-                        isSelected = item == filter
-                        textSize = if (this@SteamActivity.width < 400) 12f else 13f
-                        setPadding(3.dp, 4.dp, 3.dp, 4.dp)
-                    }, LinearLayout.LayoutParams(0, -2, if (item == LibraryFilter.ALL) .75f else 1.16f))
+                        background = homeBox(ink)
+                        isSelected = active
+                        textSize = if (this@SteamActivity.width < 360) 12f else 13f
+                        setTextColor(if (active) accent else paper)
+                        setPadding(4.dp, 2.dp, 4.dp, 2.dp)
+                        if (active) paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+                    }, LinearLayout.LayoutParams(-2, -2).apply { if (installed) marginStart = 12.dp })
                 }
-            })
-            if (client && (filter == LibraryFilter.QUEUE || filter == LibraryFilter.ALL &&
-                    (downloading > 0 || pendingControl != null || controlNotice != null))) {
-                library.addView(queueControls(live))
-            }
-            val term = librarySearch.text.toString().trim()
-            val display = games.filter {
-                (filter == LibraryFilter.ALL || filter == LibraryFilter.READY && it.installed != null ||
-                    filter == LibraryFilter.QUEUE && it.inQueue) && it.name.contains(term, true)
-            }
-            if (display.isEmpty()) library.addView(note(when {
-                term.isNotEmpty() -> "No games match your search."
-                filter == LibraryFilter.QUEUE -> "No download reported. Check Steam for a confirmation or sign-in prompt."
-                filter == LibraryFilter.READY -> "No games installed on this device."
-                else -> "Open Full library and sign in to Steam, then return here."
+                option("All ${games.size}", false)
+                option("Installed $count", true)
+                addView(View(context), flex())
+                if (client) addView(syncButton())
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6.dp })
+        }
+        warning?.let { library.addView(note(it)) }
+        if (display.isEmpty() && !(client && setup && !queue)) {
+            library.addView(note(when {
+                queue -> "No downloads in the last update."
+                librarySearch.text.isNotBlank() -> "No games match your search."
+                installedOnly -> "No games installed on this device."
+                !client -> "No games on this device."
+                else -> "Sync your Steam library or sign in from the Games menu."
             }))
-            val pages = display.lastIndex.coerceAtLeast(0) / 20
-            page = page.coerceIn(0, pages)
-            val span = if (wide && !panel.isVisible) 2 else 1
-            for (pair in display.drop(page * 20).take(20).chunked(span)) {
-                library.addView(row().apply {
-                    gravity = Gravity.TOP
-                    if (pair.any { it.id == focusGame }) focusRow = this
-                    for ((index, item) in pair.withIndex()) addView(gameCard(item, client, live),
-                        flex().apply { if (index > 0) marginStart = 8.dp })
-                    if (span > pair.size) addView(View(context), flex())
-                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8.dp })
+            if (queue) library.addView(button("View library") { navigate(GamesPage.LIBRARY) }, -1, -2)
+            else if (installedOnly) library.addView(button("Show all games") {
+                installedOnly = false
+                renderLibrary()
+            }, -1, -2)
+        }
+        val pages = display.lastIndex.coerceAtLeast(0) / 20
+        page = page.coerceIn(0, pages)
+        val span = if (wide) 2 else 1
+        for (pair in display.drop(page * 20).take(20).chunked(span)) {
+            library.addView(row().apply {
+                gravity = Gravity.TOP
+                if (pair.any { it.id == focusGame }) focusRow = this
+                for ((index, item) in pair.withIndex()) addView(gameCard(item, client, live),
+                    flex().apply { if (index > 0) marginStart = 10.dp })
+                if (span > pair.size) addView(View(context), flex())
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8.dp })
+        }
+        if (pages > 0) library.addView(row().apply {
+            fun turn(delta: Int) {
+                page += delta
+                managing = null
+                libraryScroll.scrollTo(0, 0)
+                renderLibrary()
             }
-            if (pages > 0) library.addView(row().apply {
-                fun turn(delta: Int) {
-                    page += delta
-                    libraryScroll.scrollTo(0, 0)
-                    renderLibrary()
-                }
-                addView(button("Previous") { turn(-1) }.apply { isEnabled = page > 0 }, flex())
-                addView(note(" ${page + 1} / ${pages + 1} "))
-                addView(button("Next") { turn(1) }.apply { isEnabled = page < pages }, flex())
-            })
-            if (filter == LibraryFilter.QUEUE) {
-                if (client && shelf.managed && !refreshing && !canControl() && pendingControl == null) {
-                    library.addView(button("Start Steam", true) { connect() }, -1, -2)
-                    library.addView(note("Steam may resume existing downloads when it starts."))
-                }
-                if (client) library.addView(note("For one game or to reorder downloads, open Steam Downloads."))
-                if (client) library.addView(button("Open Downloads") { handoff(SteamAction.DOWNLOADS) }, -1, -2)
-            } else if (filter == LibraryFilter.ALL && shelf.profile != null) {
-                library.addView(note("Cached titles can be incomplete. Full library opens Steam to check ownership and downloads."))
-            }
+            addView(button("Previous") { turn(-1) }.apply { isEnabled = page > 0 }, flex())
+            addView(note(" ${page + 1} / ${pages + 1} "))
+            addView(button("Next") { turn(1) }.apply { isEnabled = page < pages }, flex())
+        })
+        if (!queue && !setup && client) {
+            library.addView(note("Showing games saved by Steam on this device. Some titles may be missing."))
+            library.addView(button("Check full library in Steam") { handoff(SteamAction.LIBRARY) }, -1, -2)
+        }
+        if (queue && client) {
+            library.addView(button("Manage queue in Steam") { handoff(SteamAction.DOWNLOADS) },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12.dp })
         }
         libraryScroll.post { libraryScroll.scrollTo(0, focusRow?.top ?: previousY) }
-        library.addView(section("TOOLS"))
-        if (client) library.addView(button("Steam Big Picture…") { choose(HomeGames.client.key) }, -1, -2)
-        libraryExtras()
+    }
+
+    private fun syncButton(): TextView {
+        val running = ProotService.isDesktopRunning() && shelf.running && synced
+        val text = when {
+            refreshing -> "Syncing…"
+            !shelf.managed -> "Connect"
+            tab == GamesPage.DOWNLOADS && !running -> "Connect"
+            else -> "Sync"
+        }
+        return button(text) {
+            when {
+                !shelf.managed -> handoff(SteamAction.LIBRARY)
+                running -> loadLibrary()
+                else -> menu = AlertDialog.Builder(this)
+                    .setMessage("Start Steam in the background to sync this device. Existing downloads may resume.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Start Steam") { _, _ -> connect() }
+                    .showHome("Connect Steam?", colors)
+            }
+        }.apply {
+            contentDescription = if (tab == GamesPage.DOWNLOADS) "Sync downloads" else "Sync Steam library"
+            isEnabled = !refreshing && pendingControl == null && connection.current == null
+            setPadding(6.dp, 2.dp, 6.dp, 2.dp)
+            setTextColor(accent)
+            background = homeBox(ink)
+        }
     }
 
     private fun install(item: LibraryGame) {
         if (pendingControl != null || connection.current != null || !foreground || hidden(HomeGames.client.key)) return
-        if (!shelf.canInstall(item.id, games) || shelf.titles[item.id] != item.name) {
-            // Store-only titles have no matching cached profile record.
-            if (item.id !in shelf.titles && games.none { it.id == item.id }) {
-                handoff(SteamAction.install(item.id))
-            } else changed()
-            return
+        when (item.action(true, shelf, games)) {
+            GameAction.REVIEW -> return handoff(SteamAction.install(item.id))
+            GameAction.DOWNLOAD -> Unit
+            else -> return changed()
         }
         hideKeyboard()
         if (canControl()) {
@@ -746,27 +815,27 @@ class SteamActivity : AppCompatActivity() {
             return
         }
         menu = AlertDialog.Builder(this)
-            .setMessage("Start Steam in Omarchy and refresh your library. " +
+            .setMessage("Start Steam in the background to refresh your library. " +
                 "You’ll confirm the download in Android after Steam connects. " +
                 "Steam may resume existing downloads.")
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Review in Steam") { _, _ -> handoff(SteamAction.install(item.id)) }
             .setPositiveButton("Start Steam") { _, _ -> connect(item) }
-            .showHome("Install ${item.name}?", colors)
+            .showHome("Download ${item.name}?", colors)
     }
 
     private fun confirmInstall(item: LibraryGame) {
         val request = SteamControl.install(shelf, item.id)
         if (!canControl() || request == null || !request.current(shelf, games)) return changed()
         menu = AlertDialog.Builder(this)
-            .setMessage("Last profile · ${shelf.profile}\n\n" +
-                "Ask Steam to download ${item.name} to its default library in Omarchy. " +
-                "The download can start immediately and may include compatibility tools. " +
-                "Steam checks access. To review the size and destination first, choose Review in Steam.")
+            .setMessage("Steam profile · ${shelf.profile}\n\n" +
+                "Download ${item.name} on this device. " +
+                "Steam checks access and may also download compatibility tools. " +
+                "To check size and location first, choose Review in Steam.")
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Review in Steam") { _, _ -> handoff(SteamAction.install(item.id)) }
-            .setPositiveButton("Install") { _, _ -> sendControl(request) }
-            .showHome("Install ${item.name}?", colors)
+            .setPositiveButton("Download") { _, _ -> sendControl(request) }
+            .showHome("Download ${item.name}?", colors)
     }
 
     private fun changed() {
@@ -827,7 +896,7 @@ class SteamActivity : AppCompatActivity() {
                         break
                     }
                     SteamConnection.Step.STOPPED -> {
-                        message = "Steam closed during startup. Open Full library to try again."
+                        message = "Steam closed during startup. Use the Games menu to sign in."
                         break
                     }
                     SteamConnection.Step.TIMEOUT -> break
@@ -846,7 +915,9 @@ class SteamActivity : AppCompatActivity() {
                 noticeUntil = SystemClock.elapsedRealtime() + 20_000L
                 Toast.makeText(this@SteamActivity, message, Toast.LENGTH_LONG).show()
             }
-            loadLibrary(rescan = false)
+            // A sync started cold needs one title refresh after Steam opens. A pending
+            // install confirmation must keep its exact revision until the user responds.
+            loadLibrary(rescan = ready && attempt.game == null)
         }
     }
 
@@ -895,13 +966,15 @@ class SteamActivity : AppCompatActivity() {
         }
         if (sent == true) request.installId?.let {
             requests.record(it, SystemClock.elapsedRealtime())
-            managing = it
+            managing = null
         }
         controlNotice = message
         noticeUntil = SystemClock.elapsedRealtime() + 20_000L
         if (foreground) {
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-            loadLibrary(rescan = false)
+            if (sent == true && request.installId != null && tab != GamesPage.DOWNLOADS) {
+                navigate(GamesPage.DOWNLOADS)
+            } else loadLibrary(rescan = false)
         }
     }
 
@@ -909,7 +982,7 @@ class SteamActivity : AppCompatActivity() {
         shelf.speed(live, System.currentTimeMillis() / 1000)?.let {
             addView(label(it, 13, colors.green, true).padded())
         }
-        if (canControl()) {
+        if (canControl() && games.any { it.inQueue }) {
             addView(row().apply {
                 for (action in listOf(SteamControl.pause(), SteamControl.resume())) {
                     addView(button(action.title) { sendControl(action) }.apply {
@@ -955,6 +1028,7 @@ class SteamActivity : AppCompatActivity() {
         setPadding(10.dp, 10.dp, 10.dp, 10.dp)
         val transfer = item.transfer
         val game = item.installed
+        val action = item.action(client, shelf, games)
         val tint = when {
             transfer != null || item.setup != null -> colors.orange
             game != null -> colors.green
@@ -967,41 +1041,39 @@ class SteamActivity : AppCompatActivity() {
             item.setup != null -> if (live || item.setup.step == InstallStep.PREVIOUS)
                 item.setup.step.label else "Last update · ${item.setup.step.label}"
             game != null -> game.steamBytes?.let { "Installed · ${steamBytes(it)}" } ?: "Installed"
-            else -> "Cached in Steam"
+            else -> "In library"
         }
         addView(row().apply {
-            val side = if (this@SteamActivity.width < 375) 52 else 63
+            val side = if (this@SteamActivity.width < 345) 60 else 72
             addView(libraryArtwork(item), LinearLayout.LayoutParams(side.dp, (side * 1.5).roundToInt().dp)
                 .apply { marginEnd = 11.dp })
             addView(column().apply {
-                addView(label(state, 12, tint, true))
                 addView(label(item.name, 16, paper, true).apply {
                     maxLines = 3
                     ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, 2.dp, 0, 0)
+                    setPadding(0, 0, 0, 2.dp)
                 })
+                addView(label(state, 12, tint))
                 addView(row().apply {
                     fun primary(title: String, click: () -> Unit) {
                         addView(button(title, true, click).apply {
                             contentDescription = "$title · ${item.name}"
                             background = homeBox(tint)
-                            setPadding(4.dp, 6.dp, 4.dp, 6.dp)
-                            isEnabled = title != "Install" || pendingControl == null
+                            setPadding(3.dp, 6.dp, 3.dp, 6.dp)
+                            isEnabled = action != GameAction.DOWNLOAD || pendingControl == null
                         }, flex())
                     }
-                    when {
-                        game != null -> primary(playLabel(game)) { choose(game.key, game.steamId) }
-                        client && transfer == null && item.setup == null -> primary("Install") { install(item) }
+                    when (action) {
+                        GameAction.PLAY -> if (game != null) primary(playLabel(game)) { choose(game.key, game.steamId) }
+                        GameAction.DOWNLOAD -> primary("Download") { install(item) }
+                        GameAction.QUEUE -> if (tab == GamesPage.LIBRARY) {
+                            primary("Queue") { navigate(GamesPage.DOWNLOADS) }
+                        }
+                        else -> Unit
                     }
-                    if (client) addView(manageButton(item, item.inQueue || item.setup != null).apply {
-                        setPadding(4.dp, 6.dp, 4.dp, 6.dp)
-                    }, flex().apply { if (isNotEmpty()) marginStart = 5.dp })
-                    if (game != null) addView(button("Graphics") {
-                        menu = GameGraphics.show(this@SteamActivity, game, colors)
-                    }.apply {
-                        setPadding(2.dp, 6.dp, 2.dp, 6.dp)
-                        textSize = 12f
-                    }, LinearLayout.LayoutParams(0, -2, 1.25f).apply { marginStart = 5.dp })
+                    if (client || game != null) addView(manageButton(item).apply {
+                        setPadding(3.dp, 6.dp, 3.dp, 6.dp)
+                    }, flex().apply { if (isNotEmpty()) marginStart = 6.dp })
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6.dp })
             }, flex())
         })
@@ -1016,13 +1088,14 @@ class SteamActivity : AppCompatActivity() {
                 progressTintList = android.content.res.ColorStateList.valueOf(tint)
             }, -1, 8.dp)
         }
-        if (client && managing == item.id) addView(management(item), -1, -2)
+        if (managing == item.id && (client || game != null)) addView(management(item), -1, -2)
     }
 
-    private fun manageButton(item: LibraryGame, primary: Boolean = false): TextView {
+    private fun manageButton(item: LibraryGame): TextView {
         val expanded = item.id == managing
         val caption = if (expanded) "Done" else "Manage"
-        return button(caption, primary) {
+        return button(caption) {
+            showCompatibility = false
             managing = if (expanded) null else item.id
             hideKeyboard()
             renderLibrary(managing)
@@ -1038,7 +1111,10 @@ class SteamActivity : AppCompatActivity() {
         fun action(text: String, primary: Boolean = false, onClick: () -> Unit) {
             addView(button(text, primary, onClick), LinearLayout.LayoutParams(-1, -2).apply { topMargin = 5.dp })
         }
-        addView(section(if (item.installed != null) "ON THIS DEVICE" else "DOWNLOAD"))
+        item.installed?.let { game ->
+            action("Graphics") { menu = GameGraphics.show(this@SteamActivity, game, colors) }
+        }
+        if (hidden(HomeGames.client.key)) return@apply
         val message = when (setup?.step) {
             InstallStep.REQUESTED -> "Request sent. Check Steam if confirmation or sign-in is needed."
             InstallStep.UNCONFIRMED -> "Steam hasn’t reported a transfer. Check the queue or sign in before retrying."
@@ -1046,14 +1122,14 @@ class SteamActivity : AppCompatActivity() {
             InstallStep.STALLED -> "Steam queued this game, then reported no setup progress for at least 90 seconds."
             InstallStep.PREVIOUS -> "Steam previously requested standard Proton. No transfer was recorded."
             null -> when {
-                item.installed != null -> "Installed on this device."
+                item.installed != null -> null
                 item.transfer != null -> "Steam saves progress periodically. Files can grow between updates."
-                else -> "Steam checks your licence and confirms the install size."
+                else -> "Steam checks access before downloading."
             }
         }
-        addView(note(message))
-        if (!desktop && item.inQueue) addView(note("Reopen Desktop to update progress."))
-        if (desktop) action(if (refreshing) "Refreshing…" else "Refresh status") {
+        message?.let { addView(note(it)) }
+        if (!desktop && item.inQueue) addView(note("Choose Connect in Downloads to update progress."))
+        if (desktop && item.inQueue) action(if (refreshing) "Refreshing…" else "Refresh status") {
             if (!refreshing) loadLibrary()
         }
         item.installed?.let { game ->
@@ -1066,6 +1142,23 @@ class SteamActivity : AppCompatActivity() {
                 managing = null
                 loadLibrary()
             }
+        }
+        if (item.installed == null && item.setup == null && !item.inQueue) action("Review install in Steam") {
+            handoff(SteamAction.install(id))
+        }
+        if (item.installed == null) action("Graphics for next play") {
+            menu = GameGraphics.show(this@SteamActivity, id, item.name, colors)
+        }
+        action("Properties in Steam") { handoff(SteamAction.properties(id)) }
+        val needsHelp = setup?.step in setOf(InstallStep.STALLED, InstallStep.PREVIOUS, InstallStep.UNCONFIRMED) ||
+            item.transfer?.phase in setOf("Incomplete", "Update needed")
+        if (!needsHelp) {
+            action(if (showCompatibility) "Hide compatibility" else "Windows compatibility") {
+                showCompatibility = !showCompatibility
+                renderLibrary(id)
+                selection?.let { drawDetail(it, detailStatus) }
+            }
+            if (!showCompatibility) return@apply
         }
         addView(section("WINDOWS GAMES"))
         if (setup?.step == InstallStep.STALLED || setup?.step == InstallStep.PREVIOUS) {
@@ -1090,15 +1183,7 @@ class SteamActivity : AppCompatActivity() {
             ge != ProtonSetup.RESTART && (ge != ProtonSetup.INSTALLING || !desktop)) {
             action("Set up GE-Proton ARM64") { confirmProton() }
         }
-        action("Properties in Steam") { handoff(SteamAction.properties(id)) }
-        if (item.installed == null && item.setup == null && !item.inQueue) action("Review install in Steam") {
-            handoff(SteamAction.install(id))
-        }
-        if (item.installed == null) action("Graphics for next play") {
-            menu = GameGraphics.show(this@SteamActivity, id, item.name, colors)
-        }
-        if (setup?.step in setOf(InstallStep.STALLED, InstallStep.PREVIOUS, InstallStep.UNCONFIRMED) ||
-            item.transfer?.phase in setOf("Incomplete", "Update needed")) {
+        if (needsHelp) {
             action("Retry install in Steam", true) { handoff(SteamAction.install(id)) }
         }
     }
@@ -1128,27 +1213,48 @@ class SteamActivity : AppCompatActivity() {
             }.showHome("Set up GE-Proton ARM64?", colors)
     }
 
-    private fun libraryExtras() {
-        if (!hidden("games")) {
-            library.addView(button("Linux game library…") { choose("games") }, -1, -2)
-            library.addView(note("For Windows games, choose Manage on a title to check ARM64 compatibility."))
+    private fun gamesMenu() {
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        if (tab == GamesPage.STORE) {
+            options += (if (linux) "Show all platforms" else "Show Linux games only") to {
+                unselect()
+                linux = !linux
+                display()
+            }
         }
-        library.addView(button("Controller settings") {
-            startActivity(Intent(this, WorkspaceActivity::class.java)
-                .setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }, -1, -2)
-        val other = local.filter { it.steamId == null }
-        if (other.isNotEmpty()) library.addView(section("OMDROID  /  DESKTOP"))
-        for (item in other) {
-            library.addView(button(item.name) { choose(item.key) }, -1, -2)
-            if (item.route == HomeRoute.POWDER) library.addView(button("The Powder Toy  ·  Store") {
-                show(SteamTitle(SteamStore.POWDER, HomeGames.powder.name))
-            }, -1, -2)
+        options += "Saved games" to { navigate(GamesPage.SAVED) }
+        options += "Other games" to { choose(OTHER_GAMES) }
+        options += "Steam account & purchases ↗" to ::account
+        if (!hidden(HomeGames.client.key)) {
+            options += "Sign in or view full Steam library" to { handoff(SteamAction.LIBRARY) }
         }
-        library.addView(section("STEAM  /  PC"))
-        if (!hidden(HomeGames.link.key)) library.addView(button("Steam Link") { choose(HomeGames.link.key) }, -1, -2)
-        library.addView(button("My games on Steam ↗") { link(MY_GAMES) }, -1, -2)
-        library.addView(note("Steam Link streams from a paired PC. My games opens the Steam website."))
+        if (!hidden(HomeGames.client.key) || !hidden("games")) options += "Advanced…" to ::advanced
+        showOptions("Games", options)
+    }
+
+    private fun advanced() {
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        if (!hidden(HomeGames.client.key)) {
+            options += "Steam Big Picture" to { choose(HomeGames.client.key) }
+            options += "Steam download manager" to { handoff(SteamAction.DOWNLOADS) }
+        }
+        if (!hidden("games")) options += "Linux game library" to { choose("games") }
+        showOptions("Advanced", options)
+    }
+
+    private fun showOptions(title: String, options: List<Pair<String, () -> Unit>>) {
+        val actions = column().apply {
+            setPadding(12.dp, 0, 12.dp, 0)
+            for ((name, run) in options) {
+                addView(button(name) {
+                    menu?.dismiss()
+                    run()
+                }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, -1, -2)
+            }
+        }
+        menu = AlertDialog.Builder(this)
+            .setView(ScrollView(this).apply { addView(actions) })
+            .setNegativeButton("Cancel", null).showHome(title, colors)
     }
 
     private fun hidden(key: String) = prefs.getBoolean("hidden/$key", false)
@@ -1167,11 +1273,7 @@ class SteamActivity : AppCompatActivity() {
             "Account & sign-in" to "${SteamStore.BASE}account/",
             "Full store" to SteamStore.BASE,
         )
-        val client = !hidden(HomeGames.client.key)
-        val options = if (client) listOf("Steam Client on this device…") else emptyList()
-        menu = AlertDialog.Builder(this).setItems((options + pages.map { it.first + " ↗" }).toTypedArray()) { _, i ->
-            if (client && i == 0) choose(HomeGames.client.key) else link(pages[i - options.size].second)
-        }.setNegativeButton("Cancel", null).showHome("Open on Steam", colors)
+        showOptions("Steam  /  $region", pages.map { (name, url) -> "$name ↗" to { link(url) } })
     }
 
     private fun link(url: String) {
@@ -1189,31 +1291,61 @@ class SteamActivity : AppCompatActivity() {
             val item = getItem(position)
             val kept = saved.any { it.id == item.id }
             val active = selection?.id == item.id
-            val signature = Triple(item, kept, active)
+            val id = item.id.toString()
+            val game = games.find { it.id == id }
+            val state = when {
+                game?.inQueue == true -> "In downloads"
+                game?.installed != null -> "Installed"
+                game != null -> "In library"
+                else -> null
+            }
+            val signature = StoreCell(item, kept, active, state, grid.numColumns, tab)
             if (convertView?.tag == signature) return convertView
-            return row().apply {
+            val fallback = item.platforms.joinToString(" / ") { if (it == "Windows") "Win" else it }
+            val caption = state ?: if (tab == GamesPage.SAVED) "Saved" else item.offer.ifEmpty { fallback }
+            val detail = if (state != null && tab == GamesPage.STORE) item.offer else ""
+            return column().apply {
                 tag = signature
-                minimumHeight = 90.dp
                 background = homeBox(colors.panel, if (active) accent else colors.rule)
                 foreground = homeRipple(colors.selection)
-                val size = if (width < 360 || wide && width < 760) 104 else 136
-                addView(cover(item), LinearLayout.LayoutParams(size.dp, (size * .47f).roundToInt().dp).apply {
-                    marginStart = 7.dp
-                })
-                addView(column().apply {
-                    setPadding(10.dp, 7.dp, 6.dp, 7.dp)
-                    addView(label(item.name, 14, paper, true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-                    if (item.offer.isNotEmpty()) addView(label(item.offer, 13, colors.green, true))
-                    val os = if (tab == Tab.SAVED) "Saved" else listOfNotNull(
-                        if (kept) "★" else null, item.platforms.joinToString(" / ") { if (it == "Windows") "Win" else it }
-                    ).joinToString(" ")
-                    if (os.isNotBlank()) addView(label(os, 11, accent))
-                }, flex())
+                setPadding(1.dp, 1.dp, 1.dp, 5.dp)
+                addView(cover(item, tile = true), -1, -2)
+                addView(label(item.name, 14, paper, true).apply {
+                    maxLines = if (detail.isEmpty()) 2 else 1
+                    minLines = maxLines
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(8.dp, 6.dp, 8.dp, 0)
+                }, -1, -2)
+                if (detail.isNotEmpty()) addView(label(detail, 14, accent).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(8.dp, 0, 8.dp, 0)
+                }, -1, -2)
+                val tone = if (state != null || item.offer.isNotEmpty()) colors.green else accent
+                addView(label((if (kept && tab != GamesPage.SAVED) "★ " else "") + caption, 12, tone, true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(8.dp, 3.dp, 8.dp, 3.dp)
+                }, -1, -2)
             }
         }
     }
 
-    private fun cover(item: SteamTitle) = ImageView(this).apply {
+    private data class StoreCell(val title: SteamTitle, val saved: Boolean, val active: Boolean,
+                                 val status: String?, val columns: Int, val page: GamesPage)
+
+    // GridView may ask for the first view before it knows its column width.
+    // Measure the actual cell instead of caching that first estimate.
+    private inner class StoreCover(private val tile: Boolean) : AppCompatImageView(this@SteamActivity) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            if (!tile) return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            val height = (width * .467f).roundToInt().coerceAtMost(142.dp)
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+        }
+    }
+
+    private fun cover(item: SteamTitle, tile: Boolean = false) = StoreCover(tile).apply {
         setBackgroundColor(colors.panel)
         scaleType = ImageView.ScaleType.FIT_CENTER
         setImageResource(R.drawable.home_store)
@@ -1230,6 +1362,7 @@ class SteamActivity : AppCompatActivity() {
                         } catch (_: Exception) { null }
                         if (bitmap != null) {
                             clearColorFilter()
+                            if (tile) scaleType = ImageView.ScaleType.CENTER_CROP
                             setImageBitmap(bitmap)
                         }
                     }

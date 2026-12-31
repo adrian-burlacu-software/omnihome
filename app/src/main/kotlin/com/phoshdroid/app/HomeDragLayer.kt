@@ -72,7 +72,7 @@ internal class HomeDragLayer(
 
     fun arm(item: HomeItem, drawer: Boolean = false, menu: (() -> Unit)? = null) {
         // A restored drawer can be interactive before the saved layout has been bound.
-        if (!down || host.layout !== workspace.model || !homeKey(item.key) || item.key == HomeGames.link.key) {
+        if (!down || host.layout !== workspace.model || !homeKey(item.key) || item.key == HomeGames.RETIRED_STREAM) {
             menu?.invoke()
             return
         }

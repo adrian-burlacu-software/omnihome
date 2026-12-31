@@ -18,6 +18,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.CheckBox
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -39,73 +40,104 @@ class WorkspaceActivity : AppCompatActivity() {
     @SuppressLint("SetTextI18n")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        supportActionBar?.hide()
+        // Workspace shortcuts also use VIEW. Only Games and the game window request this panel.
+        val home = packageName == "com.phoshdroid.home"
+        val controllerOnly = home && intent.action == Intent.ACTION_VIEW &&
+            (intent.getBooleanExtra(CONTROLLER_ONLY, false) || intent.hasExtra(GAME_WITHOUT_PAD))
+        if (controllerOnly) supportRequestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        else supportActionBar?.hide()
+        val colors = if (controllerOnly) {
+            HomeAppearance.read(getSharedPreferences("home", MODE_PRIVATE).all)
+                .palette(resources.configuration.isNightModeActive)
+        } else null
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(14, 18, 23))
+            if (colors == null) setBackgroundColor(Color.rgb(14, 18, 23))
             setPadding(16.dp, 18.dp, 16.dp, 12.dp)
         }
         fun text(label: String, size: Float, color: Int) = TextView(this).apply {
             text = label
-            typeface = resources.getFont(R.font.jetbrains_mono)
+            typeface = resources.getFont(if (colors == null) R.font.jetbrains_mono else R.font.jetbrains_mono_regular)
             textSize = size
             setTextColor(color)
         }
-        val green = Color.rgb(96, 235, 166)
-        val grey = Color.rgb(178, 192, 206)
-        column.addView(text("OMDROID   /   WORKSPACE", 13f, green).apply {
-            setPadding(8.dp, 0, 0, 12.dp)
-        })
-        fun row(title: String, detail: String, launch: () -> Unit) {
-            fun tile(color: Int) = GradientDrawable().apply {
-                setColor(color)
-                cornerRadius = 10.dp.toFloat()
-            }
-            val choice = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                isFocusable = true
-                setPadding(16.dp, 10.dp, 16.dp, 10.dp)
-                background = StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_pressed), tile(Color.rgb(22, 97, 73)))
-                    addState(intArrayOf(android.R.attr.state_focused), tile(Color.rgb(23, 84, 69)))
-                    addState(intArrayOf(), tile(Color.rgb(28, 35, 44)))
+        val accent = colors?.accent ?: Color.rgb(96, 235, 166)
+        val body = colors?.foreground ?: Color.rgb(178, 192, 206)
+        val control = colors?.foreground ?: Color.WHITE
+        if (colors == null) {
+            column.addView(text("OMDROID   /   WORKSPACE", 13f, accent).apply {
+                setPadding(8.dp, 0, 0, 12.dp)
+            })
+            fun row(title: String, detail: String, launch: () -> Unit) {
+                fun tile(color: Int) = GradientDrawable().apply {
+                    setColor(color)
+                    cornerRadius = 10.dp.toFloat()
                 }
-                addView(text(title, 17f, Color.WHITE).apply { setTypeface(typeface, Typeface.BOLD) })
-                addView(text(detail, 12f, grey))
-                setOnClickListener { launch(); finish() }
+                val choice = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    isFocusable = true
+                    setPadding(16.dp, 10.dp, 16.dp, 10.dp)
+                    background = StateListDrawable().apply {
+                        addState(intArrayOf(android.R.attr.state_pressed), tile(Color.rgb(22, 97, 73)))
+                        addState(intArrayOf(android.R.attr.state_focused), tile(Color.rgb(23, 84, 69)))
+                        addState(intArrayOf(), tile(Color.rgb(28, 35, 44)))
+                    }
+                    addView(text(title, 17f, Color.WHITE).apply { setTypeface(typeface, Typeface.BOLD) })
+                    addView(text(detail, 12f, body))
+                    setOnClickListener { launch(); finish() }
+                }
+                column.addView(choice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 7.dp })
             }
-            column.addView(choice, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 7.dp })
+            row("Desktop", if (ProotService.isDesktopRunning()) "Return to Omarchy" else "Open Omarchy") {
+                WorkspaceRouting.desktop(this)
+            }
+            row("Terminal", if (TerminalService.running) "Resume your shell" else "Open a persistent shell") {
+                startActivity(target(this, WorkspaceTerminalActivity::class.java))
+            }
+            row("Agent", if (ProotService.isHeadlessRunning()) "Return to your local agent" else "Choose a local model") {
+                startActivity(target(this, TensorFoldActivity::class.java))
+            }
+            row("Games", if (home) "Steam library and store" else "Play Vector Run or a Linux game") {
+                if (home) startActivity(gamesIntent(this)) else WorkspaceRouting.desktop(this, games = true)
+            }
+        } else {
+            window.setBackgroundDrawable(homeBox(colors.background, colors.accent))
+            window.setElevation(0f)
+            column.addView(text("Controller", 19f, accent).apply {
+                typeface = resources.getFont(R.font.jetbrains_mono_bold)
+                isAccessibilityHeading = true
+                setPadding(0, 0, 0, 12.dp)
+            })
         }
-        row("Desktop", if (ProotService.isDesktopRunning()) "Return to Omarchy" else "Open Omarchy") {
-            WorkspaceRouting.desktop(this)
+        val status = text("Controller", 14f, accent).apply {
+            if (colors == null) {
+                setPadding(8.dp, 6.dp, 0, 0)
+            } else {
+                background = homeBox(colors.panel, colors.rule)
+                setPadding(10.dp, 10.dp, 10.dp, 10.dp)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
         }
-        row("Terminal", if (TerminalService.running) "Resume your shell" else "Open a persistent shell") {
-            startActivity(target(this, WorkspaceTerminalActivity::class.java))
-        }
-        row("Agent", if (ProotService.isHeadlessRunning()) "Return to your local agent" else "Choose a local model") {
-            startActivity(target(this, TensorFoldActivity::class.java))
-        }
-        row("Games", "Play Vector Run or a Linux game") { WorkspaceRouting.desktop(this, games = true) }
-        val status = text("Controller", 14f, green).apply { setPadding(8.dp, 6.dp, 0, 0) }
         column.addView(status)
         watchControllers(status)
-        if (packageName == "com.phoshdroid.home") {
+        if (home) {
             val settings = getSharedPreferences("home", MODE_PRIVATE)
             val needsRestart = intent.getBooleanExtra(GAME_WITHOUT_PAD, false)
-            val description = text("", 12f, grey).apply { setPadding(8.dp, 0, 0, 8.dp) }
+            val description = text("", if (controllerOnly) 13f else 12f, body).apply { setPadding(8.dp, 0, 0, 8.dp) }
             fun describeSteamInput() {
                 description.text = when {
                     !DesktopController.steamInput -> "Enable before launching a Steam game or Desktop. Home remembers your choice."
                     needsRestart -> "Save and quit this game, then launch it again from Home. Resume keeps the old controller settings."
                     DesktopController.steamAttached -> "Steam Client has a controller. Launch Windows games from Home for Xbox controls."
                     else -> "Enabled for future launches. Restart games or Desktop opened without Steam Input."
-                } + " Turn off Steam Input to use the layout below."
+                } + if (DesktopController.steamInput) " Turn off Steam Input to use the layout below." else ""
             }
             column.addView(CheckBox(this).apply {
                 text = "Steam Input (experimental)"
-                setTextColor(Color.WHITE)
+                setTextColor(control)
+                if (controllerOnly) typeface = resources.getFont(R.font.jetbrains_mono_regular)
                 minHeight = 48.dp
-                buttonTintList = ColorStateList.valueOf(green)
+                buttonTintList = ColorStateList.valueOf(accent)
                 isChecked = DesktopController.steamInput
                 setOnCheckedChangeListener { _, checked ->
                     DesktopController.chooseSteamInput(settings, checked)
@@ -114,17 +146,25 @@ class WorkspaceActivity : AppCompatActivity() {
             })
             describeSteamInput()
             column.addView(description)
-            column.addView(text("Keyboard and mouse layout", 14f, green).apply { setPadding(8.dp, 0, 0, 0) })
+            column.addView(text("Keyboard and mouse layout", 14f, accent).apply {
+                isAccessibilityHeading = true
+                setPadding(8.dp, if (controllerOnly) 10.dp else 0, 0, 0)
+            })
         }
-        val help = text("", 12f, grey).apply { setPadding(8.dp, 0, 0, 8.dp) }
-        val layouts = RadioGroup(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val help = text("", if (controllerOnly) 13f else 12f, body).apply { setPadding(8.dp, 0, 0, 8.dp) }
+        val layouts = RadioGroup(this).apply {
+            val screen = resources.configuration
+            val stack = controllerOnly && (screen.screenWidthDp < 360 || screen.fontScale > 1.1f)
+            orientation = if (stack) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        }
         for (layout in ControllerLayout.entries) {
             val choice = RadioButton(this).apply {
                 id = View.generateViewId()
                 text = layout.label
-                setTextColor(Color.WHITE)
+                setTextColor(control)
+                if (controllerOnly) typeface = resources.getFont(R.font.jetbrains_mono_regular)
                 minHeight = 48.dp
-                buttonTintList = ColorStateList.valueOf(green)
+                buttonTintList = ColorStateList.valueOf(accent)
                 setOnCheckedChangeListener { _, checked ->
                     if (checked) {
                         DesktopController.layout = layout
@@ -142,17 +182,35 @@ class WorkspaceActivity : AppCompatActivity() {
         }
         column.addView(layouts)
         column.addView(help)
-        column.addView(text("Desktop settings", 14f, green).apply {
-            gravity = Gravity.CENTER
-            minHeight = 48.dp
-            isFocusable = true
-            setOnClickListener {
-                startActivity(target(this@WorkspaceActivity, LauncherActivity::class.java)
-                    .setAction(LauncherActivity.ACTION_SETTINGS))
-                finish()
-            }
-        })
-        setContentView(ScrollView(this).apply { addView(column) })
+        if (colors == null) {
+            column.addView(text("Desktop settings", 14f, accent).apply {
+                gravity = Gravity.CENTER
+                minHeight = 48.dp
+                isFocusable = true
+                setOnClickListener {
+                    startActivity(target(this@WorkspaceActivity, LauncherActivity::class.java)
+                        .setAction(LauncherActivity.ACTION_SETTINGS))
+                    finish()
+                }
+            })
+            setContentView(ScrollView(this).apply { addView(column) })
+        } else {
+            val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            panel.addView(ScrollView(this).apply { addView(column) }, LinearLayout.LayoutParams(-1, 0, 1f))
+            panel.addView(Button(this).apply {
+                text = "Done"
+                isAllCaps = false
+                minHeight = 48.dp
+                typeface = resources.getFont(R.font.jetbrains_mono_bold)
+                stateListAnimator = null
+                backgroundTintList = null
+                background = homeBox(colors.accent)
+                foreground = homeRipple(colors.selection)
+                setTextColor(colors.background)
+                setOnClickListener { finish() }
+            }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(16.dp, 0, 16.dp, 16.dp) })
+            setContentView(panel)
+        }
         window.setLayout(minOf(408.dp, (resources.configuration.screenWidthDp - 24).coerceAtLeast(160).dp),
             ViewGroup.LayoutParams.WRAP_CONTENT)
         setFinishOnTouchOutside(true)
@@ -187,9 +245,18 @@ class WorkspaceActivity : AppCompatActivity() {
 
     companion object {
         internal const val GAME_WITHOUT_PAD = "gameWithoutPad"
+        private const val CONTROLLER_ONLY = "controllerOnly"
+
+        internal fun controller(context: Context) =
+            target(context, WorkspaceActivity::class.java).putExtra(CONTROLLER_ONLY, true)
 
         private fun target(context: Context, activity: Class<out Activity>) =
             Intent(context, activity).setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        private fun gamesIntent(context: Context): Intent {
+            val games = if (context.packageName == "com.phoshdroid.home") HomeActivity::class.java else LauncherActivity::class.java
+            return target(context, games).setAction(WorkspaceRouting.GAMES)
+        }
 
         /** Dynamic shortcuts retain the actual preview package in their component names. */
         fun publish(app: Context) {
@@ -197,15 +264,17 @@ class WorkspaceActivity : AppCompatActivity() {
                 runCatching {
                     val manager = app.getSystemService(ShortcutManager::class.java) ?: return@thread
                     val items = listOf(
-                        Triple("Workspace", WorkspaceActivity::class.java, R.mipmap.ic_launcher),
-                        Triple("Terminal", WorkspaceTerminalActivity::class.java, R.mipmap.ic_launcher),
-                        Triple("Agent", TensorFoldActivity::class.java, R.mipmap.ic_launcher_tensorfold),
-                        Triple("Games", LauncherActivity::class.java, R.mipmap.ic_launcher),
+                        Triple("Workspace", target(app, WorkspaceActivity::class.java), R.mipmap.ic_launcher),
+                        Triple("Terminal", target(app, WorkspaceTerminalActivity::class.java), R.mipmap.ic_launcher),
+                        Triple("Agent", target(app, TensorFoldActivity::class.java), R.mipmap.ic_launcher_tensorfold),
+                        Triple("Games", gamesIntent(app), R.mipmap.ic_launcher),
                     ).take(manager.maxShortcutCountPerActivity)
-                    if (manager.dynamicShortcuts.map { it.id }.toSet() == items.map { it.first }.toSet()) return@thread
-                    manager.dynamicShortcuts = items.mapIndexed { index, (name, activity, icon) ->
-                        val intent = target(app, activity)
-                        if (activity == LauncherActivity::class.java) intent.action = WorkspaceRouting.GAMES
+                    // Upgrade the existing Games shortcut in place even though its ID is unchanged.
+                    val current = manager.dynamicShortcuts.associateBy { it.id }
+                    if (current.size == items.size && items.all { (name, intent) ->
+                        current[name]?.intent?.filterEquals(intent) == true
+                    }) return@thread
+                    manager.dynamicShortcuts = items.mapIndexed { index, (name, intent, icon) ->
                         ShortcutInfo.Builder(app, name).setShortLabel(name).setRank(index)
                             .setIcon(Icon.createWithResource(app, icon)).setIntent(intent).build()
                     }

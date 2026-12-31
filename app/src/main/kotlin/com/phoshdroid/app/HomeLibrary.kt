@@ -8,7 +8,7 @@ import java.util.UUID
 
 internal enum class Shelf(val title: String) { ALL("All"), PHONE("Android"), LINUX("Linux"), GAMES("Games") }
 
-internal enum class HomeRoute { RESULT, ANDROID, WINDOW, WEB, CONFIRM_DESKTOP, DESKTOP, TERMINAL, AGENT, GAMES, STREAM, STORE, STEAM_CLIENT, POWDER }
+internal enum class HomeRoute { RESULT, ANDROID, WINDOW, WEB, CONFIRM_DESKTOP, DESKTOP, TERMINAL, AGENT, GAMES, STORE, STEAM_CLIENT, POWDER }
 
 internal data class HomeItem(
     val key: String,
@@ -32,7 +32,6 @@ internal data class HomeItem(
         desktop -> HomeRoute.DESKTOP
         key == HomeGames.client.key -> HomeRoute.STEAM_CLIENT
         key == "steam-store" || key == HomeGames.library.key -> HomeRoute.STORE
-        key == "steam-link" -> HomeRoute.STREAM
         key == "app/steam-1148350-auto" -> HomeRoute.POWDER
         key == "terminal" -> HomeRoute.TERMINAL
         key == "agent" -> HomeRoute.AGENT
@@ -47,12 +46,12 @@ internal data class HomeItem(
         // on both shelves so its Android launcher entry never appears twice.
         val include = when (shelf) {
             Shelf.ALL -> true
-            Shelf.PHONE -> android || desktop || route == HomeRoute.STORE
-            Shelf.LINUX -> !android && route != HomeRoute.STREAM && route != HomeRoute.STORE
+            Shelf.PHONE -> android || desktop || route == HomeRoute.GAMES || route == HomeRoute.STORE
+            Shelf.LINUX -> !android && route != HomeRoute.GAMES && route != HomeRoute.STORE
             Shelf.GAMES -> game
         }
         val tags = "$name $launcherName $source " +
-            (if (android || desktop || route == HomeRoute.STORE) "Android " else "") + (if (!android && route != HomeRoute.STREAM && route != HomeRoute.STORE) "Linux Omarchy" else "") +
+            (if (android || desktop || route == HomeRoute.GAMES || route == HomeRoute.STORE) "Android " else "") + (if (!android && route != HomeRoute.GAMES && route != HomeRoute.STORE) "Linux Omarchy" else "") +
             (if (game) " games" else "") + (if (route == HomeRoute.WINDOW || route == HomeRoute.WEB) " standalone" else "") +
             (if (desktopId == "chromium.desktop") " chromium" else "")
         return include && words.all { tags.contains(it, ignoreCase = true) }
@@ -65,7 +64,7 @@ internal object HomeLibrary {
         HomeItem("desktop", "Desktop", "Omarchy X11"),
         HomeItem("terminal", "Terminal", "Linux"),
         HomeItem("agent", "Agent", "Omarchy"),
-        HomeItem("games", "Games", "Linux library", game = true),
+        HomeItem("games", "Games", "Steam library", game = true),
     )
     val vectorRun = HomeItem("app/vector-run", "Vector Run", "Linux game", game = true)
 
