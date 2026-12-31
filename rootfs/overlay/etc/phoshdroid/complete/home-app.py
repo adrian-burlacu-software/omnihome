@@ -198,6 +198,9 @@ class WindowError(RuntimeError):
 # Use adapters only for matching commands in the current, visible registry.
 # A replaced entry goes through the normal GIO launcher, with its own arguments.
 FOOT = "/usr/bin/foot"
+QUICKSHELL = "/usr/bin/quickshell"
+STORE_WINDOW = Path(__file__).resolve().parents[1] / "omamobile/plugins/omdroid.store/StoreWindow.qml"
+STORE_EXEC = "omarchy-shell shell summon omdroid.store '{}'"
 MEDIA = {
     "imv.desktop": "imv %F",
     "omaview.desktop": "omaview open %F",
@@ -290,6 +293,11 @@ def window_entry(app):
         elif key == "qvidcap.desktop" and command == "qvidcap":
             if not Path("/dev/video0").is_char_device():
                 raise WindowError(73, "V4L2 capture needs a Linux video device")
+        elif key == "omdroid-store.desktop" and command == STORE_EXEC:
+            if not Path(QUICKSHELL).is_file() or not Path(STORE_WINDOW).is_file():
+                raise WindowError(74, "App Store standalone window is unavailable")
+            os.environ["OMDROID_STORE_STANDALONE"] = "1"
+            os.execv(QUICKSHELL, ["quickshell", "-p", str(STORE_WINDOW)])
         elif media and command == MEDIA[key]:
             if key == "omasnap.desktop":
                 os.execv("/usr/bin/omasnap", ["omasnap", str(media)])
@@ -299,6 +307,8 @@ def window_entry(app):
                 os.environ.update(SDL_VIDEODRIVER="wayland", SDL_RENDER_DRIVER="software")
                 os.execv("/usr/bin/mpv", ["mpv", "--vo=sdl", "--force-window=yes", "--", str(media)])
             os.execv("/usr/bin/omaview", ["omaview", "open", str(media)])
+    if exe == "omarchy-shell":
+        raise WindowError(74, "This entry requires Omarchy Desktop")
     return direct_entry(app), [media.as_uri()] if media else []
 
 
