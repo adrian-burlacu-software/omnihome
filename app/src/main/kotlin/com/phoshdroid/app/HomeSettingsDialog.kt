@@ -77,13 +77,18 @@ internal class HomeSettingsDialog(
         updates += { setTextColor(theme.foreground) }
     }
 
-    private fun View.button(name: String, action: () -> Unit) {
+    private fun View.button(name: String, focusBorder: Boolean = false, action: () -> Unit) {
         contentDescription = name
         isFocusable = true
         isClickable = true
+        if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
         val ripple = context.homeRipple(theme.selection)
-        foreground = ripple
-        updates += { ripple.setColor(ColorStateList.valueOf(theme.selection)) }
+        val focusFrame = if (focusBorder) HomeFocusFrameDrawable(context.resources.displayMetrics.density, theme.accent) else null
+        foreground = if (focusFrame != null) android.graphics.drawable.LayerDrawable(arrayOf(ripple, focusFrame)) else ripple
+        updates += {
+            ripple.setColor(ColorStateList.valueOf(theme.selection))
+            focusFrame?.setEdgeColor(theme.accent)
+        }
         setOnClickListener { action(); updates.forEach { it() } }
     }
 
@@ -102,16 +107,17 @@ internal class HomeSettingsDialog(
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window?.setElevation(0f)
+        window?.applyHomeBlur(context.resources.displayMetrics.density)
         val root = column().apply {
             setPadding(16.dp, 12.dp, 16.dp, 12.dp)
-            updates += { background = context.homeBox(theme.background, theme.accent) }
+            updates += { background = context.homeGlass(theme, HomeGlassTier.DIALOG) }
         }
         val header = row()
         header.addView(ImageView(context).apply {
             setImageResource(R.drawable.home_close)
             scaleType = ImageView.ScaleType.CENTER
             updates += { setColorFilter(theme.foreground) }
-            button("Cancel changes") { dismiss() }
+            button("Cancel changes", focusBorder = true) { dismiss() }
         }, 48.dp, 48.dp)
         header.addView(text("Home settings", if (wide) 21f else 16f).apply {
             typeface = resources.getFont(R.font.jetbrains_mono_bold)
@@ -123,7 +129,7 @@ internal class HomeSettingsDialog(
             button("Apply") { dismiss(); applySettings(draft, resetPins, links) }
             updates += {
                 setTextColor(theme.background)
-                background = context.homeBox(theme.accent)
+                background = context.homeAccentButton(theme)
             }
         }, 82.dp, 48.dp)
         root.addView(header, -1, -2)
@@ -177,7 +183,7 @@ internal class HomeSettingsDialog(
                         Toast.makeText(host, "Unavailable on this device", Toast.LENGTH_SHORT).show()
                     }
                 }
-                updates += { background = context.homeBox(theme.panel) }
+                updates += { background = context.homeGlass(theme, HomeGlassTier.CONTROL) }
             }, LayoutParams(-1, -2).apply { bottomMargin = 6.dp })
         }
         updates.forEach { it() }
@@ -205,7 +211,7 @@ internal class HomeSettingsDialog(
                     updates += {
                         val colors = palette.forDay(day)
                         isSelected = palette.id == theme.id
-                        background = context.homeBox(colors.panel, if (isSelected) colors.accent else Color.TRANSPARENT)
+                        background = context.homeGlass(colors, if (isSelected) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL)
                     }
                 }
                 card.addView(preview(palette.wallpaper), -1, 58.dp)
@@ -248,7 +254,7 @@ internal class HomeSettingsDialog(
                     gravity = Gravity.START or Gravity.CENTER_VERTICAL
                     minimumHeight = 48.dp
                     updates += { setTextColor(theme.accent) }
-                    button("Change Android wallpaper") {
+                    button("Change Android wallpaper", focusBorder = true) {
                         runCatching { host.startActivity(Intent(Intent.ACTION_SET_WALLPAPER)) }.onFailure {
                             Toast.makeText(host, "Choose a wallpaper in Android settings.", Toast.LENGTH_SHORT).show()
                         }
@@ -269,7 +275,7 @@ internal class HomeSettingsDialog(
                     val selected = !draft.systemWallpaper && path == draft.wallpaper
                     val changed = isSelected != selected
                     isSelected = selected
-                    background = context.homeBox(theme.panel, if (isSelected) theme.accent else Color.TRANSPARENT)
+                    background = context.homeGlass(theme, if (isSelected) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL)
                     if (changed && isSelected) post { horizontal.smoothScrollTo(left, 0) }
                 }
             }
@@ -289,8 +295,8 @@ internal class HomeSettingsDialog(
                 button(name) { change(index) }
                 updates += {
                     isSelected = selected() == index
-                    setTextColor(if (isSelected) theme.background else theme.foreground)
-                    background = context.homeBox(if (isSelected) theme.accent else theme.panel)
+                    setTextColor(theme.foreground)
+                    background = context.homeGlass(theme, if (isSelected) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL)
                 }
             }, share(48.dp).apply { marginStart = 2.dp; marginEnd = 2.dp })
         }
@@ -301,17 +307,17 @@ internal class HomeSettingsDialog(
         val line = row().apply {
             setPadding(12.dp, 6.dp, 8.dp, 6.dp)
             minimumHeight = 52.dp
-            button(label, change)
+            button(label, action = change)
         }
         line.addView(text(label, 15f).apply { gravity = Gravity.START }, share())
         line.addView(text("", 13f).apply {
             typeface = resources.getFont(R.font.jetbrains_mono_bold)
             updates += {
-                line.background = context.homeBox(theme.panel)
+                line.background = context.homeGlass(theme, HomeGlassTier.CONTROL)
                 text = if (enabled()) "On" else "Off"
                 line.stateDescription = text
                 setTextColor(if (enabled()) theme.background else theme.foreground)
-                background = context.homeBox(if (enabled()) theme.accent else theme.background)
+                background = if (enabled()) context.homeAccentButton(theme) else context.homeGlass(theme, HomeGlassTier.PILL)
             }
         }, 54.dp, 34.dp)
         content.addView(line, LayoutParams(-1, -2).apply { bottomMargin = 6.dp })

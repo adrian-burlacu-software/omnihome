@@ -99,6 +99,7 @@ internal class HomeDrawer(context: Context, handleColor: Int) : LinearLayout(con
         }
         sample(event)
         translationY = distance.coerceAtMost(height.toFloat())
+        invalidate()
         return true
     }
 
@@ -139,9 +140,11 @@ internal class HomeDrawer(context: Context, handleColor: Int) : LinearLayout(con
         animate().translationY(if (dismiss) height.toFloat() else 0f)
             .setInterpolator(DecelerateInterpolator())
             .setDuration(if (dismiss) 195L else 155L)
+            .setUpdateListener { invalidate() }
             .withEndAction {
                 settling = false
                 translationY = 0f
+                invalidate()
                 onDrag(false)
                 if (dismiss) onDismiss()
             }.start()

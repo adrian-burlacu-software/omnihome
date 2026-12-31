@@ -173,7 +173,10 @@ internal object DirectPlay {
                 text = label
                 isAllCaps = false
                 setTextColor(colors.foreground)
-                background = activity.homeBox(colors.panel, colors.rule)
+                stateListAnimator = null
+                backgroundTintList = null
+                if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+                background = activity.homeGlass(colors, HomeGlassTier.CONTROL)
                 foreground = activity.homeRipple(colors.selection)
                 setPadding(pad, 0, pad, 0)
                 setOnClickListener { click() }

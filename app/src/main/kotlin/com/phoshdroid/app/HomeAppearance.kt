@@ -7,8 +7,10 @@ internal data class HomeTheme(
     val green: Int, val purple: Int, val orange: Int, val yellow: Int,
 ) {
     val wallpaper get() = if (id == "tokyo-night") paper else "home-themes/$paper"
-    // Use alpha only for rules and interaction feedback, never for text or panel fills.
+    val isLight get() = homeLuminance(background) > 0.45
+    // Keep alpha accents for hairlines, glass layers and interaction feedback; text stays opaque.
     val rule get() = (accent and 0xffffff) or 0x66000000
+    val divider get() = (foreground and 0xffffff) or (if (isLight) 0x26000000 else 0x22000000)
     val selection get() = (accent and 0xffffff) or 0x55000000
     val swatches get() = listOf(accent, green, purple, orange)
 

@@ -50,21 +50,31 @@ class WorkspaceActivity : AppCompatActivity() {
             HomeAppearance.read(getSharedPreferences("home", MODE_PRIVATE).all)
                 .palette(resources.configuration.isNightModeActive)
         } else null
+        val homeTheme = if (home && colors == null) {
+            HomeAppearance.read(getSharedPreferences("home", MODE_PRIVATE).all)
+                .palette(resources.configuration.isNightModeActive)
+        } else null
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            if (colors == null) setBackgroundColor(Color.rgb(14, 18, 23))
+            if (colors == null && homeTheme == null) setBackgroundColor(Color.rgb(14, 18, 23))
             setPadding(16.dp, 18.dp, 16.dp, 12.dp)
         }
         fun text(label: String, size: Float, color: Int) = TextView(this).apply {
             text = label
-            typeface = resources.getFont(if (colors == null) R.font.jetbrains_mono else R.font.jetbrains_mono_regular)
+            typeface = resources.getFont(if (colors == null && homeTheme == null) R.font.jetbrains_mono else R.font.jetbrains_mono_regular)
             textSize = size
             setTextColor(color)
         }
-        val accent = colors?.accent ?: Color.rgb(96, 235, 166)
-        val body = colors?.foreground ?: Color.rgb(178, 192, 206)
-        val control = colors?.foreground ?: Color.WHITE
+        val activeTheme = colors ?: homeTheme
+        val accent = activeTheme?.accent ?: Color.rgb(96, 235, 166)
+        val body = activeTheme?.foreground ?: Color.rgb(178, 192, 206)
+        val control = activeTheme?.foreground ?: Color.WHITE
         if (colors == null) {
+            if (homeTheme != null) {
+                window.setBackgroundDrawable(homeGlass(homeTheme, HomeGlassTier.DIALOG))
+                window.setElevation(0f)
+                window.applyHomeBlur(resources.displayMetrics.density)
+            }
             column.addView(text("OMDROID   /   WORKSPACE", 13f, accent).apply {
                 setPadding(8.dp, 0, 0, 12.dp)
             })
@@ -77,12 +87,18 @@ class WorkspaceActivity : AppCompatActivity() {
                     orientation = LinearLayout.VERTICAL
                     isFocusable = true
                     setPadding(16.dp, 10.dp, 16.dp, 10.dp)
-                    background = StateListDrawable().apply {
-                        addState(intArrayOf(android.R.attr.state_pressed), tile(Color.rgb(22, 97, 73)))
-                        addState(intArrayOf(android.R.attr.state_focused), tile(Color.rgb(23, 84, 69)))
-                        addState(intArrayOf(), tile(Color.rgb(28, 35, 44)))
+                    if (homeTheme != null) {
+                        if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+                        background = homeGlass(homeTheme, HomeGlassTier.CONTROL)
+                        foreground = homeRipple(homeTheme.selection)
+                    } else {
+                        background = StateListDrawable().apply {
+                            addState(intArrayOf(android.R.attr.state_pressed), tile(Color.rgb(22, 97, 73)))
+                            addState(intArrayOf(android.R.attr.state_focused), tile(Color.rgb(23, 84, 69)))
+                            addState(intArrayOf(), tile(Color.rgb(28, 35, 44)))
+                        }
                     }
-                    addView(text(title, 17f, Color.WHITE).apply { setTypeface(typeface, Typeface.BOLD) })
+                    addView(text(title, 17f, control).apply { setTypeface(typeface, Typeface.BOLD) })
                     addView(text(detail, 12f, body))
                     setOnClickListener { launch(); finish() }
                 }
@@ -101,8 +117,9 @@ class WorkspaceActivity : AppCompatActivity() {
                 if (home) startActivity(gamesIntent(this)) else WorkspaceRouting.desktop(this, games = true)
             }
         } else {
-            window.setBackgroundDrawable(homeBox(colors.background, colors.accent))
+            window.setBackgroundDrawable(homeGlass(colors, HomeGlassTier.DIALOG))
             window.setElevation(0f)
+            window.applyHomeBlur(resources.displayMetrics.density)
             column.addView(text("Controller", 19f, accent).apply {
                 typeface = resources.getFont(R.font.jetbrains_mono_bold)
                 isAccessibilityHeading = true
@@ -113,8 +130,8 @@ class WorkspaceActivity : AppCompatActivity() {
             if (colors == null) {
                 setPadding(8.dp, 6.dp, 0, 0)
             } else {
-                background = homeBox(colors.panel, colors.rule)
-                setPadding(10.dp, 10.dp, 10.dp, 10.dp)
+                background = homeGlass(colors, HomeGlassTier.CONTROL)
+                setPadding(12.dp, 10.dp, 12.dp, 10.dp)
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             }
         }
@@ -204,7 +221,8 @@ class WorkspaceActivity : AppCompatActivity() {
                 typeface = resources.getFont(R.font.jetbrains_mono_bold)
                 stateListAnimator = null
                 backgroundTintList = null
-                background = homeBox(colors.accent)
+                if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+                background = homeAccentButton(colors)
                 foreground = homeRipple(colors.selection)
                 setTextColor(colors.background)
                 setOnClickListener { finish() }

@@ -130,7 +130,7 @@ internal object GameGraphics {
             minHeight = pad * 3
             thumbTintList = ColorStateList.valueOf(colors.accent)
             progressTintList = thumbTintList
-            progressBackgroundTintList = ColorStateList.valueOf(colors.rule)
+            progressBackgroundTintList = ColorStateList.valueOf(colors.divider)
             max = 100
             progress = scaling.strength
             isEnabled = scaling.enabled
@@ -190,7 +190,8 @@ internal object GameGraphics {
                 isAllCaps = false
                 setTextColor(colors.accent)
                 backgroundTintList = null
-                background = context.homeBox(colors.panel)
+                if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+                background = context.homeGlass(colors, HomeGlassTier.CONTROL)
                 foreground = context.homeRipple(colors.selection)
                 minHeight = pad * 3
                 setOnClickListener {

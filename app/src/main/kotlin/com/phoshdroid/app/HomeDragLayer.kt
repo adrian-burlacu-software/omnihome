@@ -60,7 +60,11 @@ internal class HomeDragLayer(
 
     private fun highlight(action: Action?) {
         fun paint(view: TextView, color: Int, active: Boolean) {
-            view.background = host.homeBox(if (active) color else colors.background, color)
+            view.background = if (active) {
+                HomeGlassDrawable(density, colors.accentButtonSpec(color), forcedFocus = true)
+            } else {
+                host.homeGlass(colors, HomeGlassTier.CHROME)
+            }
             view.setTextColor(if (active) colors.background else color)
             view.isSelected = active
         }

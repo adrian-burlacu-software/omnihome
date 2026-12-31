@@ -44,7 +44,8 @@ internal fun Context.steamBanner(title: String, action: String, colors: HomeThem
         })
     }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL))
     isFocusable = true
+    if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
     contentDescription = action
-    foreground = context.homeRipple(0x4396ffec)
+    foreground = context.homeFocusForeground(0x4396ffec, mint)
     setOnClickListener { open() }
 }

@@ -171,6 +171,23 @@ internal class HomeWorkspace(context: Context, private val theme: HomeTheme) : V
         canvas.drawRect(x - half, y - half, x + half, y + half, pen)
     }
 
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        if (l == oldl) return
+        val rightEdge = l + width
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.right >= l && child.left <= rightEdge) invalidateGlass(child)
+        }
+    }
+
+    private fun invalidateGlass(view: View) {
+        if (view.background is HomeGlassDrawable) view.invalidate()
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) invalidateGlass(view.getChildAt(i))
+        }
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
         val selected = draggedApp ?: selection
         if (selected != null) {

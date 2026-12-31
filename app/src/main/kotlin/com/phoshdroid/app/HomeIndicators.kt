@@ -106,7 +106,7 @@ internal class HomeBattery(context: Context, private val theme: HomeTheme) : App
         val gap = minOf(width * .2f, 22 * density)
         val y = height - minOf(height * .2f, 22 * density)
         val bottom = y + 4 * density
-        paint.color = theme.background
+        paint.color = homeAlpha(theme.foreground, 44)
         canvas.drawRect(gap, y, width - gap, bottom, paint)
         paint.color = if (level <= 20) theme.orange else theme.green
         canvas.drawRect(gap, y, gap + (width - 2 * gap) * level / 100, bottom, paint)

@@ -80,7 +80,8 @@ class HomeActivity : AppCompatActivity() {
     private val ink get() = palette.background
     private fun tint(color: Int, alpha: Int) = (color and 0xffffff) or (alpha shl 24)
     private val wallpaper by lazy { ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP } }
-    private val drawer by lazy { HomeDrawer(this, mint) }
+    private val backdrop by lazy { HomeBackdrop(drag) }
+    private val drawer by lazy { HomeDrawer(this, homeAlpha(mint, 152)) }
     private val home by lazy { column() }
     private val workspace by lazy { HomeWorkspace(this, palette) }
     private val drag by lazy { HomeDragLayer(this, workspace, dock) }
@@ -153,9 +154,9 @@ class HomeActivity : AppCompatActivity() {
             loadWallpaper()
         }
         root.addView(View(this).apply {
-            // A single soft scrim protects the system bars and clock over arbitrary wallpapers.
+            // A light top/bottom scrim protects the system bars and clock while letting wallpaper glow through glass.
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(tint(ink, 205), tint(ink, 26), tint(ink, 160)))
+                intArrayOf(tint(ink, if (day) 118 else 136), tint(ink, 14), tint(ink, if (day) 106 else 124)))
         })
         val content = FrameLayout(this)
         root.addView(content)
@@ -312,16 +313,21 @@ class HomeActivity : AppCompatActivity() {
         val name = appearance.wallpaper.ifEmpty { return }
         backgroundJob = lifecycleScope.launch {
             val bounds = windowManager.currentWindowMetrics.bounds
-            val bitmap = withContext(Dispatchers.IO) {
+            val pair = withContext(Dispatchers.IO) {
                 runCatching {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(assets, name)) { decoder, info, _ ->
+                    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(assets, name)) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                         val scale = minOf(1.0, maxOf(bounds.width().toDouble() / info.size.width,
                             bounds.height().toDouble() / info.size.height), 4096.0 / info.size.width)
                         decoder.setTargetSize((info.size.width * scale).roundToInt(), (info.size.height * scale).roundToInt())
                     }
+                    bitmap to HomeGlass.blurBitmap(bitmap)
                 }.getOrNull()
             }
-            if (bitmap != null) wallpaper.setImageBitmap(bitmap)
+            if (pair != null) {
+                wallpaper.setImageBitmap(pair.first)
+                backdrop.update(pair.second)
+            }
         }
     }
 
@@ -329,10 +335,11 @@ class HomeActivity : AppCompatActivity() {
     private fun row() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
     private fun flex() = LinearLayout.LayoutParams(0, -2, 1f)
     private fun fill() = LinearLayout.LayoutParams(-1, 0, 1f)
-    private fun View.action(description: String, tap: () -> Unit) {
+    private fun View.action(description: String, focusBorder: Boolean = true, tap: () -> Unit) {
         contentDescription = description
         isFocusable = true
-        foreground = homeRipple(tint(fog, 48))
+        if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+        foreground = if (focusBorder) homeFocusForeground(tint(fog, 48), mint) else homeRipple(tint(fog, 48))
         setOnClickListener { tap() }
     }
 
@@ -352,14 +359,14 @@ class HomeActivity : AppCompatActivity() {
         scaleType = ImageView.ScaleType.CENTER
         minimumWidth = 48.dp
         minimumHeight = 48.dp
-        action(hint, tap)
+        action(hint, tap = tap)
     }
 
     private fun buildHome() {
         home.setPadding(margin, if (compact) 0 else 10.dp, margin, if (compact) 4.dp else 18.dp)
         home.gravity = Gravity.CENTER_HORIZONTAL
         home.setOnLongClickListener { pageOptions(); true }
-        header.background = homeBox(ink, mint)
+        header.applyGlass(palette, HomeGlassTier.CHROME, backdrop)
         header.addView(row().apply {
             action("Home commands") { perform("commands") }
             tooltipText = "Commands  ·  Ctrl + /"
@@ -373,7 +380,7 @@ class HomeActivity : AppCompatActivity() {
                 setPadding(0, 0, 14.dp, 0)
             })
         })
-        header.addView(View(this).apply { setBackgroundColor(palette.rule) }, 1.dp, 22.dp)
+        header.addView(View(this).apply { setBackgroundColor(palette.divider) }, 1.dp, 18.dp)
         // Keep full-size page buttons even on a narrow cover with all nine pages.
         header.addView(android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -387,13 +394,13 @@ class HomeActivity : AppCompatActivity() {
             }
         }, LinearLayout.LayoutParams(0, -1, 1f))
         header.addView(label("+", 28f, mint).apply {
-            action("Add to Home", ::pageOptions)
+            action("Add to Home", tap = ::pageOptions)
         }, 48.dp, 48.dp)
-        header.addView(View(this).apply { setBackgroundColor(palette.rule) }, 1.dp, 22.dp)
+        header.addView(View(this).apply { setBackgroundColor(palette.divider) }, 1.dp, 18.dp)
         header.addView(iconButton(R.drawable.home_settings, "Home settings", ::options).apply {
             setColorFilter(mint)
         }, 48.dp, 48.dp)
-        editHeader.background = homeBox(ink, mint)
+        editHeader.applyGlass(palette, HomeGlassTier.CHROME, backdrop)
         selectionTitle.apply {
             ellipsize = TextUtils.TruncateAt.MIDDLE
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -404,8 +411,8 @@ class HomeActivity : AppCompatActivity() {
             action("Item options") { workspace.selection?.let(::cellOptions) }
         }, 74.dp, 48.dp)
         editHeader.addView(label("Done", 14f, ink).apply {
-            background = homeBox(mint)
-            action("Done") { workspace.select(null) }
+            background = homeAccentButton(palette)
+            action("Done", focusBorder = false) { workspace.select(null) }
         }, 66.dp, 48.dp)
         editHeader.isVisible = false
         home.addView(FrameLayout(this).apply {
@@ -459,13 +466,13 @@ class HomeActivity : AppCompatActivity() {
         val barWidth = minOf(520.dp, resources.configuration.screenWidthDp.dp - 2 * margin)
         dock.apply {
             gravity = Gravity.CENTER
-            background = homeBox(ink, palette.rule)
+            applyGlass(palette, HomeGlassTier.CHROME, backdrop)
             setPadding(4.dp, 0, 4.dp, 0)
             isVisible = false
         }
         home.addView(dock, barWidth, if (compact) 48.dp else 62.dp)
         val strip = row().apply {
-            background = homeBox(ink, mint)
+            applyGlass(palette, HomeGlassTier.CHROME, backdrop)
             setPadding(4.dp, 0, 4.dp, 0)
         }
         val input = row()
@@ -478,7 +485,7 @@ class HomeActivity : AppCompatActivity() {
         input.action("Apps, files and commands") { openDrawer(keyboard = true) }
         input.tooltipText = "Search Home  ·  Ctrl + K"
         strip.addView(input, LinearLayout.LayoutParams(0, -1, 1f))
-        strip.addView(View(this).apply { setBackgroundColor(palette.rule) }, 1.dp, 22.dp)
+        strip.addView(View(this).apply { setBackgroundColor(palette.divider) }, 1.dp, 18.dp)
         strip.addView(iconButton(R.drawable.home_drawer, "All apps") { openDrawer() }, 50.dp, 48.dp)
         home.addView(strip, LinearLayout.LayoutParams(barWidth, if (compact) 48.dp else 52.dp).apply {
             topMargin = if (compact) 4.dp else 8.dp
@@ -510,7 +517,7 @@ class HomeActivity : AppCompatActivity() {
             (pages.getChildAt(i) as TextView).apply {
                 isSelected = active
                 setTextColor(if (active) ink else fog)
-                background = if (active) android.graphics.drawable.InsetDrawable(homeBox(mint), 8.dp) else null
+                background = if (active) android.graphics.drawable.InsetDrawable(homeAccentButton(palette), 8.dp) else null
             }
         }
         // Recenter after layout for a swipe, Ctrl + left/right, or a new page.
@@ -560,8 +567,8 @@ class HomeActivity : AppCompatActivity() {
                     val pad = if (compact) 2.dp else 6.dp
                     setPadding(pad, pad, pad, pad)
                     addView(HomeBattery(context, palette).apply {
-                        background = homeBox(ink, mint)
-                        setOnClickListener { startActivityIfAvailable(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)) }
+                        applyGlass(palette, HomeGlassTier.CHROME, backdrop)
+                        action("Battery", focusBorder = false) { startActivityIfAvailable(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)) }
                     })
                 }
                 id != null -> widgetViews[id] ?: widgets.view(id)?.also { widgetViews[id] = it }
@@ -618,8 +625,8 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun missingCell(cell: HomeCell) = label("Unavailable", 12f, fog).apply {
-        background = homeBox(ink, palette.rule)
-        action("Unavailable · ${cell.key}") { cellOptions(cell) }
+        applyGlass(palette, HomeGlassTier.CHROME, backdrop)
+        action("Unavailable · ${cell.key}", focusBorder = false) { cellOptions(cell) }
     }
 
     private fun addCell(key: String, w: Int = 1, h: Int = 1): Boolean {
@@ -754,8 +761,8 @@ class HomeActivity : AppCompatActivity() {
         drawer.onDismiss = ::closeDrawer
         drawer.visibility = View.GONE
         drawer.setPadding(margin, 16.dp, margin, 2.dp)
-        drawer.background = homeBox(ink, mint)
-        val input = row().apply { background = homeBox(palette.panel, palette.rule) }
+        drawer.applyGlass(palette, HomeGlassTier.SHEET, backdrop)
+        val input = row().apply { applyGlass(palette, HomeGlassTier.CONTROL, forcedFocus = false) }
         input.addView(iconButton(R.drawable.home_back, "Back to Home", ::closeDrawer))
         val shortcut = iconButton(R.drawable.home_terminal, "Home commands") {
             if (search.text.isEmpty()) perform("commands") else search.text.clear()
@@ -776,7 +783,7 @@ class HomeActivity : AppCompatActivity() {
                 filter()
             }
             setOnFocusChangeListener { _, focused ->
-                input.background = homeBox(palette.panel, if (focused) mint else palette.rule)
+                input.applyGlass(palette, HomeGlassTier.CONTROL, forcedFocus = focused)
                 filter()
             }
             setOnKeyListener { _, key, event ->
@@ -805,7 +812,7 @@ class HomeActivity : AppCompatActivity() {
                 typeface = bold
                 fitControlLabel()
             }
-            tab.action(category.title) {
+            tab.action(category.title, focusBorder = false) {
                 if (category == Shelf.GAMES && !adding && !hidden(HomeGames.library.key) && !hidden("games")) {
                     hideIme()
                     steamLibrary()
@@ -882,8 +889,8 @@ class HomeActivity : AppCompatActivity() {
             GameRenderer.entries.forEachIndexed { index, mode ->
                 (options.getChildAt(index) as TextView).apply {
                     isSelected = mode == choice
-                    setTextColor(if (isSelected) ink else fog)
-                    background = homeBox(if (isSelected) mint else palette.panel)
+                    setTextColor(fog)
+                    applyGlass(palette, if (isSelected) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL)
                 }
             }
         }
@@ -891,7 +898,7 @@ class HomeActivity : AppCompatActivity() {
             val button = label(mode.title, 13f).apply {
                 isSingleLine = false
                 maxLines = 2
-                action(mode.title) { choice = mode; updateChoice() }
+                action(mode.title, focusBorder = false) { choice = mode; updateChoice() }
             }
             options.addView(button, LinearLayout.LayoutParams(0, 52.dp, 1f).apply {
                 marginStart = 2.dp
@@ -945,8 +952,8 @@ class HomeActivity : AppCompatActivity() {
             val selected = shelf == tab
             (tabs.getChildAt(index) as TextView).apply {
                 isSelected = selected
-                setTextColor(if (selected) ink else fog)
-                background = homeBox(if (selected) mint else palette.panel)
+                setTextColor(fog)
+                applyGlass(palette, if (selected) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL)
             }
         }
         adapter.notifyDataSetChanged()
@@ -964,7 +971,7 @@ class HomeActivity : AppCompatActivity() {
             if (!resultRows) return reuse ?: tile(item, true).apply { tag = key }
             val view = reuse ?: resultRow(item).apply { tag = key }
             val active = position == resultIndex && search.hasFocus()
-            view.background = if (active) homeBox(ink, mint) else homeBox(palette.panel)
+            view.applyGlass(palette, if (active) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL, forcedFocus = active)
             return view
         }
     }
@@ -1039,8 +1046,16 @@ class HomeActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             val vertical = if (detail) 6.dp else 2.dp
             if (!thumbnail) setPadding(2.dp, vertical, 2.dp, vertical)
-            if (large) background = android.graphics.drawable.InsetDrawable(
-                homeBox(ink, mint), 5.dp)
+            if (large) {
+                backdrop.attach(this)
+                background = android.graphics.drawable.InsetDrawable(
+                    HomeGlassDrawable(
+                        resources.displayMetrics.density,
+                        palette.glassSpec(HomeGlassTier.CHROME, hasBackdrop = true),
+                        host = this,
+                        backdrop = backdrop,
+                    ), 5.dp)
+            }
             contentDescription = if (item.key == "desktop") item.launcherName else "${item.name}, ${caption(item)}"
         }
         val size = when {
@@ -1072,11 +1087,14 @@ class HomeActivity : AppCompatActivity() {
         }
         if (glyph != null && (override == null || override.startsWith("glyph.") || pack == null)) {
             // Built-in glyphs sit directly on the dock or result background.
-            // Keep their panel on the wallpaper, in a drag and for custom icons.
+            // Keep a tinted frosted glass tile on the wallpaper, in the drawer, in a drag and for custom icons.
             val flat = flatGlyph && override == null
-            if (!flat) icon.background = homeBox(glyph.second)
+            if (!flat) {
+                val liveBackdrop = if (!detail && !docked && !thumbnail) backdrop else null
+                icon.applyGlassSpec(palette.tintedTileSpec(glyph.second, hasBackdrop = liveBackdrop != null), liveBackdrop)
+            }
             icon.setImageResource(glyph.first)
-            icon.setColorFilter(if (flat) glyph.second else ink)
+            icon.setColorFilter(glyph.second)
             val pad = when {
                 flat -> (size / 7).dp
                 compact && placement != null && !large -> 3.dp
@@ -1086,7 +1104,8 @@ class HomeActivity : AppCompatActivity() {
         } else {
             icon.setImageResource(R.drawable.ic_launcher_foreground)
             if (!item.android) {
-                icon.background = homeBox(palette.panel, palette.rule)
+                val liveBackdrop = if (!detail && !docked && !thumbnail) backdrop else null
+                icon.applyGlass(palette, HomeGlassTier.TILE, liveBackdrop)
                 val pad = when {
                     thumbnail -> 1.dp
                     compact && placement != null && !large -> 2.dp
@@ -1110,10 +1129,10 @@ class HomeActivity : AppCompatActivity() {
             val tile = FrameLayout(this)
             tile.addView(icon, size.dp, size.dp)
             val badge = if (live || notification) {
-                View(this).apply { background = homeBox(if (notification) palette.orange else mint, ink) }
+                View(this).apply { background = homeBox(if (notification) palette.orange else mint) }
             } else {
                 ImageView(this).apply {
-                    background = homeBox(amber, ink)
+                    background = homeBox(amber)
                     setPadding(4.dp, 4.dp, 4.dp, 4.dp)
                     setImageResource(R.drawable.home_desktop)
                     setColorFilter(ink)
@@ -1152,13 +1171,14 @@ class HomeActivity : AppCompatActivity() {
         return cell
     }
 
-    // Small opaque labels stay legible over light, dark and moving wallpapers.
+    // Subtle frosted caption tags stay legible over light, dark and moving wallpapers.
     private fun LinearLayout.addCaption(title: String) {
         addView(label(title, 12f).apply {
             includeFontPadding = false
-            setPadding(4.dp, 1.dp, 4.dp, 1.dp)
-            setBackgroundColor(ink)
-        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 3.dp })
+            setPadding(6.dp, 2.dp, 6.dp, 2.dp)
+            setShadowLayer(2f * resources.displayMetrics.density, 0f, resources.displayMetrics.density, ink)
+            applyGlass(palette, HomeGlassTier.PILL, backdrop)
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 4.dp })
     }
 
     private fun hideIme() { ime.hideSoftInputFromWindow(search.windowToken, 0) }
@@ -1180,6 +1200,9 @@ class HomeActivity : AppCompatActivity() {
         shelf = category
         home.visibility = View.INVISIBLE
         drawer.isVisible = true
+        if (appearance.systemWallpaper && android.os.Build.VERSION.SDK_INT >= 31) {
+            runCatching { window.setBackgroundBlurRadius(24.dp) }
+        }
         filter()
         if (keyboard) {
             search.requestFocus()
@@ -1194,6 +1217,9 @@ class HomeActivity : AppCompatActivity() {
         drawer.resetDrag()
         hideIme()
         drawer.isVisible = false
+        if (appearance.systemWallpaper && android.os.Build.VERSION.SDK_INT >= 31) {
+            runCatching { window.setBackgroundBlurRadius(0) }
+        }
         adding = false
         search.text.clear()
         search.clearFocus()
@@ -1381,7 +1407,7 @@ class HomeActivity : AppCompatActivity() {
         sheet.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val panel = column().apply {
             setPadding(12.dp, 10.dp, 12.dp, 12.dp)
-            background = homeBox(ink, mint)
+            applyGlass(palette, HomeGlassTier.DIALOG, crossWindowBlur = HomeGlass.crossWindowBlurEnabled(this@HomeActivity))
         }
         val top = row()
         top.addView(label(title, 17f, mint).apply {
@@ -1400,13 +1426,13 @@ class HomeActivity : AppCompatActivity() {
                 maxLines = 2
                 minimumHeight = 52.dp
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                background = homeBox(palette.panel)
+                applyGlass(palette, HomeGlassTier.CONTROL)
                 setPadding(16.dp, 0, 12.dp, 0)
-                action(name) {
+                action(name, focusBorder = false) {
                     sheet.dismiss()
                     runCatching { run() }.onFailure { note("Unavailable on this device") }
                 }
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 3.dp })
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 4.dp })
         }
         panel.addView(android.widget.ScrollView(this).apply { addView(list) },
             LinearLayout.LayoutParams(-1, -2, 1f))
@@ -1414,6 +1440,7 @@ class HomeActivity : AppCompatActivity() {
         sheet.window?.apply {
             setElevation(0f)
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            applyHomeBlur(resources.displayMetrics.density)
             setGravity(if (wide) Gravity.CENTER else Gravity.BOTTOM)
             if (!wide) attributes = attributes.also { it.y = 18.dp }
             setLayout(minOf(450.dp, windowManager.currentWindowMetrics.bounds.width() - 32.dp), -2)
@@ -1637,7 +1664,7 @@ class HomeActivity : AppCompatActivity() {
     private fun folderTile(cell: HomeCell, catalog: Map<String, HomeItem>): View {
         val folder = checkNotNull(cell.folder)
         val face = column().apply {
-            background = homeBox(ink, mint)
+            applyGlass(palette, HomeGlassTier.CHROME, backdrop)
             setPadding(5.dp, 5.dp, 5.dp, 5.dp)
         }
         val rows = if (folder.members.size <= 2) 1 else 2
@@ -1690,7 +1717,7 @@ class HomeActivity : AppCompatActivity() {
         dialog = sheet
         sheet.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val box = column().apply {
-            background = homeBox(ink, mint)
+            applyGlass(palette, HomeGlassTier.DIALOG, crossWindowBlur = HomeGlass.crossWindowBlurEnabled(this@HomeActivity))
             setPadding(16.dp, 14.dp, 16.dp, 18.dp)
         }
         val bar = row()
@@ -1738,6 +1765,7 @@ class HomeActivity : AppCompatActivity() {
         sheet.window?.apply {
             setElevation(0f)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            applyHomeBlur(resources.displayMetrics.density)
             setLayout(minOf(430.dp, windowManager.currentWindowMetrics.bounds.width() - 28.dp), -2)
         }
         sheet.show()

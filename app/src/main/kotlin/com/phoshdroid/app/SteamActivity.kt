@@ -1,7 +1,10 @@
 package com.phoshdroid.app
 
 import android.content.Intent
+import android.graphics.ImageDecoder
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputFilter
@@ -15,6 +18,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.ProgressBar
 import android.widget.ImageView
@@ -134,15 +138,52 @@ class SteamActivity : AppCompatActivity() {
         super.onCreate(state)
         window.setBackgroundDrawable(ink.toDrawable())
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val root = column().apply { setBackgroundColor(ink) }
-        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+        val stage = FrameLayout(this).apply { setBackgroundColor(ink) }
+        if (!appearance.systemWallpaper && appearance.wallpaper.isNotEmpty()) {
+            val backdropImage = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+            stage.addView(backdropImage, -1, -1)
+            stage.addView(View(this).apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(homeAlpha(ink, if (day) 196 else 180), homeAlpha(ink, if (day) 216 else 204)),
+                )
+            }, -1, -1)
+            lifecycleScope.launch {
+                val blurred = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val raw = ImageDecoder.decodeBitmap(ImageDecoder.createSource(assets, appearance.wallpaper)) { decoder, info, _ ->
+                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                            val scale = minOf(1.0, 480.0 / maxOf(info.size.width, info.size.height))
+                            decoder.setTargetSize(
+                                (info.size.width * scale).roundToInt().coerceAtLeast(1),
+                                (info.size.height * scale).roundToInt().coerceAtLeast(1),
+                            )
+                        }
+                        val blur = HomeGlass.blurBitmap(raw, maxSide = 220, radius = 8)
+                        raw.recycle()
+                        blur
+                    }.getOrNull()
+                }
+                if (blurred != null) backdropImage.setImageBitmap(blurred)
+            }
+        } else {
+            stage.addView(View(this).apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(homeBlend(ink, accent, if (day) 0.08f else 0.14f), ink),
+                )
+            }, -1, -1)
+        }
+        val root = column()
+        stage.addView(root, -1, -1)
+        ViewCompat.setOnApplyWindowInsetsListener(stage) { _, insets ->
             val area = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
                 WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.displayCutout())
             root.setPadding(area.left + 12.dp, area.top, area.right + 12.dp, area.bottom)
             insets
         }
-        setContentView(root)
-        WindowCompat.getInsetsController(window, root).apply {
+        setContentView(stage)
+        WindowCompat.getInsetsController(window, stage).apply {
             isAppearanceLightStatusBars = day
             isAppearanceLightNavigationBars = day
         }
@@ -176,7 +217,7 @@ class SteamActivity : AppCompatActivity() {
         if (!short) browser.addView(tabs, -1, -2)
         browser.addView(tools, -1, -2)
         tools.addView(searchBar.apply {
-            background = homeBox(colors.panel, colors.rule)
+            background = homeGlass(colors, HomeGlassTier.CONTROL, forcedFocus = false)
             search.apply {
                 homeField(colors)
                 background = null
@@ -188,6 +229,9 @@ class SteamActivity : AppCompatActivity() {
                 imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
                 setText(state?.getString("draft") ?: query)
                 setSelection(length())
+                setOnFocusChangeListener { _, focused ->
+                    searchBar.background = homeGlass(colors, HomeGlassTier.CONTROL, forcedFocus = focused)
+                }
                 setOnEditorActionListener { _, _, event ->
                     if (event == null || event.action == KeyEvent.ACTION_DOWN) submit()
                     true
@@ -216,7 +260,7 @@ class SteamActivity : AppCompatActivity() {
         page = state?.getInt("libraryPage") ?: 0
         managing = state?.getString("managing")?.takeIf(DirectGame::validAppId)
         libraryBar.apply {
-            background = homeBox(colors.panel, colors.rule)
+            background = homeGlass(colors, HomeGlassTier.CONTROL, forcedFocus = false)
             addView(icon(R.drawable.home_search, "Find in library") {
                 librarySearch.requestFocus()
                 getSystemService(InputMethodManager::class.java).showSoftInput(librarySearch, 0)
@@ -231,6 +275,9 @@ class SteamActivity : AppCompatActivity() {
                 filters = arrayOf(InputFilter.LengthFilter(SteamStore.MAX_QUERY))
                 imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
                 setText(state?.getString("librarySearch").orEmpty())
+                setOnFocusChangeListener { _, focused ->
+                    libraryBar.background = homeGlass(colors, HomeGlassTier.CONTROL, forcedFocus = focused)
+                }
                 setOnEditorActionListener { _, _, _ -> hideKeyboard(); true }
                 doAfterTextChanged {
                     page = 0
@@ -429,13 +476,14 @@ class SteamActivity : AppCompatActivity() {
         tabs.removeAllViews()
         for (item in GamesPage.tabs) {
             val active = item == tab.selectedTab
-            tabs.addView(button(item.label, active) { navigate(item) }.apply {
+            tabs.addView(button(item.label, false) { navigate(item) }.apply {
                 isSelected = active
+                setTextColor(paper)
                 textSize = if (this@SteamActivity.width < 360) 12f else 14f
                 setPadding(2.dp, 6.dp, 2.dp, 6.dp)
-                background = homeBox(if (active) accent else colors.panel)
+                background = homeGlass(colors, if (active) HomeGlassTier.ACTIVE_TAB else HomeGlassTier.CONTROL)
             }, LinearLayout.LayoutParams(0, -2, if (item == GamesPage.DOWNLOADS) 1.25f else 1f).apply {
-                if (item != GamesPage.LIBRARY) marginStart = 3.dp
+                if (item != GamesPage.LIBRARY) marginStart = 4.dp
             })
         }
         tools.isVisible = !tab.shelf
@@ -475,7 +523,8 @@ class SteamActivity : AppCompatActivity() {
         filters.removeAllViews()
         fun choice(name: String, chosen: Boolean, weight: Float = 1f, action: () -> Unit) {
             filters.addView(button(name, action = action).apply {
-                background = homeBox(ink)
+                background = null
+                foreground = homeFocusForeground(colors.selection, accent)
                 isSelected = chosen
                 setTextColor(if (chosen) accent else paper)
                 setPadding(2.dp, 4.dp, 2.dp, 4.dp)
@@ -529,7 +578,7 @@ class SteamActivity : AppCompatActivity() {
     private fun webSearch() {
         notice.addView(button("Open Steam ↗") {
             link(if (query.isEmpty()) SteamStore.BASE else SteamStore.searchPage(query))
-        })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6.dp })
     }
 
     private fun unselect() {
@@ -602,8 +651,8 @@ class SteamActivity : AppCompatActivity() {
             GameAction.NONE -> Unit
         }
         if ((client && action != GameAction.REVIEW) || current.installed != null) {
-            info.addView(manageButton(current), -1, -2)
-            if (managing == id) info.addView(management(current), -1, -2)
+            info.addView(manageButton(current), LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6.dp })
+            if (managing == id) info.addView(management(current), LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6.dp })
         }
         if (item.offer.isNotEmpty()) info.addView(label(item.offer, 18, colors.green, true).padded())
         val kept = saved.any { it.id == item.id }
@@ -622,7 +671,7 @@ class SteamActivity : AppCompatActivity() {
                 prefs.edit { putString(SteamStore.SAVED, SteamStore.encode(saved)) }
                 if (tab == GamesPage.SAVED) display() else adapter.notifyDataSetChanged()
                 drawDetail(item, status)
-            }, flex())
+            }, flex().apply { marginStart = 6.dp })
         })
         if (status.isNotBlank()) info.addView(if (status.endsWith("retry.")) button(status) { show(item) } else note(status))
         if (item.platforms.isNotEmpty()) info.addView(label(item.platforms.joinToString("  /  "), 13, accent, true).padded())
@@ -691,7 +740,8 @@ class SteamActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12.dp })
             library.addView(note("Sign in through Steam to see your games here. You can browse the Store without signing in."))
             library.addView(button("Browse Steam Store") { navigate(GamesPage.STORE) }, -1, -2)
-            library.addView(button("Other games") { choose(OTHER_GAMES) }, -1, -2)
+            library.addView(button("Other games") { choose(OTHER_GAMES) },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6.dp })
         } else if (queue) {
             library.addView(row().apply {
                 addView(section(if (live) "Steam connected" else "Last known progress"), flex())
@@ -712,7 +762,8 @@ class SteamActivity : AppCompatActivity() {
                         libraryScroll.scrollTo(0, 0)
                         renderLibrary()
                     }.apply {
-                        background = homeBox(ink)
+                        background = null
+                        foreground = homeFocusForeground(colors.selection, accent)
                         isSelected = active
                         textSize = if (this@SteamActivity.width < 360) 12f else 13f
                         setTextColor(if (active) accent else paper)
@@ -798,7 +849,8 @@ class SteamActivity : AppCompatActivity() {
             isEnabled = !refreshing && pendingControl == null && connection.current == null
             setPadding(6.dp, 2.dp, 6.dp, 2.dp)
             setTextColor(accent)
-            background = homeBox(ink)
+            background = null
+            foreground = homeFocusForeground(colors.selection, accent)
         }
     }
 
@@ -1024,8 +1076,8 @@ class SteamActivity : AppCompatActivity() {
     }
 
     private fun gameCard(item: LibraryGame, client: Boolean, live: Boolean) = column().apply {
-        background = homeBox(colors.panel, colors.rule)
-        setPadding(10.dp, 10.dp, 10.dp, 10.dp)
+        background = homeGlass(colors, HomeGlassTier.CARD)
+        setPadding(12.dp, 12.dp, 12.dp, 12.dp)
         val transfer = item.transfer
         val game = item.installed
         val action = item.action(client, shelf, games)
@@ -1058,7 +1110,7 @@ class SteamActivity : AppCompatActivity() {
                     fun primary(title: String, click: () -> Unit) {
                         addView(button(title, true, click).apply {
                             contentDescription = "$title · ${item.name}"
-                            background = homeBox(tint)
+                            background = homeAccentButton(colors, tint)
                             setPadding(3.dp, 6.dp, 3.dp, 6.dp)
                             isEnabled = action != GameAction.DOWNLOAD || pendingControl == null
                         }, flex())
@@ -1073,7 +1125,7 @@ class SteamActivity : AppCompatActivity() {
                     }
                     if (client || game != null) addView(manageButton(item).apply {
                         setPadding(3.dp, 6.dp, 3.dp, 6.dp)
-                    }, flex().apply { if (isNotEmpty()) marginStart = 6.dp })
+                    }, flex().apply { if (isNotEmpty()) marginStart = 8.dp })
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6.dp })
             }, flex())
         })
@@ -1086,9 +1138,13 @@ class SteamActivity : AppCompatActivity() {
                 max = 100
                 progress = transfer.percent ?: 0
                 progressTintList = android.content.res.ColorStateList.valueOf(tint)
+                progressBackgroundTintList = android.content.res.ColorStateList.valueOf(colors.divider)
             }, -1, 8.dp)
         }
-        if (managing == item.id && (client || game != null)) addView(management(item), -1, -2)
+        if (managing == item.id && (client || game != null)) addView(
+            management(item),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = 6.dp },
+        )
     }
 
     private fun manageButton(item: LibraryGame): TextView {
@@ -1273,7 +1329,8 @@ class SteamActivity : AppCompatActivity() {
                 addView(button(name) {
                     menu?.dismiss()
                     run()
-                }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, -1, -2)
+                }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL },
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = 5.dp })
             }
         }
         menu = AlertDialog.Builder(this)
@@ -1330,9 +1387,9 @@ class SteamActivity : AppCompatActivity() {
             val detail = if (state != null && tab == GamesPage.STORE) item.offer else ""
             return column().apply {
                 tag = signature
-                background = homeBox(colors.panel, if (active) accent else colors.rule)
+                background = homeGlass(colors, HomeGlassTier.CARD, forcedFocus = active && wide)
                 foreground = homeRipple(colors.selection)
-                setPadding(1.dp, 1.dp, 1.dp, 5.dp)
+                setPadding(0, 0, 0, 6.dp)
                 addView(cover(item, tile = true), -1, -2)
                 addView(label(item.name, 14, paper, true).apply {
                     maxLines = if (detail.isEmpty()) 2 else 1
@@ -1370,7 +1427,7 @@ class SteamActivity : AppCompatActivity() {
     }
 
     private fun cover(item: SteamTitle, tile: Boolean = false) = StoreCover(tile).apply {
-        setBackgroundColor(colors.panel)
+        setBackgroundColor(homeAlpha(colors.panel, 128))
         scaleType = ImageView.ScaleType.FIT_CENTER
         setImageResource(R.drawable.home_store)
         setColorFilter(colors.rule)
@@ -1416,13 +1473,15 @@ class SteamActivity : AppCompatActivity() {
         setImageResource(resource)
         setPadding(12.dp, 12.dp, 12.dp, 12.dp)
         setColorFilter(accent)
-        foreground = homeRipple(colors.selection)
+        if (Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+        foreground = homeFocusForeground(colors.selection, accent)
         isFocusable = true
         setOnClickListener { action() }
     }
     private fun button(value: String, primary: Boolean = false, action: () -> Unit) =
         label(value, 13, if (primary) ink else paper, true).apply {
-            background = homeBox(if (primary) accent else colors.panel, if (primary) accent else colors.rule)
+            if (Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+            background = if (primary) homeAccentButton(colors) else homeGlass(colors, HomeGlassTier.CONTROL)
             foreground = homeRipple(colors.selection)
             gravity = Gravity.CENTER
             minimumHeight = 48.dp
