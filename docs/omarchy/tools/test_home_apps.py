@@ -260,6 +260,37 @@ class HomeApps(unittest.TestCase):
             self.watch.home_tick("test", 750)
             self.assertEqual(dispatch.call_count, 3)
 
+    def test_app_store_launches_standalone_quickshell_window(self):
+        app = self.entry("omdroid-store.desktop", "Exec=omarchy-shell shell summon omdroid.store '{}'")
+        store_window = ROOT / "omamobile/plugins/omdroid.store/StoreWindow.qml"
+        fake_qs = self.work / "fake-quickshell"
+        fake_qs.write_text("#!/bin/sh\nexit 0\n")
+        fake_qs.chmod(0o700)
+        with patch.object(self.home, "QUICKSHELL", str(fake_qs)), \
+                patch.object(self.home, "STORE_WINDOW", store_window), \
+                patch.object(self.home, "installed", return_value=[("omdroid-store.desktop", app)]), \
+                patch.object(os, "execv", side_effect=SystemExit) as launch:
+            with self.assertRaises(SystemExit):
+                self.home.launch("omdroid-store.desktop", True)
+            launch.assert_called_once_with(str(fake_qs), ["quickshell", "-p", str(store_window)])
+            self.assertEqual(os.environ.get("OMDROID_STORE_STANDALONE"), "1")
+        os.environ.pop("OMDROID_STORE_STANDALONE", None)
+
+    def test_app_store_standalone_fails_closed_when_quickshell_missing(self):
+        app = self.entry("omdroid-store.desktop", "Exec=omarchy-shell shell summon omdroid.store '{}'")
+        with patch.object(self.home, "QUICKSHELL", str(self.work / "no-such-qs")), \
+                patch.object(self.home, "installed", return_value=[("omdroid-store.desktop", app)]):
+            with self.assertRaises(self.home.WindowError) as failure:
+                self.home.launch("omdroid-store.desktop", True)
+            self.assertEqual(failure.exception.status, 74)
+
+    def test_other_omarchy_shell_entries_reject_standalone_with_status_74(self):
+        app = self.entry("panel.desktop", "Exec=omarchy-shell shell summon omarchy.menu '{}'")
+        with patch.object(self.home, "installed", return_value=[("panel.desktop", app)]):
+            with self.assertRaises(self.home.WindowError) as failure:
+                self.home.launch("panel.desktop", True)
+            self.assertEqual(failure.exception.status, 74)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

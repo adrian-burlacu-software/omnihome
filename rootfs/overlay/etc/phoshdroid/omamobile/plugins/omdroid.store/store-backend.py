@@ -853,6 +853,28 @@ def _yay_bin():
     return os.environ.get("OMDROID_STORE_YAY") or shutil.which("yay") or "yay"
 
 
+def _refresh_home_catalog():
+    """Best-effort refresh of Omdroid Home's live Linux catalog after mutations."""
+    runtime = Path(os.environ.get("OMDROID_STORE_HOME_RUNTIME") or "/tmp/omarchy-runtime")
+    helper = Path(os.environ.get("OMDROID_STORE_HOME_APP") or "/etc/phoshdroid/complete/home-app.py")
+    if runtime.is_symlink() or not runtime.is_dir() or not helper.is_file():
+        return
+    env = os.environ.copy()
+    env["XDG_RUNTIME_DIR"] = str(runtime)
+    try:
+        subprocess.run(
+            [sys.executable, str(helper), "--publish"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def cmd_install(args):
     pkg = args.package
     if not valid_pkg(pkg):
@@ -869,6 +891,7 @@ def cmd_install(args):
                 rc = _run_streaming(argv, f"Installing {pkg}…")
             if rc != 0:
                 return rc
+            _refresh_home_catalog()
             desktop_map, _ = read_desktop_entries()
             desktop_id = _resolve_desktop_id(pkg, None, desktop_map)
             emit({"type": "done", "message": f"Installed {pkg}", "package": pkg, "desktopId": desktop_id})
@@ -893,6 +916,7 @@ def cmd_remove(args):
             rc = _run_streaming(argv, f"Removing {pkg}…")
             if rc != 0:
                 return rc
+            _refresh_home_catalog()
             emit({"type": "done", "message": f"Removed {pkg}", "package": pkg})
             return 0
     except RuntimeError as exc:
@@ -922,6 +946,7 @@ def cmd_upgrade(args):
             rc = _run_streaming(argv, label)
             if rc != 0:
                 return rc
+            _refresh_home_catalog()
             emit({"type": "done", "message": "Updates installed"})
             return 0
     except RuntimeError as exc:
@@ -972,6 +997,7 @@ def cmd_webapp_install(args):
                     encoding="utf-8",
                 )
             link_webapp_icon(name)
+            _refresh_home_catalog()
             emit({"type": "done", "message": f"Added {name}", "desktopId": name})
             return 0
     except (OSError, RuntimeError) as exc:
@@ -996,6 +1022,7 @@ def cmd_webapp_remove(args):
                 desktop = data_home / "applications" / f"{name}.desktop"
                 if desktop.is_file():
                     desktop.unlink()
+            _refresh_home_catalog()
             emit({"type": "done", "message": f"Removed {name}"})
             return 0
     except (OSError, RuntimeError) as exc:
