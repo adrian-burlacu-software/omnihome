@@ -103,9 +103,15 @@ android {
     }
 
     buildFeatures {
+        aidl = true
         // GUEST_IMAGE_ASSET / GUEST_IMAGE_REQUIRED_BYTES travel in BuildConfig, so the
         // launcher and the extractor never hard-code an asset name.
         buildConfig = true
+    }
+
+    sourceSets.getByName("main").apply {
+        aidl.directories.add(rootProject.file("game-window/aidl").path)
+        kotlin.directories.add(rootProject.file("game-window/kotlin").path)
     }
 
     flavorDimensions += "product"
@@ -118,8 +124,8 @@ android {
                 // Only ARM64 carries the host PRoot binaries and matching Arch guest.
                 ndk.abiFilters.add("arm64-v8a")
                 if (homePreview) {
-                    versionCode = 71
-                    versionNameSuffix = "-home.11.20"
+                    versionCode = 72
+                    versionNameSuffix = "-home.11.21"
                 } else {
                     versionNameSuffix = "-pc.1"
                 }

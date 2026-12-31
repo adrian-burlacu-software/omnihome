@@ -3,7 +3,19 @@ package android.view
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-class Surface
+class Surface(val isValid: Boolean = true) {
+    companion object {
+        const val FRAME_RATE_COMPATIBILITY_DEFAULT = 0
+        const val CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS = 0
+    }
+
+    var fps: Float? = null
+        private set
+    fun setFrameRate(rate: Float, compatibility: Int, strategy: Int) {
+        check(isValid && compatibility == FRAME_RATE_COMPATIBILITY_DEFAULT && strategy == CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+        fps = rate
+    }
+}
 class Display(val refreshRate: Float)
 class Choreographer {
     fun interface FrameCallback { fun doFrame(time: Long) }

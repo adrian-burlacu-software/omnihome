@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -35,6 +36,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.phoshdroid.app.proot.ProotCommandBuilder
+import com.phoshdroid.window.GameLink
 import dev.omalauncher.wayland.XdgToplevel
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -54,6 +56,48 @@ class HomeWindowActivity : AppCompatActivity() {
     private var menu: AlertDialog? = null
     private var gameId: String? = null
     private var backToLaunch: (() -> Unit)? = null
+    private var presentation: GamePresentation? = null
+    private var offeredPlayer = false
+    private var lastGameMode: Int? = null
+    private val player = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        stopPresentation()
+        if (result.resultCode == RESULT_OK && ::surface.isInitialized) surface.post { controls() }
+    }
+
+    private fun stopPresentation() {
+        val active = presentation ?: return
+        presentation = null
+        lastGameMode = active.gameMode
+        active.close()
+    }
+
+    private fun presentGame() {
+        if (!surface.canPresent || presentation != null || isFinishing || isDestroyed) return
+        val uid = GameLink.partner(this, GameLink.player) ?: return
+        val link = GamePresentation(uid, surface)
+        presentation = link
+        try {
+            player.launch(link.intent())
+        } catch (_: RuntimeException) {
+            stopPresentation()
+            Toast.makeText(this, "Omdroid Games unavailable. Playing in Home.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun offerPlayer() {
+        if (offeredPlayer || !::surface.isInitialized || !surface.canPresent ||
+            !hasWindowFocus() || isFinishing || isDestroyed) return
+        offeredPlayer = true
+        if (getSharedPreferences("home", MODE_PRIVATE).getBoolean(GamePresentation.ENABLED, false)) {
+            presentGame()
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) offerPlayer()
+    }
+
     private val dark = Color.rgb(14, 18, 23)
     private val accent = Color.rgb(108, 230, 174)
 
@@ -67,6 +111,7 @@ class HomeWindowActivity : AppCompatActivity() {
             finishAndRemoveTask()
             return
         }
+        offeredPlayer = savedInstanceState != null
         gameId = appId
         val game = appId != null
         val media = HomeMediaInput.forApp(id)
@@ -185,7 +230,8 @@ class HomeWindowActivity : AppCompatActivity() {
         val retry = action("Retry") {
             if (game && session.state.value.error != null) {
                 first = false
-                session.retry(application, id, taskId, surface.initialOutput())
+                offeredPlayer = false
+                session.retry(application, id, taskId, surface.initialOutput(), displayHz = display?.refreshRate ?: 0f)
             }
         }.apply { visibility = View.GONE }
         val settings = action("Launch settings") {
@@ -221,7 +267,11 @@ class HomeWindowActivity : AppCompatActivity() {
             val ready = available && (state.phase?.reveal != false || preview != null)
             if (game) surface.gameDisplay(ready, state.phase == SteamWindow.Phase.RUNNING)
             loading.visibility = if (ready) View.GONE else View.VISIBLE
-            if (game) surface.keepScreenOn = ready
+            if (game) {
+                surface.keepScreenOn = ready
+                if (ready && state.phase == SteamWindow.Phase.RUNNING) offerPlayer()
+                else stopPresentation()
+            }
         }
         // Only uncover this game's existing surface. Never launch a second Steam client.
         showSteam = action("Show Steam") {
@@ -260,6 +310,7 @@ class HomeWindowActivity : AppCompatActivity() {
             var visible: XdgToplevel? = null
             session.state.collect { state ->
                 if (state.ended) {
+                    stopPresentation()
                     finishAndRemoveTask()
                     return@collect
                 }
@@ -267,7 +318,8 @@ class HomeWindowActivity : AppCompatActivity() {
                     drawn = false
                     visible = state.active
                     loading.visibility = View.VISIBLE
-                    surface.show(visible, state.steamPad)
+                    stopPresentation()
+                    surface.show(visible, state.steamPad, session.graphics)
                 }
                 val choosing = !session.started && media != null
                 val prompt = state.gePrompt?.takeUnless { state.closing }
@@ -319,7 +371,7 @@ class HomeWindowActivity : AppCompatActivity() {
     }
 
     private fun startWindow(id: String) {
-        fun launchWindow() = session.start(application, id, taskId, surface.initialOutput())
+        fun launchWindow() = session.start(application, id, taskId, surface.initialOutput(), displayHz = display?.refreshRate ?: 0f)
         val settings = getSharedPreferences("home", MODE_PRIVATE)
         val offer = DesktopController.offerSteamInput(id, settings) {
             val manager = getSystemService(InputManager::class.java)
@@ -370,7 +422,14 @@ class HomeWindowActivity : AppCompatActivity() {
         if (appId != null) {
             backToLaunch?.let { actions += "Back to launch" to it }
             val mode = if (surface.apexActive) "Apex SR 2" else "Standard scaling"
-            actions += "Graphics · 720p · $mode" to { graphics(appId) }
+            val graphics = session.graphics
+            val fps = surface.presentationFps ?: graphics.fps
+            val limit = if (fps < graphics.fps) "cooling · $fps FPS limit" else "$fps FPS limit"
+            actions += "Graphics · ${graphics.resolution.height}p · $limit · $mode" to { graphics(appId) }
+            if (surface.canPresent && GamePresentation.available(this)) {
+                val modeLabel = GamePresentation.modeName(lastGameMode)?.let { " · Game Mode $it" }.orEmpty()
+                actions += "Play in Omdroid Games$modeLabel" to { presentGame() }
+            }
             val controller = SteamPad.label(intent.data?.lastPathSegment.orEmpty(), DesktopController.steamInput,
                 state.steamPad, DesktopController.layout)
             actions += "Controller · $controller" to {
@@ -419,6 +478,7 @@ class HomeWindowActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         menu?.dismiss()
+        stopPresentation()
         if (::surface.isInitialized) surface.show(null)
         super.onDestroy()
     }

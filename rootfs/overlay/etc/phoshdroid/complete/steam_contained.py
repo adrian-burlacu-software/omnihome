@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""One Steam game on a private 720p Wayland output owned by HomeWindowService."""
+"""One Steam game on a private fixed-size Wayland output owned by HomeWindowService."""
 import errno
 import fcntl
 import json
@@ -56,7 +56,22 @@ def reserve_x(tmp):
     raise ValueError("No Xwayland display available")
 
 
+def display_mode():
+    # Private outputs are owned by Home. There is no X root to query here.
+    # Earlier Home builds supplied a 60 Hz monitor even for a 30 FPS cap.
+    size = os.getenv("OMARCHY_OUTPUT_WIDTH"), os.getenv("OMARCHY_OUTPUT_HEIGHT")
+    if size == (None, None):
+        size = "1280", "720"
+    rate = os.getenv("AQ_WAYLAND_REFRESH_MHZ", "60000")
+    if (size not in (("1280", "720"), ("960", "540"))
+            or rate not in ("30000", "40000", "45000", "60000")
+            or os.getenv("OMARCHY_REFRESH_MHZ", rate) != rate):
+        raise ValueError("Invalid private display mode")
+    return int(size[0]), int(size[1]), int(rate) // 1000
+
+
 def nested_display(runtime, parent, compositor):
+    width, height, hz = display_mode()
     deadline = time.monotonic() + 60
     address = runtime / "steam-display"
     while compositor.poll() is None and time.monotonic() < deadline:
@@ -77,8 +92,10 @@ def nested_display(runtime, parent, compositor):
                     outputs = json.loads(steam_windows._request("j/monitors"))
                     if (isinstance(outputs, list) and len(outputs) == 1 and isinstance(outputs[0], dict)
                             and (outputs[0].get("width"), outputs[0].get("height"), outputs[0].get("scale"))
-                            == (1280, 720, 1)):
-                        return True
+                            == (width, height, 1)):
+                        actual = outputs[0].get("refreshRate", hz)
+                        if type(actual) in (int, float) and abs(actual - hz) <= 0.5:
+                            return True
                 except (OSError, ValueError):
                     pass  # IPC can come up just after the startup hook.
         time.sleep(0.25)
@@ -295,6 +312,9 @@ def launch(runtime, root, appid, cap, hud, mode="auto"):
     parent = os.environ["WAYLAND_DISPLAY"]
     if not re.fullmatch(r"wayland-[0-9]{1,3}", parent) or not (runtime / parent).is_socket():
         return DISPLAY_FAILED
+    width, height, hz = display_mode()
+    if appid == "powder" and (width, height, hz) != (1280, 720, 60):
+        return DISPLAY_FAILED
     if appid != "powder" and other_client(root):
         return BUSY
     if steam_arm64.regular(runtime / "steam-close"):
@@ -308,6 +328,8 @@ def launch(runtime, root, appid, cap, hud, mode="auto"):
     os.environ.pop("DISPLAY", None)
     os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
     os.environ["AQ_WAYLAND_SWAPCHAIN"] = "2"
+    # The Lua config receives only a mode assembled from the fixed table.
+    os.environ["OMDROID_GAME_MODE"] = f"{width}x{height}@{hz}.000"
     # The Android server binds a socket without libwayland's advisory lock.
     # Reserve it while Hyprland picks the inner server name.
     fd = os.open(runtime / (parent + ".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -359,7 +381,7 @@ def main(args):
             return launch(RUNTIME, None, *args)
         if (len(args) not in (3, 4) or (len(args) == 4 and args[3] not in ("standard", "portable", "wayland"))
                 or not re.fullmatch(r"[1-9][0-9]{0,9}", args[0]) or int(args[0]) > 0xffffffff
-                or args[1] not in ("auto", "30", "60") or args[2] not in ("hud", "off")):
+                or args[1] not in ("auto", "30", "40", "45", "60") or args[2] not in ("hud", "off")):
             return MISSING
         root = steam_arm64.destination()
         if not steam_arm64.managed(root) or args[0] not in dict(steam_library.games()):

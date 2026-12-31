@@ -10,7 +10,6 @@ import android.app.Application
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -82,8 +81,14 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
     private var requestedMode: String? = null
     private var sequence = 0
     private var widthDp = 0
-    private val fold get() = WorkspacePolicy.fold(Build.MODEL)
-    fun phone(context: Context) = WorkspacePolicy.phoneLayout(fold, context.applicationContext.resources.configuration.smallestScreenWidthDp)
+    fun phone(context: Context) = WorkspacePolicy.phoneLayout(
+        DockStatusReader.foldable(context),
+        context.applicationContext.resources.configuration.smallestScreenWidthDp,
+    )
+
+    private fun target(context: Context, status: DockStatus) =
+        WorkspacePolicy.target(status, DockStatusReader.foldable(context), widthDp)
+
     private fun prefs(context: Context) = context.getSharedPreferences("workspace", Context.MODE_PRIVATE)
     fun auto(context: Context) = prefs(context).getBoolean("auto", true)
     fun setAuto(context: Context, value: Boolean) {
@@ -97,7 +102,7 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
         return when {
             !builtIn && status.launchDisplayId != null -> UiMode.DESKTOP
             requestedMode != null -> requestedMode
-            WorkspacePolicy.target(status, fold, widthDp) != null -> UiMode.DESKTOP
+            target(context, status) != null -> UiMode.DESKTOP
             else -> UiMode.MOBILE
         }
     }
@@ -144,7 +149,7 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
             (current is MainActivity && current.display?.displayId == 0)) {
             widthDp = current.resources.configuration.screenWidthDp
         }
-        val target = WorkspacePolicy.target(status, fold, widthDp)
+        val target = target(context, status)
         val canOpen = current != null && !current.isFinishing &&
             (current is TensorFoldActivity || current is WorkspaceTerminalActivity || current is MainActivity)
         val unlocked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
@@ -181,13 +186,13 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
 
     fun allowHandover(context: Context, status: DockStatus): Boolean {
         if (!phone(context)) return true
-        val target = WorkspacePolicy.target(status, fold, widthDp)
+        val target = target(context, status)
         val unlocked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
         return activation.allowHandover(target, auto(context), unlocked)
     }
 
     fun refused(context: Context) {
-        activation.manual(WorkspacePolicy.target(DockStatusReader.read(context), fold, widthDp))
+        activation.manual(target(context, DockStatusReader.read(context)))
         Toast.makeText(context, "Display unavailable. Use the menu to open on this screen.", Toast.LENGTH_LONG).show()
     }
 
@@ -218,7 +223,7 @@ internal object WorkspaceRouting : Application.ActivityLifecycleCallbacks {
     }
 
     fun explicitDesktop(context: Context) {
-        activation.manual(WorkspacePolicy.target(DockStatusReader.read(context), fold, widthDp))
+        activation.manual(target(context, DockStatusReader.read(context)))
     }
 
     override fun onActivityResumed(activity: Activity) {

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 main=../../../app/src/main
-jdk="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
+jdk="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")}"
 cache="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1"
 out=.build
 mkdir -p "$out/headers/android"
@@ -13,7 +13,7 @@ shader="$(realpath "$main/cpp/homewindow/embed_shader.cmake")"
 (cd "$out" && cmake -P "$shader")
 cc -DEGL_NO_PLATFORM_SPECIFIC_TYPES -D_GNU_SOURCE -fPIC -O2 -Wall -Werror -shared \
   -I"$jdk/include" -I"$jdk/include/linux" -I"$out/headers" \
-  -I"$out" "$main/cpp/homewindow/wlbridge.c" "$main/cpp/homewindow/apex_gl.c" -lEGL -lGLESv2 -lm -o "$out/libwlbridge.so"
+  -I"$out" -I"$main/cpp/homewindow" "$main/cpp/homewindow/wlbridge.c" "$main/cpp/homewindow/apex_gl.c" -lEGL -lGLESv2 -lm -o "$out/libwlbridge.so"
 
 compiler=("$cache"/org.jetbrains.kotlin/{kotlin-compiler-embeddable,kotlin-stdlib,kotlin-script-runtime,kotlin-daemon-embeddable,kotlin-build-tools-api}/2.4.21/*/*.jar
     "$cache"/org.jetbrains.kotlin/kotlin-reflect/1.6.10/*/*.jar

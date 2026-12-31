@@ -1,5 +1,6 @@
 package dev.omalauncher.wayland
 
+import android.os.PowerManager
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -10,9 +11,10 @@ class FramePacerTest {
     private fun drawnVsyncs(
         hz: Double,
         seconds: Int = 10,
+        fps: Int = 60,
         jitter: (Int) -> Long = { 0L },
     ): List<Long> {
-        val pacer = FramePacer()
+        val pacer = FramePacer(fps)
         val period = (second / hz).toLong()
         val start = 5 * second
         return (0 until (hz * seconds).toInt())
@@ -34,6 +36,39 @@ class FramePacerTest {
             val inASecond = drawn.subList(i, drawn.size).takeWhile { it < drawn[i] + second }.size
             assertTrue(inASecond <= 61, "$hz Hz drew $inASecond frames in a second")
         }
+    }
+
+    @Test fun `game limits keep an even cadence on divisible refresh rates`() {
+        for ((hz, fps) in listOf(120 to 40, 90 to 45, 60 to 30, 120 to 30, 90 to 30)) {
+            val frames = drawnVsyncs(hz.toDouble(), fps = fps)
+            assertEquals(10 * fps, frames.size)
+            assertTrue(frames.zipWithNext().all { (a, b) -> (b - a) in second / fps..second / fps + 1 })
+        }
+    }
+
+    @Test fun `game limits still apply when Android declines the refresh rate hint`() {
+        for (hz in listOf(60.0, 90.0, 120.0, 144.0)) {
+            for (fps in listOf(30, 40, 45, 60)) {
+                val frames = drawnVsyncs(hz, fps = fps)
+                assertTrue(frames.size in fps * 10 - 1..fps * 10 + 1, "$hz Hz, $fps FPS gave ${frames.size} frames")
+            }
+        }
+    }
+
+    @Test fun `severe thermal pressure backs off until the phone cools`() {
+        val pacing = GamePacing()
+        pacing.updateThermal(PowerManager.THERMAL_STATUS_MODERATE)
+        assertEquals(40, pacing.rate(40))
+        for (status in listOf(PowerManager.THERMAL_STATUS_SEVERE, PowerManager.THERMAL_STATUS_CRITICAL,
+            PowerManager.THERMAL_STATUS_MODERATE)) {
+            pacing.updateThermal(status)
+            for (cap in listOf(30, 40, 45, 60)) assertEquals(30, pacing.rate(cap))
+        }
+        pacing.updateThermal(PowerManager.THERMAL_STATUS_LIGHT)
+        assertEquals(45, pacing.rate(45))
+        assertEquals(30, pacing.rate(30))
+        assertEquals(60, pacing.rate(0))
+        assertEquals(60, pacing.rate(Int.MAX_VALUE))
     }
 
     @Test fun sixtyHertzDrawsEveryVsync() {

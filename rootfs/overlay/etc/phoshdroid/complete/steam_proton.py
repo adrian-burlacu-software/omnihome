@@ -144,6 +144,7 @@ def setup_status(root, runtime):
 # Only update an unmodified Omdroid launcher from the earlier previews.
 # Leave Valve files, GE-Proton, custom launchers and prefixes alone.
 PRIOR_LAUNCHERS = {
+    "71565cdbef6bd208bfe1f042ae782fa3bdd010860308f3119710c16c01da7d38",  # Home 11.20
     "fba09e7266405a357c53a2341ab0811650de6d140ae20de152c4bff0d7372e83",  # Home 11.12
     "b4cef006fe6e97c418c1f4f3a6a4a4ec11a9266724fbeb37a642dd80bffd8d54",
     "d1fb3ca7007775a79cce68ffbd169a1d6b5784d5cdd07722921913dc5165672d",

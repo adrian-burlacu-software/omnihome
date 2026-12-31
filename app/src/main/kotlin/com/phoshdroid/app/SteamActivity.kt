@@ -1224,12 +1224,35 @@ class SteamActivity : AppCompatActivity() {
         }
         options += "Saved games" to { navigate(GamesPage.SAVED) }
         options += "Other games" to { choose(OTHER_GAMES) }
+        options += "Android game mode" to ::androidGameMode
         options += "Steam account & purchases ↗" to ::account
         if (!hidden(HomeGames.client.key)) {
             options += "Sign in or view full Steam library" to { handoff(SteamAction.LIBRARY) }
         }
         if (!hidden(HomeGames.client.key) || !hidden("games")) options += "Advanced…" to ::advanced
         showOptions("Games", options)
+    }
+
+    private fun androidGameMode() {
+        val installed = GamePresentation.available(this)
+        val enabled = prefs.getBoolean(GamePresentation.ENABLED, false)
+        val description = if (installed) {
+            "Omdroid Games is installed. " + if (enabled) "Games open there automatically." else "Games currently play in Home."
+        } else {
+            "Install the matching Omdroid Games companion to use this option. You can keep playing in Home."
+        }
+        menu = AlertDialog.Builder(this)
+            .setMessage("$description\n\n" +
+                "Omdroid Games shows your running game in an Android game window. Your phone decides whether to offer Game Booster. " +
+                "Home keeps your library and saves.\n\nTap with two fingers to return to Home for controls.")
+            .setNegativeButton("Cancel", null)
+            .apply {
+                if (installed || enabled) {
+                    setPositiveButton(if (enabled) "Play in Home" else "Use Omdroid Games") { _, _ ->
+                        prefs.edit { putBoolean(GamePresentation.ENABLED, !enabled) }
+                    }
+                }
+            }.showHome("Android game mode", colors)
     }
 
     private fun advanced() {

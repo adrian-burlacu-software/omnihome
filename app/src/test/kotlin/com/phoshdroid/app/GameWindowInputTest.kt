@@ -88,6 +88,20 @@ class GameWindowInputTest {
         assertEquals(listOf("at 640.0,360.0", "$BTN_RIGHT true", "$BTN_RIGHT false"), events)
     }
 
+    @Test fun `performance mode centres and clamps game input without resetting between windows`() {
+        val output = DirectGame.Graphics("40", resolution = DirectGame.Resolution.PERFORMANCE).outputInfo()
+        pointer.setOutput(output)
+        pointer.pad(BTN_RIGHT, true)
+        pointer.pad(BTN_RIGHT, false)
+        pointer.position(2000f, 2000f)
+        pointer.setOutput(output)
+        pointer.aim(-1f, -1f)
+        pointer.setOutput(gameOutput)
+        pointer.aim(0f, 0f)
+        assertEquals(listOf("at 480.0,270.0", "$BTN_RIGHT true", "$BTN_RIGHT false",
+            "at 959.0,539.0", "at 958.0,538.0", "at 640.0,360.0"), events)
+    }
+
     @Test fun `stick movement starts at the last touch and stays within the guest output`() {
         pointer.touchStart(300f, 250f)
         pointer.touchEnd()

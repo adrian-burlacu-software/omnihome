@@ -114,6 +114,55 @@ class SteamContained(unittest.TestCase):
                 patch.object(game.time, "sleep"):
             self.assertFalse(game.nested_display(self.runtime, "wayland-0", self.compositor))
 
+    def test_performance_output_must_match_the_game_before_steam_starts(self):
+        self.bind(self.runtime / "wayland-0")
+        self.bind(self.runtime / "wayland-2")
+        self.bind(self.tmp / ".X11-unix/X4")
+        (self.runtime / "steam-display").write_text("wayland-2\n:4\ninstance")
+
+        def ipc(command):
+            if command == "j/monitors":
+                return json.dumps([dict(width=960, height=540, scale=1, refreshRate=hz)]).encode()
+            self.assertEqual(command, "j/clients")
+            return b"[]"
+
+        def monitor(runtime, compositor, client, watch):
+            self.assertEqual(self.profile.read_text(), f"123:{hz}:off")
+            self.assertEqual(os.environ["OMDROID_GAME_MODE"], f"960x540@{hz}.000")
+            client.join(timeout=2)
+            self.assertFalse(client.is_alive())
+            return client.result
+
+        with patch.object(game, "reserve_x"), patch.object(windows, "_request", side_effect=ipc), \
+                patch.object(subprocess, "Popen", return_value=self.compositor), \
+                patch.object(steam, "launch") as start, patch.object(game, "monitor", side_effect=monitor):
+            for hz in (30, 40, 45, 60):
+                rate = str(hz * 1000)
+                os.environ.update(OMARCHY_OUTPUT_WIDTH="960", OMARCHY_OUTPUT_HEIGHT="540",
+                                  OMARCHY_REFRESH_MHZ=rate, AQ_WAYLAND_REFRESH_MHZ=rate, WAYLAND_DISPLAY="wayland-0")
+                self.assertEqual(game.main(["123", str(hz), "off"]), 0)
+                self.assertFalse(self.profile.exists())
+            self.assertEqual(start.call_count, 4)
+            hz = 40  # Compositor reports the wrong refresh for the requested 60 Hz mode.
+            os.environ["WAYLAND_DISPLAY"] = "wayland-0"
+            self.compositor.poll.side_effect = [None, 1, 1]
+            with patch.object(game.time, "sleep"):
+                self.assertEqual(game.main(["123", "60", "off"]), game.DISPLAY_FAILED)
+            self.assertEqual(start.call_count, 4)
+
+    def test_private_display_rejects_unknown_modes_and_keeps_powder_at_720p(self):
+        self.bind(self.runtime / "wayland-0")
+        with patch.object(subprocess, "Popen") as spawn:
+            for width, height, rate in (("1280", "540", "60000"), ("960", "540", "59000"),
+                                        ("960;cmd", "540", "40000"), ("1280", "720", "45000\n")):
+                os.environ.update(OMARCHY_OUTPUT_WIDTH=width, OMARCHY_OUTPUT_HEIGHT=height, AQ_WAYLAND_REFRESH_MHZ=rate)
+                self.assertEqual(game.main(self.args), game.DISPLAY_FAILED)
+            os.environ.update(OMARCHY_OUTPUT_WIDTH="960", OMARCHY_OUTPUT_HEIGHT="540", AQ_WAYLAND_REFRESH_MHZ="60000")
+            self.assertEqual(game.main(["powder", "auto", "off"]), game.DISPLAY_FAILED)
+            os.environ["OMARCHY_REFRESH_MHZ"] = "40000"
+            self.assertEqual(game.main(self.args), game.DISPLAY_FAILED)
+            spawn.assert_not_called()
+
     def test_only_own_nested_display_is_used_and_released(self):
         self.bind(self.runtime / "wayland-0")
         self.bind(self.runtime / "wayland-2")

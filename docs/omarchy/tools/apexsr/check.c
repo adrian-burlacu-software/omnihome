@@ -1,5 +1,6 @@
 // Synthetic 720p scene with ramps, horizontal and vertical edges, letterbox and popup.
 #include "apex_gl.h"
+#include "swizzle.h"
 #include <EGL/egl.h>
 #include <assert.h>
 #include <math.h>
@@ -17,7 +18,7 @@ static uint32_t pixel(int x, int y) { return dst[OH - 1 - y][x]; }
 
 static void draw(ApexGL *gl, bool enabled, bool expect_sr, float sharpness) {
     apex_begin(OH, 0, Y, OW, VH);
-    bool used = apex_blit(gl, OH, &src[0][0], W, H, 0, Y, OW, VH, true, enabled, sharpness);
+    bool used = apex_blit(gl, OH, &src[0][0], W, H, 0, Y, OW, VH, true, enabled, sharpness, NULL);
     assert(used == expect_sr);
     glReadPixels(0, 0, OW, OH, GL_RGBA, GL_UNSIGNED_BYTE, dst);
     assert(glGetError() == GL_NO_ERROR);
@@ -60,14 +61,78 @@ static void check_overlay(ApexGL *gl) {
     uint32_t overlay = 0x80000080; // premultiplied half-red
     uint32_t black = 0xff000000;
     apex_begin(OH, 0, Y, OW, VH);
-    assert(!apex_blit(gl, OH, &black, 1, 1, 0, Y, 1, 1, true, true, 1.0f));
-    assert(!apex_blit(gl, OH, &overlay, 1, 1, 0, Y - 5, 20, 20, false, true, 1.0f));
+    assert(!apex_blit(gl, OH, &black, 1, 1, 0, Y, 1, 1, true, true, 1.0f, NULL));
+    assert(!apex_blit(gl, OH, &overlay, 1, 1, 0, Y - 5, 20, 20, false, true, 1.0f, NULL));
     glReadPixels(0, 0, OW, OH, GL_RGBA, GL_UNSIGNED_BYTE, dst);
     assert(glGetError() == GL_NO_ERROR);
     assert(pixel(0, Y - 1) == black && pixel(0, Y) == 0xff000080 && pixel(20, Y) == black);
 }
 
+// Source pixels outside the declared patch are poisoned to prove that
+// unchanged and partial redraws preserve the previous texture. A missed
+// commit must force a full upload, even when dimensions still match.
+static void check_damage(ApexGL *gl) {
+    enum { WIDTH = 1280, HEIGHT = 720 };
+    const uint32_t base = 0xff244282, other = 0xffaa77ee;
+    for (int y = 0; y < HEIGHT; ++y) for (int x = 0; x < WIDTH; ++x) src[y][x] = base;
+    ApexDamage damage = {0, 1, 0, 0, WIDTH, HEIGHT};
+    for (int frame = 0; frame < 4; ++frame) {
+        if (frame == 1) {
+            src[0][0] = other; // redraw with the same revision
+        } else if (frame == 2) {
+            damage = (ApexDamage) {1, 2, 7, 4, 10, 6};
+            for (int y = 4; y < 6; ++y) for (int x = 7; x < 10; ++x)
+                src[y][x] = other + (uint32_t) (x * 3 + y);
+        } else if (frame == 3) {
+            damage = (ApexDamage) {3, 4, 8, 6, 9, 7}; // missed revision 3
+        }
+        apex_begin(OH, 0, Y, WIDTH, HEIGHT);
+        assert(!apex_blit(gl, OH, &src[0][0], WIDTH, HEIGHT, 0, Y, WIDTH, HEIGHT,
+                          true, true, 0.0f, &damage));
+        GLint stride = -1;
+        glGetIntegerv(GL_UNPACK_ROW_LENGTH, &stride);
+        assert(stride == 0);
+        glReadPixels(0, OH - Y - HEIGHT, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, dst);
+        assert(glGetError() == GL_NO_ERROR);
+        for (int y = 0; y < HEIGHT; ++y) for (int x = 0; x < WIDTH; ++x) {
+            uint32_t expected = x == 0 && y == 0 && frame < 3 ? base : src[y][x];
+            assert(((uint32_t *)dst)[(HEIGHT - 1 - y) * WIDTH + x] == expected);
+        }
+    }
+    puts("720p texture verified: unchanged, 3x2 patch, full recovery after missed revision");
+}
+
+static void check_swizzle(void) {
+    uint8_t input[1280 * 4 + 4];
+    uint32_t output[1281];
+    const int widths[] = {1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 960, 1279, 1280};
+    for (int off = 0; off < 4; ++off) {
+        for (unsigned i = 0; i < sizeof(widths) / sizeof(*widths); ++i) {
+            int n = widths[i];
+            for (int mode = 0; mode < 3; ++mode) {
+                uint32_t alpha = mode == 0 ? 0xff000000 : 0;
+                for (int x = 0; x < n; x++) {
+                    uint8_t *p = input + off + 4 * x;
+                    p[0] = x * 7;
+                    p[1] = x * 11;
+                    p[2] = x * 17;
+                    p[3] = mode == 1 || x != n / 2 ? 255 : 33;
+                }
+                output[n] = 0;
+                uint32_t opacity = swizzle_row(output, input + off, n, alpha);
+                assert((opacity == 0xff000000) == (mode != 2));
+                assert(output[n] == 0);
+                for (int x = 0; x < n; x++) {
+                    uint8_t *p = input + off + 4 * x;
+                    assert(output[x] == (alpha | (uint32_t)p[3] << 24 | p[0] << 16 | p[1] << 8 | p[2]));
+                }
+            }
+        }
+    }
+}
+
 int main(int argc, char **argv) {
+    check_swizzle();
     assert(argc == 2);
     bool spatial = strcmp(argv[1], "spatial") == 0;
     EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -98,6 +163,7 @@ int main(int argc, char **argv) {
     draw(&gl, true, spatial, 0.6f);
     check_scene(spatial);
     check_overlay(&gl);
+    check_damage(&gl);
     assert(eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT));
     assert(eglDestroySurface(display, surface) && eglDestroyContext(display, context) && eglTerminate(display));
     puts("PASS");

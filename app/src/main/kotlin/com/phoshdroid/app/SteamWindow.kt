@@ -7,8 +7,6 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 /** Game documents have a separate namespace from user-controlled .desktop IDs.
  * The same installed game can have both a generated tile and a Steam shortcut. */
 internal object SteamWindow {
-    const val WIDTH = 1280
-    const val HEIGHT = 720
     // The developer's standalone +steam build has its own installer, renderer and save folder.
     const val POWDER = "powder:1148350"
     private const val PREFIX = "steam:"
@@ -33,7 +31,7 @@ internal object SteamWindow {
 
     /** No arbitrary guest text, window titles, paths or diagnostic output in the launch panel. */
     enum class Phase(val wire: String, val message: String, val reveal: Boolean = false) {
-        STARTING("starting", "Preparing the 720p display…"),
+        STARTING("starting", "Preparing the game display…"),
         GE_SELECT("ge-select", "Use the installed Omdroid GE-Proton 11-20 ARM64 for The Witcher 3? " +
             "Steam will remember this choice for this game only."),
         GE_INSTALL("ge-install", "Download and verify Omdroid GE-Proton 11-20 ARM64 (683 MB)? " +

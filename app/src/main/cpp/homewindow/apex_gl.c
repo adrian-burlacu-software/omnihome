@@ -108,7 +108,8 @@ void apex_begin(int height, int left, int top, int width, int clip_height) {
 // The upload consumes the private PixelStore copy under its existing lock.
 // Keep UI uploads separate so popups don't resize the game texture each frame.
 bool apex_blit(ApexGL *gl, int height, const uint32_t *pixels, int sw, int sh,
-               int x, int y, int w, int h, bool opaque, bool upscale, float sharpness) {
+               int x, int y, int w, int h, bool opaque, bool upscale, float sharpness,
+               const ApexDamage *damage) {
     if (w <= 0 || h <= 0 || y >= height || y <= -h || x <= -w) return false;
     bool use_sr = gl->spatial && upscale && opaque && w > sw && h > sh;
     LayerTexture *layer = upscale && opaque ? &gl->scene : &gl->overlay;
@@ -117,9 +118,23 @@ bool apex_blit(ApexGL *gl, int height, const uint32_t *pixels, int sw, int sh,
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, sw, sh, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
         layer->width = sw;
         layer->height = sh;
-    } else {
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, sw, sh, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    } else if (!damage || !layer->revision || layer->revision != damage->current) {
+        // A popup, a skipped commit or an opacity change can leave this texture
+        // holding unrelated content. Only apply a patch to its exact predecessor.
+        if (damage && layer->revision && layer->revision == damage->previous &&
+            damage->left >= 0 && damage->top >= 0 && damage->right <= sw && damage->bottom <= sh &&
+            damage->right > damage->left && damage->bottom > damage->top &&
+            (damage->left || damage->top || damage->right < sw || damage->bottom < sh)) {
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, sw);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, damage->left, damage->top,
+                            damage->right - damage->left, damage->bottom - damage->top,
+                            GL_RGBA, GL_UNSIGNED_BYTE, pixels + damage->top * sw + damage->left);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        } else {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, sw, sh, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        }
     }
+    layer->revision = damage ? damage->current : 0;
     glViewport(x, height - (y + (int64_t)h), w, h);
     if (opaque) glDisable(GL_BLEND);
     else glEnable(GL_BLEND);

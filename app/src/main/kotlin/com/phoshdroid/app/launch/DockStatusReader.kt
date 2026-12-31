@@ -2,7 +2,10 @@ package com.phoshdroid.app.launch
 
 import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
 import android.os.Build
@@ -26,16 +29,35 @@ import android.view.Display
  * alphabetic keyboard for `keyboard`, `SOURCE_MOUSE` or `SOURCE_TOUCHPAD` for
  * `mouse`. A tablet keyboard case is reported as a built-in device rather than
  * external, while gpio-keys/pmic_pwrkey are non-alphabetic and the on-screen
- * IME is virtual, so those stay excluded without consulting `isExternal`.
+ * IME is virtual. Only a foldable requires external hardware for docking.
  */
 object DockStatusReader {
     private const val TAG = "Phoshdroid"
+
+    // Cache the physical device capability, never the current posture or panel.
+    // No sensor listener or permission is needed to check for a static hinge.
+    @Volatile private var foldableHardware: Boolean? = null
+
+    internal fun foldable(context: Context): Boolean {
+        foldableHardware?.let { return it }
+        val app = context.applicationContext
+        val pc = runCatching { app.packageManager.hasSystemFeature(PackageManager.FEATURE_PC) }.getOrDefault(false)
+        val hasHinge = !pc && (
+            runCatching { app.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE) }
+                .getOrDefault(false) ||
+                runCatching {
+                    app.getSystemService(SensorManager::class.java)?.getSensorList(Sensor.TYPE_HINGE_ANGLE)
+                        ?.isNotEmpty() == true
+                }.getOrDefault(false)
+            )
+        return WorkspacePolicy.fold(Build.MODEL, hasHinge, pc).also { foldableHardware = it }
+    }
 
     fun read(context: Context): DockStatus =
         DockState.decide(
             displays = if (!com.phoshdroid.app.WorkspaceRouting.phone(context)) readDisplays(context)
             else WorkspacePolicy.screens(readDisplays(context)) { id ->
-                context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS) &&
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS) &&
                     runCatching {
                         checkNotNull(context.getSystemService(android.app.ActivityManager::class.java)).isActivityStartAllowedOnDisplay(context, id,
                             android.content.Intent(context, com.termux.x11.MainActivity::class.java))
@@ -96,6 +118,7 @@ object DockStatusReader {
 
     fun readInputs(context: Context): InputPresence {
         val devices = mutableListOf<InputDeviceInfo>()
+        val fold = foldable(context)
         try {
             val manager = context.getSystemService(InputManager::class.java) ?: return InputPresence()
             for (id in manager.inputDeviceIds) {
@@ -105,11 +128,10 @@ object DockStatusReader {
                     } catch (e: Exception) {
                         null
                     } ?: continue
+                if (!WorkspacePolicy.dockInput(fold, device.isVirtual, device.isExternal)) continue
                 devices +=
                     InputDeviceInfo(
-                        // One UI exposes an internal mouse/touchpad even on the closed Fold.
-                        // A Mi Pad keyboard case, in contrast, can be marked internal.
-                        isVirtual = device.isVirtual || (WorkspacePolicy.fold(android.os.Build.MODEL) && !device.isExternal),
+                        isVirtual = device.isVirtual,
                         sources = device.sources,
                         keyboardType = device.keyboardType,
                     )

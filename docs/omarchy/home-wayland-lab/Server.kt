@@ -1,3 +1,5 @@
+import android.os.PowerManager
+import android.view.Surface
 import dev.omalauncher.wayland.OutputInfo
 import dev.omalauncher.wayland.WaylandServer
 import dev.omalauncher.wayland.WindowManagerHooks
@@ -11,6 +13,11 @@ fun main(args: Array<String>) {
     val socket = File(args[0])
     require(socket.isAbsolute && !socket.exists())
     val game = System.getenv("WL_EXERCISE") == "game"
+    val width = if (game) System.getenv("OMARCHY_OUTPUT_WIDTH")?.toInt() ?: 1280 else 1280
+    val height = if (game) System.getenv("OMARCHY_OUTPUT_HEIGHT")?.toInt() ?: 720 else 720
+    val refresh = if (game) System.getenv("OMARCHY_REFRESH_MHZ")?.toInt() ?: 60_000 else 60_000
+    val power = PowerManager()
+    val local = Surface()
     val frame = CountDownLatch(1)
     val gone = CountDownLatch(1)
     val windows = mutableSetOf<XdgToplevel>()
@@ -20,13 +27,15 @@ fun main(args: Array<String>) {
             val output = server.output
             println("WINDOW ${toplevel.appId} ${toplevel.title}")
             windows += toplevel
-            val renderer = WindowRenderer(server, toplevel, game = game, onFirstFrame = {
+            val renderer = WindowRenderer(server, toplevel, game = game, powerManager = power, onFirstFrame = {
                 println("FRAME ${toplevel.appId} ${toplevel.title}")
                 frame.countDown()
             })
             toplevel.renderer = renderer
-            if (game) renderer.attach(android.view.Surface(), 1600, 1068)
-            else renderer.attach(android.view.Surface(), output.widthPx, output.heightPx)
+            if (game) {
+                renderer.gameFps = output.refreshMhz / 1000
+                check(renderer.attach(local, 1600, 1068))
+            } else check(renderer.attach(Surface(), output.widthPx, output.heightPx))
             toplevel.configure(output.widthPx / output.scale, output.heightPx / output.scale, true)
             server.input.setKeyboardFocus(toplevel.surface) {
                 val field = server.input.textField(toplevel.surface)
@@ -39,7 +48,7 @@ fun main(args: Array<String>) {
         }
     }
     val server = WaylandServer(socket.path, manager, gameWindow = game)
-    server.updateOutput(OutputInfo(1280, 720, 1, 245, 140))
+    server.updateOutput(OutputInfo(width, height, 1, 245, 140, refresh))
     server.input.setKeymap(File(checkNotNull(System.getProperty("java.library.path"))))
     server.use {
         it.start()
@@ -51,9 +60,24 @@ fun main(args: Array<String>) {
             "game" -> {
                 val renderer = checkNotNull(current?.renderer)
                 val hit = checkNotNull(renderer.hitTest(800f, 534f))
-                check(hit.x == 640f && hit.y == 360f)
+                check(hit.x == width / 2f && hit.y == height / 2f)
                 check(renderer.hitTest(800f, 80f) == null && renderer.hitTest(800f, 990f) == null)
                 println("GAME coordinates and letterbox OK")
+                val fps = refresh / 1000f
+                check(local.fps == fps)
+                val listener = checkNotNull(power.listener)
+                listener.onThermalStatusChanged(PowerManager.THERMAL_STATUS_SEVERE)
+                check(local.fps == 30f)
+                listener.onThermalStatusChanged(PowerManager.THERMAL_STATUS_MODERATE)
+                check(local.fps == 30f)
+                listener.onThermalStatusChanged(PowerManager.THERMAL_STATUS_LIGHT)
+                check(local.fps == fps)
+                val remote = Surface()
+                check(!renderer.attach(Surface(false), 1600, 1068, switching = true))
+                check(local.fps == fps)
+                check(renderer.attach(remote, 1600, 1068, switching = true))
+                check(local.fps == 0f && remote.fps == fps)
+                println("GAME ${width}x${height} at $fps Hz · switch, thermal throttle and recovery OK")
                 // A nested compositor maps its output before the inner app starts.
                 val ready = File(socket.parentFile, "ready")
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(24)
@@ -77,6 +101,9 @@ fun main(args: Array<String>) {
                 while (!typed.isFile && System.nanoTime() < deadline) Thread.sleep(100)
                 check(typed.isFile) { "Game input timed out" }
                 Thread.sleep(700)
+                renderer.release()
+                check(remote.fps == 0f && power.listener == null)
+                println("GAME surface and thermal listener released")
             }
             "calculator" -> checkNotNull(current).exerciseCalculator()
             "exit", "nvim" -> {
@@ -85,7 +112,10 @@ fun main(args: Array<String>) {
                 server.postInput { type(command) }
                 check(gone.await(5, TimeUnit.SECONDS)) { "Foot did not exit normally" }
             }
-            "keyboard" -> server.postInput { type("Omdroid: Áβ!?\n") }
+            "keyboard" -> {
+                check(power.listener == null)
+                server.postInput { type("Omdroid: Áβ!?\n") }
+            }
         }
         Thread.sleep(500)
         synchronized(server) { windows.forEach { w -> w.close() } }
@@ -113,7 +143,7 @@ private fun XdgToplevel.exerciseCalculator() {
     }
     Thread.sleep(400)
     System.getenv("WL_SNAPSHOT")?.let { path -> File(path).copyTo(File("$path.touch.ppm"), overwrite = true) }
-    output.attach(android.view.Surface(), 960, 640)
+    output.attach(Surface(), 960, 640)
     synchronized(server) {
         server.updateOutput(OutputInfo(960, 640, 1, 180, 120))
         configure(960, 640, true)

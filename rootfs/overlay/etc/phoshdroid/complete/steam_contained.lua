@@ -1,5 +1,6 @@
 -- A single game-sized output. No Omarchy autostart or user desktop configuration.
-hl.monitor({ output = "", mode = "1280x720@60.000", scale = 1, position = "auto", transform = 0 })
+local mode = os.getenv("OMDROID_GAME_MODE") or "1280x720@60.000"
+hl.monitor({ output = "", mode = mode, scale = 1, position = "auto", transform = 0 })
 hl.config({
     general = { gaps_in = 0, gaps_out = 0, border_size = 0 },
     decoration = { rounding = 0, blur = { enabled = false }, shadow = { enabled = false } },

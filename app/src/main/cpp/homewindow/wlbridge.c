@@ -1,6 +1,8 @@
 #include <jni.h>
 #include <EGL/egl.h>
 #include "apex_gl.h"
+#include "swizzle.h"
+#include <stdatomic.h>
 #include <android/log.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
@@ -155,6 +157,7 @@ JNIEXPORT void JNICALL FN(installSigbusGuard)(JNIEnv *env, jclass cls) {
 typedef struct {
     int width, height;
     int translucent;
+    ApexDamage damage;
     uint32_t px[];
 } Store;
 
@@ -172,16 +175,9 @@ JNIEXPORT void JNICALL FN(storeFree)(JNIEnv *env, jclass cls, jlong ptr) {
     free((void *) (intptr_t) ptr);
 }
 
-// wl_shm ARGB8888 / XRGB8888 is 0xAARRGGBB, bytes B,G,R,A in memory; the store wants bytes R,G,B,A (0xAABBGGRR).
-static inline uint32_t swizzle_row(uint32_t *restrict d, const uint32_t *restrict s, int n, uint32_t alpha) {
-    uint32_t all = 0xff000000u;
-    for (int x = 0; x < n; x++) {
-        uint32_t p = s[x] | alpha;
-        all &= p;
-        d[x] = (p & 0xff00ff00u) | ((p & 0xffu) << 16) | ((p >> 16) & 0xffu);
-    }
-    return all & 0xff000000u;
-}
+// Independent clients can commit concurrently. Zero is reserved for
+// uninitialised stores and textures without cached pixels.
+static _Atomic uint64_t next_revision = 1;
 
 // Copies the given rects (x, y, w, h in buffer pixels) of a shm buffer into
 // the store, which has the buffer's size. Returns 0, or -1 on SIGBUS.
@@ -196,13 +192,22 @@ JNIEXPORT jint JNICALL FN(storeCopy)(JNIEnv *env, jclass cls, jlong shm, jint of
     int result = 0;
     if (sigsetjmp(jmp, 1) == 0) {
         bus_jmp = &jmp;
+        st->damage = (ApexDamage) {
+            .previous = st->damage.current,
+            .current = atomic_fetch_add_explicit(&next_revision, 1, memory_order_relaxed),
+            .left = st->width, .top = st->height,
+        };
         for (int i = 0; i < count; i++) {
             int x0 = max_i(rects[i * 4], 0), y0 = max_i(rects[i * 4 + 1], 0);
             int x1 = min_i(rects[i * 4] + rects[i * 4 + 2], st->width);
             int y1 = min_i(rects[i * 4 + 1] + rects[i * 4 + 3], st->height);
+            st->damage.left = min_i(st->damage.left, x0);
+            st->damage.top = min_i(st->damage.top, y0);
+            st->damage.right = max_i(st->damage.right, x1);
+            st->damage.bottom = max_i(st->damage.bottom, y1);
             uint32_t all = 0xff000000u;
             for (int y = y0; y < y1; y++) {
-                const uint32_t *s = (const uint32_t *) (src + (size_t) y * stride) + x0;
+                const uint8_t *s = src + (size_t) y * stride + x0 * 4;
                 all &= swizzle_row(st->px + (size_t) y * st->width + x0, s, x1 - x0, alpha);
             }
             if (all != 0xff000000u) {
@@ -212,6 +217,7 @@ JNIEXPORT jint JNICALL FN(storeCopy)(JNIEnv *env, jclass cls, jlong shm, jint of
             }
         }
     } else {
+        st->damage = (ApexDamage) {0};
         __android_log_print(ANDROID_LOG_WARN, TAG, "SIGBUS reading client buffer");
         result = -1;
     }
@@ -303,7 +309,7 @@ JNIEXPORT jboolean JNICALL FN(gameBlit)(JNIEnv *env, jclass cls, jlong ptr, jlon
     Window *win = (Window *) (intptr_t) ptr;
     Store *st = (Store *) (intptr_t) store;
     return apex_blit(&win->gl, win->height, st->px, st->width, st->height,
-                     x, y, w, h, !st->translucent, upscale, sharpness);
+                     x, y, w, h, !st->translucent, upscale, sharpness, &st->damage);
 }
 
 JNIEXPORT jboolean JNICALL FN(gameEnd)(JNIEnv *env, jclass cls, jlong ptr) {

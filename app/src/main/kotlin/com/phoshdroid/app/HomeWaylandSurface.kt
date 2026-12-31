@@ -3,12 +3,14 @@ package com.phoshdroid.app
 import android.annotation.SuppressLint
 import android.content.Context
 import android.hardware.input.InputManager
+import android.os.PowerManager
 import android.os.SystemClock
 import android.text.InputType
 import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
@@ -53,12 +55,17 @@ internal class HomeWaylandSurface(
     private val game: Boolean = false,
     private val onDrawn: () -> Unit,
 ) :
-    SurfaceView(context), SurfaceHolder.Callback {
+    SurfaceView(context), SurfaceHolder.Callback, GameDisplay {
     private var active: XdgToplevel? = null
     private val server get() = active?.client?.server
     private var renderer: WindowRenderer? = null
     private var bufferWidth = 0
     private var bufferHeight = 0
+    private var gameDisplayInfo = gameOutput
+    private var playerSurface: Surface? = null
+    private var playerFocus = false
+    val presentationFps get() = renderer?.presentationFps
+    val canPresent get() = game && mode == GameInputMode.PLAY && renderer != null
     private val gameInput = if (game) GameWindowInput(context.getSystemService(InputManager::class.java)) else null
     @Volatile private var editorGeneration = 0
     private var mode = if (game) GameInputMode.HIDDEN else GameInputMode.PROMPT
@@ -116,8 +123,9 @@ internal class HomeWaylandSurface(
         contentDescription = if (game) "Steam game window" else "Linux application window"
     }
 
-    fun show(next: XdgToplevel?, pad: SteamPad? = null) {
+    fun show(next: XdgToplevel?, pad: SteamPad? = null, graphics: DirectGame.Graphics = DirectGame.Graphics()) {
         if (next === active) return
+        detachGame()
         if (game) mode = GameInputMode.HIDDEN
         releaseInput()
         gameInput?.focus(null)
@@ -138,10 +146,13 @@ internal class HomeWaylandSurface(
         active = next
         renderer = null
         if (next == null) return
-        val output = WindowRenderer(next.client.server, next, game = game, display = ::getDisplay, onFirstFrame = {
-            post { if (next === active) onDrawn() }
-        })
+        val output = WindowRenderer(next.client.server, next, game = game, display = ::getDisplay,
+            powerManager = context.applicationContext.getSystemService(PowerManager::class.java),
+            onFirstFrame = { post { if (next === active) onDrawn() } })
         if (game) {
+            output.gameFps = graphics.fps
+            gameDisplayInfo = graphics.outputInfo()
+            gameInput?.pointer?.setOutput(gameDisplayInfo)
             output.apexEnabled = apexEnabled
             output.sharpness = sharpness
         }
@@ -154,7 +165,7 @@ internal class HomeWaylandSurface(
     }
 
     fun initialOutput(): OutputInfo {
-        if (game) return gameOutput
+        if (game) return gameDisplayInfo
         val metrics = resources.displayMetrics
         val w = bufferWidth.takeIf { it > 0 } ?: metrics.widthPixels
         val h = bufferHeight.takeIf { it > 0 } ?: metrics.heightPixels
@@ -163,7 +174,54 @@ internal class HomeWaylandSurface(
         return OutputInfo(w, h, scale, (w * mm).roundToInt(), (h * mm).roundToInt())
     }
 
-    private val windowActive get() = hasWindowFocus() && isShown && gameInputEnabled && (!game || bufferWidth > 0)
+    private val windowActive get() = if (playerSurface != null) playerFocus && canPresent
+        else hasWindowFocus() && isShown && gameInputEnabled && (!game || bufferWidth > 0)
+
+    // Only one producer target is active. Android may destroy the local holder
+    // before or after the companion attaches, including during display changes.
+    override fun attachGame(target: Surface, width: Int, height: Int): Boolean {
+        if (!canPresent) return false
+        val output = renderer ?: return false
+        releaseInput()
+        if (!output.attach(target, width, height, switching = playerSurface == null)) return false
+        playerSurface?.release()
+        playerSurface = target
+        layoutClient()
+        return true
+    }
+
+    override fun detachGame() {
+        val old = playerSurface ?: return
+        releaseInput()
+        playerFocus = false
+        playerSurface = null
+        renderer?.detach()
+        old.release()
+        if (holder.surface.isValid && bufferWidth > 0 && bufferHeight > 0) {
+            renderer?.attach(holder.surface, bufferWidth, bufferHeight)
+        }
+        layoutClient()
+    }
+
+    override fun focusGame(focused: Boolean) {
+        if (playerSurface == null) return
+        playerFocus = focused
+        if (!focused) releaseInput()
+        layoutClient()
+    }
+
+    override fun gameKey(event: KeyEvent) {
+        if (playerSurface != null && windowActive) forwardKey(event)
+    }
+
+    override fun gameMotion(event: MotionEvent, touch: Boolean) {
+        if (playerSurface == null || !windowActive) return
+        when {
+            touch -> onTouchEvent(event)
+            event.source.isControllerSource() -> gameInput?.motion(event)
+            else -> mouse(event)
+        }
+    }
 
     private fun layoutClient() {
         val window = active ?: return
@@ -188,6 +246,7 @@ internal class HomeWaylandSurface(
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
+        if (playerSurface != null) return
         if (!hasWindowFocus) {
             releaseInput()
             // A dialog (including our two-finger menu) causes leave/enter.
@@ -203,6 +262,7 @@ internal class HomeWaylandSurface(
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         bufferWidth = width
         bufferHeight = height
+        if (playerSurface != null) return
         renderer?.attach(holder.surface, width, height)
         layoutClient()
     }
@@ -210,6 +270,7 @@ internal class HomeWaylandSurface(
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         bufferWidth = 0
         bufferHeight = 0
+        if (playerSurface != null) return
         if (game) {
             releaseInput()
             layoutClient()
@@ -351,11 +412,11 @@ internal class HomeWaylandSurface(
     }
 
     fun forwardWindowKey(event: KeyEvent) = routeWindowKey(
-        windowActive, hasFocus(), { forwardKey(event) }, { gameInput?.button(event) == true },
+        playerSurface == null && windowActive, hasFocus(), { forwardKey(event) }, { gameInput?.button(event) == true },
     )
 
     fun forwardControllerMotion(event: MotionEvent) =
-        windowActive && gameInput?.motion(event) == true
+        playerSurface == null && windowActive && gameInput?.motion(event) == true
 
     @Suppress("DEPRECATION")
     private fun forwardKey(event: KeyEvent): Boolean {

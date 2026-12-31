@@ -18,7 +18,7 @@ trap cleanup EXIT
 touch "$work/frames"
 WL_EXERCISE=keyboard timeout 15 ./serve.sh "$work/wayland" > "$work/frames" 2>&1 &
 pid=$!
-for n in {1..100}; do
+for _ in {1..100}; do
     if grep -q '^READY' "$work/frames"; then break; fi
     sleep 0.05
 done

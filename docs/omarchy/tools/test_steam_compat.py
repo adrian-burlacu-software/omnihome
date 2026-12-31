@@ -87,6 +87,24 @@ class SteamCompatibility(unittest.TestCase):
             self.assertNotIn(str(pad.WINE), result["LD_PRELOAD"])
             self.assertNotIn("PROTON_PREFER_SDL", result)
 
+    def test_private_frame_limits_override_witcher_defaults_and_keep_the_wine_pad(self):
+        self.stack.enter_context(patch.object(pad, "RUNTIME", self.runtime))
+        (self.runtime / "steam-pad").write_bytes(pad.NEUTRAL)
+        env = self.env.copy()
+        pad.client(env, "292030")
+        for cap in ("40", "45"):
+            self.profile.write_text(f"292030:{cap}:hud")
+            argv, target, cwd = self.call(env)
+            self.assertEqual(argv, [self.args[0], str(self.exe)])
+            self.assertEqual(cwd, self.exe.parent)
+            self.assertEqual(target["VKD3D_FRAME_RATE"], cap)
+            self.assertEqual(target["DXVK_FRAME_RATE"], cap)
+            self.assertIn("fps", target["DXVK_HUD"])
+            self.assertEqual(target["OMDROID_STEAM_PAD"], "game")
+            self.assertIn(str(pad.WINE), target["LD_PRELOAD"])
+            _, manual, _ = self.call(dict(env, VKD3D_FRAME_RATE="50"))
+            self.assertEqual(manual["VKD3D_FRAME_RATE"], "50")
+
     def test_repeat_launch_only_changes_the_matching_steam_command(self):
         previous = dict(self.env)
         for separator in ([], ["--"], []):

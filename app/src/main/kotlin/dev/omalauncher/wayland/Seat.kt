@@ -24,7 +24,7 @@ class OutputResource(
                 .string("Display")
                 .int(0),
         )
-        send(event(1).uint(3).int(o.widthPx).int(o.heightPx).int(60000)) // current | preferred
+        send(event(1).uint(3).int(o.widthPx).int(o.heightPx).int(o.refreshMhz)) // current | preferred
         if (version >= 2) {
             send(event(3).int(o.scale))
             send(event(2))

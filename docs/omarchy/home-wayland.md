@@ -1,12 +1,12 @@
 # Standalone Linux windows in Omdroid Home
 
-Home sends each of the 33 starter entries to its own launch path. Search for **standalone** or pin an app to a Home page. All tasks share a single Android installation. The 21 Linux entries share the guest installation and home directory, so changes to files are visible across apps. A separate task provides window and lifecycle separation within this account. Compatibility still depends on each app.
+Home sends each of the 33 starter entries to its own launch path. Search for **standalone** or pin an app to a Home page. The optional Omdroid Games foreground window shares the current Home session. The 21 Linux entries share the guest installation and home directory, so changes to files are visible across apps. A separate task provides window and lifecycle separation within this account. Compatibility still depends on each app.
 
 - Calculator, Evince, Files, Foot, Hype, Neovim, Papers, Signed, Text Editor and Write use optimized startup paths and appear first on the Linux shelf. The guest resolves other visible desktop entries at launch time.
 - btop and Neovim run in Foot. Disk Usage uses du on the home directory and lstopo shows its text report. The Qt V4L2 utility can open without a camera. Qt video capture needs a V4L2 device. Docker needs lazydocker and a Docker service.
 - Image Viewer uses Omaview. Media Player and videos in Media Viewer use mpv through SDL. Screenshot annotates a selected image. Omacut opens a selected video. The Android document picker supplies one temporary read-only copy of up to 256 MiB. Close the window before choosing another file. Save edits separately in Linux.
 - The eleven bundled web shortcuts open their fixed sites through the Android browser. A browser with Custom Tabs can keep each site above its own document. A provider can also open a separate browser task. The old Chromium shortcut now says **Android browser** and still matches searches for Chromium. Use **Open in Omarchy Desktop** to request Linux Chromium explicitly.
-- Vector Run also runs in its own Linux window. [Installed Steam games and The Powder Toy](home-steam.md#playing-in-a-game-window) use private 720p tasks with their own compositor. Steam setup and the Linux games library still use Desktop.
+- Vector Run also runs in its own Linux window. [Installed Steam games and The Powder Toy](home-steam.md#playing-in-a-game-window) use private tasks with their own compositor. The default is 720p, with an optional 540p mode for Steam games. Steam setup and the Linux games library still use Desktop.
 
 Each Linux window has a stable URI such as `omdroid://window/omacalc.desktop`. The task retains its foreground service client and Wayland buffers when hidden. Home marks an app as running only after its first frame. Reopening the same URI requests the existing document, including during setup. Normal Android process eviction, removing a task and closing an app end this guarantee. There is no background pool of prelaunched apps.
 
@@ -58,7 +58,7 @@ lab directory with `qemu-aarch64-static` and a disposable extracted ARM64
 guest. This runs Omdroid's patched Hyprland against the Kotlin server, opens
 Foot on the inner display and verifies the output size, CPU fallback,
 letterboxing, first pointer position, drag, keyboard input and shutdown.
-The inner test disables Xwayland and avoids starting Steam. Run
+For the performance profile, run `./check-game.sh "$GUEST" 540 40`. Both 540 and 720 support 30, 40, 45 and 60 Hz. The check compares the selected mode with the active Hyprland monitor. The inner test disables Xwayland and avoids starting Steam. Run
 [the EGL checks](tools/apexsr/README.md) separately to test the shader.
 
 The [ARM64 regression runner](tools/test_home_wayland.py) drives the same server from a disposable extracted guest with Bubblewrap and either native AArch64 or QEMU binfmt support. Run it from the repository root with a fresh output directory.

@@ -1,6 +1,6 @@
 # Steam in Omdroid Home
 
-## Home Preview 11.20
+## Home Preview 11.21
 
 **Games** in the dock, drawer or Android shortcut opens **Library** directly.
 The gamepad icon opens **Controller**. The sliders open the **Games menu**.
@@ -139,8 +139,22 @@ to Android to retry after choosing the tool. Steam requires a signed-in client t
    Desktop** in the Omdroid notification to stop Desktop too. **Open in
    Desktop** is available from Manage or after a failed launch.
 
-The game sees one 1280×720 display. Games can still choose their own internal
-resolution. Home fits the finished frame to the available Android area and
+### Performance and frame pacing
+
+Choose **Library → Manage → Graphics** before tapping Play. **Standard**
+keeps the 1280×720 display. **Performance** uses 960×540, so a full frame
+has 518,400 pixels instead of 921,600. A game may still choose its own
+internal resolution. The standalone Powder Toy build stays at 720p.
+Resolution changes apply at the next private launch.
+
+**Automatic** keeps the previous 60 Hz private output. **Match display**
+uses the Android display rate when Play starts. It chooses 30 FPS at 60 Hz,
+45 FPS at 90 Hz or 40 FPS at 120 Hz. Other rates use Automatic. You can also
+choose 30, 40, 45 or 60 FPS directly. These are targets. The two-finger
+menu shows the active presentation limit. Android can ignore the refresh
+request. A severe thermal report temporarily lowers presentation to 30 FPS.
+Recovery at light or no thermal pressure restores the saved target.
+Home fits the finished frame to the available Android area and
 ignores taps in the black bars. **Graphics** shows the active scaling mode.
 On supported GLES 3.1+ hardware, Apex SR 2 uses the spatial reconstruction
 and sharpening pass from ApexGP. It defaults to 60% sharpness. Saving applies
@@ -155,18 +169,50 @@ setup, installing games and choosing compatibility tools. A private task
 changes how a game is displayed and controlled. Game and driver compatibility
 still depend on the installed runtime.
 
-**Graphics** stores a preference per installed Steam ID on Android. The
-optional 30 or 60 FPS limits apply to DXVK and to VKD3D in the private
-game window. The GPU, FPS, frame-time and compiler overlay requires DXVK.
-These changes apply on the next launch with Omdroid GE-Proton. They do not select a GPU, benchmark a game,
-force a resolution or guarantee a frame rate. The software path uses
+**Graphics** stores a preference per installed Steam ID on Android. Explicit
+limits apply to DXVK and to VKD3D in the private game window. The GPU, FPS,
+frame-time and compiler overlay requires DXVK. These changes apply on the
+next launch with Omdroid GE-Proton. They do not select a GPU, benchmark a
+game, force its internal resolution or guarantee a frame rate. The software path uses
 WineD3D. Launch options already set for a game take priority. The launcher
 refreshes only earlier unmodified Omdroid GE-Proton wrappers identified by
 digest. Other tools and edited wrappers keep their own behaviour.
 
+### Android game mode
+
+Home works on its own. For Android game classification, install the matching
+**Omdroid Games** APK alongside Home. Choose **Games menu → Android game
+mode → Use Omdroid Games** before the next launch, or **Play in Omdroid
+Games** from the two-finger menu of a running game. The Games launcher icon
+opens Home’s existing library. Home continues to own the guest and saves.
+Steam sign-in and setup prompts stay in Home.
+
+The optional app hosts the foreground game surface in the same Recents task.
+Tap with two fingers or use **Ctrl+Alt+Space** to return to Home’s controls
+for the keyboard, graphics or closing. Select **Play in Omdroid Games** again
+to switch back. The menu shows the last Android Game Mode reported by the
+companion. **Play in Home** in the Games menu disables automatic handoff.
+
+Android sees a single game package, `com.phoshdroid.games`. Each Steam title
+keeps its own task. Device manufacturers control which Game Mode options or
+boosting tools are offered. The guest and most rendering work stay in Home's
+process, so a boost applied to the player alone may have limited effect.
+See [Android’s Game Mode API](https://developer.android.com/games/optimize/adpf/gamemode/gamemode-api).
+
+To build both debug APKs from a prepared Home checkout, use the same
+signing key for both. The companion contains no Linux assets.
+
+```sh
+./gradlew -PhomePreview=true :app:assembleOmdroidDebug :games:assembleDebug
+./gradlew -PhomePreview=true :app:test :app:lintDebug :games:lintDebug
+```
+
+The outputs are `app/build/outputs/apk/omdroid/debug/app-omdroid-debug.apk`
+and `games/build/outputs/apk/debug/games-debug.apk`.
+
 ### The Witcher 3 setup after an install or update
 
-With **Graphics → Windows launch → Automatic**, choose **Play** from
+With **Graphics → Show Windows settings → Windows launch → Automatic**, choose **Play** from
 Home. For the reviewed game build on Adreno graphics, Home checks for
 Omdroid GE-Proton and the game's Steam compatibility setting before it
 starts the client. This also works on an existing guest after an APK upgrade.
@@ -189,7 +235,7 @@ Omdroid tool needs review in Desktop. Home never overwrites it during setup.
 
 ### Windows launch profiles
 
-Choose **Graphics → Windows launch** for a game using Omdroid GE-Proton
+Choose **Graphics → Show Windows settings → Windows launch** for a game using Omdroid GE-Proton
 ARM64 on an Adreno device. Home remembers the setting for this
 Steam app ID. These settings leave the native Linux path and Desktop unchanged.
 

@@ -9,10 +9,39 @@ internal data class DirectGame(
     val graphics: Graphics = Graphics(),
     val tag: String = UUID.randomUUID().toString().replace("-", ""),
 ) {
-    data class Graphics(val cap: String = "auto", val hud: Boolean = false) {
-        init { require(cap in caps) }
+    enum class Resolution(val width: Int, val height: Int) {
+        HD(1280, 720), PERFORMANCE(960, 540);
+
         companion object {
-            val caps = listOf("auto", "30", "60")
+            fun saved(height: Int) = entries.firstOrNull { it.height == height } ?: HD
+        }
+    }
+
+    data class Graphics(
+        val cap: String = "auto",
+        val hud: Boolean = false,
+        val resolution: Resolution = Resolution.HD,
+    ) {
+        init { require(cap in caps) }
+        // Automatic keeps the original 60 Hz private monitor. Do not force a
+        // DXVK or VKD3D cap in that mode. The compatibility profile can set one.
+        val fps get() = cap.toIntOrNull() ?: 60
+
+        companion object {
+            private val caps = listOf("auto", "30", "40", "45", "60")
+            val choices = caps + "match"
+
+            /** Only resolved, bounded limits may cross into Linux. The active
+             * display can be a cover, the inner screen or an external monitor. */
+            fun resolveCap(choice: String?, displayHz: Float): String = when (choice) {
+                "match" -> when (displayHz) {
+                    in 59f..61f -> "30"
+                    in 89f..91f -> "45"
+                    in 119f..121f -> "40"
+                    else -> "auto"
+                }
+                else -> choice?.takeIf { it in caps } ?: "auto"
+            }
         }
     }
 

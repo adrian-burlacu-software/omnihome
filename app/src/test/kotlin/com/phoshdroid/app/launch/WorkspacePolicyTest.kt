@@ -22,6 +22,36 @@ class WorkspacePolicyTest {
         assertNull(WorkspacePolicy.target(status(cover), true, 820))
     }
 
+    @Test fun `a hinge identifies an unfamiliar fold across both panels`() {
+        val fold = WorkspacePolicy.fold("Unlisted model", hasHinge = true)
+        assertTrue(fold)
+        assertTrue(WorkspacePolicy.phoneLayout(fold, 820))
+        assertNull(WorkspacePolicy.target(status(cover), fold, 820))
+        assertNull(WorkspacePolicy.target(status(inner, pointer = false), fold, 820))
+        assertEquals(DockState.DEFAULT_DISPLAY, WorkspacePolicy.target(status(inner), fold, 820))
+    }
+
+    @Test fun `panel shape and a convertible PC hinge cannot turn tablets into folding phones`() {
+        for (fold in listOf(
+            WorkspacePolicy.fold("Square tablet", hasHinge = false),
+            WorkspacePolicy.fold("Convertible", hasHinge = true, pc = true),
+        )) {
+            assertFalse(fold)
+            assertFalse(WorkspacePolicy.phoneLayout(fold, 820))
+            assertNull(WorkspacePolicy.target(status(inner), fold, 820))
+        }
+    }
+
+    @Test fun `foldables ignore internal pointers while tablets accept physical keyboard cases`() {
+        for (fold in listOf(WorkspacePolicy.fold("Other", hasHinge = true), WorkspacePolicy.fold("SM-F976B"))) {
+            assertFalse(WorkspacePolicy.dockInput(fold, virtual = false, external = false))
+            assertTrue(WorkspacePolicy.dockInput(fold, virtual = false, external = true))
+            assertFalse(WorkspacePolicy.dockInput(fold, virtual = true, external = true))
+        }
+        assertTrue(WorkspacePolicy.dockInput(fold = false, virtual = false, external = false))
+        assertFalse(WorkspacePolicy.dockInput(fold = false, virtual = true, external = false))
+    }
+
     @Test fun `Mi Pad stays desktop first and keeps touch and keyboard rules`() {
         val tablet = cover.copy(width = 3200, height = 1971, densityDpi = 320)
         assertFalse(WorkspacePolicy.phoneLayout(false, 880))

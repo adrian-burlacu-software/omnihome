@@ -185,6 +185,26 @@ class Direct(unittest.TestCase):
         self.profile.symlink_to(self.manifest)
         self.assertNotIn("DXVK_FRAME_RATE", wrapper.game_environment(env))
 
+    def test_new_manual_caps_reach_desktop_dxvk_without_changing_its_display(self):
+        env = dict(os.environ, SteamAppId="311560", OMDROID_GPU="kgsl")
+
+        def monitor(*args):
+            self.assertEqual(self.profile.read_text(), f"311560:{cap}:hud")
+            profile = wrapper.game_environment(env)
+            self.assertEqual(profile["DXVK_FRAME_RATE"], cap)
+            self.assertNotIn("VKD3D_FRAME_RATE", profile)
+            self.assertNotIn("OMDROID_GAME_MODE", profile)
+            return "closed"
+
+        with patch.object(direct, "Watch"), patch.object(subprocess, "Popen"), \
+                patch.object(direct, "monitor", side_effect=monitor):
+            for cap in ("40", "45"):
+                self.assertEqual(home.launch(self.request.replace(":30:", f":{cap}:"), False), 0)
+                self.assertFalse(self.profile.exists())
+            for cap in ("match", "41", "45;cmd"):
+                with self.assertRaises(ValueError):
+                    home.launch(self.request.replace(":30:", f":{cap}:"), False)
+
     def test_only_a_known_managed_wrapper_can_be_refreshed(self):
         target = self.root / "compatibilitytools.d" / steam_proton.TOOL
         target.mkdir(parents=True)

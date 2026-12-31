@@ -24,7 +24,7 @@ def read_profile(env):
             os.close(fd)
     except OSError:
         return
-    match = re.fullmatch(rb"([1-9][0-9]{0,9}):(auto|30|60):(hud|off)(?::(standard|portable|wayland))?", raw)
+    match = re.fullmatch(rb"([1-9][0-9]{0,9}):(auto|30|40|45|60):(hud|off)(?::(standard|portable|wayland))?", raw)
     if not match or match[1].decode() != appid:
         return
     return match

@@ -137,13 +137,12 @@ class HomeWindowService : Service() {
                 builder.buildWindowCommand(client.id, share) to builder.buildWindowEnvironment(share)
             } else {
                 val preference = PhoshdroidPreferences(this).gpuMode
-                val gpu = GpuModeRule.resolve(preference, GpuModeRule.isKgslUsable())
+                val gpu = GpuModeRule.resolveGame(preference)
                 val argv = if (client.id == SteamWindow.POWDER) {
                     val mode = getSharedPreferences("home", MODE_PRIVATE).getString(GameRenderer.PREFERENCE, null)
                     builder.buildPowderCommand(GameRenderer.saved(mode), share)
-                } else builder.buildGameCommand(appId, GameGraphics.read(this, appId), share,
-                    GameGraphics.compatibility(this, appId))
-                argv to builder.buildGameEnvironment(share, gpu, GpuModeRule.source(preference))
+                } else builder.buildGameCommand(appId, client.launch.graphics, share, client.launch.compatibility)
+                argv to builder.buildGameEnvironment(share, gpu, GpuModeRule.source(preference), client.launch.graphics)
             }
             val process = ProcessBuilder(command).apply {
                 directory(prefix)
@@ -181,6 +180,7 @@ class HomeWindowService : Service() {
         var onExit: ((String?) -> Unit)?,
         var input: Uri?,
         val presented: () -> Boolean,
+        val launch: GameGraphics.Launch,
     ) : Closeable {
         val ready = CompletableDeferred<Unit>()
         var job: Job? = null
@@ -201,19 +201,20 @@ class HomeWindowService : Service() {
 
         /** Main thread. Only an in-process request can provide a compositor or start a process.
          * The bind callback runs on IO and must have the socket listening before returning. */
-        suspend fun open(
+        internal suspend fun open(
             context: Context,
             id: String,
             bind: (File) -> Unit,
             onExit: (String?) -> Unit,
             input: Uri?,
             presented: () -> Boolean,
+            launch: GameGraphics.Launch,
         ): Closeable {
             check(Looper.myLooper() == Looper.getMainLooper())
             require(ProotCommandBuilder.WINDOW_ID.matches(id) || SteamWindow.appId(id) != null) { "Invalid Linux app ID" }
             require((input != null) == (HomeMediaInput.forApp(id) != null)) { "Invalid media selection" }
             val ticket = ++nextTicket
-            val client = Client(id, bind, onExit, input, presented)
+            val client = Client(id, bind, onExit, input, presented, launch)
             pending[ticket] = client
             try {
                 val intent = Intent(context, HomeWindowService::class.java).putExtra(TICKET, ticket)

@@ -3,7 +3,6 @@ package com.phoshdroid.app.proot
 import com.phoshdroid.app.GameGraphics
 import com.phoshdroid.app.GameRenderer
 import com.phoshdroid.app.DirectGame
-import com.phoshdroid.app.SteamWindow
 import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
 import com.phoshdroid.app.storage.AgentStorage
@@ -95,15 +94,18 @@ class ProotCommandBuilder(
             extraBinds = listOf("-b", "/dev/null:/usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service"),
         )
 
-    internal fun buildGameEnvironment(share: Boolean, gpu: GpuMode, source: String) =
-        buildEnvironment(SteamWindow.WIDTH, SteamWindow.HEIGHT, 1, 60_000, share, gpu, source,
-            textFocusEnabled = false).toMutableMap().apply {
-            remove("OMDROID_HOME")
-            put("WAYLAND_DISPLAY", WINDOW_SOCKET)
-            put("OMDROID_GAME_WINDOW", "1")
-            put("PULSE_SERVER", "tcp:127.0.0.1:4715")
-            put("LD_LIBRARY_PATH", "/etc/phoshdroid/lib:" + getValue("LD_LIBRARY_PATH"))
-        }
+    internal fun buildGameEnvironment(
+        share: Boolean, gpu: GpuMode, source: String, graphics: DirectGame.Graphics = DirectGame.Graphics(),
+    ) = buildEnvironment(
+        graphics.resolution.width, graphics.resolution.height, 1, graphics.fps * 1000, share, gpu, source,
+        textFocusEnabled = false,
+    ).toMutableMap().apply {
+        remove("OMDROID_HOME")
+        put("WAYLAND_DISPLAY", WINDOW_SOCKET)
+        put("OMDROID_GAME_WINDOW", "1")
+        put("PULSE_SERVER", "tcp:127.0.0.1:4715")
+        put("LD_LIBRARY_PATH", "/etc/phoshdroid/lib:" + getValue("LD_LIBRARY_PATH"))
+    }
 
     /** Last storage report produced by [prepareHeadlessStorage] or [buildHeadlessCommand]. */
     @Volatile

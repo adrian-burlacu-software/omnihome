@@ -12,7 +12,10 @@ import dev.omalauncher.wayland.OutputInfo
 import dev.omalauncher.wayland.XdgToplevel
 
 /** The nested compositor sees one fixed output, independent of Android density and rotation. */
-internal val gameOutput = OutputInfo(SteamWindow.WIDTH, SteamWindow.HEIGHT, 1, 280, 158)
+internal fun DirectGame.Graphics.outputInfo() =
+    OutputInfo(resolution.width, resolution.height, 1, 280, 158, fps * 1000)
+
+internal val gameOutput = DirectGame.Graphics().outputInfo()
 
 /** The game and Steam share the same Android surface. Revoke the text connection on handoff. */
 internal enum class GameInputMode(val editor: Boolean = false) {
@@ -54,14 +57,22 @@ internal class GamePointer(
     }
 
     private val buttons = ControllerKeys(button)
-    private var x = gameOutput.widthPx / 2f
-    private var y = gameOutput.heightPx / 2f
+    private var output = gameOutput
+    private var x = output.widthPx / 2f
+    private var y = output.heightPx / 2f
     private var pending = false
+
+    fun setOutput(next: OutputInfo) {
+        if (output == next) return
+        output = next
+        x = output.widthPx / 2f
+        y = output.heightPx / 2f
+    }
 
     fun position(px: Float, py: Float) {
         if (!px.isFinite() || !py.isFinite()) return
-        x = px.coerceIn(0f, gameOutput.widthPx - 1f)
-        y = py.coerceIn(0f, gameOutput.heightPx - 1f)
+        x = px.coerceIn(0f, output.widthPx - 1f)
+        y = py.coerceIn(0f, output.heightPx - 1f)
         move(x, y)
     }
 

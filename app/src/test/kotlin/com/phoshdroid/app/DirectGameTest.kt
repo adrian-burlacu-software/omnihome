@@ -37,6 +37,25 @@ class DirectGameTest {
         assertEquals("play:311560:$tag:auto:off", game.copy(graphics = DirectGame.Graphics()).request)
     }
 
+    @Test fun `match display resolves on each launch and never becomes a guest argument`() {
+        val rates = listOf(59.94f to "30", 60f to "30", 89.9f to "45", 90f to "45", 119.88f to "40", 120f to "40")
+        for ((rate, expected) in rates) {
+            val cap = DirectGame.Graphics.resolveCap("match", rate)
+            assertEquals(expected, cap)
+            assertEquals("play:311560:$tag:$cap:off", game.copy(graphics = DirectGame.Graphics(cap)).request)
+            for (fixed in listOf("auto", "30", "40", "45", "60")) {
+                assertEquals(fixed, DirectGame.Graphics.resolveCap(fixed, rate))
+            }
+        }
+        for (unknown in listOf(0f, -30f, 72f, 144f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            assertEquals("auto", DirectGame.Graphics.resolveCap("match", unknown))
+        }
+        for (choice in listOf(null, "45:off", "60\n", "MATCH", "144")) {
+            assertEquals("auto", DirectGame.Graphics.resolveCap(choice, 120f))
+        }
+        assertThrows(IllegalArgumentException::class.java) { DirectGame.Graphics("match") }
+    }
+
     @Test fun `status and signals are scoped to this launch and cannot follow guest links`(@TempDir dir: Path) {
         val files = dir.toFile()
         assertFalse(HomeLibrary.refreshGames(files))

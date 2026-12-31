@@ -43,6 +43,8 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
     private val windows = mutableListOf<XdgToplevel>()
     var started = false
         private set
+    var graphics = DirectGame.Graphics()
+        private set
     private var owner: HomeWindowTasks.Owner? = null
     private var process: Closeable? = null
     private var presented = false
@@ -53,19 +55,24 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
 
     /** A finished attempt has already released its process, socket and task owner.
      * A second tap must not start a second client or reuse an old runtime. */
-    fun retry(app: Application, id: String, taskId: Int, output: OutputInfo) {
+    fun retry(app: Application, id: String, taskId: Int, output: OutputInfo, displayHz: Float = 0f) {
         if (!stopped || state.value.error == null || SteamWindow.appId(id) == null) return
         gameDirectory = null
         presented = false
         stopped = false
         started = false
-        start(app, id, taskId, output)
+        start(app, id, taskId, output, displayHz = displayHz)
     }
 
-    fun start(app: Application, id: String, taskId: Int, output: OutputInfo, input: Uri? = null) {
+    fun start(app: Application, id: String, taskId: Int, output: OutputInfo, input: Uri? = null, displayHz: Float = 0f) {
         if (started) return
         started = true
         val game = SteamWindow.appId(id) != null
+        // Snapshot once per attempt. Changing settings from another task must
+        // never resize a live compositor or split the host and guest modes.
+        val launch = GameGraphics.forLaunch(app, id, displayHz)
+        graphics = launch.graphics
+        val initial = if (game) graphics.outputInfo() else output
         val pad = SteamPad.forLaunch(id, DesktopController.steamInput)
         state.value = State(preparing = true, phase = if (game) SteamWindow.Phase.STARTING else null, steamPad = pad)
         val attempt = HomeWindowTasks.live.start(id, taskId)
@@ -76,8 +83,8 @@ internal class HomeWaylandSession : ViewModel(), WindowManagerHooks {
                     app, id, { socket ->
                         if (game) gameDirectory = socket.parentFile
                         pad?.prepare(checkNotNull(socket.parentFile), viewModelScope)
-                        bind(socket, app.cacheDir, output, game)
-                    }, { if (owner === attempt) exited(it) }, input, { presented },
+                        bind(socket, app.cacheDir, initial, game)
+                    }, { if (owner === attempt) exited(it) }, input, { presented }, launch,
                 )
                 if (stopped || owner !== attempt) {
                     handle.close()

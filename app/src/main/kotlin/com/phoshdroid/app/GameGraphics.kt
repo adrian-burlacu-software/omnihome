@@ -1,6 +1,9 @@
 package com.phoshdroid.app
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.view.View
+import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -11,6 +14,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.edit
 import com.phoshdroid.app.DirectGame.Graphics
+import com.phoshdroid.app.DirectGame.Resolution
 
 internal object GameGraphics {
     private fun prefs(context: Context) = context.getSharedPreferences("steam-graphics", Context.MODE_PRIVATE)
@@ -29,10 +33,23 @@ internal object GameGraphics {
     fun compatibility(context: Context, id: String) =
         Compatibility.saved(prefs(context).getString("compat/$id", null))
 
-    fun read(context: Context, id: String): Graphics {
+    fun read(context: Context, id: String, displayHz: Float = 0f): Graphics {
         val prefs = prefs(context)
-        return Graphics(prefs.getString("cap/$id", null)?.takeIf { it in Graphics.caps } ?: "auto",
-            prefs.getBoolean("hud/$id", false))
+        return Graphics(
+            Graphics.resolveCap(prefs.getString("cap/$id", null), displayHz),
+            prefs.getBoolean("hud/$id", false),
+            Resolution.saved(prefs.getInt("height/$id", Resolution.HD.height)),
+        )
+    }
+
+    /** A standalone Powder Toy window keeps its own display even if the same
+     * Steam app ID also has a saved private game profile. */
+    data class Launch(val graphics: Graphics = Graphics(), val compatibility: Compatibility = Compatibility.AUTO)
+
+    fun forLaunch(context: Context, window: String, displayHz: Float): Launch {
+        val id = SteamWindow.appId(window)
+        if (id == null || window == SteamWindow.POWDER) return Launch()
+        return Launch(read(context, id, displayHz), compatibility(context, id))
     }
 
     data class Upscaling(val enabled: Boolean, val strength: Int) {
@@ -54,42 +71,65 @@ internal object GameGraphics {
         require(DirectGame.validAppId(id))
         val saved = read(context, id)
         val pad = (16 * context.resources.displayMetrics.density).toInt()
-        val caps = RadioGroup(context)
-        for ((index, cap) in Graphics.caps.withIndex()) {
-            caps.addView(RadioButton(context).apply {
-                this.id = index + 1
-                text = if (cap == "auto") "Automatic" else "$cap FPS"
-                setTextColor(colors.foreground)
-                minHeight = pad * 3
-            })
-        }
-        caps.check(Graphics.caps.indexOf(saved.cap) + 1)
-        val hud = CheckBox(context).apply {
-            text = "Show GPU, FPS and frame times in DXVK"
+        val tint = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(colors.accent, colors.foreground),
+        )
+        fun radio(key: Int, label: String) = RadioButton(context).apply {
+            this.id = key
+            text = label
             setTextColor(colors.foreground)
-            isChecked = saved.hud
+            buttonTintList = tint
             minHeight = pad * 3
         }
-        val modes = RadioGroup(context)
-        for (option in Compatibility.entries) {
-            modes.addView(RadioButton(context).apply {
-                this.id = option.ordinal + 100
-                text = option.label
-                setTextColor(colors.foreground)
-                minHeight = pad * 3
-            })
+        fun checkbox(label: String, checked: Boolean) = CheckBox(context).apply {
+            text = label
+            setTextColor(colors.foreground)
+            buttonTintList = tint
+            isChecked = checked
+            minHeight = pad * 3
         }
-        modes.check(compatibility(context, id).ordinal + 100)
+        fun heading(label: String) = TextView(context).apply {
+            text = label
+            setTextColor(colors.accent)
+            typeface = resources.getFont(R.font.jetbrains_mono_bold)
+            isAccessibilityHeading = true
+        }
+        fun note(label: String) = TextView(context).apply {
+            text = label
+            setTextColor(colors.foreground)
+            setPadding(0, 0, 0, pad)
+        }
+        val sizes = RadioGroup(context).apply {
+            addView(radio(Resolution.HD.height, "1280 × 720 · Standard"))
+            addView(radio(Resolution.PERFORMANCE.height, "960 × 540 · Performance"))
+            check(saved.resolution.height)
+        }
+        val caps = RadioGroup(context).apply {
+            for ((index, cap) in Graphics.choices.withIndex()) {
+                val label = when (cap) {
+                    "auto" -> "Automatic"
+                    "match" -> "Match display"
+                    else -> "$cap FPS"
+                }
+                addView(radio(index + 1, label))
+            }
+            val choice = prefs(context).getString("cap/$id", null)
+            check(Graphics.choices.indexOf(choice).coerceAtLeast(0) + 1)
+        }
+        val hud = checkbox("Show GPU, FPS and frame times in DXVK", saved.hud)
+        val modes = RadioGroup(context).apply {
+            for (option in Compatibility.entries) addView(radio(option.ordinal + 100, option.label))
+            check(compatibility(context, id).ordinal + 100)
+        }
         val scaling = upscaling(context, id)
-        val apex = CheckBox(context).apply {
-            text = "Apex SR 2 · Spatial"
-            setTextColor(colors.foreground)
-            isChecked = scaling.enabled
-            minHeight = pad * 3
-        }
+        val apex = checkbox("Apex SR 2 · Spatial", scaling.enabled)
         val strength = TextView(context).apply { setTextColor(colors.foreground) }
         val sharpness = SeekBar(context).apply {
             minHeight = pad * 3
+            thumbTintList = ColorStateList.valueOf(colors.accent)
+            progressTintList = thumbTintList
+            progressBackgroundTintList = ColorStateList.valueOf(colors.rule)
             max = 100
             progress = scaling.strength
             isEnabled = scaling.enabled
@@ -105,56 +145,65 @@ internal object GameGraphics {
             })
         }
         apex.setOnCheckedChangeListener { _, enabled -> sharpness.isEnabled = enabled }
+        val scroll = ScrollView(context)
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, 0, pad, pad)
-            addView(TextView(context).apply {
-                text = "Game window · 1280 × 720"
-                setTextColor(colors.accent)
-            })
+            addView(heading(if (showDxvk) "Game window · next Play" else "Game window · 1280 × 720"))
+            if (showDxvk) {
+                addView(sizes)
+                addView(note("540p uses 44% fewer pixels. Try it for demanding games or software rendering."))
+                addView(heading("Frame limit · next Play"))
+                addView(caps)
+                addView(note("Match display picks 30 FPS at 60 Hz, 45 at 90 Hz and 40 at 120 Hz. " +
+                    "Other displays and Desktop use Automatic."))
+            }
+            addView(heading("Scaling · live"))
             addView(apex)
             addView(strength)
             addView(sharpness)
-            addView(TextView(context).apply {
-                text = "Android enlarges the picture to fit. Apex SR 2 uses OpenGL ES 3.1 when available. " +
-                    "Turn it off for standard scaling."
-                setTextColor(colors.foreground)
-                setPadding(0, 0, 0, pad)
-            })
+            addView(note("Apex SR 2 uses OpenGL ES 3.1 when available. Turn it off for standard scaling."))
             if (!showDxvk) return@apply
-            addView(TextView(context).apply {
-                text = "Windows launch · next Play"
-                setTextColor(colors.accent)
-            })
-            addView(modes)
-            addView(TextView(context).apply {
-                text = "Requires Omdroid GE-Proton ARM64 selected in Steam and Adreno graphics. " +
-                    "Try the portable reader if startup stalls, or Wayland for display issues. " +
-                    "Steam launch options still apply." +
+            val advanced = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+                setPadding(0, pad, 0, 0)
+                addView(heading("Windows launch · next Play"))
+                addView(modes)
+                addView(note("Select Omdroid GE-Proton ARM64 in Steam. On Adreno, try the portable reader " +
+                    "if startup stalls, or Wayland for display issues. Steam launch options still apply." +
                     if (id == "292030") "\n\nAutomatic starts the matching Witcher 3 build in DirectX 12 " +
-                        "with a 60 FPS limit. An existing Steam launcher takes priority." else ""
-                setTextColor(colors.foreground)
-                setPadding(0, 0, 0, pad)
-            })
-            addView(TextView(context).apply {
-                text = "DXVK and DirectX 12 frame limit"
+                        "with a default 60 FPS limit. An existing Steam launcher takes priority." else ""))
+                addView(hud)
+                addView(note("Without Adreno acceleration, Omdroid GE-Proton uses software rendering " +
+                    "(WineD3D). DXVK statistics are unavailable."))
+            }
+            addView(Button(context).apply {
+                text = "Show Windows settings"
+                isAllCaps = false
                 setTextColor(colors.accent)
+                backgroundTintList = null
+                background = context.homeBox(colors.panel)
+                foreground = context.homeRipple(colors.selection)
+                minHeight = pad * 3
+                setOnClickListener {
+                    val expand = advanced.visibility == View.GONE
+                    advanced.visibility = if (expand) View.VISIBLE else View.GONE
+                    text = if (expand) "Hide Windows settings" else "Show Windows settings"
+                    if (expand) scroll.post { scroll.smoothScrollTo(0, top) }
+                }
             })
-            addView(caps)
-            addView(hud)
-            addView(TextView(context).apply {
-                text = "Applies on the next Play with Omdroid GE-Proton. Software rendering uses WineD3D."
-                setTextColor(colors.foreground)
-            })
+            addView(advanced)
         }
         return AlertDialog.Builder(context)
-            .setView(ScrollView(context).apply { addView(panel) })
+            .setView(scroll.apply { addView(panel) })
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ ->
                 prefs(context).edit {
                     if (showDxvk) {
                         putString("compat/$id", Compatibility.entries[modes.checkedRadioButtonId - 100].wire)
-                        putString("cap/$id", Graphics.caps[caps.checkedRadioButtonId - 1])
+                        putInt("height/$id", Resolution.saved(sizes.checkedRadioButtonId).height)
+                        putString("cap/$id", Graphics.choices[caps.checkedRadioButtonId - 1])
                         putBoolean("hud/$id", hud.isChecked)
                     }
                     putBoolean("apex/$id", apex.isChecked)

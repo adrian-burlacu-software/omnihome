@@ -305,7 +305,7 @@ using the canonical ID. Artwork is display-only. No network request or
 membership inference is made. Home rechecks the selected entry and ID against the
 local catalogue. Home Preview 11.11 opens installed games as Android documents
 by default. The explicit Desktop fallback uses the existing single-use ticket. The file
-payload is `play:<appid>:<32 lowercase hex digits>:<auto|30|60>:<off|hud>`.
+payload is `play:<appid>:<32 lowercase hex digits>:<auto|30|40|45|60>:<off|hud>`.
 Omitting both options means game defaults. No app name, launch string or
 account information crosses this channel. An empty `refresh-home-games`
 marker requests a catalogue refresh while Desktop is running. Publication
@@ -329,7 +329,7 @@ Android app never forces a task switch. The observer sends no window titles or a
 to Android. Session preparation removes all these files.
 
 Optional DXVK choices are written to `omdroid-game-profile` as a bounded,
-per-session `<appid>:<auto|30|60>:<off|hud>` record. The Omdroid GE-Proton
+per-session `<appid>:<auto|30|40|45|60>:<off|hud>` record. The Omdroid GE-Proton
 launcher checks the app ID and preserves explicit environment overrides.
 The observer removes the record when it stops. A Desktop direct launch may atomically
 refresh a known unmodified managed launcher. It never installs GE-Proton,
@@ -403,15 +403,40 @@ guest home as existing windows, Desktop, Agent and Terminal. A reset must
 wait for the last client to exit. The desktop remains available from Home and
 from each eligible app’s long-press menu.
 
-### Steam game documents in Home Preview 11.16
+### Steam game documents in Home Preview 11.21
 
 Each managed game uses a private `omdroid://window` document with one
 encoded `steam:<appid>` segment. Pinned tiles and the Library use the same
 canonical ID. The separate Powder Toy launcher uses `powder:1148350`.
 A document shares Calculator’s process lifetime model and its app-private
-Wayland server. The output stays at 1280×720, scale 1, 60 Hz across rotations
-and resizes. The Android renderer fits it to the surface and applies optional
-Apex SR 2 spatial upscaling. Pointer hit testing uses the same viewport.
+Wayland server. The default output is 1280×720 at 60 Hz, scale 1. Steam
+titles can choose 960×540 for the next private launch. The standalone Powder
+Toy always uses the default output. At launch or retry, Android captures the
+size, frame limit and compatibility choice once for that attempt. A change
+in preferences, rotation or surface size cannot resize a running game.
+The Android renderer fits the output to the surface and applies optional
+Apex SR 2 spatial upscaling. Touch, mouse and gamepad pointer coordinates
+stay within the selected output.
+
+A manual frame limit sets the private output rate to 30, 40, 45 or 60 Hz.
+**Match display** resolves the active Android display rate at launch to
+30 FPS at 60 Hz, 45 FPS at 90 Hz or 40 FPS at 120 Hz, allowing ±1 Hz. It
+uses Automatic on other displays or when opening a game in Desktop. Only
+the resolved cap crosses into Linux. Automatic preserves a 60 Hz private
+display and lets the game or compatibility profile choose its own limit.
+A severe thermal event can temporarily limit Android presentation to 30 FPS
+without rewriting the Linux mode or saved settings. Presentation returns
+to its previous limit once the device reports light or no thermal pressure.
+
+When enabled, the optional `com.phoshdroid.games` player hosts the foreground
+Surface after the first playable frame. Home verifies the package and
+signing certificate and passes one per-presentation Binder to the explicit
+player activity in the same document. The player checks the calling activity
+and signature. Home checks the player UID on every call. Only the Surface,
+dimensions, Game Mode, focus, input and dismissal cross this interface.
+Surface release waits for the renderer. Setup, text prompts, controls and
+the guest lifetime remain with Home. No second guest or client is started.
+
 The game seat advertises keyboard and pointer. Android translates taps and
 drags to mouse events and sends motion immediately after pointer entry.
 During gameplay, Android forwards mapped hardware keys before the input
@@ -420,11 +445,16 @@ support text input. The user can explicitly request the keyboard during
 play. Ordinary app seats retain direct Wayland touch.
 
 The host runs `dbus-run-session -- /usr/bin/python3 /etc/phoshdroid/complete/steam_contained.py`
-with `<appid> <auto|30|60> <off|hud> [standard|portable|wayland]` or
+with `<appid> <auto|30|40|45|60> <off|hud> [standard|portable|wayland]` or
 `powder <auto|software|opengles2> off`. Omitting the fourth argument
 selects automatic profiles. It sets `OMDROID_GAME_WINDOW=1`,
 `WAYLAND_DISPLAY=wayland-0` and `XDG_RUNTIME_DIR=/run/user/1000`. Each
 private runtime supplies its own `tmp` directory for `/tmp` and `/dev/shm`.
+In automatic GPU mode a private launch also checks that Home can open the
+existing KGSL device for reading and writing before selecting the GPU path.
+An open failure selects software rendering. The check leaves explicit choices
+alone and does not establish Vulkan support.
+
 Before starting the private compositor, Home 11.14 checks the dependencies
 of Steam app 292030 in Automatic mode on Adreno. The guest requires the
 managed Steam root and the reviewed build, default library, DirectX 12
@@ -449,9 +479,15 @@ custom or incomplete tool respectively. A subsequent launch with a complete
 selected tool proceeds without a prompt. A later cancellation does not
 remove a verified installation or undo a selection already saved.
 
-The guest starts Hyprland with `steam_contained.lua` and no desktop shell.
-It checks the inner Wayland and Xwayland sockets, IPC signature and sole
-1280×720 monitor before launching. X display 0 stays reserved for Desktop.
+The host advertises the chosen private mode through Wayland and passes
+`OMARCHY_OUTPUT_WIDTH`, `OMARCHY_OUTPUT_HEIGHT`, `OMARCHY_REFRESH_MHZ` and
+`AQ_WAYLAND_REFRESH_MHZ`. Here the dimensions are authoritative because
+the private game has no parent X display. Desktop retains its X root rule.
+The guest checks the fixed size and rate tables, sets `OMDROID_GAME_MODE`
+to a value such as `960x540@40.000` and starts Hyprland with
+`steam_contained.lua` and no desktop shell. It checks the inner Wayland and
+Xwayland sockets, IPC signature and sole monitor's dimensions, scale and
+reported refresh before launching. X display 0 stays reserved for Desktop.
 
 For managed titles the guest rechecks the app ID, complete manifest and
 managed Steam installation. A private session holds an exclusive display

@@ -22,6 +22,7 @@ data class OutputInfo(
     val scale: Int,
     val physicalWidthMm: Int,
     val physicalHeightMm: Int,
+    val refreshMhz: Int = 60_000,
 )
 
 interface WindowManagerHooks {

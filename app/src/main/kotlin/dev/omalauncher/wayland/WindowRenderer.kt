@@ -2,6 +2,7 @@ package dev.omalauncher.wayland
 
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.view.Choreographer
 import android.view.Display
 import androidx.annotation.AnyThread
@@ -102,9 +103,63 @@ class WindowRenderer(
     private val translucent: Boolean = false,
     private val display: () -> Display? = { null },
     private val game: Boolean = false,
+    private val powerManager: PowerManager? = null,
     private val onFirstFrame: () -> Unit = {},
 ) {
-    private val pacer = FramePacer(LINUX_APP_FPS)
+    // Surface attachment and thermal events run on the UI thread. Only the
+    // render thread advances a pacer. Publish a new one when its rate changes.
+    @Volatile private var pacer = FramePacer(LINUX_APP_FPS)
+    private val pacing = GamePacing()
+    private var target: android.view.Surface? = null
+    private var listener: PowerManager.OnThermalStatusChangedListener? = null
+    var presentationFps = LINUX_APP_FPS
+        private set
+    var gameFps = LINUX_APP_FPS
+        set(value) {
+            field = value
+            if (game) updateRate()
+        }
+
+    private fun updateRate(newTarget: Boolean = false) {
+        val rate = pacing.rate(gameFps)
+        if (rate != presentationFps) {
+            presentationFps = rate
+            pacer = FramePacer(rate)
+        } else if (!newTarget) return
+        hint(rate)
+    }
+
+    private fun hint(rate: Int) {
+        val surface = target ?: return
+        // This is a preference. Pacing still applies when the OS ignores it.
+        try {
+            if (surface.isValid) surface.setFrameRate(
+                rate.toFloat(), android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                android.view.Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
+            )
+        } catch (_: RuntimeException) {
+            // An external Surface can be revoked before its detach arrives.
+        }
+    }
+
+    private fun watchThermals() {
+        val power = powerManager ?: return
+        if (listener != null) return
+        val callback = object : PowerManager.OnThermalStatusChangedListener {
+            override fun onThermalStatusChanged(status: Int) {
+                if (listener !== this) return
+                pacing.updateThermal(status)
+                updateRate()
+            }
+        }
+        try {
+            power.addThermalStatusListener(callback)
+            listener = callback
+        } catch (_: RuntimeException) {
+            // Thermal reports are optional on some devices.
+        }
+    }
+
     private var vsyncPeriod = 1_000_000_000L / 60
     private var periodRead = Long.MIN_VALUE / 2
 
@@ -178,26 +233,58 @@ class WindowRenderer(
         surface: android.view.Surface,
         w: Int,
         h: Int,
-    ) {
-        lock.withLock {
-            if (native != 0L) Native.windowRelease(native)
-            apexActive = false
-            native = Native.windowCreate(surface, w, h, translucent)
+        switching: Boolean = false,
+    ): Boolean {
+        if (!surface.isValid || w <= 0 || h <= 0) return false
+        val ready = lock.withLock {
+            // Only retain the local window when moving to a different producer.
+            // On resize a new Java Surface can still wrap the same buffer queue.
+            // Disconnect EGL first in that case, before configuring its buffers.
+            if (!switching) releaseWindow()
+            val next = try {
+                Native.windowCreate(surface, w, h, translucent)
+            } catch (_: RuntimeException) {
+                0L // The remote owner may already have removed its Surface.
+            }
+            if (next == 0L) return@withLock false
+            if (switching) releaseWindow()
+            native = next
             width = w
             height = h
             buffers = BufferDamage()
             redrawAll = true
+            true
+        }
+        if (!ready) {
+            if (!switching) detach()
+            return false
+        }
+        if (game) {
+            if (surface !== target) hint(0)
+            target = surface
+            watchThermals()
+            updateRate(newTarget = true)
         }
         requestFrame()
+        return true
+    }
+
+    private fun releaseWindow() {
+        if (native != 0L) Native.windowRelease(native)
+        native = 0L
+        apexActive = false
     }
 
     /** SurfaceHolder requires that no frame uses the surface once this returns. */
-    fun detach() =
-        lock.withLock {
-            if (native != 0L) Native.windowRelease(native)
-            native = 0L
-            apexActive = false
+    fun detach() {
+        hint(0)
+        target = null
+        listener?.let { callback ->
+            listener = null
+            runCatching { powerManager?.removeThermalStatusListener(callback) }
         }
+        lock.withLock { releaseWindow() }
+    }
 
     fun release() {
         detach()

@@ -19,3 +19,25 @@ class HandlerThread(private val name: String) {
     fun start() = Unit
     fun quitSafely() = Unit
 }
+
+class PowerManager {
+    companion object {
+        const val THERMAL_STATUS_NONE = 0
+        const val THERMAL_STATUS_LIGHT = 1
+        const val THERMAL_STATUS_MODERATE = 2
+        const val THERMAL_STATUS_SEVERE = 3
+    }
+    interface OnThermalStatusChangedListener {
+        fun onThermalStatusChanged(status: Int)
+    }
+    var listener: OnThermalStatusChangedListener? = null
+        private set
+    fun addThermalStatusListener(next: OnThermalStatusChangedListener) {
+        check(listener == null)
+        listener = next
+    }
+    fun removeThermalStatusListener(previous: OnThermalStatusChangedListener) {
+        check(listener === previous)
+        listener = null
+    }
+}

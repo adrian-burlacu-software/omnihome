@@ -74,6 +74,30 @@ class SteamWindowTest {
         assertNull(builder.buildWindowEnvironment()["OMDROID_GAME_WINDOW"])
     }
 
+    @Test fun `every game mode uses one size and cadence across Wayland PRoot and Proton`() {
+        assertEquals(DirectGame.Resolution.HD, DirectGame.Resolution.saved(1080))
+        assertEquals(60, DirectGame.Graphics().fps)
+        for (size in DirectGame.Resolution.entries) {
+            assertEquals(size, DirectGame.Resolution.saved(size.height))
+            for (cap in listOf("auto", "30", "40", "45", "60")) {
+                val graphics = DirectGame.Graphics(cap, false, size)
+                val output = graphics.outputInfo()
+                assertEquals(size.width, output.widthPx)
+                assertEquals(size.height, output.heightPx)
+                assertEquals(1, output.scale)
+                assertEquals((cap.toIntOrNull() ?: 60) * 1000, output.refreshMhz)
+                for (gpu in GpuMode.entries) {
+                    val env = builder.buildGameEnvironment(false, gpu, "auto", graphics)
+                    assertEquals(output.widthPx.toString(), env["OMARCHY_OUTPUT_WIDTH"])
+                    assertEquals(output.heightPx.toString(), env["OMARCHY_OUTPUT_HEIGHT"])
+                    assertEquals(output.refreshMhz.toString(), env["OMARCHY_REFRESH_MHZ"])
+                    assertEquals(output.refreshMhz.toString(), env["AQ_WAYLAND_REFRESH_MHZ"])
+                }
+                assertEquals(listOf("42", cap, "off"), builder.buildGameCommand("42", graphics, false).takeLast(3))
+            }
+        }
+    }
+
     @Test fun `compatibility selects only fixed per game arguments and leaves Desktop alone`() {
         val graphics = DirectGame.Graphics("30", true)
         val normal = builder.buildGameCommand("292030", graphics, false)

@@ -12,7 +12,7 @@ import steam_library
 from steam_windows import Watch
 
 
-REQUEST = re.compile(r"play:([1-9][0-9]{0,9}):([a-f0-9]{32})(?::(auto|30|60):(hud|off))?")
+REQUEST = re.compile(r"play:([1-9][0-9]{0,9}):([a-f0-9]{32})(?::(auto|30|40|45|60):(hud|off))?")
 START_TIMEOUT = 300
 IPC_TIMEOUT = 15
 

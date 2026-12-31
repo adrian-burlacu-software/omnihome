@@ -2,7 +2,14 @@ package com.phoshdroid.app.launch
 
 /** A panel swap, a charging dock or a keyboard on the cover is not a desktop request. */
 object WorkspacePolicy {
-    fun fold(model: String) = model.startsWith("SM-F9", ignoreCase = true)
+    // Prefer the hardware capability. Some older Fold builds omit the public
+    // hinge sensor. A convertible PC can have a hinge and a built-in keyboard.
+    fun fold(model: String, hasHinge: Boolean = false, pc: Boolean = false) =
+        !pc && (hasHinge || model.startsWith("SM-F9", ignoreCase = true))
+
+    // Foldables may expose a built-in pointer even on the cover. Tablets can
+    // instead report a physical keyboard case and touchpad as internal.
+    fun dockInput(fold: Boolean, virtual: Boolean, external: Boolean) = !virtual && (!fold || external)
 
     fun phoneLayout(fold: Boolean, smallestWidthDp: Int) = fold || smallestWidthDp < 600
 
