@@ -8,176 +8,192 @@
 
 # Omdroid
 
-**Arch Linux on unrooted Android. Two packages: a full Omarchy desktop, and a
-headless local-AI machine.**
+**Mixed Android and Arch Linux on unrooted Android: one launcher for Android apps,
+standalone Linux windows, Steam games, local AI, and the full [Omarchy](https://omarchy.org) desktop.**
 
-Omdroid runs Arch Linux ARM inside an ordinary Android app. The guest is a full
-Arch userland running under [proot](https://proot-me.github.io/) as an
-unprivileged user in the app's own data directory: no root, no unlocked
-bootloader, no Magisk, no virtual machine, no account. The app carries the guest
-as a compressed image, extracts it on first start, and runs it as a child process
-of its own Android process.
+Pin Calculator, Files, the App Store, or a Linux terminal right beside your Android
+apps, switch between them in Recents, launch Steam games in private Wayland windows
+(with an opt-in seccomp-BPF native game runtime and Apex SR 2 upscaling), or plug
+into a monitor for the full Omarchy 4.6.3 desktop. Everything runs locally on Arch
+Linux ARM inside an ordinary Android app: no root, no unlocked bootloader, no Magisk,
+no virtual machine, no account.
 
-The repository builds two APKs from one host:
+[Download](#download) · [Get started](#mixed-android-and-omarchy-home) · [Apps](#android-and-linux-apps) · [Games](#steam-games) · [Docking & DeX](#docking) · [Desktop](#omdroid-the-desktop) · [Local AI](#omdroid-agent-local-ai-with-no-account) · [Build](#build-from-source) · [Troubleshooting](#troubleshooting)
 
-- **Omdroid** (`com.phoshdroid.app`) is the desktop: an X server embedded in the
-  app hosts [cage](https://github.com/cage-kiosk/cage), cage hosts
-  [Hyprland](https://hyprland.org) as a nested Wayland compositor, and Hyprland
-  runs the [Omarchy](https://omarchy.org) shell -- bar, wallpaper, menus, themes
-  -- plus your windows. No systemd anywhere in the chain.
-- **Omdroid Agent** (`com.phoshdroid.tensorfold`) is the same host running a
-  headless guest: no compositor and no shell, just enough Arch to run
+<p align="center">
+  <img src="docs/screenshots/home-launcher.png" width="30%" alt="Omdroid Home with numbered pages, pinned Linux apps, dock and search">
+  <img src="docs/screenshots/home-apps.png" width="30%" alt="All apps with filters for Android, Linux and Games">
+  <img src="docs/screenshots/home-library.png" width="30%" alt="Games library with Play, Manage and Download actions">
+</p>
+
+*Omdroid Home on a simulated phone. The library uses sample titles and transfer data.*
+
+The repository builds three APKs from one codebase:
+
+- **Omdroid** (`com.phoshdroid.app`) is the default all-in-one app: the mixed
+  Android / Omarchy Home launcher, standalone Wayland Linux windows, Steam games,
+  a persistent terminal, local AI Agent, and the full [Omarchy](https://omarchy.org)
+  desktop (embedded Termux:X11 -> [cage](https://github.com/cage-kiosk/cage) ->
+  [Hyprland](https://hyprland.org) -> Quickshell, with no systemd anywhere).
+  An optional `-PhomePreview=true` build flag keeps `com.phoshdroid.home` as a
+  package-ID override for existing preview installs.
+- **Omdroid Games** (`com.phoshdroid.games`) is an optional lightweight companion
+  window that Android recognises as `CATEGORY_GAME` for Game Mode. It pairs with
+  either `com.phoshdroid.app` or `com.phoshdroid.home` from the same signer and
+  carries no Linux assets of its own.
+- **Omdroid Agent** (`com.phoshdroid.tensorfold`) is a standalone headless local-AI
+  APK: no compositor and no desktop, just enough Arch to run
   [llama.cpp](https://github.com/ggml-org/llama.cpp) and serve a chat UI to a
-  local WebView. It runs a 35B-parameter mixture-of-experts model on a phone by
-  streaming the experts from flash instead of holding them in RAM.
+  local WebView, streaming a 35B-parameter MoE model from flash instead of holding
+  it in RAM.
 
-Both are experimental. Read [Known limits](#known-limits) before installing
-anything, and expect the desktop to break in ways a phone-shaped Linux does.
+Everything here is experimental. Read [Known limits](#known-limits) before
+installing anything, and expect a phone-shaped Linux to break in interesting ways.
 
 > [!WARNING]
-> The guest lives in the app's private storage. Uninstalling the app or clearing
-> its data deletes the guest, the weights you downloaded and everything you did
-> inside it.
+> **Keep a backup outside the app.** The guest lives in the app's private storage.
+> Uninstalling the app or clearing its data deletes the guest, your saves, the
+> weights you downloaded and everything you did inside it. Before updating in place,
+> save your work, quit games, let Steam Cloud finish syncing and close Desktop.
 
 ## Download
 
-Pre-release APKs are attached to GitHub releases. There is no store listing: the
-desktop APK is about 1.1 GB, which is outside Play's reach.
+Pre-release APKs are attached to [GitHub Releases](https://github.com/zweck/omdroid/releases).
+There is no store listing: the full APK is about 1.2 GB, which is outside Play's reach.
+
+| Package | Android package | What you get |
+| --- | --- | --- |
+| **Omdroid** (default) | `com.phoshdroid.app` | Mixed Android / Omarchy Home launcher, standalone Linux windows, Steam games, local AI and the full Omarchy desktop in one APK. |
+| **Omdroid Games** (optional) | `com.phoshdroid.games` | Lightweight Android Game Mode window companion; requires Omdroid from the same signer. |
+| **Omdroid Agent** (standalone AI) | `com.phoshdroid.tensorfold` | Separate headless Arch environment dedicated to on-device AI. |
+
+<details>
+<summary>Latest published GitHub release checksums</summary>
 
 | Package | Release | File | Size | sha256 |
 | --- | --- | --- | --- | --- |
-| **Omdroid** (desktop) | [`v0.0.39-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.39-alpha) | `omdroid-0.0.39-alpha.apk` | 1,254,951,436 bytes (1,197 MiB) | `5bea8f75470667610c7b53918699bc1c34fbb6b54ced0de3cc0c83ed4f272ced` |
+| **Omdroid** | [`v0.0.39-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.39-alpha) | `omdroid-0.0.39-alpha.apk` | 1,254,951,436 bytes (1,197 MiB) | `5bea8f75470667610c7b53918699bc1c34fbb6b54ced0de3cc0c83ed4f272ced` |
 | **Omdroid Agent** (local AI) | [`v0.1.12-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.1.12-alpha) | `omdroid-agent-0.1.12-alpha.apk` | 349,571,140 bytes (333 MiB) | `c391366277635597c53aa68bbc955835ea248ad242bd880bf9d844057e01cd89` |
+
+</details>
 
 Install with `adb install <file>.apk`, or open the file from a file manager on
 the device. HyperOS and MIUI refuse `adb install`; the installer in
-`docs/omarchy/tools/install.sh` works around that and grants the permissions the
-desktop needs. App data survives an update, so installing over an existing
-Omdroid is an upgrade, not a wipe.
+`docs/omarchy/tools/install.sh` works around that, grants the permissions
+Omdroid needs, and raises the Android 12 phantom-process limit on API 31. App
+data survives an in-place update with a compatible signature, so installing over
+an existing Omdroid is an upgrade, not a wipe.
 
 Omdroid began as Phoshdroid, which ran postmarketOS with Phosh under the same
 package id. Uninstall Phoshdroid before installing Omdroid; installing over it
 has not been tested.
 
-## Omdroid Agent: local AI with no account
+## Mixed Android and Omarchy Home
 
-The agent APK is a phone that answers its own questions. It ships a headless
-Arch guest with Python 3, bash, the Vulkan loader and the freedreno driver, a
-`llama-server` build from llama.cpp `b12977` (aarch64) with
-[smolmaxxing](https://github.com/ashhart/smolmaxxing)'s MoE expert pager, a small
-chat proxy, and a WebView UI. Nothing leaves the device: the engine listens on a
-unix socket inside the guest, the proxy serves the UI on loopback, and there is
-no account, no key and no telemetry.
+1. Use an **ARM64 device running Android 12 or later** with at least **6.5 GB**
+   free for the Linux guest (plus room for the APK, host runtime and anything you
+   install). Linux setup waits until your first Linux app, game, or Desktop launch.
+2. Open **Omdroid** from your existing launcher — **Omarchy Desktop** appears as
+   a second launcher icon for the same installation. Tap **All apps** to browse
+   Android, Linux and Games together, drag apps onto numbered pages or the dock,
+   and use **+** for Android widgets. Type `>` in search or press **Ctrl+/** for
+   commands.
+3. Customise the look in **Home settings**: choose from all **24 Omarchy 4.6
+   themes** (with live **Sync theme with Desktop**), frosted glass blur, icon
+   packs, custom photo wallpapers, and **Dock & DeX** display controls.
+4. To make Omdroid your Android home screen, open **Home settings → Choose
+   default home app**. Switch back through Android's **Default apps → Home app**
+   at any time. Export your layout with **Home settings → Launcher settings →
+   Layout backup → Save layout to file**.
 
-**What it runs today.** Qwen4-35B-A3B at `UD-IQ2_XXS` from
-[`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF),
-23.4 GB across two GGUF shards, through llama.cpp's `qwen4exp` architecture. The
-model is far larger than the phone's RAM, which is the point: the pager keeps a
-small pool of experts resident and demand-loads the rest from flash, so the
-server holds about 4.5 GiB while the 23.4 GB file stays on its mmap. On a Galaxy
-Z Fold that measured **8.8 tokens/s generation and 10.2 tokens/s prompt
-evaluation**, with a cold load of about seven minutes. The weights live in the
-app's own storage, `files/models/agent/<dir>/`, which r20 binds read-only into the
-guest at `/home/omarchy/models` for the session; a copy dropped inside the guest's
-own `~/models` is moved there once, at the next start. Download the entry from the
-model picker (it is a 23.4 GB download; use Wi-Fi). The app checks the exact byte
-size of each shard before it offers the model.
+## Android and Linux apps
 
-The same app also carries the smaller TensorFold backend, which serves the
-Qwen3.5 models in the catalogue (1.4 and 5.6 GiB) through a Vulkan compute engine
-rather than llama.cpp, for when a big MoE is the wrong tool.
+Try **All apps → Linux → Calculator** or **App Store**, then open an Android app
+and switch between them in Recents. Each supported Linux app runs in its own
+private Wayland window (`HomeWindowActivity`, powered by an in-process Wayland
+server and `libwlbridge.so`) while sharing the same Linux home directory. Hold
+any Linux app and choose **Open in Omarchy Desktop** for programs that need X11
+or other full-desktop services. Web shortcuts open in your Android browser.
 
-**The chat.** The agent's window is its own page, not a form over the engine.
-r20 draws it as paper and ink -- charcoal and bone in dark -- in JetBrains Mono,
-with numbered turns (`01 — YOU` on the left, the clock on the right), hairline
-rules instead of bubbles, one vermilion accent, a halftone sphere as the
-empty-state figure and a stats line (`tok/s`, `ttft`, the token count) under each
-answer. Answers stream with a caret, code
-blocks copy, conversations rename, search and delete, a failed turn retries, and
-the shortcuts are Escape to stop, `Ctrl/Cmd K` to search, `Ctrl/Cmd Shift O` for a
-new chat and `Ctrl/Cmd B` for the sidebar. Accepting Start shows a matrix-rain
-splash with an ASCII `OMDROID` and an `AGENT` caption until the chat's first frame
-paints.
+- Tap with two fingers or press **Ctrl+Alt+Space** for **Toggle keyboard** and
+  **Close window** (**Next window** appears when the app has several windows).
+  Back dismisses the keyboard or hides the task; use **Close window** so apps
+  can save cleanly.
+- Choose **Omdroid** in the Android document picker to access Linux files.
+  Standalone media tools receive a temporary read-only copy of a selected file
+  up to 256 MiB. See [Shared storage](#shared-storage).
+- If a newly installed Linux app is missing from Home, open Desktop once (or
+  install via the standalone **App Store**) to refresh the catalog.
 
-**Voice.** A microphone in the composer dictates: partial results fill the input
-and the final transcript either stays there for editing or, with **send on final**
-(on by default), is sent the moment you stop talking, after which the answer is
-read back sentence by sentence as it streams. **Hands-free** (off by default)
-reopens the microphone when the answer finishes, never while it is still
-streaming, and opening the microphone stops speech first. It needs `RECORD_AUDIO`,
-which the app requests at the first tap of the microphone, a `SpeechRecognizer`
-service -- the on-device one where an offline pack is installed and the platform
-one otherwise, both preferring offline -- and a text-to-speech voice for the
-device's language. Without a recogniser or a voice, the page hides the voice
-controls.
+## Steam games
 
-**The first start.** #161 rebuilt extraction: the image is read and hashed ahead
-of the decoder, a lean tar reader walks it in one pass, and the host prefix and
-the host runtime unpack beside the image instead of being copied out of the
-payload. From medians of the app's own extractor classes run on the Fold, outside
-the app, a first start falls from **16.2 s in series plus a payload copy to about
-8.1 s** (prefix 0.94 s, host runtime 0.94 s, guest image 8.07 s). Those are
-arithmetic from `app_process` medians, not a first start inside the app: no
-bootable APK can be built from that tree (issue #129), so the in-app figure is
-still PENDING. The guest scripts also stopped calling `cmp`, which the guest does
-not have: the old script replaced `shell.json` and `looknfeel.lua` on all five
-forced reruns and logged ten "command not found", the new one replaced neither and
-logged none, for 66 ms more per miss.
+1. **Browse.** Open **Games → Library** to read Steam's local cache, or
+   **Store** to browse public listings on Android with Desktop closed.
+2. **Connect.** Choose **Connect Steam** and sign in to Valve's ARM64 client in
+   Omarchy (allow ~4 GB free for setup, plus space for compatibility tools, games
+   and saves).
+3. **Download.** Return to **Library → Sync**, choose **Download** and confirm.
+   Check **Downloads** for actual progress; you can leave Desktop in the
+   background while transfers run (**closing Desktop interrupts downloads**).
+4. **Controller.** Pair a controller in Android, tap the gamepad icon, and enable
+   **Controller → Steam Input** before launching a game or starting Desktop.
+5. **Play.** Launch directly from Home (choose **Exit Steam and play** if
+   prompted). For Windows titles, use **Manage → Windows compatibility → Set up
+   GE-Proton ARM64** and select it in Steam. Hardware acceleration requires
+   usable Adreno KGSL.
 
-**The engine's saved state.** Prefilling the agent's 982-token instruction prefix
-was 93 % of the wait. The proxy now has the engine save that slot to disk after
-the warm-up and, before the next prefill, checks the state against its own sha256
-sidecar and against a key derived from the model, the launch arguments and the
-engine binary, so a later start skips the prefill. Measured on the owner's
-foldable with this line (`0.1.22-alpha-test`, from the phone's own logs): the
-first start of an install reached a ready engine after **95.2 s** -- weights
-opened in 5.57 s, then the instructions prefilled in 89.5 s at 11 tokens/s -- and
-the second after **6.2 s**, with 5.35 s of model load, the saved state restored
-and a 4-token tail in 0.46 s. The state leaves the model load alone; what it
-removes is the prefill.
+- **Graphics & Apex SR 2.** Under **Manage → Graphics**, pick **960 × 540 ·
+  Performance** or **1280 × 720 · Standard**, set a frame cap, and toggle
+  **Apex SR 2** spatial upscaling with live sharpness preview.
+- **Opt-in Native game runtime (`libomdroid-native.so`).** Private game windows
+  default to PRoot and can opt into Omdroid's in-process ARM64 seccomp-BPF +
+  `SIGSYS` loader under **Games menu → Game runtime** after a live `--probe`
+  check passes. Games share the exact same Omarchy rootfs and `.l2s` hardlink
+  store without `ptrace` syscall overhead, while Desktop, Terminal, Agent, the
+  broker, and regular Linux windows stay on PRoot.
+- **Optional Android Game Mode.** Install the matching **Omdroid Games**
+  (`com.phoshdroid.games`) APK and enable **Games → sliders → Android game mode
+  → Use Omdroid Games**. It presents the same game surface in a `CATEGORY_GAME`
+  activity while sharing Omdroid's Steam install and saves.
+- **Save and quit in-game** and let Steam Cloud finish. Swiping a game card away
+  stops the game and its private Steam client, which can interrupt saves.
 
-**The instructions' state, baked into the APK.** A first start has nothing to
-load, so the Agent APK now carries the state a phone produced: 289,828,216 bytes
-of prefilled state for the catalogue's pinned Qwen4 model, staged from
-`rootfs/prefix-seed/` and written into the guest once per seed version. The key
-that has to match is content based -- the model's pinned file hashes and the
-engine binary's hash, so every phone with the same app and the same model uses the
-same seed -- and it also covers the prompt digest, so a changed prompt cannot load
-a stale state. It is used only when everything matches: the pinned weights
-present, nothing saved yet, this tree's prompt. Any mismatch and the start
-prefills as before and logs why. Re-bake it when the prompt, the engine binary,
-the catalogue pins or the launch arguments change; the build refuses to ship a
-seed whose prompt digest is stale. Measured on the owner's foldable with nothing
-saved on the phone (`0.1.23-alpha-test`, from the phone's own logs): the engine
-was ready **6.27 s** after it started -- model loaded in 5.29 s, the shipped state
-restored at 5.81 s and a 4-token tail in 0.45 s -- against 95.2 s for a first start
-without it, and copying the seed into the guest took 0.62 s, once. The seed ships
-uncompressed, because zstd would
-save only 7 %: the Agent APK grows from about 396 MB to about 686 MB, and on the
-phone it occupies about 290 MB of app data once. The desktop APK is unchanged.
+Detailed guides live in `docs/omarchy/home-drag.md`, `docs/omarchy/home-wayland.md`,
+and `docs/omarchy/home-steam.md`.
 
-Two things about the plumbing are worth knowing because they look like bugs:
+## Docking
 
-- **The engine talks over a unix socket, not a port.** Loopback TCP to a listener
-  started inside the guest hangs on Android: `llama-server` listens, the socket is
-  in `/proc/net/tcp`, and every connection is dropped after a timeout. A unix
-  socket in the session runtime directory works, so `llama-server` is launched
-  with `--host /run/user/1000/omdroid-llama.sock` and the proxy reaches it at
-  `unix:` that path. A TCP fallback exists behind
-  `OMDROID_AI_ENGINE_TRANSPORT=tcp` for desktops that do not have the problem.
-- **The llama.cpp backend needs 4 KiB memory pages.** The pager overlays experts
-  at 4 KiB boundaries and asserts; on a 16 KiB-page kernel it aborts at load. The
-  app hides llama.cpp entries on such a kernel and refuses to start them, and the
-  guest script checks `getconf PAGESIZE` before it starts anything. TensorFold
-  models are unaffected.
+**Working on the tablet with a real USB-C dock, monitor, keyboard and trackpad,
+and updated with Samsung DeX handoff and live scale/resolution recomputation.**
+Plug the device into a monitor and the desktop moves there in the `desktop` UI;
+unplug it and the session keeps running while Android returns to normal, with
+the same windows waiting when you reopen Desktop. Nothing restarts: the monitor
+is just where the X surface is drawn, and the guest's UI mode is a file the
+shell re-reads in place.
 
-Requirements: Android 12 or newer, arm64, and about 3 GB free for the agent guest
-image (about 980 MB extracted) plus 24 GB for the Qwen4 weights. 12 GB of RAM is
-what the reference device has; 4.5 GiB of it is the model working set.
+- **Plug & DeX.** Android reports the external display, the app writes `desktop`
+  into `~/.config/omdroid/ui`, the watcher re-applies the UI script and plugin
+  index and restarts only the shell (~2.4 s, windows untouched), and the single
+  X activity moves onto the monitor with live half-resolution and scale
+  recomputation. The extra-key bar stays hidden while docked, and on Android
+  16.1+ the window asks for keyboard capture so SUPER reaches Hyprland. In
+  Samsung DeX, Android owns window placement and focus. Configure automatic
+  dock opening and display options in **Home settings → Dock & DeX**.
+- **Unplug.** Android migrates the window back to the built-in display, the app
+  writes `mobile`, and the shell switches back in place.
+- **The pin.** The dock decides by default; **Desktop settings → Interface Mode**
+  (or writing `desktop`, `mobile`, or `auto` to `~/.config/omdroid/ui-pin`)
+  overrides it.
+- **Keyboard and mouse outside DeX.** On devices whose Android has no desktop
+  mode, Omdroid's accessibility service routes physical keyboards and pointers
+  to the external monitor while docked; undocking, locking the screen, or
+  entering DeX hands everything back to Android immediately.
+
+The host/guest display contract is in `docs/omarchy/launch-contract.md` §5 and §8.
 
 ## Omdroid: the desktop
 
-Arch Linux ARM with [Omarchy](https://omarchy.org) -- Hyprland plus the
+Arch Linux ARM with [Omarchy](https://omarchy.org) 4.6.3 -- Hyprland plus the
 Quickshell-based Omarchy shell -- drawn into an Android window. It is not a
 native compositor and not a virtual machine. The chain is: Android surface ->
 the X server embedded in the app (`DISPLAY=:0`) -> cage on the pixman renderer ->
@@ -224,11 +240,10 @@ blinks the bar and the wallpaper for two or three seconds.
 ![Cold starts at six screen sizes, drawn to the same scale](docs/screenshots/screen-sizes.jpg)
 
 **Touch.** A finger reaches the guest as an X11 touch event, and cage forwards it
-to Hyprland as a Wayland touch device. Upstream aquamarine 0.14.0 had no
-`wl_touch` at all, so Omdroid ships a patched aquamarine (patch `0002` in
-`rootfs/patches/aquamarine/`) that creates the device and normalises each contact
-to the output. With it a tap lands within one screen pixel of the finger, swipes
-and long presses arrive as `wl_touch`, and two fingers arrive as two points.
+to Hyprland as a Wayland touch device through Omdroid's patched aquamarine
+backend (see `rootfs/graphics-runtime/README.md`). A tap lands within one screen
+pixel of the finger, swipes and long presses arrive as `wl_touch`, and two
+fingers arrive as two points.
 
 **Keyboard.** A hardware keyboard is intercepted before Android sees it by
 Termux:X11's accessibility service, which the app enables itself at launch. The
@@ -248,70 +263,26 @@ part.
 
 ## Mobile UI
 
-The guest ships a phone-shaped UI, built from five plugin trees vendored from
-[Omamobile](https://github.com/derekross/omamobile) (MIT; the commit, the upstream
-files and the local changes are listed in
+Inside Omarchy Desktop, the guest ships a phone-shaped touch UI built from five
+plugin trees vendored from [Omamobile](https://github.com/derekross/omamobile)
+(MIT; upstream commit and every local change in
 `rootfs/overlay/etc/phoshdroid/omamobile/SOURCE.md`): a 44 px status bar, a
 pull-down quick-settings sheet, a dock with an app drawer and a home pill, an
 edge-swipe back gesture that sends Escape to the focused window, and a recent-apps
 switcher. Type is 16 px (stock 12), controls are 44 px (stock 28), windows tile
 with no gaps, and the pointer hides after a touch.
 
-It is the default, and the switch is one file read at each session start, so it
-applies on the next start and never mid-session:
-
-```bash
-echo desktop > ~/.config/omdroid/ui   # the stock Omarchy session, next start
-echo mobile  > ~/.config/omdroid/ui   # the phone UI, next start
-rm ~/.config/omdroid/ui               # same as mobile
-```
-
-`desktop` puts the stock bar, sizes and gaps back, undoing only the keys and links
-the switch wrote. Under proot the switcher's cards are the app's icon and window
-title rather than live window copies, because a live copy needs a dmabuf version
-Hyprland does not offer here. Quick settings is honest about hardware the guest
-lacks: Wi-Fi and Bluetooth read Android's own state, and the Wi-Fi tile opens
-Android's Wi-Fi settings; mobile data, torch, fingerprint and the brightness
-slider stay dimmed with their reason, while volume, Do Not Disturb, dark theme,
-clipboard (text), screenshot, rotation, autorotate and stay-awake work.
+Choose **Desktop settings → Interface Mode** (or write `mobile`, `desktop`, or
+`auto` to `~/.config/omdroid/ui-pin`) to follow the display/keyboard or pin one
+mode. Under proot the switcher's cards show each app's icon and window title
+rather than live window copies, because live copies need a dmabuf version
+Hyprland does not offer here. Quick settings reads Android's own Wi-Fi and
+Bluetooth state, dims hardware backends the guest lacks with their reason, and
+drives volume, Do Not Disturb, dark theme, clipboard (text), screenshot,
+rotation, autorotate and stay-awake.
 
 <img src="docs/screenshots/mobile-desktop.jpg" width="800" alt="The mobile UI's home screen on the tablet: the 44 px bar with a clock and a Wi-Fi-off icon, the wallpaper, and the Search apps dock above Android's extra-key bar">
 <img src="docs/screenshots/mobile-quicksettings.jpg" width="800" alt="The expanded quick-settings sheet: three columns of tiles on page one, every missing backend dimmed with its reason, and the notification shade">
-
-## Docking
-
-**Working on the tablet with a real USB-C dock, monitor, keyboard and trackpad;
-untested on a phone.** Plug the phone into a monitor and the desktop moves there
-in the `desktop` UI; unplug it and the session keeps running while Android is
-normal again, with the same desktop waiting when you open Omdroid in the `mobile`
-UI. Nothing restarts: the monitor is just where the X surface is drawn, and the
-guest's UI mode is a file the shell re-reads in place.
-
-- **Plug.** Android reports the display, the app writes `desktop` into the
-  guest's `~/.config/omdroid/ui`, the watcher re-applies the UI script and the
-  plugin index and restarts only the shell (about 2.4 s, windows and session
-  untouched), and the X activity is started on -- or re-launched onto -- the
-  monitor. The extra-key bar stays hidden until the small button in the desktop's
-  bottom-right corner summons it, and on Android 16.1+ the window asks for
-  keyboard capture so SUPER reaches Hyprland.
-- **Unplug.** Android migrates the window back to the built-in display, the app
-  writes `mobile`, and the shell switches back in place.
-- **The pin.** The dock decides by default; `~/.config/omdroid/ui-pin` overrides
-  it, so `echo desktop > ~/.config/omdroid/ui-pin` keeps the stock desktop UI on
-  the phone and `echo mobile >` keeps the phone UI on the monitor. `auto` (or
-  deleting the file) follows the dock again.
-- **Keyboard and mouse belong to the desktop while docked.** On a tablet whose
-  Android has no desktop mode the cursor cannot reach the monitor and the monitor
-  never gets focus, so Omdroid's accessibility service takes them: every physical
-  keyboard types on the monitor whatever Android app has focus, and every mouse
-  or touchpad drives Hyprland's cursor. Undocking, a stopped app, the lock screen
-  or Samsung DeX hand everything back to Android at once.
-- **Known limit.** A running session keeps the UI scale it started with: docked
-  from the phone it stays at scale 2 (a 1080p monitor gets a 960x540 desktop), and
-  a session started on the monitor keeps scale 1 after unplug.
-
-The interface between the app and the guest (the mode file, the pin, the log
-lines) is in `docs/omarchy/launch-contract.md` §8.
 
 ## Shared storage
 
@@ -326,9 +297,10 @@ separate mechanisms.
   storage*).
 - **Desktop to Android (Files app).** The guest home `/home/omarchy` appears in
   Android's Files app and any system document picker as a storage root called
-  **Omdroid**, served by `OmdroidDocumentsProvider`. It supports reading, writing,
-  creating, deleting and renaming, resolves symlinks in guest space so nothing
-  outside `/home/omarchy` can be reached, and needs no switch and no grant.
+  **Omdroid** (or **Omdroid Home** on `-PhomePreview=true` installs), served by
+  `OmdroidDocumentsProvider`. It supports reading, writing, creating, deleting
+  and renaming, resolves symlinks in guest space so nothing outside
+  `/home/omarchy` can be reached, and needs no switch and no grant.
 - **The grant.** Full access to `/sdcard` requires `MANAGE_EXTERNAL_STORAGE`,
   which `install.sh` grants over adb. Without it, mode `on` still binds `/sdcard`
   but the guest sees only the app's own directories plus `Android/data` and
@@ -338,12 +310,65 @@ separate mechanisms.
 The binds, the mode rule and the provider's path rules are in
 `docs/omarchy/launch-contract.md` §10.
 
+## Omdroid Agent: local AI with no account
+
+Available both as the **Agent** tile inside Omdroid and as the standalone
+**Omdroid Agent** APK (`com.phoshdroid.tensorfold`), Agent ships a headless Arch
+runtime with Python 3, bash, the Vulkan loader and the freedreno driver, a
+`llama-server` build from llama.cpp `b12977` (aarch64) with
+[smolmaxxing](https://github.com/ashhart/smolmaxxing)'s MoE expert pager, a small
+chat proxy, and a WebView UI. Nothing leaves the device for inference: the engine
+listens on a unix socket inside the guest, the proxy serves the UI on loopback,
+and there is no account, no key and no telemetry.
+
+**What it runs today.** Qwen4-35B-A3B at `UD-IQ2_XXS` from
+[`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF),
+23.4 GB across two GGUF shards, through llama.cpp's `qwen4exp` architecture. The
+model is far larger than the phone's RAM, which is the point: the pager keeps a
+small pool of experts resident and demand-loads the rest from flash, so the
+server holds about 4.5 GiB while the 23.4 GB file stays on its mmap. On a Galaxy
+Z Fold that measured **8.8 tokens/s generation and 10.2 tokens/s prompt
+evaluation**, with a cold load of about seven minutes. The weights live in the
+app's own storage, `files/models/agent/<dir>/`, which binds read-only into the
+guest at `/home/omarchy/models` for the session; a copy dropped inside the guest's
+own `~/models` is moved there once, at the next start. Download the entry from the
+model picker (it is a 23.4 GB download; use Wi-Fi). The app checks the exact byte
+size of each shard before it offers the model.
+
+The same app also carries the smaller TensorFold backend, which serves the
+Qwen3.5 models in the catalogue (1.4 and 5.6 GiB) through a Vulkan compute engine
+rather than llama.cpp, for when a big MoE is the wrong tool.
+
+**The chat & voice.** The agent's window draws in JetBrains Mono with numbered
+turns, hairline rules instead of bubbles, streaming answers with a stats line
+(`tok/s`, `ttft`, token count), search (`Ctrl/Cmd K`), new chat (`Ctrl/Cmd Shift O`),
+and optional microphone dictation with sentence-by-sentence spoken replies and
+hands-free mode (requesting `RECORD_AUDIO` only when you tap the mic).
+
+**Saved & baked instruction prefix state.** Prefilling the agent's 982-token
+instruction prefix was 93 % of startup wait. The proxy saves that slot to disk
+after warm-up with a content-addressed key + sha256 sidecar, and the standalone
+Agent APK can also ship a pre-baked 290 MB seed from `rootfs/prefix-seed/`. On
+the owner's foldable, first-start engine readiness fell from **95.2 s** (5.57 s
+weights + 89.5 s prefill) to **6.27 s** with the shipped seed (5.29 s load +
+restored state + 0.45 s tail).
+
+Two things about the plumbing are worth knowing because they look like bugs:
+
+- **The engine talks over a unix socket, not a port.** Loopback TCP to a listener
+  started inside the guest hangs on Android; `llama-server` listens on
+  `/run/user/1000/omdroid-llama.sock` and the proxy connects over `unix:`.
+  (`OMDROID_AI_ENGINE_TRANSPORT=tcp` restores TCP for Linux desktop testing.)
+- **The llama.cpp backend needs 4 KiB memory pages.** The expert pager overlays
+  experts at 4 KiB boundaries and aborts on a 16 KiB-page kernel; the app hides
+  llama.cpp entries on 16 KiB kernels while TensorFold models remain available.
+
 ## What is measured
 
-Most rows below were measured on one tablet: a Xiaomi Pad 8 Pro, Android 16 with
-HyperOS 3.0, Snapdragon SM8750P with an Adreno GPU, a 3200x2136 panel and 12 GB
-of RAM. The keyboard rows and the agent's rows were measured on the owner's Samsung
-foldable.
+Most rows below were measured on one tablet: a Xiaomi Pad 8 Pro, Android 16/17
+with HyperOS, Snapdragon SM8750P with an Adreno GPU, a 3200x2136 panel and 12 GB
+of RAM. The keyboard rows and the agent's rows were measured on the owner's
+Samsung Galaxy Z Fold.
 
 | Claim | How it was measured | Result |
 | --- | --- | --- |
@@ -359,6 +384,7 @@ foldable.
 | The soft keyboard shrinks the desktop and does not restart the shell | synthetic focus record, host and guest timestamps on one clock | resize in 133 ms at animation start, desk ready in 202 ms, same Quickshell process |
 | Plugging in a monitor moves the running desktop there, unplugging brings it back | Android's simulated 1920x1080 display, five cycles; then a real dock with a 3440x1440 monitor | same X activity moved, no relaunch, the open `foot` window kept throughout |
 | A docked keyboard and mouse drive Omarchy | `uhid` devices with Android Settings focused; then a real keyboard and trackpad | typing and the pointer reached the monitor, not Settings |
+| Standalone App Store opens as a native Home Wayland window | live launch from Omdroid Home drawer on Mi Pad (`11.28`) | first Linux frame in 850 ms, clean Escape exit |
 | `sudo` runs as fake root | `sudo id` in the live session | `uid=0(root)`, `pacman -Q` exit 0 |
 | `yay` builds and installs an AUR package | `yay -S cbonsai`, run it, remove it | `yay` installed itself in 1 min 28 s, then `cbonsai` built and ran |
 | Qwen4-35B-A3B runs on a phone | real `llama-server` + real proxy in the guest, one streamed completion | health 200, answer streamed to the end, 8.8 tok/s generation, 10.2 tok/s prompt eval, no process left behind |
@@ -383,21 +409,21 @@ agent.
   `adb shell device_config set_sync_disabled_for_tests persistent && adb shell device_config put activity_manager max_phantom_processes 2147483647`.
   Without it, opening a Chromium web app such as X can push the session past 32
   processes and Android kills cage, Hyprland and the browser (session exit 137).
-- **Desktop:** a Qualcomm Adreno GPU for the accelerated path (Mesa KGSL). Without
-  it the guest falls back to software rendering (`swrast`/`pixman`); there is no
-  virgl route, because the payload contains no `virpipe` driver. About **6.5 GB**
-  free in the app's private storage: the APK carries a zstd guest image that
-  expands to about 3.5 GB, and the app refuses to extract with less room.
-- **Agent:** about **3 GB** free for the guest image (about 980 MB extracted), about
-  290 MB once for the baked instructions state described above, and 24 GB more for
-  the Qwen4 weights if you download the big model. A 4 KiB-page kernel for the
-  llama.cpp backend. 12 GB of RAM is the reference device.
-- **No account, no telemetry, no network for inference.** The agent's proxy and
-  engine live inside the guest; the only outbound traffic is a model download you
-  asked for.
-- Sideloading: the desktop APK is about 1.1 GB, the agent APK about 686 MB, of
-  which 290 MB is the baked instructions state. The table above is the last
-  published release.
+- **Omdroid (Home & Desktop):** a Qualcomm Adreno GPU for the accelerated path
+  (Mesa KGSL). Without it the guest falls back to software rendering
+  (`swrast`/`pixman`); there is no virgl route, because the payload contains no
+  `virpipe` driver. About **6.5 GB** free in the app's private storage: the APK
+  carries a zstd guest image that expands to about 3.5 GB, and the app refuses to
+  extract with less room.
+- **Omdroid Agent:** about **3 GB** free for the guest image (about 980 MB
+  extracted), about 290 MB once for the baked instructions state described above,
+  and 24 GB more for the Qwen4 weights if you download the big model. A 4 KiB-page
+  kernel for the llama.cpp backend. 12 GB of RAM is the reference device.
+- **No account, no telemetry, no network for local inference.** The agent's proxy
+  and engine live inside the guest; outbound traffic is only what you explicitly
+  request (model downloads, Steam, web shortcuts, or package installs).
+- Sideloading: the full Omdroid APK is about 1.2 GB, the standalone Agent APK
+  about 350–686 MB (depending on whether the baked prefix seed is included).
 
 ## Build from source
 
@@ -416,15 +442,24 @@ public key before packaging; see [the runtime build instructions](rootfs/graphic
 ./rootfs/package-omarchy-rootfs.sh                    # desktop guest -> rootfs.bin (long)
 ./rootfs/package-omarchy-rootfs.sh --variant agent    # agent guest -> rootfs-agent.bin
 ./rootfs/build-bootstrap.sh                           # Termux prefix + jniLibs + bootstrap.bin
-./gradlew :app:assembleOmdroidDebug                   # -> app/build/outputs/apk/omdroid/debug/
-./gradlew :app:assembleTensorfoldDebug                # -> app/build/outputs/apk/tensorfold/debug/
+./gradlew :app:assembleOmdroidDebug                   # default Omdroid (Home + Desktop + Native games, com.phoshdroid.app)
+./gradlew :games:assembleDebug                        # optional Omdroid Games companion (com.phoshdroid.games)
+./gradlew :app:assembleTensorfoldDebug                # standalone Omdroid Agent (com.phoshdroid.tensorfold)
 ```
 
-`docs/omarchy/tools/build-chain.sh` is the desktop build end to end: it repacks
-the guest, verifies the overlay inside the image, deletes the old APK, assembles
-and runs the unit tests. The toolchain is JDK 17, Gradle 9.5.0, AGP 9.3.3 and
-AGP's built-in Kotlin 2.4.21, with `compileSdk` 37.2, `targetSdk` 35, `minSdk` 31
-and host NDK 27.2.12479018. The embedded X11 module uses NDK 29.
+For existing preview devices installed under `com.phoshdroid.home`, pass
+`-PhomePreview=true` to keep that package ID and update in place:
+
+```bash
+./gradlew -PhomePreview=true :app:assembleOmdroidDebug
+```
+
+`docs/omarchy/tools/build-chain.sh` is the full Omdroid build end to end: it
+repacks the guest, verifies the overlay inside the image, deletes the old APK,
+assembles and runs the unit tests. The toolchain is JDK 17, Gradle 9.5.0, AGP
+9.3.3 and AGP's built-in Kotlin 2.4.21, with `compileSdk` 37.2, `targetSdk` 35,
+`minSdk` 31 and host NDK 27.2.12479018 (used for both `libwlbridge.so` and
+`libomdroid-native.so`). The embedded X11 module uses NDK 29.
 
 Four packaging notes. The guest packager caches the upstream bundle in
 `~/omarchy-payload` (override with `OMARCHY_PAYLOAD_DIR`), so it is not tied to one
@@ -437,15 +472,18 @@ guest image is present but wrong -- `verifyOmdroidAssets` and
 `verifyTensorfoldGuestImage` read the staged tree, so a regression in the asset
 staging is caught on the host, not on the phone.
 
-The CI gate is `./gradlew :app:lintDebug` and `./gradlew :app:test`. CI does not
-assemble an APK, because the guest assets are too large for it.
+The CI gate runs `./gradlew :app:lintDebug :games:lintDebug`, `./gradlew :app:test`,
+embedded X11/terminal tests, native-runtime ARM64 hot-path checks, Apex SR 2
+shader checks, and the guest/Home/Steam/Store script harnesses. CI does not
+assemble an APK because the guest assets are too large for it.
 
 How the pieces fit together is in `docs/omarchy/ARCHITECTURE.md`; the host/guest
 interface -- which neither side changes alone -- is
-`docs/omarchy/launch-contract.md`; the agent's engine, launch flags and catalogue
-schema are in `docs/omarchy/llamacpp-backend.md`, with the socket decision in
-`docs/omarchy/llamacpp-unix-socket.md` and the sizing research in
-`docs/omarchy/qwen4-llamacpp.md`.
+`docs/omarchy/launch-contract.md`; Home guides live in `docs/omarchy/home-drag.md`,
+`docs/omarchy/home-wayland.md` and `docs/omarchy/home-steam.md`; the agent's
+engine, launch flags and catalogue schema are in `docs/omarchy/llamacpp-backend.md`,
+with the socket decision in `docs/omarchy/llamacpp-unix-socket.md` and the sizing
+research in `docs/omarchy/qwen4-llamacpp.md`.
 
 ## Developing and debugging on a device
 
@@ -471,20 +509,26 @@ hand lasts only until the next start unless the APK carries it.
 
 ## Project layout
 
-- `app/` -- the Kotlin app: launcher, keyboard capture, asset extraction, proot
-  service, settings, the model catalogue and downloader, the front-end activity for
-  the agent.
-- `rootfs/` -- the guest packager `package-omarchy-rootfs.sh` and the overlay
-  copied into the guest: `start.sh`, `session-child.sh`, `fit-x11.py`,
-  `omarchy-watch.py`, `omarchy-plugin-index.sh`, `omdroid-ui.sh` (the mobile/desktop
-  switch), `ai/` (the agent's engine supervisor, proxy and `llama-server`),
-  `omamobile/` (the vendored phone plugins), `lib/` (the patched aquamarine) and
-  the fake `/proc` files. `patches/aquamarine/` and `build-aquamarine.sh` produce
-  that library.
+- `app/` -- the Kotlin/C app: mixed Android/Omarchy Home launcher, in-process
+  Wayland server (`dev/omalauncher/wayland/`) and EGL/GLESv3 renderer + Apex SR 2
+  shaders (`app/src/main/cpp/homewindow/`), Steam library/downloads/launchers,
+  desktop bootstrap, keyboard capture, asset extraction, proot service, settings,
+  and the local AI agent UI. `app/src/omdroid/` holds the default Home manifest,
+  starter app catalog (`home-apps.json`) and 24 theme wallpapers;
+  `app/src/homePreview/` keeps the thin `-PhomePreview=true` override.
+- `games/` & `game-window/` -- the optional `com.phoshdroid.games` Android Game
+  Mode companion and its shared AIDL surface/input contract.
+- `rootfs/` -- the guest packager `package-omarchy-rootfs.sh`, the ARM64
+  seccomp-BPF native game loader (`rootfs/native-runtime/`), Steam/Wine gamepad
+  helpers (`rootfs/steam-runtime/`), the signed graphics cohort builder
+  (`rootfs/graphics-runtime/`), and the overlay copied into the guest: `start.sh`,
+  `session-child.sh`, `fit-x11.py`, `omarchy-watch.py`,
+  `omarchy-plugin-index.sh`, `omdroid-ui.sh`, `ai/`, `omamobile/`, `complete/`
+  (including standalone Home windows and Steam helpers), `lib/` and `fake-proc/`.
 - `termux-x11/` -- the X server; `termux-app/` -- emulator and shared libraries.
   Both are submodules on the `phoshdroid-integration` branch.
-- `docs/omarchy/` -- architecture, the launch contract, the round reports and the
-  tools; `docs/brand/` -- the logo generator and its outputs.
+- `docs/omarchy/` -- architecture, the launch contract, Home/Steam guides, the
+  round reports and the tools; `docs/brand/` -- the logo generator and its outputs.
 
 ## Branding
 
@@ -504,13 +548,18 @@ and the terminal version:
 
 ## Known limits
 
-**Both packages**
+**General**
 
-- The Android package id of the desktop is still `com.phoshdroid.app`, the name it
-  had as Phoshdroid. Changing it is an upgrade-breaking change, so it waits.
-- Not verified yet on hardware, in either package: a fold/unfold with a session
-  open, real fingers as opposed to injected input, and a clean install of the
-  newest release (most releases are verified as updates over an existing guest).
+- The default Android package id is still `com.phoshdroid.app`, the name it had
+  as Phoshdroid, so existing Omdroid installs upgrade cleanly in place into the
+  mixed Home + Desktop app. Preview installs on `com.phoshdroid.home` keep
+  separate storage and can continue updating via `-PhomePreview=true`.
+- The opt-in Native game runtime (`libomdroid-native.so`) applies only to private
+  game windows (`HomeWindowService` for Steam titles and The Powder Toy); Desktop,
+  Terminal, Agent, the broker, and regular Linux windows remain on PRoot.
+- On the tested Galaxy Z Fold, Android recognised `com.phoshdroid.games` as a
+  game, while Samsung's own game service did not; a Game Mode performance boost
+  remains unverified.
 
 **Agent**
 
@@ -552,8 +601,6 @@ and the terminal version:
   nothing in the guest can be root-owned. Brave gets a flags file with
   `--no-sandbox` from the session hook, and every Chromium-family browser or
   Electron app needs the same treatment.
-- The bar's audio widget has no data: the PulseAudio-to-Android bridge is designed,
-  never demonstrated.
 - Tools that walk `/sys/devices` do not run, and `/proc/stat`, `meminfo`,
   `loadavg`, `uptime` and `cpuinfo` are static stand-ins, so load and memory
   figures read from them are not live.
@@ -569,11 +616,23 @@ and the terminal version:
   disables the plugin.
 - An existing install that explicitly stored `auto` for storage sharing keeps
   `auto` rather than switching to `on`; with all-files access held the behaviour is
-  identical. No shared-storage path has been measured on a phone.
+  identical.
 - The idle lock fires and nothing locks: under proot the lock timer runs
   `omarchy-system-lock`, it exits 0, and the shell never reports a locked session.
 
 ## Troubleshooting
+
+**The desktop session stops unexpectedly with exit 137 when a browser or web app opens (Android 12).**
+Android 12 before QPR3 enforces its 32-child-process limit in `PhantomProcessList`
+even when `settings_enable_monitor_phantom_procs=false` is already set. Run the
+following from a computer with USB debugging on, then restart the app:
+`adb shell device_config set_sync_disabled_for_tests persistent && adb shell device_config put activity_manager max_phantom_processes 2147483647`.
+`adb shell device_config get activity_manager max_phantom_processes` should return
+`2147483647`. `docs/omarchy/tools/install.sh` runs this on API 31.
+
+**Games shows Waiting for Steam.** Open Steam to check for a sign-in or install
+prompt. Use **Downloads → Connect** if the background client stopped, and check
+the active queue before requesting the game again.
 
 **The bar is empty and there is no wallpaper.** In proot mode Quickshell reads a
 plugin index file instead of scanning the filesystem, and upstream only writes
@@ -591,14 +650,6 @@ over the socket. Check `~/.local/state/omdroid/ai.log` in the guest for the laun
 line, the load progress and the pager statistics, and check `getconf PAGESIZE` in
 the guest: anything but 4096 cannot run the llama.cpp backend.
 
-**The desktop session stops unexpectedly with exit 137 when a browser or web app opens (Android 12).**
-Android 12 before QPR3 enforces its 32-child-process limit in `PhantomProcessList`
-even when `settings_enable_monitor_phantom_procs=false` is already set. Run the
-following from a computer with USB debugging on, then restart the app:
-`adb shell device_config set_sync_disabled_for_tests persistent && adb shell device_config put activity_manager max_phantom_processes 2147483647`.
-`adb shell device_config get activity_manager max_phantom_processes` should return
-`2147483647`. `docs/omarchy/tools/install.sh` runs this on API 31.
-
 ## Coding agents
 
 In `desktop` UI mode, the native Omarchy agents bar widget can show Codex usage and
@@ -614,19 +665,27 @@ boundary, and how to revoke consent or disable the integration.
 Omdroid is glue around other people's open source work. The projects it is built
 on, and the licence each is distributed under:
 
+**Home & standalone windows**
+
+- [**Omalauncher**](https://github.com/SimonSchubert/omalauncher) -- the
+  in-process Android Wayland server adapted for Omdroid's standalone Linux and
+  Steam windows. MIT, with the upstream notice packaged in
+  `app/src/main/assets/home-licenses/omalauncher.txt`.
+
 **The desktop**
 
 - [**Omarchy**](https://github.com/basecamp/omarchy) -- the desktop itself: the
-  shell, themes, menus, commands and Hyprland configuration the guest runs. MIT.
+  shell, themes, menus, commands and Hyprland configuration the guest runs. MIT
+  (notice in `app/src/omdroid/assets/home-licenses/omarchy.txt`).
 - [**BlackFireAlex/omarchy-android**](https://github.com/BlackFireAlex/omarchy-android)
   -- the work that made Omarchy run under proot on Android at all: the Arch Linux
   ARM guest image, the proot compatibility fixes, and the patched Hyprland,
   aquamarine and Mesa builds Omdroid ships in its guest. MIT.
-- [**Hyprland**](https://github.com/hyprwm/Hyprland) -- the Wayland compositor, run
+- [**Hyprland**](https://hyprland.org) -- the Wayland compositor, run
   nested. BSD-3-Clause.
 - [**aquamarine**](https://github.com/hyprwm/aquamarine) -- Hyprland's backend
-  library. BSD-3-Clause; Omdroid ships it with two patches, the second adding the
-  Wayland touch device.
+  library. BSD-3-Clause; Omdroid ships it with patches adding the Wayland touch
+  device.
 - [**Quickshell**](https://quickshell.org) -- the QML shell toolkit the Omarchy
   shell is built on. LGPL-3.0, on [**Qt 6**](https://www.qt.io/) (LGPL-3.0 /
   GPL-3.0).

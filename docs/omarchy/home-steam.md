@@ -209,12 +209,13 @@ boosting tools are offered. The guest and most rendering work stay in Home's
 process, so a boost applied to the player alone may have limited effect.
 See [Android’s Game Mode API](https://developer.android.com/games/optimize/adpf/gamemode/gamemode-api).
 
-To build both debug APKs from a prepared Home checkout, use the same
-signing key for both. The companion contains no Linux assets.
+To build both debug APKs from a prepared checkout, use the same signing key for
+both. The companion contains no Linux assets and pairs with both
+`com.phoshdroid.app` (default) and `com.phoshdroid.home` (`-PhomePreview=true`).
 
 ```sh
-./gradlew -PhomePreview=true :app:assembleOmdroidDebug :games:assembleDebug
-./gradlew -PhomePreview=true :app:test :app:lintDebug :games:lintDebug
+./gradlew :app:assembleOmdroidDebug :games:assembleDebug
+./gradlew :app:test :app:lintDebug :games:lintDebug
 ```
 
 The outputs are `app/build/outputs/apk/omdroid/debug/app-omdroid-debug.apk`

@@ -51,7 +51,7 @@ rootfs/steam-runtime/pad/test-sdl.sh
 rootfs/steam-runtime/pad/test-uinput.sh
 rootfs/steam-runtime/pad/test-wine.sh
 python3 -B -m unittest discover -s docs/omarchy/tools -p 'test_steam*.py'
-./gradlew -PhomePreview=true :app:test :app:lintDebug
+./gradlew :app:test :app:lintDebug
 ```
 
 The tests exercise a local SDL3 client, kernel-format events on the virtual

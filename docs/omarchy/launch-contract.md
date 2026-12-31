@@ -74,37 +74,40 @@ this Hyprland build accepts.
 
 **The live scale (R11)** is a separate host-owned file; see section 12.
 
-## 5. Shared workspace and desktop startup
+## 5. Shared workspace and Android Home
 
-The standard full app’s one launcher opens Desktop on phones, both Fold panels and
-tablets. Window size and peripherals determine the layout. No model selection
-or download is required for Desktop, Terminal or Games. The standalone Agent
-retains its own launcher and headless image.
-
-The local PC preview (`-PpcPreview=true`, `com.phoshdroid.pc`, arm64-v8a)
-has its own Linux root, document authority and model storage. Its Agent uses
-loopback ports 28080 and 28081 for the engine and proxy respectively. The
-Fold preview ID (`-PfoldPreview=true`, `com.phoshdroid.fold`) keeps 18080
-and 18081. Home uses 38080 and 38081. The three preview flags are mutually
-exclusive. These packages never migrate files across application IDs.
-
-### Android Home preview
-
-`-PhomePreview=true` builds `com.phoshdroid.home` for ARM64. Android's app drawer
-lists **Omdroid Home** and **Omarchy Desktop**. Only HomeActivity handles HOME.
-The Desktop icon uses WorkspaceEntryActivity to start or resume the same X11
+The default `omdroid` build (`com.phoshdroid.app`, ARM64) ships the mixed
+Android / Omarchy Home launcher, standalone Linux windows, Steam games and the
+full Omarchy desktop in one APK. Android's app drawer lists **Omdroid** (Home)
+and **Omarchy Desktop**. Only `HomeActivity` handles `HOME`.
+The Desktop icon uses `WorkspaceEntryActivity` to start or resume the same X11
 task as the Desktop tile in Home, without forwarding external extras. Home
 lists that tile once in All and includes it under Android and Linux.
-Selecting a default launcher remains a system choice.
-Listing apps, changing wallpaper, pinning and launching Android apps require no
-Linux setup. Android components come from LauncherApps, scoped by profile.
-The initial app list, eight palettes and ten wallpapers come from the Omarchy
-guest. Home stores its own appearance and grid preferences, carries over old
-wallpaper indexes, and leaves the guest desktop theme and Android default
-launcher alone. Generate the list from a fresh guest with
-its desktop environment and `python3 /etc/phoshdroid/complete/home-app.py --catalog`.
+Selecting a default launcher remains a system choice. No model selection or
+download is required for Home, Desktop, Terminal or Games. The standalone Agent
+(`com.phoshdroid.tensorfold`) retains its own launcher and headless image with
+Home disabled (`BuildConfig.HOME_ENABLED = false`).
 
-The desktop service sets `OMDROID_HOME=1` for this app ID. After readiness the
+`-PhomePreview=true` remains a thin package-ID override (`com.phoshdroid.home`,
+labelled **Omdroid Home**) so existing preview devices keep updating in place
+without migrating files across application IDs. Its Agent uses loopback ports
+38080 and 38081 (versus 8080 and 8081 on `com.phoshdroid.app`). The legacy
+`-PpcPreview=true` (`com.phoshdroid.pc`, ports 28080/28081) and
+`-PfoldPreview=true` (`com.phoshdroid.fold`, ports 18080/18081) flags keep the
+non-Home desktop manifest. The three preview flags are mutually exclusive and
+never migrate files across application IDs.
+
+Listing apps, changing wallpaper, pinning and launching Android apps require no
+Linux setup. Android components come from `LauncherApps`, scoped by profile.
+The initial app list (`app/src/omdroid/assets/home-apps.json`), 24 Omarchy 4.6
+palettes and bundled wallpapers ship in the `omdroid` source set. Home stores
+its own appearance and grid preferences, carries over old wallpaper indexes,
+optionally syncs its theme bidirectionally with Omarchy Desktop, and leaves the
+Android default launcher alone. Generate the list from a fresh guest with its
+desktop environment and `python3 /etc/phoshdroid/complete/home-app.py --catalog`.
+
+The desktop service sets `OMDROID_HOME=1` when `BuildConfig.HOME_ENABLED` is
+true (`com.phoshdroid.app` and `com.phoshdroid.home`). After readiness the
 watcher asks Hyprland to publish `$XDG_RUNTIME_DIR/home-apps.json` atomically.
 It checks application directories every 15 seconds and refreshes every ten
 minutes to include in-place edits. Home reads that live file on resume and
@@ -445,11 +448,14 @@ when `running` resumes unless the user explicitly returned to Home controls.
 Surface release waits for the renderer. Setup, text prompts, controls and
 the guest lifetime remain with Home. No second guest or client is started.
 
-### Opt-in native game runtime in Home Preview 11.24
+### Opt-in native game runtime
 
 Private game windows (`HomeWindowService` when `appId != null`) default to PRoot
 and can opt in to the packaged ARM64 native loader (`libomdroid-native.so`) via
-**Games menu → Game runtime** after a live `--probe` check passes. Only the
+**Games menu → Game runtime** after a live `--probe` check passes. The loader
+accepts both `com.phoshdroid.app` (default) and `com.phoshdroid.home`
+(`-PhomePreview=true`), validating `st_uid == real_uid` on the package's own
+`files` directory. Only the
 private game window switches to `libomdroid-native.so --android <filesDir> <home-hex> game <share|private> /usr/bin/dbus-run-session -- /usr/bin/python3 /etc/phoshdroid/complete/steam_contained.py ...`;
 Desktop, Terminal, Agent, the fake-root broker and regular Linux app windows remain
 on PRoot. The `game` role binds `/tmp` and `/dev/shm` to `<runtime>/tmp` (isolated
@@ -650,7 +656,7 @@ The bridge never embeds the URL in Lua, shell source, a request file or a log.
 If a link is pending, the user gets a message instead of overwriting it.
 
 Run `python3 -B docs/omarchy/tools/test_web_links.py -v` on Linux with GIO
-and xdg-utils, plus the normal Android unit tests with `-PhomePreview=true`.
+and xdg-utils, plus the normal Android unit tests (`./gradlew :app:test`).
 
 ### Workspace actions
 
