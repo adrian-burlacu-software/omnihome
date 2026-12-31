@@ -37,6 +37,15 @@ import dev.omalauncher.wayland.XdgToplevel
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
+// A controller belongs to the active game window even if Android moved child
+// focus. Only the focused surface can accept ordinary keyboard input.
+internal inline fun routeWindowKey(
+    windowActive: Boolean,
+    surfaceFocused: Boolean,
+    focusedKey: () -> Boolean,
+    controllerOnly: () -> Boolean,
+): Boolean = windowActive && if (surfaceFocused) focusedKey() else controllerOnly()
+
 /** One SurfaceView for the foreground toplevel, including its popup tree. */
 internal class HomeWaylandSurface(
     context: Context,
@@ -154,11 +163,13 @@ internal class HomeWaylandSurface(
         return OutputInfo(w, h, scale, (w * mm).roundToInt(), (h * mm).roundToInt())
     }
 
+    private val windowActive get() = hasWindowFocus() && isShown && gameInputEnabled && (!game || bufferWidth > 0)
+
     private fun layoutClient() {
         val window = active ?: return
         val srv = window.client.server
         val output = initialOutput()
-        val focused = hasWindowFocus() && isShown && gameInputEnabled && (!game || bufferWidth > 0)
+        val focused = windowActive
         gameInput?.focus(if (focused) window else null)
         synchronized(srv) {
             if (window.surface.destroyed) return
@@ -339,8 +350,15 @@ internal class HomeWaylandSurface(
         return super.onKeyPreIme(keyCode, event)
     }
 
+    fun forwardWindowKey(event: KeyEvent) = routeWindowKey(
+        windowActive, hasFocus(), { forwardKey(event) }, { gameInput?.button(event) == true },
+    )
+
+    fun forwardControllerMotion(event: MotionEvent) =
+        windowActive && gameInput?.motion(event) == true
+
     @Suppress("DEPRECATION")
-    fun forwardKey(event: KeyEvent): Boolean {
+    private fun forwardKey(event: KeyEvent): Boolean {
         val srv = server ?: return false
         if (!gameInputEnabled) return false
         if (gameInput != null) {
@@ -425,7 +443,6 @@ internal class HomeWaylandSurface(
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (!gameInputEnabled) return false
-        if (gameInput?.motion(event) == true) return true
         if (event.actionMasked == MotionEvent.ACTION_SCROLL || event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
             return mouse(event)
         }

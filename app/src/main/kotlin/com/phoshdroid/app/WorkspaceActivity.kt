@@ -90,21 +90,30 @@ class WorkspaceActivity : AppCompatActivity() {
         column.addView(status)
         watchControllers(status)
         if (packageName == "com.phoshdroid.home") {
+            val settings = getSharedPreferences("home", MODE_PRIVATE)
+            val needsRestart = intent.getBooleanExtra(GAME_WITHOUT_PAD, false)
+            val description = text("", 12f, grey).apply { setPadding(8.dp, 0, 0, 8.dp) }
+            fun describeSteamInput() {
+                description.text = when {
+                    !DesktopController.steamInput -> "Enable before launching a Steam game or Desktop. Home remembers your choice."
+                    needsRestart -> "Save and quit this game, then launch it again from Home. Resume keeps the old controller settings."
+                    DesktopController.steamAttached -> "Steam Client has a controller. Launch Windows games from Home for Xbox controls."
+                    else -> "Enabled for future launches. Restart games or Desktop opened without Steam Input."
+                } + " Turn off Steam Input to use the layout below."
+            }
             column.addView(CheckBox(this).apply {
                 text = "Steam Input (experimental)"
                 setTextColor(Color.WHITE)
                 minHeight = 48.dp
                 buttonTintList = ColorStateList.valueOf(green)
                 isChecked = DesktopController.steamInput
-                setOnCheckedChangeListener { _, checked -> DesktopController.steamInput = checked }
+                setOnCheckedChangeListener { _, checked ->
+                    DesktopController.chooseSteamInput(settings, checked)
+                    describeSteamInput()
+                }
             })
-            val attached = DesktopController.steamInput && DesktopController.steamAttached
-            val description = if (attached) "Steam Client has a controller. " else
-                "Enable before starting a game or Desktop. Restart an open session to connect. "
-            column.addView(text(description + "Launch Windows games from Home for Xbox controls. " +
-                "Turn off to use the keyboard layout below.", 12f, grey).apply {
-                setPadding(8.dp, 0, 0, 8.dp)
-            })
+            describeSteamInput()
+            column.addView(description)
             column.addView(text("Keyboard and mouse layout", 14f, green).apply { setPadding(8.dp, 0, 0, 0) })
         }
         val help = text("", 12f, grey).apply { setPadding(8.dp, 0, 0, 8.dp) }
@@ -177,6 +186,8 @@ class WorkspaceActivity : AppCompatActivity() {
     }
 
     companion object {
+        internal const val GAME_WITHOUT_PAD = "gameWithoutPad"
+
         private fun target(context: Context, activity: Class<out Activity>) =
             Intent(context, activity).setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 

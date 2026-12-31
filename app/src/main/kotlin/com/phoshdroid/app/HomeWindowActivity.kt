@@ -9,12 +9,14 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -313,7 +315,32 @@ class HomeWindowActivity : AppCompatActivity() {
                 } else if (state.error != null || state.waiting) loading.visibility = View.VISIBLE
             }
         }
-        if (media == null) session.start(application, id, taskId, surface.initialOutput())
+        if (media == null && !session.started) startWindow(id)
+    }
+
+    private fun startWindow(id: String) {
+        fun launchWindow() = session.start(application, id, taskId, surface.initialOutput())
+        val settings = getSharedPreferences("home", MODE_PRIVATE)
+        val offer = DesktopController.offerSteamInput(id, settings) {
+            val manager = getSystemService(InputManager::class.java)
+            manager != null && manager.inputDeviceIds.any { manager.getInputDevice(it).isPhysicalController() }
+        }
+        if (!offer) return launchWindow()
+
+        // Steam and Wine decide which drivers to use at startup. Ask before creating the session.
+        fun choose(enabled: Boolean) {
+            if (isFinishing || isDestroyed || session.started) return
+            DesktopController.chooseSteamInput(settings, enabled)
+            launchWindow()
+        }
+        menu = AlertDialog.Builder(this)
+            .setTitle("Use Steam Input?")
+            .setMessage("A controller is connected. Home can send its buttons and sticks to Steam as an Xbox controller. " +
+                "This is experimental. Change your choice in Games → Controller.")
+            .setPositiveButton("Use Steam Input") { _, _ -> choose(true) }
+            .setNegativeButton("Keep off") { _, _ -> choose(false) }
+            .setOnCancelListener { finishAndRemoveTask() }
+            .show()
     }
 
     private fun applyScaling(settings: GameGraphics.Upscaling) {
@@ -348,6 +375,8 @@ class HomeWindowActivity : AppCompatActivity() {
                 state.steamPad, DesktopController.layout)
             actions += "Controller · $controller" to {
                 startActivity(Intent(this, WorkspaceActivity::class.java)
+                    .putExtra(WorkspaceActivity.GAME_WITHOUT_PAD,
+                        intent.data?.lastPathSegment != SteamWindow.POWDER && state.steamPad == null)
                     .setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
@@ -374,8 +403,13 @@ class HomeWindowActivity : AppCompatActivity() {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) controls()
             return true
         }
-        if (::surface.isInitialized && surface.hasFocus() && surface.forwardKey(event)) return true
+        if (::surface.isInitialized && surface.forwardWindowKey(event)) return true
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (::surface.isInitialized && surface.forwardControllerMotion(event)) return true
+        return super.dispatchGenericMotionEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -1,11 +1,13 @@
 package com.phoshdroid.app
 
+import android.content.SharedPreferences
 import android.hardware.input.InputManager
 import android.view.Choreographer
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Window
+import androidx.core.content.edit
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.termux.x11.MainActivity
@@ -141,8 +143,24 @@ internal class StickPointer {
     }
 }
 
-/** Session-only opt-in. Never intercept a keyboard, a mouse, or events in another activity. */
+/** Only the Steam Input choice survives process death. Never capture outside the focused guest. */
 internal object DesktopController {
+    private const val STEAM_INPUT = "controller.steamInput"
+
+    fun restoreSteamInput(settings: SharedPreferences) {
+        steamInput = settings.getBoolean(STEAM_INPUT, false)
+    }
+
+    fun chooseSteamInput(settings: SharedPreferences, enabled: Boolean) {
+        settings.edit { putBoolean(STEAM_INPUT, enabled) }
+        steamInput = enabled
+    }
+
+    // An explicit Off is different from a first launch after updating from 11.17.
+    fun offerSteamInput(id: String, settings: SharedPreferences, connected: () -> Boolean) =
+        id != SteamWindow.POWDER && SteamWindow.appId(id) != null &&
+            layout == ControllerLayout.OFF && !settings.contains(STEAM_INPUT) && connected()
+
     var steamInput = false
         set(value) {
             if (field != value) active?.release()

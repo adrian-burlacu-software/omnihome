@@ -10,6 +10,9 @@ class PhoshdroidApp : com.termux.x11.LorieApp() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        if (packageName == "com.phoshdroid.home") {
+            DesktopController.restoreSteamInput(getSharedPreferences("home", MODE_PRIVATE))
+        }
         if (resources.getBoolean(R.bool.desktop_mode_enabled)) {
             // Process-wide hook — fires once when the app foregrounds (cold
             // start, recents, notification-tap, fold/unfold) regardless of

@@ -133,8 +133,12 @@ to Android to retry after choosing the tool. Steam requires a signed-in client t
    it while Android keeps it alive. A hidden game can continue to run.
 4. Save and quit in the game. **Request close** asks the focused game window
    to close. Respond to any prompts and give Steam time to finish syncing.
-   Swiping the task away risks unsaved progress. **Open in Desktop** is
-   available from Manage or after a failed launch.
+   Removing the game's own card from Android Recents normally stops its
+   game window, private Steam client and audio within a few seconds. This
+   can interrupt saves and Cloud sync. Desktop and other windows have separate
+   lifetimes. After saving any work and finishing downloads, choose **Close
+   Desktop** in the Omdroid notification to stop Desktop too. **Open in
+   Desktop** is available from Manage or after a failed launch.
 
 The game sees one 1280×720 display. Games can still choose their own internal
 resolution. Home fits the finished frame to the available Android area and
@@ -255,15 +259,21 @@ the Steam directory. To retry from a terminal in an active Desktop session run
 
 Pair the controller in Android and open **Home → Games → Controller**.
 **Android · Controller connected** means Android sees a gamepad or joystick. A paired pad
-can still be idle in Home. Both the Steam Input checkbox and the keyboard
-layout start off and last until Home's process exits.
+can still be idle in Home. Home 11.18 remembers your Steam Input choice
+across restarts and updates. The keyboard layout still resets to Off on
+process exit. Older versions kept both settings in memory.
 
 ### Steam Input (experimental)
 
 1. Check **Steam Input** before launching a game from Home or starting Desktop.
+   If you have no saved choice, a direct Steam game launch with a controller
+   connected and no keyboard layout selected offers **Use Steam Input** or
+   **Keep off** before starting the client. Back cancels that launch.
    For the standalone Steam Client, start a fresh Desktop with this enabled.
    If the game or Desktop was already open without it, quit normally and
    launch again. Resuming a task keeps its original controller connection.
+   Input follows the focused game window, even if another view inside it has
+   focus. Android keeps control in dialogs, the Home library and other apps.
 2. For The Witcher 3, use the **Automatic** profile and Omdroid GE-Proton
    ARM64. Home presents one Xbox 360 pad to Steam. Your Steam settings
    determine which layout is used. The bridge supports both analogue sticks,
