@@ -57,45 +57,56 @@ class HomeWindowActivity : AppCompatActivity() {
     private var gameId: String? = null
     private var backToLaunch: (() -> Unit)? = null
     private var presentation: GamePresentation? = null
-    private var offeredPlayer = false
+    private val handoff = GamePlayerHandoff()
     private var lastGameMode: Int? = null
+    private var syncReveal: (() -> Unit)? = null
+    private val transitionTimeout = Runnable { syncReveal?.invoke() }
     private val player = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        stopPresentation()
-        if (result.resultCode == RESULT_OK && ::surface.isInitialized) surface.post { controls() }
+        val requestedControls = result.resultCode == RESULT_OK
+        val wasPresenting = presentation != null
+        handoff.onPlayerResult(requestedControls = requestedControls, wasPresenting = wasPresenting)
+        stopPresentation(byHost = false)
+        if (requestedControls && ::surface.isInitialized) surface.post { controls() }
+        else if (::surface.isInitialized) surface.post { syncReveal?.invoke() }
     }
 
-    private fun stopPresentation() {
+    private fun stopPresentation(byHost: Boolean) {
+        if (::surface.isInitialized) {
+            surface.holdPresentation = false
+            surface.removeCallbacks(transitionTimeout)
+        }
         val active = presentation ?: return
         presentation = null
-        lastGameMode = active.gameMode
+        if (byHost) handoff.onHostDismissed()
+        active.gameMode?.let { lastGameMode = it }
         active.close()
     }
 
-    private fun presentGame() {
-        if (!surface.canPresent || presentation != null || isFinishing || isDestroyed) return
+    private fun presentGame(manual: Boolean = false) {
+        if (!::surface.isInitialized || !surface.canPresent || presentation != null ||
+            handoff.awaitingResult || isFinishing || isDestroyed) return
         val uid = GameLink.partner(this, GameLink.player) ?: return
-        val link = GamePresentation(uid, surface)
+        if (manual) handoff.onManualPresent()
+        val link = GamePresentation(uid, surface) { mode -> lastGameMode = mode }
         presentation = link
+        handoff.onLaunchStarted()
         try {
             player.launch(link.intent())
         } catch (_: RuntimeException) {
-            stopPresentation()
+            stopPresentation(byHost = true)
+            handoff.onLaunchFailed()
             Toast.makeText(this, "Omdroid Games unavailable. Playing in Home.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun offerPlayer() {
-        if (offeredPlayer || !::surface.isInitialized || !surface.canPresent ||
-            !hasWindowFocus() || isFinishing || isDestroyed) return
-        offeredPlayer = true
-        if (getSharedPreferences("home", MODE_PRIVATE).getBoolean(GamePresentation.ENABLED, false)) {
-            presentGame()
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) offerPlayer()
+        if (hasFocus) syncReveal?.invoke()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(PAUSED_IN_HOME, handoff.pausedByUser)
     }
 
     private val dark = Color.rgb(14, 18, 23)
@@ -111,7 +122,7 @@ class HomeWindowActivity : AppCompatActivity() {
             finishAndRemoveTask()
             return
         }
-        offeredPlayer = savedInstanceState != null
+        handoff.restore(savedInstanceState?.getBoolean(PAUSED_IN_HOME) == true)
         gameId = appId
         val game = appId != null
         val media = HomeMediaInput.forApp(id)
@@ -230,7 +241,7 @@ class HomeWindowActivity : AppCompatActivity() {
         val retry = action("Retry") {
             if (game && session.state.value.error != null) {
                 first = false
-                offeredPlayer = false
+                handoff.resetForRetry()
                 session.retry(application, id, taskId, surface.initialOutput(), displayHz = display?.refreshRate ?: 0f)
             }
         }.apply { visibility = View.GONE }
@@ -265,12 +276,40 @@ class HomeWindowActivity : AppCompatActivity() {
                 }
             }
             val ready = available && (state.phase?.reveal != false || preview != null)
-            if (game) surface.gameDisplay(ready, state.phase == SteamWindow.Phase.RUNNING)
-            loading.visibility = if (ready) View.GONE else View.VISIBLE
             if (game) {
+                val now = SystemClock.elapsedRealtime()
+                val decision = handoff.decide(
+                    available = available,
+                    closing = state.closing,
+                    previewing = preview != null,
+                    phase = state.phase,
+                    presenting = presentation != null,
+                    autoEnabled = getSharedPreferences("home", MODE_PRIVATE).getBoolean(GamePresentation.ENABLED, false),
+                    hasFocus = hasWindowFocus() && !isFinishing && !isDestroyed,
+                    menuOpen = menu?.isShowing == true,
+                    nowMs = now,
+                )
+                surface.holdPresentation = decision == GamePlayerHandoff.Decision.HOLD
+                surface.gameDisplay(ready, state.phase == SteamWindow.Phase.RUNNING)
+                loading.visibility = if (ready) View.GONE else View.VISIBLE
                 surface.keepScreenOn = ready
-                if (ready && state.phase == SteamWindow.Phase.RUNNING) offerPlayer()
-                else stopPresentation()
+                surface.removeCallbacks(transitionTimeout)
+                when (decision) {
+                    GamePlayerHandoff.Decision.PRESENT -> presentGame(manual = false)
+                    GamePlayerHandoff.Decision.HOLD -> {
+                        presentation?.setLoading(true)
+                        val remaining = ((handoff.transitionDeadlineMs ?: now) - now).coerceAtLeast(1L)
+                        surface.postDelayed(transitionTimeout, remaining)
+                    }
+                    GamePlayerHandoff.Decision.DISMISS -> stopPresentation(byHost = true)
+                    GamePlayerHandoff.Decision.NONE -> {
+                        if (presentation != null && state.phase == SteamWindow.Phase.RUNNING) {
+                            presentation?.setLoading(false)
+                        }
+                    }
+                }
+            } else {
+                loading.visibility = if (ready) View.GONE else View.VISIBLE
             }
         }
         // Only uncover this game's existing surface. Never launch a second Steam client.
@@ -292,6 +331,7 @@ class HomeWindowActivity : AppCompatActivity() {
         if (appId != null) {
             applyScaling(GameGraphics.upscaling(this, appId))
         }
+        syncReveal = { reveal(session.state.value) }
         ViewCompat.addAccessibilityAction(surface, "Window controls") { _, _ ->
             controls()
             true
@@ -310,7 +350,7 @@ class HomeWindowActivity : AppCompatActivity() {
             var visible: XdgToplevel? = null
             session.state.collect { state ->
                 if (state.ended) {
-                    stopPresentation()
+                    stopPresentation(byHost = true)
                     finishAndRemoveTask()
                     return@collect
                 }
@@ -318,7 +358,7 @@ class HomeWindowActivity : AppCompatActivity() {
                     drawn = false
                     visible = state.active
                     loading.visibility = View.VISIBLE
-                    stopPresentation()
+                    stopPresentation(byHost = true)
                     surface.show(visible, state.steamPad, session.graphics)
                 }
                 val choosing = !session.started && media != null
@@ -404,7 +444,8 @@ class HomeWindowActivity : AppCompatActivity() {
         val colors = HomeAppearance.read(getSharedPreferences("home", MODE_PRIVATE).all)
             .palette(resources.configuration.isNightModeActive)
         menu = GameGraphics.show(this, appId, title.toString(), colors,
-            showDxvk = intent.data?.lastPathSegment != SteamWindow.POWDER, onSaved = ::applyScaling)
+            showDxvk = intent.data?.lastPathSegment != SteamWindow.POWDER,
+            onSaved = ::applyScaling, onPreview = ::applyScaling)
     }
 
     override fun onResume() {
@@ -421,14 +462,14 @@ class HomeWindowActivity : AppCompatActivity() {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (appId != null) {
             backToLaunch?.let { actions += "Back to launch" to it }
-            val mode = if (surface.apexActive) "Apex SR 2" else "Standard scaling"
+            val mode = if (surface.apexActive) "Apex SR 2 · ${(surface.sharpness * 100).roundToInt()}%" else "Standard scaling"
             val graphics = session.graphics
             val fps = surface.presentationFps ?: graphics.fps
             val limit = if (fps < graphics.fps) "cooling · $fps FPS limit" else "$fps FPS limit"
             actions += "Graphics · ${graphics.resolution.height}p · $limit · $mode" to { graphics(appId) }
             if (surface.canPresent && GamePresentation.available(this)) {
                 val modeLabel = GamePresentation.modeName(lastGameMode)?.let { " · Game Mode $it" }.orEmpty()
-                actions += "Play in Omdroid Games$modeLabel" to { presentGame() }
+                actions += "Play in Omdroid Games$modeLabel" to { presentGame(manual = true) }
             }
             val controller = SteamPad.label(intent.data?.lastPathSegment.orEmpty(), DesktopController.steamInput,
                 state.steamPad, DesktopController.layout)
@@ -477,8 +518,9 @@ class HomeWindowActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        syncReveal = null
         menu?.dismiss()
-        stopPresentation()
+        stopPresentation(byHost = true)
         if (::surface.isInitialized) surface.show(null)
         super.onDestroy()
     }
@@ -501,6 +543,7 @@ class HomeWindowActivity : AppCompatActivity() {
         private const val TAG = "OmdroidWindow"
         private const val STARTED = "requestedAt"
         private const val LABEL = "linuxLabel"
+        private const val PAUSED_IN_HOME = "pausedInHome"
 
         fun open(activity: Activity, desktopId: String, label: String) {
             require(ProotCommandBuilder.WINDOW_ID.matches(desktopId))

@@ -1,5 +1,6 @@
 package dev.omalauncher.wayland
 
+import android.app.GameManager
 import android.os.PowerManager
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -69,6 +70,21 @@ class FramePacerTest {
         assertEquals(30, pacing.rate(30))
         assertEquals(60, pacing.rate(0))
         assertEquals(60, pacing.rate(Int.MAX_VALUE))
+    }
+
+    @Test fun `battery game mode caps presentation at 30 FPS while severe heat still overrides performance mode`() {
+        val pacing = GamePacing()
+        pacing.updateGameMode(GameManager.GAME_MODE_BATTERY)
+        for (cap in listOf(30, 40, 45, 60)) assertEquals(30, pacing.rate(cap))
+        pacing.updateGameMode(GameManager.GAME_MODE_PERFORMANCE)
+        assertEquals(40, pacing.rate(40))
+        assertEquals(60, pacing.rate(60))
+        pacing.updateThermal(PowerManager.THERMAL_STATUS_SEVERE)
+        assertEquals(30, pacing.rate(60))
+        pacing.updateThermal(PowerManager.THERMAL_STATUS_NONE)
+        assertEquals(45, pacing.rate(45))
+        pacing.updateGameMode(null)
+        assertEquals(40, pacing.rate(40))
     }
 
     @Test fun sixtyHertzDrawsEveryVsync() {

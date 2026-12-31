@@ -1243,7 +1243,8 @@ class SteamActivity : AppCompatActivity() {
         }
         menu = AlertDialog.Builder(this)
             .setMessage("$description\n\n" +
-                "Omdroid Games shows your running game in an Android game window. Your phone decides whether to offer Game Booster. " +
+                "Omdroid Games shows your running game in an Android game window and declares Standard, Performance and Battery game modes. " +
+                "Your phone decides whether to offer Game Booster; some devices require classifying sideloaded apps manually (such as Samsung Good Lock → Game Booster+). " +
                 "Home keeps your library and saves.\n\nTap with two fingers to return to Home for controls.")
             .setNegativeButton("Cancel", null)
             .apply {

@@ -64,8 +64,10 @@ internal class HomeWaylandSurface(
     private var gameDisplayInfo = gameOutput
     private var playerSurface: Surface? = null
     private var playerFocus = false
+    var holdPresentation = false
     val presentationFps get() = renderer?.presentationFps
     val canPresent get() = game && mode == GameInputMode.PLAY && renderer != null
+    private val canAttachCompanion get() = game && renderer != null && (mode == GameInputMode.PLAY || holdPresentation)
     private val gameInput = if (game) GameWindowInput(context.getSystemService(InputManager::class.java)) else null
     @Volatile private var editorGeneration = 0
     private var mode = if (game) GameInputMode.HIDDEN else GameInputMode.PROMPT
@@ -179,11 +181,12 @@ internal class HomeWaylandSurface(
 
     // Only one producer target is active. Android may destroy the local holder
     // before or after the companion attaches, including during display changes.
-    override fun attachGame(target: Surface, width: Int, height: Int): Boolean {
-        if (!canPresent) return false
+    override fun attachGame(target: Surface, width: Int, height: Int, gameMode: Int): Boolean {
+        if (!canAttachCompanion) return false
         val output = renderer ?: return false
         releaseInput()
         if (!output.attach(target, width, height, switching = playerSurface == null)) return false
+        output.gameMode = gameMode
         playerSurface?.release()
         playerSurface = target
         layoutClient()
@@ -195,6 +198,7 @@ internal class HomeWaylandSurface(
         releaseInput()
         playerFocus = false
         playerSurface = null
+        renderer?.gameMode = null
         renderer?.detach()
         old.release()
         if (holder.surface.isValid && bufferWidth > 0 && bufferHeight > 0) {

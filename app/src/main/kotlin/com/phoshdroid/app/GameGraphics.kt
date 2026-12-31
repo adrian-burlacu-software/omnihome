@@ -67,7 +67,8 @@ internal object GameGraphics {
     }
 
     fun show(context: Context, id: String, name: String, colors: HomeTheme,
-             showDxvk: Boolean = true, onSaved: (Upscaling) -> Unit = {}): AlertDialog {
+             showDxvk: Boolean = true, onSaved: (Upscaling) -> Unit = {},
+             onPreview: (Upscaling) -> Unit = {}): AlertDialog {
         require(DirectGame.validAppId(id))
         val saved = read(context, id)
         val pad = (16 * context.resources.displayMetrics.density).toInt()
@@ -139,12 +140,18 @@ internal object GameGraphics {
             }
             label(progress)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) = label(progress)
+                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                    label(progress)
+                    if (fromUser) onPreview(Upscaling(apex.isChecked, progress))
+                }
                 override fun onStartTrackingTouch(bar: SeekBar) = Unit
                 override fun onStopTrackingTouch(bar: SeekBar) = Unit
             })
         }
-        apex.setOnCheckedChangeListener { _, enabled -> sharpness.isEnabled = enabled }
+        apex.setOnCheckedChangeListener { _, enabled ->
+            sharpness.isEnabled = enabled
+            onPreview(Upscaling(enabled, sharpness.progress))
+        }
         val scroll = ScrollView(context)
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -195,10 +202,12 @@ internal object GameGraphics {
             })
             addView(advanced)
         }
+        var committed = false
         return AlertDialog.Builder(context)
             .setView(scroll.apply { addView(panel) })
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ ->
+                committed = true
                 prefs(context).edit {
                     if (showDxvk) {
                         putString("compat/$id", Compatibility.entries[modes.checkedRadioButtonId - 100].wire)
@@ -210,6 +219,8 @@ internal object GameGraphics {
                     putInt("sharp/$id", sharpness.progress)
                 }
                 onSaved(Upscaling(apex.isChecked, sharpness.progress))
-            }.showHome(name, colors)
+            }.showHome(name, colors).apply {
+                setOnDismissListener { if (!committed) onPreview(scaling) }
+            }
     }
 }

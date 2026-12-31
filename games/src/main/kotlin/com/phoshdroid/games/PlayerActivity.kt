@@ -2,6 +2,7 @@ package com.phoshdroid.games
 
 import android.app.Activity
 import android.app.GameManager
+import android.app.GameState
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -27,9 +28,17 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
     private var attached = false
     private var resumed = false
     private var focused = false
+    private var loading = false
+    private var lastGameState: Long = Long.MIN_VALUE
     private val death = IBinder.DeathRecipient { runOnUiThread { lostHost() } }
     private val screen = object : IGameScreen.Stub() {
         override fun dismiss() = runOnUiThread { finish() }
+        override fun setLoading(loading: Boolean) = runOnUiThread {
+            if (this@PlayerActivity.loading != loading) {
+                this@PlayerActivity.loading = loading
+                updateGameState()
+            }
+        }
     }
 
     override fun onCreate(state: Bundle?) {
@@ -108,7 +117,10 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         val mode = runCatching { getSystemService(GameManager::class.java)?.gameMode }.getOrNull()
         send {
             attached = it.attach(screen, holder.surface, width, height, mode ?: GameManager.GAME_MODE_UNSUPPORTED)
-            if (!attached) lostHost() else updateFocus()
+            if (!attached) lostHost() else {
+                updateFocus()
+                updateGameState()
+            }
         }
     }
 
@@ -118,6 +130,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         if (!attached) return
         attached = false
         focused = false
+        updateGameState()
         // Synchronous. The renderer stops using this Surface before destruction.
         send { it.detach() }
     }
@@ -131,12 +144,27 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         super.onResume()
         resumed = true
         updateFocus()
+        updateGameState()
     }
 
     override fun onPause() {
         resumed = false
         updateFocus()
+        updateGameState()
         super.onPause()
+    }
+
+    private fun updateGameState() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val active = attached && resumed && !isFinishing
+        val mode = if (active) GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE else GameState.MODE_NONE
+        val isLoading = active && loading
+        val key = (mode.toLong() shl 1) or (if (isLoading) 1L else 0L)
+        if (lastGameState == key) return
+        lastGameState = key
+        runCatching {
+            getSystemService(GameManager::class.java)?.setGameState(GameState(isLoading, mode))
+        }
     }
 
     private fun updateFocus() {

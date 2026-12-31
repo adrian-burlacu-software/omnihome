@@ -1,6 +1,6 @@
 # Steam in Omdroid Home
 
-## Home Preview 11.21
+## Home Preview 11.22
 
 **Games** in the dock, drawer or Android shortcut opens **Library** directly.
 The gamepad icon opens **Controller**. The sliders open the **Games menu**.
@@ -156,11 +156,12 @@ request. A severe thermal report temporarily lowers presentation to 30 FPS.
 Recovery at light or no thermal pressure restores the saved target.
 Home fits the finished frame to the available Android area and
 ignores taps in the black bars. **Graphics** shows the active scaling mode.
-On supported GLES 3.1+ hardware, Apex SR 2 uses the spatial reconstruction
-and sharpening pass from ApexGP. It defaults to 60% sharpness. Saving applies
-these controls immediately. Temporal reconstruction would require game data
-such as motion vectors. GLES 3.0 uses bilinear scaling. If EGL is unavailable
-Home can still draw using the CPU.
+On supported GLES 3.1+ hardware, Apex SR 2 combines 2D edge-directed spatial
+reconstruction with single-pass contrast-adaptive sharpening (RCAS-style).
+It defaults to 60% sharpness, previews changes live while the Graphics dialog
+is open, and applies immediately on Save. Temporal reconstruction would require
+game data such as motion vectors. GLES 3.0 uses bilinear scaling. If EGL is
+unavailable Home can still draw using the CPU.
 
 The task uses the installed PRoot environment with its own Wayland display,
 Xwayland and D-Bus session. It shares the Linux account, Steam installation,
@@ -187,11 +188,18 @@ Games** from the two-finger menu of a running game. The Games launcher icon
 opens Home’s existing library. Home continues to own the guest and saves.
 Steam sign-in and setup prompts stay in Home.
 
-The optional app hosts the foreground game surface in the same Recents task.
-Tap with two fingers or use **Ctrl+Alt+Space** to return to Home’s controls
-for the keyboard, graphics or closing. Select **Play in Omdroid Games** again
-to switch back. The menu shows the last Android Game Mode reported by the
-companion. **Play in Home** in the Games menu disables automatic handoff.
+The optional app hosts the foreground game surface in the same Recents task,
+declares `android:appCategory="game"`, `android:isGame="true"` and
+`android.game_mode_config` (Performance and Battery modes), and reports
+`GameManager.setGameState` during active gameplay and window transitions.
+Home holds the companion across brief in-game window replacements (such as a
+game replacing its startup window) and automatically returns to it after a
+Steam prompt finishes. Tap with two fingers or use **Ctrl+Alt+Space** to
+return to Home’s controls for the keyboard, graphics or closing. Select
+**Play in Omdroid Games** again to switch back. The menu shows the last
+Android Game Mode reported by the companion; Battery mode caps presentation at
+30 FPS until switched back. **Play in Home** in the Games menu disables
+automatic handoff.
 
 Android sees a single game package, `com.phoshdroid.games`. Each Steam title
 keeps its own task. Device manufacturers control which Game Mode options or

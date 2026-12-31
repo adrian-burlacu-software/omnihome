@@ -424,16 +424,24 @@ A manual frame limit sets the private output rate to 30, 40, 45 or 60 Hz.
 uses Automatic on other displays or when opening a game in Desktop. Only
 the resolved cap crosses into Linux. Automatic preserves a 60 Hz private
 display and lets the game or compatibility profile choose its own limit.
-A severe thermal event can temporarily limit Android presentation to 30 FPS
-without rewriting the Linux mode or saved settings. Presentation returns
-to its previous limit once the device reports light or no thermal pressure.
+A severe thermal event or Android Battery Game Mode can temporarily limit
+Android presentation to 30 FPS without rewriting the Linux mode or saved
+settings. Presentation returns to its previous limit once the device reports
+light or no thermal pressure and leaves Battery Game Mode.
 
 When enabled, the optional `com.phoshdroid.games` player hosts the foreground
 Surface after the first playable frame. Home verifies the package and
 signing certificate and passes one per-presentation Binder to the explicit
 player activity in the same document. The player checks the calling activity
-and signature. Home checks the player UID on every call. Only the Surface,
-dimensions, Game Mode, focus, input and dismissal cross this interface.
+and signature, declares `android:appCategory="game"`, `android:isGame="true"`
+and `android.game_mode_config` (Performance and Battery modes), and reports
+active gameplay and loading state via Android 13+ `GameManager.setGameState`.
+Home checks the player UID on every call. Only the Surface, dimensions, Game
+Mode, focus, input, loading state and dismissal cross this interface. Home
+holds an active companion across brief in-game window transitions (up to 15 s)
+so Android Game Mode stays active when a game replaces its startup window,
+dismisses immediately for prompts or closing, and automatically re-presents
+when `running` resumes unless the user explicitly returned to Home controls.
 Surface release waits for the renderer. Setup, text prompts, controls and
 the guest lifetime remain with Home. No second guest or client is started.
 

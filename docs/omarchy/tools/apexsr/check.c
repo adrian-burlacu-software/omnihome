@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum { W = 1280, H = 720, OW = 3200, OH = 2136, VH = 1800, Y = (OH - VH) / 2 };
-static uint32_t src[H][W], dst[OH][OW], linear[OH][OW], soft[OH][OW];
+static uint32_t src[H][W], dst[OH][OW], linear[OH][OW], soft[OH][OW], mid[OH][OW];
 
 static int green(uint32_t rgba) { return (rgba >> 8) & 255; }
 static int bounded(int i, int len) { return i < 0 ? 0 : i >= len ? len - 1 : i; }
@@ -28,18 +28,19 @@ static void check_scene(bool spatial) {
     // Verify orientation, channel order and clamp-to-edge sampling at the corners.
     assert(pixel(0, Y) == src[0][0]);
     assert(pixel(OW - 1, Y + VH - 1) == src[H - 1][W - 1]);
-    int changed = 0, sharpened = 0, outside = 0;
+    int changed = 0, sharpened = 0, boosted = 0, outside_base = 0, max_overshoot = 0;
     for (int y = 0; y < OH; ++y) {
         for (int x = 0; x < OW; ++x) {
             uint32_t p = pixel(x, y);
+            uint32_t p0 = soft[OH - 1 - y][x];
+            uint32_t p60 = mid[OH - 1 - y][x];
             if (y < Y || y >= Y + VH) {
                 assert(p == 0xff000000);
                 continue;
             }
-            changed += p != linear[OH - 1 - y][x];
-            sharpened += p != soft[OH - 1 - y][x];
-            // Anti-ringing constrains corrected green to its four adjacent samples.
-            // Allow two levels for texture filtering, mediump arithmetic and quantization.
+            changed += p0 != linear[OH - 1 - y][x];
+            sharpened += p60 != p0;
+            boosted += p != p60;
             int u = (int)floor((x + 0.5) * W / OW - 0.5);
             int v = (int)floor((y - Y + 0.5) * H / VH - 0.5);
             int lo = 255, hi = 0;
@@ -48,13 +49,49 @@ static void check_scene(bool spatial) {
                 if (g < lo) lo = g;
                 if (g > hi) hi = g;
             }
-            outside += green(p) < lo - 2 || green(p) > hi + 2;
+            // At sharpness 0, spatial reconstruction stays strictly within the 2x2 quad (+-2 quantization).
+            outside_base += green(p0) < lo - 2 || green(p0) > hi + 2;
+            // With RCAS sharpening up to 100%, overshoot beyond the 12-tap neighbourhood stays tightly bounded.
+            int lo12 = lo, hi12 = hi;
+            const int taps[8][2] = {{0,-1},{1,-1},{-1,0},{2,0},{-1,1},{2,1},{0,2},{1,2}};
+            for (int t = 0; t < 8; ++t) {
+                int g = sample(u + taps[t][0], v + taps[t][1]);
+                if (g < lo12) lo12 = g;
+                if (g > hi12) hi12 = g;
+            }
+            int g100 = green(p);
+            if (lo12 - g100 > max_overshoot) max_overshoot = lo12 - g100;
+            if (g100 - hi12 > max_overshoot) max_overshoot = g100 - hi12;
         }
     }
-    printf("%d pixels changed vs bilinear, %d vs sharpness 0, %d outside local bounds\n",
-           changed, sharpened, outside);
-    assert(!outside);
-    assert(spatial ? changed > 100000 && sharpened > 100000 : !changed && !sharpened);
+    printf("%d pixels changed at 0%% vs bilinear, %d at 60%% vs 0%%, %d at 100%% vs 60%%, %d outside 2x2 at 0%%, max 100%% overshoot %d\n",
+           changed, sharpened, boosted, outside_base, max_overshoot);
+    assert(!outside_base);
+    assert(max_overshoot <= 36);
+    assert(spatial ? changed > 500000 && sharpened > 500000 && boosted > 500000
+                   : !changed && !sharpened && !boosted);
+}
+
+static void check_invariants(ApexGL *gl, bool spatial) {
+    // Solid flat colour and smooth diagonal ramps must remain free of spurious sharpening.
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) src[y][x] = 0xffd38b49u;
+    draw(gl, true, spatial, 1.0f);
+    for (int y = Y; y < Y + VH; ++y) for (int x = 0; x < OW; ++x) assert(pixel(x, y) == 0xffd38b49u);
+
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+        uint32_t v = (uint32_t)(16 + (x * 130) / W + (y * 90) / H);
+        src[y][x] = 0xff000000u | (v << 16) | (v << 8) | v;
+    }
+    draw(gl, false, false, 0.0f);
+    memcpy(linear, dst, sizeof(dst));
+    draw(gl, true, spatial, 1.0f);
+    int ramp_max = 0;
+    for (int y = Y; y < Y + VH; ++y) for (int x = 0; x < OW; ++x) {
+        int diff = abs(green(pixel(x, y)) - green(linear[OH - 1 - y][x]));
+        if (diff > ramp_max) ramp_max = diff;
+    }
+    printf("flat exact, smooth ramp max diff %d\n", ramp_max);
+    assert(ramp_max <= 1);
 }
 
 static void check_overlay(ApexGL *gl) {
@@ -161,7 +198,10 @@ int main(int argc, char **argv) {
     draw(&gl, true, spatial, 0.0f);
     memcpy(soft, dst, sizeof(dst));
     draw(&gl, true, spatial, 0.6f);
+    memcpy(mid, dst, sizeof(dst));
+    draw(&gl, true, spatial, 1.0f);
     check_scene(spatial);
+    check_invariants(&gl, spatial);
     check_overlay(&gl);
     check_damage(&gl);
     assert(eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT));

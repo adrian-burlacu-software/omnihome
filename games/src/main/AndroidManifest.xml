@@ -3,8 +3,10 @@
         <package android:name="com.phoshdroid.home" />
     </queries>
     <application android:label="@string/app_name" android:icon="@mipmap/games"
-        android:appCategory="game" android:allowBackup="false"
+        android:appCategory="game" android:isGame="true" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <meta-data android:name="android.game_mode_config"
+            android:resource="@xml/game_mode_config" />
         <activity android:name=".LibraryActivity" android:exported="true"
             android:excludeFromRecents="true" android:noHistory="true"
             android:theme="@android:style/Theme.NoDisplay">

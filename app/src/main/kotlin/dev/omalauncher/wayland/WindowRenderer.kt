@@ -119,6 +119,13 @@ class WindowRenderer(
             field = value
             if (game) updateRate()
         }
+    var gameMode: Int? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            pacing.updateGameMode(value)
+            if (game) updateRate()
+        }
 
     private fun updateRate(newTarget: Boolean = false) {
         val rate = pacing.rate(gameFps)
