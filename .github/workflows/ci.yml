@@ -47,6 +47,11 @@ jobs:
 
   lint-and-test:
     runs-on: ubuntu-latest
+    env:
+      # gradle.properties sets -Xmx32g for local 1.2 GB APK asset packaging; cap CI daemons so
+      # lint and dual-flavor unit tests fit comfortably inside the 16 GB GitHub-hosted runner.
+      CI_GRADLE_JVMARGS: "-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+      CI_KOTLIN_JVMARGS: "-Xmx2g"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,7 +81,7 @@ jobs:
           python3 docs/omarchy/tools/test_startup_widgets.py
 
       - name: Lint (app only — submodules carry upstream warnings we don't own)
-        run: ./gradlew :app:lintDebug
+        run: ./gradlew -Dorg.gradle.jvmargs="$CI_GRADLE_JVMARGS" -Dkotlin.daemon.jvm.options="$CI_KOTLIN_JVMARGS" --max-workers=2 :app:lintDebug
 
       - name: Check project notices staged for both APKs
         run: |
@@ -87,10 +92,10 @@ jobs:
           done
 
       - name: Unit tests
-        run: ./gradlew :app:test
+        run: ./gradlew -Dorg.gradle.jvmargs="$CI_GRADLE_JVMARGS" -Dkotlin.daemon.jvm.options="$CI_KOTLIN_JVMARGS" --max-workers=2 :app:test
 
       - name: Embedded X11 and terminal tests
-        run: ./gradlew :termux-x11-app:testDebugUnitTest :terminal-emulator:testDebugUnitTest
+        run: ./gradlew -Dorg.gradle.jvmargs="$CI_GRADLE_JVMARGS" -Dkotlin.daemon.jvm.options="$CI_KOTLIN_JVMARGS" --max-workers=2 :termux-x11-app:testDebugUnitTest :terminal-emulator:testDebugUnitTest
 
       - name: Guest display-scale tests
         run: |
