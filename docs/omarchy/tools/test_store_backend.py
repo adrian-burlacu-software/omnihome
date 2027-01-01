@@ -434,6 +434,37 @@ echo "Removed $1"
         # Reject traversal
         self.assertEqual(self.run_backend(["launch", "--", "../evil"], extra_env={"OMDROID_STORE_LAUNCH": str(fake_launch)}).returncode, 2)
 
+    def test_mutations_refresh_home_catalog_when_runtime_dir_exists(self):
+        runtime = self.root / "omarchy-runtime"
+        runtime.mkdir()
+        publish_log = self.root / "publish.log"
+        fake_home_app = self.bin_dir / "home-app.py"
+        fake_home_app.write_text(
+            f"""import os, sys
+with open({str(publish_log)!r}, "a", encoding="utf-8") as fh:
+    fh.write(os.environ.get("XDG_RUNTIME_DIR", "") + " " + " ".join(sys.argv[1:]) + "\\n")
+""",
+            encoding="utf-8",
+        )
+        fake_sudo = self.bin_dir / "fake-sudo-refresh"
+        write_exec(fake_sudo, "#!/bin/sh\nexit 0\n")
+        extra = {
+            "OMDROID_STORE_SUDO": str(fake_sudo),
+            "OMDROID_STORE_HOME_RUNTIME": str(runtime),
+            "OMDROID_STORE_HOME_APP": str(fake_home_app),
+        }
+        self.assertEqual(self.run_backend(["install", "--", "mpv"], extra_env=extra).returncode, 0)
+        self.assertEqual(self.run_backend(["remove", "--", "mpv"], extra_env=extra).returncode, 0)
+        lines = publish_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines, [f"{runtime} --publish", f"{runtime} --publish"])
+
+        # Symlink runtime dirs are skipped safely
+        link_runtime = self.root / "link-runtime"
+        link_runtime.symlink_to(runtime)
+        extra["OMDROID_STORE_HOME_RUNTIME"] = str(link_runtime)
+        self.assertEqual(self.run_backend(["install", "--", "mpv"], extra_env=extra).returncode, 0)
+        self.assertEqual(len(publish_log.read_text(encoding="utf-8").splitlines()), 2)
+
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(StoreBackendTest)

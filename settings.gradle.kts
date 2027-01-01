@@ -16,6 +16,7 @@ dependencyResolutionManagement {
 rootProject.name = "Phoshdroid"
 
 include(":app")
+include(":games")
 
 // Termux terminal emulator library
 include(":terminal-emulator")

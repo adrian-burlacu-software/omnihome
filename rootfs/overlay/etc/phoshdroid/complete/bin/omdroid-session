@@ -1,5 +1,5 @@
 #!/bin/bash
-# omdroid-session <stop|restart|shutdown|home|lock>
+# omdroid-session <stop|restart|shutdown|home|lock|workspace>
 #
 # Asks the Omdroid host app to act on the desktop session (launch contract, section 11).
 # The guest cannot end or restart itself in a way the host understands, and it cannot
@@ -12,6 +12,7 @@
 #   home      hand the screen back to Android (Suspend, and Lock: Android owns locking);
 #             the desktop keeps running in the background
 #   lock      the same as home
+#   workspace show the Android workspace chooser on a focused desktop
 #
 # After the host takes a stop, restart or shutdown request the script ends the session itself
 # (Hyprland's exit dispatcher); the host waits for that exit and only then falls back to signalling proot.
@@ -19,10 +20,10 @@
 # build), a notification says so and the exit status is 1.
 action=${1:-}
 case "$action" in
-    stop | restart | shutdown | home) ;;
+    stop | restart | shutdown | home | workspace) ;;
     lock) action=home ;;
     *)
-        echo "usage: omdroid-session stop|restart|shutdown|home|lock" >&2
+        echo "usage: omdroid-session stop|restart|shutdown|home|lock|workspace" >&2
         exit 2
         ;;
 esac
@@ -36,7 +37,7 @@ notify() { # $1 title, $2 body (normal urgency: a critical one is kept and shown
     omarchy-notification-send -u normal "$1" "$2" > /dev/null 2>&1 || echo "omdroid-session: $1: $2" >&2
 }
 
-if [ "$action" != home ]; then
+if [ "$action" != home ] && [ "$action" != workspace ]; then
     case "$action" in
         stop) msg="Logging out" ;;
         restart) msg="Restarting the desktop" ;;
@@ -69,10 +70,8 @@ fi
 # logout does: Hyprland exits (its own exit dispatcher, the orderly path; SIGTERM only when that
 # fails. Hyprland also crashes at exit now and then on either path, see r11-completeness.md), cage and
 # dbus-run-session follow, the session script ends and proot exits by itself. The fake-root broker is
-# a second proot that the host cannot reliably stop by signal (it survived SIGKILL on the device), so
-# its python program is told to end too, and proot leaves with it. Signalling proot from the app did
-# not end the guest on the device (r11 phase 3), so the host does that only as a fallback.
-if [ "$action" != home ]; then
+# owned by the workspace and survives a desktop logout.
+if [ "$action" != home ] && [ "$action" != workspace ]; then
     how=exit
     if [ "${OMDROID_SESSION_END:-exit}" = exit ] && hyprctl dispatch 'hl.dsp.exit()' > /dev/null 2>&1; then
         :
@@ -80,7 +79,6 @@ if [ "$action" != home ]; then
         how=SIGTERM
         pkill -TERM -x Hyprland 2> /dev/null
     fi
-    pkill -TERM -f '[o]mdroid-rootd.py' 2> /dev/null
-    echo "$(date +%T) $action ending the session: Hyprland $how, root broker told to end" >> "$log" 2> /dev/null
+    echo "$(date +%T) $action ending the session: Hyprland $how" >> "$log" 2> /dev/null
 fi
 exit 0

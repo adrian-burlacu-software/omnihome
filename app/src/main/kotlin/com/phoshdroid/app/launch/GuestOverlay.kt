@@ -11,6 +11,8 @@ import java.nio.file.attribute.PosixFileAttributes
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * Keeps the guest's `/etc/phoshdroid/` identical to the scripts this APK was
@@ -310,6 +312,9 @@ object GuestOverlay {
         path.endsWith(".sh") ||
             path.endsWith(".py") ||
             path.substringAfterLast('/') == "start.sh" ||
+            path == "etc/phoshdroid/sudo" ||
+            path == "etc/phoshdroid/yay" ||
+            path == "etc/phoshdroid/fakeroot" ||
             path == "etc/phoshdroid/ai/bin/vulkan_tf" ||
             path == "etc/phoshdroid/bin/omdroid-ime-type" ||
             path == "etc/phoshdroid/ai/bin/llama-server"
@@ -340,7 +345,17 @@ class GuestOverlayAssets(
 ) : GuestOverlaySource {
     override val origin: String get() = "apk"
 
-    override fun manifest(): List<GuestOverlay.Entry> = assets.open(GuestOverlay.MANIFEST_ASSET).use(GuestOverlay::readManifest)
+    // Cache only the packaged manifest. Installed files still get checked on each
+    // sync. Downloaded overlays have their own source and never use this cache.
+    override fun manifest(): List<GuestOverlay.Entry> = synchronized(manifests) {
+        manifests.getOrPut(assets) {
+            Collections.unmodifiableList(assets.open(GuestOverlay.MANIFEST_ASSET).use(GuestOverlay::readManifest))
+        }
+    }
+
+    private companion object {
+        val manifests = WeakHashMap<AssetManager, List<GuestOverlay.Entry>>()
+    }
 
     override fun open(path: String): InputStream = assets.open("${GuestOverlay.ASSET_ROOT}/$path")
 }

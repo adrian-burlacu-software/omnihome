@@ -1,6 +1,6 @@
 package com.phoshdroid.app.launch
 
-import com.phoshdroid.app.RootBrokerToken
+import com.phoshdroid.app.proot.RootBrokerAuth
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -25,25 +25,25 @@ class RootBrokerHardeningTest {
     @Test
     fun `writes 0600 64-hex per-session token rotates it and rejects symlinks`() {
         val runtimeDir = File(tempDir, "omarchy-runtime").apply { mkdirs() }
-        val first = RootBrokerToken.writeFresh(runtimeDir)
-        val tokenFile = RootBrokerToken.tokenFile(runtimeDir)
+        val first = RootBrokerAuth.writeFreshToken(runtimeDir)
+        val tokenFile = RootBrokerAuth.tokenFile(runtimeDir)
 
         assertTrue(first.matches(Regex("[0-9a-f]{64}")))
         assertEquals(first, tokenFile.readText().trim())
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(tokenFile.toPath())))
 
-        val second = RootBrokerToken.writeFresh(runtimeDir)
+        val second = RootBrokerAuth.writeFreshToken(runtimeDir)
         assertTrue(second.matches(Regex("[0-9a-f]{64}")))
         assertNotEquals(first, second)
         assertEquals(second, tokenFile.readText().trim())
 
-        RootBrokerToken.clear(runtimeDir)
+        RootBrokerAuth.clearToken(runtimeDir)
         assertFalse(tokenFile.exists())
 
         val outside = File(tempDir, "outside.txt").apply { writeText("keep") }
         Files.createSymbolicLink(tokenFile.toPath(), outside.toPath())
         assertThrows(IllegalStateException::class.java) {
-            RootBrokerToken.writeFresh(runtimeDir)
+            RootBrokerAuth.writeFreshToken(runtimeDir)
         }
         assertEquals("keep", outside.readText())
     }
@@ -51,7 +51,7 @@ class RootBrokerHardeningTest {
     @Test
     fun `broker enforces session token rejects missing or wrong tokens and fails closed on SO_PEERCRED errors`() {
         val runtimeDir = File(tempDir, "omarchy-runtime").apply { mkdirs() }
-        val token = RootBrokerToken.writeFresh(runtimeDir)
+        val token = RootBrokerAuth.writeFreshToken(runtimeDir)
         val sockPath = File(tempDir, "broker/sock").absolutePath
 
         val pythonHarness =

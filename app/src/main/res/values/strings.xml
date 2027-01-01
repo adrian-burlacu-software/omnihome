@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="home_dock_drop_here">Drop here to pin</string>
+    <string name="home_dock_full">Dock full. Remove an icon first.</string>
     <string name="guest_update_notification">Updating desktop packages. Your previous desktop is preserved.</string>
     <string name="guest_update_restart">Restart Android once, then open Omdroid to update your desktop. This closes files that other apps may still have open.</string>
     <string name="guest_update_retry">The desktop update did not finish. Your previous desktop is preserved. Tap Start again to retry.</string>
@@ -20,6 +22,8 @@
     <string name="error_desktop_update">The desktop update could not be installed. Your files are safe. Retry to restore the previous desktop and try again.</string>
     <string name="error_desktop_update_reason">Reason: %1$s\nTap to copy details.</string>
     <string name="app_name">Omdroid</string>
+    <string name="desktop_launcher_label">@string/app_name</string>
+    <string name="home_badges_label">Omdroid notification dots</string>
     <string name="notification_title">Omarchy desktop is running</string>
     <string name="notification_text">Hyprland session active</string>
     <string name="notification_limits_short">Android may stop desktop apps. Expand for the fix.</string>

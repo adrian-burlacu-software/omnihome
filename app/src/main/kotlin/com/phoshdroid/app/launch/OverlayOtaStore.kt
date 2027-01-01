@@ -251,24 +251,31 @@ object GuestOverlaySync {
         ota: OverlayOtaStore?,
         verifier: OverlayReleaseVerifier?,
         install: OverlayInstall,
+        onApplied: (GuestOverlaySource) -> Unit = {},
         log: (String) -> Unit = {},
     ): Result {
+        fun apply(source: GuestOverlaySource, fallback: String?): Result {
+            val changed = GuestOverlay.sync(source, guestRoot)
+            onApplied(source)
+            return Result(source.origin, changed, fallback)
+        }
+
         if (ota == null || verifier == null || !verifier.hasTrustRoot) {
-            return Result(apk.origin, GuestOverlay.sync(apk, guestRoot), null)
+            return apply(apk, null)
         }
         return ota.exclusive {
             var fellBackBecause: String? = null
             val remote = ota.resolve(verifier, install, log)
             if (remote != null) {
                 try {
-                    return@exclusive Result(remote.origin, GuestOverlay.sync(remote, guestRoot), null)
+                    return@exclusive apply(remote, null)
                 } catch (e: Exception) {
                     fellBackBecause = "${remote.origin} could not be applied: ${e.message}"
                     log("overlay-ota: $fellBackBecause; using the APK overlay")
                     ota.discard()
                 }
             }
-            Result(apk.origin, GuestOverlay.sync(apk, guestRoot), fellBackBecause)
+            apply(apk, fellBackBecause)
         }
     }
 }

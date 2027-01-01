@@ -49,6 +49,11 @@ val guestImageOverlayNames: List<String> =
         .sortedBy { guestImageOverlayName.matchEntire(it.name)!!.groupValues[1].toLong() }
         .map { it.name }
 
+val homePreview = providers.gradleProperty("homePreview").orNull == "true"
+val pcPreview = providers.gradleProperty("pcPreview").orNull == "true"
+val foldPreview = providers.gradleProperty("foldPreview").orNull == "true"
+val homeMode = !pcPreview && !foldPreview
+
 android {
     namespace = "com.phoshdroid.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -60,11 +65,27 @@ android {
     buildFeatures.buildConfig = true
 
     defaultConfig {
-        applicationId = "com.phoshdroid.app"
+        // Xlorie also reads defaultConfig.applicationId when building its connection broadcast.
+        require(listOf(foldPreview, pcPreview, homePreview).count { it } <= 1) { "Choose one preview package" }
+        applicationId = when {
+            homePreview -> "com.phoshdroid.home"
+            pcPreview -> "com.phoshdroid.pc"
+            foldPreview -> "com.phoshdroid.fold"
+            else -> "com.phoshdroid.app"
+        }
+        manifestPlaceholders["workspaceLabel"] = when {
+            homePreview -> "Omdroid Home"
+            pcPreview -> "Omdroid PC"
+            foldPreview -> "Omdroid Fold"
+            else -> "@string/app_name"
+        }
         minSdk = 31
         targetSdk = 35
         versionCode = 39
         versionName = "0.0.39-alpha"
+        // Only ARM64 carries the host PRoot binaries, matching Arch guest and native game loader.
+        ndk.abiFilters.add("arm64-v8a")
+        buildConfigField("boolean", "HOME_ENABLED", homeMode.toString())
         buildConfigField("String", "GUEST_DISTRO", "\"omarchy\"")
         // The generation of the guest-script overlay this APK carries in its assets, read from
         // rootfs/overlay/GENERATION above. A downloaded overlay is used only while its generation is higher,
@@ -86,24 +107,38 @@ android {
     }
 
     buildFeatures {
+        aidl = true
         // GUEST_IMAGE_ASSET / GUEST_IMAGE_REQUIRED_BYTES travel in BuildConfig, so the
         // launcher and the extractor never hard-code an asset name.
         buildConfig = true
     }
 
+    sourceSets.getByName("main").apply {
+        aidl.directories.add(rootProject.file("game-window/aidl").path)
+        kotlin.directories.add(rootProject.file("game-window/kotlin").path)
+    }
+
     flavorDimensions += "product"
     productFlavors {
-        // Default Omdroid APK: desktop mode (LauncherActivity) plus headless TensorFold
-        // mode (TensorFoldActivity) as a second launcher entry.
+        // Mixed Android / Omarchy Home + full Omarchy Desktop in one APK.
+        // -PhomePreview=true remains a thin package-ID override (com.phoshdroid.home)
+        // for in-place updates on existing preview devices.
         create("omdroid") {
             dimension = "product"
             isDefault = true
+            if (homePreview) {
+                versionCode = 79
+                versionNameSuffix = "-home.11.28"
+            } else if (pcPreview) {
+                versionNameSuffix = "-pc.1"
+            }
         }
         // Standalone TensorFold APK: own applicationId, adaptive icon and label, with
         // TensorFoldActivity as the sole launcher entry and desktop mode stripped.
         create("tensorfold") {
             dimension = "product"
             applicationId = "com.phoshdroid.tensorfold"
+            buildConfigField("boolean", "HOME_ENABLED", "false")
             // The standalone app has its own release line: the APK must report the version
             // of the release it was published under, not Omdroid's. versionCode stays in
             // step so an update still replaces an older install in place.
@@ -116,6 +151,22 @@ android {
             buildConfigField("long", "GUEST_IMAGE_REQUIRED_BYTES", "3_000_000_000L")
             // The overlays are built against rootfs.bin; the agent image has no chain.
             buildConfigField("String", "GUEST_IMAGE_OVERLAYS", "\"\"")
+        }
+    }
+
+    if (homeMode) {
+        ndkVersion = "27.2.12479018"
+        externalNativeBuild.cmake.path = file("src/main/cpp/homewindow/CMakeLists.txt")
+    }
+    if (homePreview) {
+        sourceSets.getByName("omdroid").res.directories.add("src/homePreview/res")
+    }
+    if (pcPreview || foldPreview) {
+        sourceSets.getByName("omdroid").apply {
+            manifest.srcFile("src/pcPreview/AndroidManifest.xml")
+            res.directories.clear()
+            if (pcPreview) res.directories.add("src/pcPreview/res")
+            assets.directories.clear()
         }
     }
 
@@ -154,11 +205,31 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         jniLibs.useLegacyPackaging = true
+        if (homeMode) jniLibs.keepDebugSymbols.add("**/libomdroid-native.so")
     }
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+}
+
+if (homeMode) {
+    val runtime = rootProject.file("rootfs/native-runtime")
+    val jni = layout.buildDirectory.dir("generated/runtimeJni")
+    val ndk = androidComponents.sdkComponents.ndkDirectory
+    val loader = tasks.register<Exec>("compileNativeRuntime") {
+        inputs.dir(runtime.resolve("src"))
+        inputs.file(runtime.resolve("Makefile"))
+        inputs.file(ndk.map { it.file("source.properties") })
+        val output = jni.get().file("arm64-v8a/libomdroid-native.so").asFile
+        outputs.file(output)
+        commandLine("make", "-B", "-C", runtime, "NDK=" + ndk.get().asFile, "OUTPUT=$output")
+    }
+    android.sourceSets.getByName("omdroid").jniLibs.srcDir(jni.get().asFile)
+    tasks.matching {
+        (it.name.startsWith("mergeOmdroid") && it.name.endsWith("JniLibFolders")) ||
+            (it.name.contains("Omdroid") && it.name.contains("lint", ignoreCase = true))
+    }.configureEach { dependsOn(loader) }
 }
 
 kotlin {
@@ -269,9 +340,11 @@ val syncGuestOverlay =
 val desktopGuestImage = "rootfs.bin"
 val agentGuestImage = "rootfs-agent.bin"
 val stagedGuestAssetsRoot = layout.buildDirectory.dir("generated/guestAssets")
+val projectNotices = rootProject.files("LICENSE", "NOTICE")
 
 val stageOmdroidAssets =
     tasks.register<Sync>("stageOmdroidAssets") {
+        from(projectNotices)
         from(layout.projectDirectory.dir("src/main/assets")) {
             exclude(agentGuestImage)
         }
@@ -280,6 +353,7 @@ val stageOmdroidAssets =
 
 val stageTensorfoldAssets =
     tasks.register<Sync>("stageTensorfoldAssets") {
+        from(projectNotices)
         from(layout.projectDirectory.dir("src/main/assets")) {
             // The standalone agent carries its own guest-runtime.properties in
             // src/tensorfold/assets/ (cohort=none) instead of inheriting the
@@ -503,6 +577,13 @@ tasks.matching {
     it.name.startsWith("mergeTensorfold") && it.name.endsWith("Assets")
 }.configureEach {
     dependsOn(verifyTensorfoldGuestImage, stageGuestPrefixSeed)
+}
+
+// Lint also reads the Tensorfold asset directory, including when lint and tests run together.
+tasks.matching {
+    it.name.contains("Tensorfold") && it.name.contains("lint", ignoreCase = true)
+}.configureEach {
+    dependsOn(stageGuestPrefixSeed)
 }
 
 // 0.0.36 was built and published with only rootfs.bin in the APK: LauncherActivity opened
@@ -1186,11 +1267,13 @@ dependencies {
 
     // Termux modules
     implementation(project(":terminal-emulator"))
+    implementation(project(":terminal-view"))
     implementation(project(":termux-shared"))
     // termux-x11-app converted to library module so we can embed it in the same APK
     implementation(project(":termux-x11-app"))
 
     testImplementation(libs.junit5.api)
+    testImplementation("org.json:json:20261213")
     testRuntimeOnly(libs.junit5.engine)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation(libs.mockk)

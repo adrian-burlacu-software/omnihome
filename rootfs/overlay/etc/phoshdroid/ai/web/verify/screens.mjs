@@ -8,7 +8,7 @@
 // forwards /api/* to it, so the page stays same-origin either way.
 
 import { spawn } from 'node:child_process';
-import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -20,6 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const webDir = resolve(here, '..');
 const aiDir = resolve(webDir, '..');
 const argv = process.argv.slice(2);
+const testRuns = argv.includes('--runs');
 const opt = (name, fallback) => {
   const i = argv.indexOf(name);
   return i >= 0 && i + 1 < argv.length ? argv[i + 1] : fallback;
@@ -79,11 +80,20 @@ cpSync(join(aiDir, 'models.json'), join(sandAi, 'models.json'));
 cpSync(join(webDir, 'index.html'), join(sandAi, 'web', 'index.html'));
 cpSync(join(webDir, 'assets'), join(sandAi, 'web', 'assets'), { recursive: true });
 
+// Model the host's private page injection only in this throwaway copy.
+const runKey = 'a'.repeat(64);
+const runKeyFile = join(sandbox, 'run.token');
+if (testRuns) {
+  writeFileSync(runKeyFile, runKey, { mode: 0o600 });
+  const index = join(sandAi, 'web/index.html');
+  const html = readFileSync(index, 'utf8');
+  writeFileSync(index, html.replace('<head>', `<head><meta name="omdroid-runs-v1" content="${runKey}">`));
+}
 const stubPort = Number((await launch('python3', [join(here, 'stub-engine.py'), '0'], {}, /listening on (\d+)/))[1]);
 const proxyPort = await freePort();
 await launch(
   'python3',
-  [join(sandAi, 'qwen-demo-server.py'), '--port', String(proxyPort), '--engine', `http://127.0.0.1:${stubPort}`],
+  [join(sandAi, 'qwen-demo-server.py'), '--port', String(proxyPort), '--engine', `http://127.0.0.1:${stubPort}`, ...(testRuns ? ['--run-token-file', runKeyFile] : [])],
   { HOME: home, TENSORFOLD_MODELS_JSON: join(sandAi, 'models.json'), PYTHONDONTWRITEBYTECODE: '1' },
   null,
 );
@@ -119,7 +129,7 @@ if (!servesWeb) {
 
 // Seed the sidebar, newest last: the app opens the most recent chat on load.
 const post = (path, body) =>
-  fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Omdroid-Session': runKey }, body: JSON.stringify(body) });
 for (const title of ['Shell debugging checklist', 'Python timestamp helper', 'Battery drain on standby']) {
   await (await post('/api/chats', { title })).arrayBuffer();
 }
@@ -261,6 +271,53 @@ await viewport(412, 892, 'dark');
 // standalone case; the embedded frame asks for `?embed=1` explicitly.
 await cdp('Page.navigate', { url: `${origin}/?embed=0` });
 await until(`!!document.querySelector('.msg-bubble--assistant .md-code-block')`, 'the seeded chat');
+if (testRuns) {
+  process.on('exit', () => {
+    if (existsSync(home)) writeFileSync(join(home, 'release'), '');
+  });
+  await type('run-reconnect');
+  await click('button[aria-label="Send message"]');
+  const pending = '.tool-card[data-tool-status="pending"]';
+  await until(`!!document.querySelector('${pending} time')`, 'approval with absolute deadline');
+  const card = `document.querySelector('${pending}')`;
+  const before = await js(`[${card}.dataset.toolId, ${card}.querySelector('time').dateTime]`);
+  async function reopen() {
+    await cdp('Page.navigate', { url: 'about:blank' });
+    await until("location.href === 'about:blank'", 'destroy old page');
+    await cdp('Page.navigate', { url: origin + '/' });
+  }
+  await click('button[aria-label="Toggle conversations sidebar"]');
+  await click('.chat-row:not(.chat-row--active) .chat-row__select');
+  await until(`!document.querySelector('${pending}') && !!document.querySelector('.chat-row--active')`, 'another chat');
+  await click('button[aria-label="Toggle conversations sidebar"]');
+  await js(`Array.from(document.querySelectorAll('.chat-row__select')).find((el) =>
+    el.textContent.includes('How do I check free disk space?')).click()`);
+  await until(`!!document.querySelector('${pending} time')`, 'same approval after chat switch');
+  if (await js(`${card}.dataset.toolId`) !== before[0]) throw new Error('chat switch replaced the command');
+  await reopen();
+  await until(`!!document.querySelector('${pending} time')`, 'same approval after reload');
+  const after = await js(`[${card}.dataset.toolId, ${card}.querySelector('time').dateTime]`);
+  if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('approval changed on reconnect');
+  if (existsSync(join(home, 'runs'))) throw new Error('reconnect authorized a command');
+  await click(pending + ' .btn--primary');
+  const running = `document.querySelector('.work-mask__sub')?.textContent === 'running command'`;
+  await until(running, 'running command');
+  await reopen();
+  await until(running, 'running command after reload');
+  await click('.work-mask__toggle');
+  await until(`document.querySelectorAll('.tool-card[data-tool-status="running"]').length === 1`, 'reattached command');
+  writeFileSync(join(home, 'release'), '');
+  await until(`document.body.textContent.includes('The command finished')`, 'completed turn');
+  if (readFileSync(join(home, 'runs'), 'utf8') !== 'once\n') throw new Error('expected one side effect');
+  const starts = requests.filter((url) => url.endsWith('/api/v1/runs')).length;
+  if (starts !== 1) throw new Error(`page sent ${starts} start requests`);
+  console.log('PASS  chat switch and page recreation during approval and execution, one start and one side effect');
+  ws.close();
+  children.forEach((c) => c.kill('SIGTERM'));
+  await sleep(800);
+  rmSync(sandbox, { recursive: true, force: true, maxRetries: 5 });
+  process.exit(0);
+}
 // Appearance: with nothing stored the page follows the system, so a phone in dark mode opens
 // night and the app's own night palette is what the user meets.
 const bootTheme = await js(`document.documentElement.getAttribute('data-theme')`);

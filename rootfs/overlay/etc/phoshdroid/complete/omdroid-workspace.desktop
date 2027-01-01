@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Omdroid Workspace
+Comment=Switch between Desktop, Terminal, Agent and Games
+Icon=preferences-desktop
+Exec=bash /etc/phoshdroid/complete/bin/omdroid-session workspace
+Categories=System;Utility;
+Keywords=Agent;Terminal;Games;Controller;

@@ -23,6 +23,8 @@ import {
   deleteChat,
   fetchModels,
   fetchStatus,
+  followRun,
+  persistentRuns,
   getChat,
   listChats,
   patchChat,
@@ -96,6 +98,7 @@ import { ChatThread, ThreadCallbacksContext } from './components/ChatThread.tsx'
 import { SettingsDialog } from './components/SettingsDialog.tsx';
 
 const NARROW_BREAKPOINT_PX = 900;
+const INTERRUPTED = 'Agent interrupted. The last command’s outcome is unknown. Check your work before retrying.';
 
 function checkIsNarrow(): boolean {
   return typeof window !== 'undefined' && window.innerWidth <= NARROW_BREAKPOINT_PX;
@@ -201,6 +204,7 @@ export const App: React.FC = () => {
 
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [activeChat, setActiveChat] = useState<ChatRecord | null>(null);
+  const [resumeRun, setResumeRun] = useState<ChatRecord | null>(null);
   const [timeline, setTimeline] = useState<UiMessage[]>([]);
   const [draftSettings, setDraftSettings] = useState<ChatSettings>(DEFAULT_CHAT_SETTINGS);
 
@@ -505,17 +509,21 @@ export const App: React.FC = () => {
   }, []);
 
   const loadChatById = useCallback(async (chatId: string) => {
-    turnEpochRef.current += 1;
+    const epoch = ++turnEpochRef.current;
     try {
       const record = await getChat(chatId);
+      if (epoch !== turnEpochRef.current) return;
       setActiveChat(record);
+      setResumeRun(persistentRuns && record.run?.state === 'active' ? record : null);
       setTimeline(buildTimelineFromServerMessages(record.id, record.messages));
       if (record.model) {
         setSelectedModel(record.model);
       }
-      setBannerError(null);
+      setBannerError(record.run?.state === 'interrupted'
+        ? INTERRUPTED
+        : record.run?.state === 'error' ? 'Agent stopped after an error. Check the last result.' : null);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Failed to load conversation.');
+      if (epoch === turnEpochRef.current) setBannerError(err instanceof Error ? err.message : 'Failed to load conversation.');
     }
   }, []);
 
@@ -555,10 +563,8 @@ export const App: React.FC = () => {
     let cancelled = false;
     warmAgentPrefix();
     void (async () => {
-      const [chatItems] = await Promise.all([
-        listChats().catch(() => [] as ChatSummary[]),
-        refreshStatusAndModels(),
-      ]);
+      void refreshStatusAndModels();
+      const chatItems = await listChats().catch(() => [] as ChatSummary[]);
       if (cancelled) return;
       setChats(chatItems);
       if (chatItems.length > 0) {
@@ -590,6 +596,17 @@ export const App: React.FC = () => {
     );
     const runId = activeRunIdRef.current;
     const chatId = activeStreamChatIdRef.current ?? activeChat?.id;
+    if (persistentRuns) {
+      // If start is still in flight, onHeaders will stop this exact run when its ID arrives.
+      if (runId) {
+        try {
+          await stopAgentRun({ run_id: runId });
+        } catch {
+          setBannerError('Stop could not be confirmed. The agent may still be running.');
+        }
+      }
+      return;
+    }
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -599,14 +616,25 @@ export const App: React.FC = () => {
     }
   }, [activeChat?.id]);
 
+  const detach = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    activeRunIdRef.current = undefined;
+    activeStreamChatIdRef.current = undefined;
+    liveTurnRef.current = null;
+    setResumeRun(null);
+    setSpeakAnswer(false);
+    setIsStreaming(false);
+    setVoiceWorking(false);
+  }, []);
+
   const handleNewChat = useCallback(async () => {
-    turnEpochRef.current += 1;
+    const epoch = ++turnEpochRef.current;
     wasSpeakingRef.current = false;
     stopSpeaking();
     setVoice((prev) => (prev.speaking ? { ...prev, speaking: false } : prev));
-    if (isStreaming) {
-      await stopOngoingStream();
-    }
+    if (persistentRuns) detach();
+    else if (isStreaming) await stopOngoingStream();
     try {
       const created = await createChat({
         system: draftSettings.system,
@@ -615,6 +643,7 @@ export const App: React.FC = () => {
         seed: draftSettings.seed,
         model: selectedModel || undefined,
       });
+      if (epoch !== turnEpochRef.current) return;
       setActiveChat(created);
       setTimeline([]);
       setBannerError(null);
@@ -622,7 +651,7 @@ export const App: React.FC = () => {
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Could not create chat.');
     }
-  }, [draftSettings, isStreaming, refreshChatsList, selectedModel, stopOngoingStream]);
+  }, [detach, draftSettings, isStreaming, refreshChatsList, selectedModel, stopOngoingStream]);
 
   const handleSelectChat = useCallback(
     async (chatId: string) => {
@@ -631,12 +660,11 @@ export const App: React.FC = () => {
       wasSpeakingRef.current = false;
       stopSpeaking();
       setVoice((prev) => (prev.speaking ? { ...prev, speaking: false } : prev));
-      if (isStreaming) {
-        await stopOngoingStream();
-      }
+      if (persistentRuns) detach();
+      else if (isStreaming) await stopOngoingStream();
       await loadChatById(chatId);
     },
-    [activeChat?.id, isStreaming, loadChatById, stopOngoingStream],
+    [activeChat?.id, detach, isStreaming, loadChatById, stopOngoingStream],
   );
 
   const handleRenameChat = useCallback(
@@ -652,8 +680,12 @@ export const App: React.FC = () => {
 
   const handleDeleteChat = useCallback(
     async (chatId: string) => {
-      turnEpochRef.current += 1;
       if (activeChat?.id === chatId) {
+        if (persistentRuns && isStreaming) {
+          setBannerError('Stop the agent before deleting this chat.');
+          return;
+        }
+        turnEpochRef.current += 1;
         wasSpeakingRef.current = false;
         stopSpeaking();
         setVoice((prev) => (prev.speaking ? { ...prev, speaking: false } : prev));
@@ -661,7 +693,12 @@ export const App: React.FC = () => {
       if (isStreaming && activeChat?.id === chatId) {
         await stopOngoingStream();
       }
-      await deleteChat(chatId);
+      try {
+        await deleteChat(chatId);
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : 'Could not delete chat.');
+        return;
+      }
       const remaining = await refreshChatsList();
       if (activeChat?.id === chatId) {
         if (remaining.length > 0) {
@@ -808,7 +845,9 @@ export const App: React.FC = () => {
     async (toolId: string, decision: ToolDecision) => {
       updateToolCardInTimeline(toolId, markToolDecisionPending);
       try {
-        const res = await submitAgentDecision(toolId, decision);
+        const epoch = turnEpochRef.current;
+        const res = await submitAgentDecision(toolId, decision, activeRunIdRef.current);
+        if (epoch !== turnEpochRef.current) return;
         updateToolCardInTimeline(toolId, (card) => applyToolDecisionAccepted(card, decision));
         if (decision === 'auto') {
           setActiveChat((prev) => (prev ? { ...prev, auto_run: true } : prev));
@@ -839,14 +878,15 @@ export const App: React.FC = () => {
       regenerate?: boolean;
       editIndex?: number;
       baseTimeline: UiMessage[];
+      resume?: ChatRecord;
     }) => {
-      if (isStreaming) return;
+      if (abortControllerRef.current) return;
       setBannerError(null);
       // A new turn never keeps reading the previous answer out loud.
       stopSpeaking();
       const epoch = turnEpochRef.current;
       const speakTurn =
-        voiceAvailable && (voicePrefsRef.current.handsFree || lastPromptFromVoiceRef.current);
+        !opts.resume && voiceAvailable && (voicePrefsRef.current.handsFree || lastPromptFromVoiceRef.current);
       setSpeakAnswer(speakTurn);
       let turnOk = true;
 
@@ -854,13 +894,13 @@ export const App: React.FC = () => {
       const initialLive = createLiveTurnState(liveId, Date.now());
       liveTurnRef.current = initialLive;
       abortedByUserRef.current = false;
-      activeRunIdRef.current = undefined;
-      activeStreamChatIdRef.current = activeChat?.id;
+      activeRunIdRef.current = opts.resume?.run?.run_id;
+      activeStreamChatIdRef.current = opts.resume?.id ?? activeChat?.id;
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
       setIsStreaming(true);
-      setVoiceWorking(true);
+      if (!opts.resume) setVoiceWorking(true);
 
       const nextBase: UiMessage[] = [...opts.baseTimeline];
       if (!opts.regenerate && opts.prompt) {
@@ -917,21 +957,43 @@ export const App: React.FC = () => {
       };
 
       try {
-        await streamChatTurn(payload, controller.signal, {
+        if (persistentRuns && !payload.chat_id) {
+          const created = await createChat();
+          if (controller.signal.aborted || abortedByUserRef.current) return;
+          setActiveChat(created);
+          activeStreamChatIdRef.current = payload.chat_id = created.id;
+          void refreshChatsList();
+        }
+        const stream = persistentRuns ? followRun : streamChatTurn;
+        await stream(payload, controller.signal, {
+          onReset: () => {
+            liveTurnRef.current = createLiveTurnState(liveId, Date.now());
+          },
           onHeaders: ({ chatId, runId }) => {
+            if (turnEpochRef.current !== epoch) return;
             if (chatId) activeStreamChatIdRef.current = chatId;
             if (runId) activeRunIdRef.current = runId;
+            if (persistentRuns && runId && abortedByUserRef.current) {
+              void stopAgentRun({ run_id: runId }).catch(() =>
+                setBannerError('Stop could not be confirmed. The agent may still be running.'),
+              );
+            }
           },
           onEvent: (ev) => {
+            if (turnEpochRef.current !== epoch) return;
             const cur = liveTurnRef.current;
             if (!cur) return;
             const next = reduceLiveTurn(cur, ev, Date.now());
             syncLiveMessage(next);
           },
-        });
+        }, opts.resume?.run?.run_id);
         setEngineOnline(true);
       } catch (err) {
+        if (turnEpochRef.current !== epoch) return;
         turnOk = false;
+        if (persistentRuns) {
+          setBannerError(err instanceof ApiError ? err.message : 'Connection lost. Reopen this chat to check the run.');
+        }
         const isAbort =
           abortedByUserRef.current ||
           (err instanceof DOMException && err.name === 'AbortError') ||
@@ -966,6 +1028,7 @@ export const App: React.FC = () => {
           }
         }
       } finally {
+        if (persistentRuns && abortControllerRef.current !== controller) return;
         abortControllerRef.current = null;
         setIsStreaming(false);
         setVoiceWorking(false);
@@ -1009,6 +1072,12 @@ export const App: React.FC = () => {
           }
           try {
             const refreshed = await getChat(resolvedChatId);
+            if (epoch !== turnEpochRef.current || abortControllerRef.current) return;
+            if (refreshed.run?.state === 'interrupted') {
+              setBannerError(INTERRUPTED);
+            } else if (refreshed.run?.state === 'error') {
+              setBannerError(settledTurn?.message.errorText ?? 'Agent stopped after an error. Check the last result.');
+            }
             setActiveChat(refreshed);
             const refreshedTimeline = buildTimelineFromServerMessages(
               refreshed.id,
@@ -1055,12 +1124,25 @@ export const App: React.FC = () => {
           }
           await refreshChatsList();
         }
+        if (epoch !== turnEpochRef.current || abortControllerRef.current) return;
         liveTurnRef.current = null;
         activeRunIdRef.current = undefined;
       }
     },
-    [activeChat, currentSettings, isStreaming, refreshChatsList, selectedModel],
+    [activeChat, currentSettings, refreshChatsList, selectedModel, voiceAvailable],
   );
+
+  useEffect(() => {
+    if (!resumeRun?.run || activeChat?.id !== resumeRun.id) return;
+    setResumeRun(null);
+    // Tool results since the user message are already in the snapshot. Only
+    // render the prefix here so reconnecting never creates a second tool card.
+    const prefix = resumeRun.messages.slice(0, resumeRun.run.base);
+    void runStreamTurn({
+      resume: resumeRun,
+      baseTimeline: buildTimelineFromServerMessages(resumeRun.id, prefix),
+    });
+  }, [activeChat?.id, resumeRun, runStreamTurn]);
 
   const handleOnNew = useCallback(
     async (message: AppendMessage) => {
@@ -1127,11 +1209,12 @@ export const App: React.FC = () => {
   const handleRetryError = useCallback(async () => {
     setBannerError(null);
     if (activeChat?.id) {
+      if (persistentRuns) detach();
       await loadChatById(activeChat.id);
       return;
     }
     await Promise.all([refreshChatsList(), refreshStatusAndModels()]);
-  }, [activeChat?.id, loadChatById, refreshChatsList, refreshStatusAndModels]);
+  }, [activeChat?.id, detach, loadChatById, refreshChatsList, refreshStatusAndModels]);
 
   const handleToggleVoicePref = useCallback((key: 'sendOnFinal' | 'handsFree') => {
     setVoicePrefs((prev) => {
@@ -1271,7 +1354,9 @@ export const App: React.FC = () => {
             drawerRef={drawerRef}
             chats={chats}
             activeChatId={activeChat?.id ?? null}
-            streaming={isStreaming}
+            streamingHint={isStreaming
+              ? persistentRuns ? 'The agent will keep working in this chat.' : 'Stops the reply in progress.'
+              : undefined}
             query={chatQuery}
             onQueryChange={setChatQuery}
             onClose={() => setSidebarOpen(false)}

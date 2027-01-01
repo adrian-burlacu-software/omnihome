@@ -92,6 +92,7 @@ export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
 };
 
 export interface ChatRecord extends ChatSettings {
+  run?: { run_id: string; base: number; state: string; cursor: number };
   id: string;
   title: string;
   created: string;
@@ -147,6 +148,7 @@ export interface ToolCardState {
   /** True when the model asked for this command to run through the sudo client. */
   root?: boolean;
   protocolViolation?: string;
+  expiresAt?: number;
   deciding?: boolean;
   decisionError?: string;
   decisionExpired?: boolean;

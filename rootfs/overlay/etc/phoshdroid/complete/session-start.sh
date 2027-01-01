@@ -94,4 +94,22 @@ else
     say "clipboard: bridge off (switch)"
 fi
 
+
+# Only manage links to our own launchers. Preserve user entries and link targets.
+workspace_shortcut() {
+    local source="$D/$1.desktop" link="$HOME/.local/share/applications/$1.desktop"
+    if [ "${OMDROID_COMPLETE:-1}" = 0 ] || [ "$2" = 0 ]; then
+        if [ -L "$link" ] && [ "$(readlink "$link")" = "$source" ]; then
+            rm -f "$link"
+        fi
+    elif [ ! -L "$link" ] && [ ! -e "$link" ] && [ -f "$source" ]; then
+        mkdir -p "$HOME/.local/share/applications"
+        ln -sT "$source" "$link"
+    fi
+}
+workspace_shortcut omdroid-workspace "${OMDROID_COMPLETE_WORKSPACE:-1}"
+workspace_shortcut omdroid-games "${OMDROID_COMPLETE_GAMES:-1}"
+workspace_shortcut omdroid-phone-terminal "${OMDROID_COMPLETE_TERMINAL:-1}"
+workspace_shortcut omdroid-follow-agent "${OMDROID_COMPLETE_AGENTS:-1}"
+
 exit 0

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Open web link
+Exec=omarchy-launch-browser %u
+NoDisplay=true
+MimeType=x-scheme-handler/http;x-scheme-handler/https;

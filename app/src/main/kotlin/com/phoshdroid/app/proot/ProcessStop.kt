@@ -62,7 +62,14 @@ class JavaProcessStoppable(
             pid: Int,
             signal: Int,
         ) {
-            ProcTree.descendants(pid).forEach { android.os.Process.sendSignal(it, signal) }
+            val tracees = try {
+                ProcTree.tracees(pid)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            (ProcTree.descendants(pid) + tracees).distinct().forEach { child ->
+                if (child != pid) android.os.Process.sendSignal(child, signal)
+            }
         }
     }
 }

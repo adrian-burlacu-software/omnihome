@@ -26,6 +26,8 @@ class StorePluginTest(unittest.TestCase):
         self.assertIn("panel", manifest["kinds"])
         self.assertEqual(manifest["entryPoints"]["panel"], "Store.qml")
         self.assertTrue((STORE_DIR / "Store.qml").is_file())
+        self.assertTrue((STORE_DIR / "StoreView.qml").is_file())
+        self.assertTrue((STORE_DIR / "StoreWindow.qml").is_file())
         self.assertTrue((STORE_DIR / "StoreModel.js").is_file())
         self.assertTrue((STORE_DIR / "store-backend.py").is_file())
         self.assertTrue(os.access(STORE_DIR / "store-backend.py", os.X_OK))
@@ -69,6 +71,19 @@ class StorePluginTest(unittest.TestCase):
         self.assertNotIn("Text.RichText", qml)
         self.assertNotIn("Text.StyledText", qml)
 
+        for name in ("StoreView.qml", "StoreWindow.qml"):
+            body = (STORE_DIR / name).read_text(encoding="utf-8")
+            self.assertNotIn("ScreencopyView", body)
+            self.assertNotIn("WlrLayershell", body)
+            self.assertNotIn("PanelWindow", body)
+            self.assertNotIn("Quickshell.execDetached", body)
+            self.assertNotIn("/usr/bin/omamobile-", body)
+            self.assertNotIn("Text.RichText", body)
+            self.assertNotIn("Text.StyledText", body)
+        window_qml = (STORE_DIR / "StoreWindow.qml").read_text(encoding="utf-8")
+        self.assertIn("FloatingWindow", window_qml)
+        self.assertIn("Qt.quit()", window_qml)
+
         # package-desktop.py --prepare-overlay must rewrite `import QtQuick` -> `import QtQuick 6.11`
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp)
@@ -81,8 +96,9 @@ class StorePluginTest(unittest.TestCase):
                 timeout=30,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
-            rewritten = (target / "Store.qml").read_text(encoding="utf-8")
-            self.assertIn("import QtQuick 6.11", rewritten)
+            for name in ("Store.qml", "StoreView.qml", "StoreWindow.qml"):
+                rewritten = (target / name).read_text(encoding="utf-8")
+                self.assertIn("import QtQuick 6.11", rewritten, name)
 
     def test_omdroid_ui_links_store_in_both_mobile_and_desktop_modes(self):
         with tempfile.TemporaryDirectory(prefix="omdroid-ui-store-") as tmp:

@@ -12,8 +12,7 @@ interface SidebarProps {
   drawerRef?: React.RefObject<HTMLElement | null>;
   chats: ChatSummary[];
   activeChatId: string | null;
-  /** A turn is streaming: starting a chat or switching one stops it, never races it. */
-  streaming: boolean;
+  streamingHint?: string;
   query: string;
   onQueryChange: (query: string) => void;
   onClose: () => void;
@@ -46,7 +45,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   drawerRef,
   chats,
   activeChatId,
-  streaming,
+  streamingHint,
   query,
   onQueryChange,
   onClose,
@@ -158,9 +157,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <span>New chat</span>
           </button>
-          {streaming && (
+          {streamingHint && (
             <p className="sidebar__new-hint" role="note">
-              stops the reply in progress
+              {streamingHint}
             </p>
           )}
         </div>

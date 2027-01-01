@@ -17,6 +17,7 @@ class DockStateTest {
         isDefault: Boolean = false,
         isPrivate: Boolean = false,
         isPresentation: Boolean = false,
+        canHostTasks: Boolean = true,
     ) = DisplayInfo(
         id = id,
         isDefault = isDefault,
@@ -25,6 +26,7 @@ class DockStateTest {
         width = width,
         height = height,
         densityDpi = dpi,
+        canHostTasks = canHostTasks,
     )
 
     private fun input(
@@ -451,5 +453,53 @@ class DockStateTest {
         assertEquals(InputDevice.SOURCE_MOUSE, DockState.SOURCE_MOUSE)
         assertEquals(InputDevice.SOURCE_TOUCHPAD, DockState.SOURCE_TOUCHPAD)
         assertEquals(InputDevice.KEYBOARD_TYPE_ALPHABETIC, DockState.KEYBOARD_TYPE_ALPHABETIC)
+    }
+
+    @Test
+    fun `a mirroring display that cannot host tasks has no launchDisplayId and yields to a real monitor`() {
+        val tablet = display(0, 3200, 1971, 320, isDefault = true)
+        val mirror = display(2, 1920, 1080, 160, isPresentation = true, canHostTasks = false)
+        val onlyMirror = DockState.decide(listOf(tablet, mirror))
+
+        assertTrue(onlyMirror.docked)
+        assertEquals(2, onlyMirror.displayId)
+        assertNull(onlyMirror.launchDisplayId)
+        assertEquals(
+            "dock: docked display=2 1920x1080@160 mirror kbd=0 mouse=0",
+            DockState.logLine(onlyMirror),
+        )
+        assertTrue(DockSummary.displayLine(onlyMirror).contains("Mirroring #2"))
+
+        val realMonitor = display(4, 1920, 1080, 160, isPresentation = true, canHostTasks = true)
+        val withBoth = DockState.decide(listOf(tablet, mirror, realMonitor))
+        assertEquals(4, withBoth.launchDisplayId)
+        assertEquals("Display: External #4 (1920×1080)", DockSummary.displayLine(withBoth))
+    }
+
+    @Test
+    fun `dock summary describes DeX, inputs, private displays and built-in fallback`() {
+        val fold = display(0, 2256, 2504, 420, isDefault = true)
+        val monitor = display(2, 1920, 1080, 160, isPresentation = true)
+        val dexDocked = DockState.decide(
+            listOf(fold, monitor),
+            InputPresence(keyboard = true, mouse = true),
+            deskMode = true,
+        )
+        assertEquals("Display: External #2 (1920×1080) · DeX", DockSummary.displayLine(dexDocked))
+        assertEquals("Input: Physical keyboard & pointer", DockSummary.inputLine(dexDocked))
+
+        val privateDisplay = DockState.decide(
+            listOf(fold, monitor.copy(id = 3, isPrivate = true)),
+            InputPresence(keyboard = true, mouse = false),
+        )
+        assertEquals(
+            "Display: Private external #3 — stays on built-in (2256×2504)",
+            DockSummary.displayLine(privateDisplay),
+        )
+        assertEquals("Input: Physical keyboard", DockSummary.inputLine(privateDisplay))
+
+        val builtIn = DockState.decide(listOf(fold), InputPresence())
+        assertEquals("Display: Built-in screen (2256×2504)", DockSummary.displayLine(builtIn))
+        assertEquals("Input: Touch only", DockSummary.inputLine(builtIn))
     }
 }

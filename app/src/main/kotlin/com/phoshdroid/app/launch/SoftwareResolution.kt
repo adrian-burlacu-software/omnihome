@@ -19,6 +19,18 @@ data class SessionDisplay(
 )
 
 /**
+ * One resolved layout for the display currently hosting the X11 session: the
+ * effective [DockStatus] (undocked whenever X is on the built-in display or an
+ * external display cannot host tasks), the [DisplayInfo] used for sizing, and
+ * the [SessionDisplay] written to both Termux:X11 and the guest `ui-scale`.
+ */
+data class HostedDisplayLayout(
+    val status: DockStatus,
+    val display: DisplayInfo,
+    val session: SessionDisplay,
+)
+
+/**
  * The software-GPU half-resolution rule.
  *
  * `software` GPU mode rasterises on the CPU (llvmpipe), so at Omarchy scale 2 the tablet draws
@@ -117,6 +129,34 @@ object SoftwareResolution {
             guestScale = if (half) HALF_GUEST_SCALE else scale,
             halfResolution = half,
         )
+    }
+
+    /**
+     * Resolves Termux:X11 resolution mode, percentage and guest scale together for the display
+     * actually hosting the X11 activity ([hostedDisplayId]). A mirroring/private external display
+     * (null [DockStatus.launchDisplayId]) and any rejected move that left X on the built-in screen
+     * both resolve against [DockStatus.builtin].
+     */
+    fun forHostedDisplay(
+        status: DockStatus,
+        hostedDisplayId: Int,
+        uiScalePreference: String?,
+        gpu: GpuMode,
+        resolutionPreference: String = PREF_AUTO,
+        tightMemory: Boolean = false,
+    ): HostedDisplayLayout? {
+        val hosted = WorkspacePolicy.onDisplay(status, hostedDisplayId)
+        val target = (if (hosted.docked) hosted.display else hosted.builtin) ?: return null
+        val baseScale = UiScale.forDisplay(uiScalePreference, target) ?: return null
+        val session =
+            forSession(
+                gpu = gpu,
+                scale = baseScale,
+                docked = hosted.docked,
+                preference = resolutionPreference,
+                tightMemory = tightMemory,
+            )
+        return HostedDisplayLayout(hosted, target, session)
     }
 
     /**

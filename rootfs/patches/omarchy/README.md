@@ -1,7 +1,7 @@
 # Pinned Omarchy Android adaptations
 
-`../../desktop.lock.json` pins Omarchy **4.6.0**, resolved commit
-`1b37ae97a9c2f52ed8ad156182f6b6505175d10e`, and its source archive checksum.
+`../../desktop.lock.json` pins Omarchy **4.6.3**, resolved commit
+`470ba00c2fc246eaa5903863d9a81c48225687e1`, and its source archive checksum.
 `package-desktop.py` applies these patches with `git apply --check`, copies the
 maintained Android bridge from the overlay, and builds a deterministic payload.
 Neither a moving branch nor `latest` selects the desktop source.
@@ -48,6 +48,8 @@ Patch number 0006 is reserved for the startup-cover follow-up. Patch 0007
 carries the landed icon-scan change. Package-provider and custom-launcher preservation use 0008 and
 0009 so this series has no duplicate sequence numbers.
 
-The final 4.6.0 port preserves upstream command discovery in `/usr/bin` and
-uses the current effective bar configuration when deciding which widgets to
-load. Custom bars retain access to the full widget catalogue.
+The 4.6.3 port preserves upstream command discovery in `/usr/bin`, adapts the
+unified `omarchy.system-update` service and `Commons/PulseAudio.qml` to avoid
+background polling or `pactl subscribe` daemons under PRoot, and uses the
+current effective bar configuration when deciding which widgets to load. Custom
+bars retain access to the full widget catalogue.

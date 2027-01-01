@@ -1,5 +1,9 @@
 package com.phoshdroid.app
 
+import com.phoshdroid.app.launch.PhoneGuest
+import com.phoshdroid.app.launch.SessionKind
+import com.phoshdroid.app.proot.WorkspaceResources
+import kotlinx.coroutines.sync.withLock
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
@@ -28,6 +32,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebResourceError
+import android.webkit.WebResourceResponse
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -61,6 +66,7 @@ import com.phoshdroid.app.agent.VoiceBridge
 import com.phoshdroid.app.agent.VoiceChoice
 import com.phoshdroid.app.agent.VoiceRanking
 import com.phoshdroid.app.agent.VoiceSnapshot
+import com.phoshdroid.app.ai.AgentChatPage
 import com.phoshdroid.app.ai.AiModelFile
 import com.phoshdroid.app.ai.AppearancePreferences
 import com.phoshdroid.app.ai.DownloadNetworkDecision
@@ -136,7 +142,7 @@ import java.util.Locale
 /**
  * Headless TensorFold entry point: boots the guest via `/etc/phoshdroid/ai/omdroid-ai.sh` without
  * cage, Hyprland or Quickshell, enforces the free-RAM gate, shows a model picker from `models.json`,
- * displays startup progress states, and presents the local chat page (`http://127.0.0.1:8081`) in
+ * displays startup progress states, and presents the local chat page at the configured loopback origin in
  * a WebView once the engine is answering.
  */
 class TensorFoldActivity : AppCompatActivity() {
@@ -441,6 +447,7 @@ class TensorFoldActivity : AppCompatActivity() {
             },
         )
 
+        if (BuildConfig.FLAVOR == "omdroid") WorkspaceBar.install(this, rootContainer)
         observeHeadlessExits()
         observeDownloadState()
         syncEntryState()
@@ -524,7 +531,33 @@ class TensorFoldActivity : AppCompatActivity() {
                     request: WebResourceRequest?,
                 ): Boolean {
                     val url = request?.url?.toString()
-                    return !TensorFoldEndpoints.isAllowedChatUrl(url)
+                    return request?.isForMainFrame != true || !TensorFoldEndpoints.isAllowedChatUrl(url) ||
+                        request.url.path != "/"
+                }
+
+                // Resolve the page and its scripts from the same synced overlay as the proxy.
+                // Never bootstrap the bridge or hand the credential to a page supplied by an
+                // arbitrary loopback listener. Only same-origin API calls reach the network.
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? {
+                    val url = request.url
+                    val path = url.encodedPath.orEmpty()
+                    fun blocked() = WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), null)
+                    if (!TensorFoldEndpoints.isAllowedChatUrl(url.toString())) return blocked()
+                    if (!request.isForMainFrame && path.startsWith("/api/")) return null
+                    if (request.method != "GET") return blocked()
+                    val page = chatPage ?: return blocked()
+                    if (request.isForMainFrame && path == "/") {
+                        val token = chatSessionKey ?: return blocked()
+                        return WebResourceResponse("text/html", "utf-8", 200, "OK", AgentChatPage.headers, page.document(token))
+                    }
+                    if (request.isForMainFrame) return blocked()
+                    val mime = when (path.substringAfterLast('.')) {
+                        "js" -> "text/javascript"
+                        "css" -> "text/css"
+                        "woff2" -> "font/woff2"
+                        else -> return blocked()
+                    }
+                    return WebResourceResponse(mime, null, page.asset(path) ?: return blocked())
                 }
 
                 override fun onPageCommitVisible(
@@ -1566,7 +1599,6 @@ class TensorFoldActivity : AppCompatActivity() {
                 selectedModel = selectedModel(),
                 startInProgress = startInProgress,
                 headlessSessionRunning = ProotService.isHeadlessRunning(),
-                desktopSessionRunning = ProotService.isDesktopRunning(),
                 availMemBytes = availBytes,
                 totalMemBytes = totalBytes,
                 confirmLowRam = confirmLowRam,
@@ -1617,7 +1649,7 @@ class TensorFoldActivity : AppCompatActivity() {
                 showLowRamConfirmation(decision.check.message)
             }
             is TensorFoldStartAction.Start -> {
-                launchHeadlessSession(decision.model, decision.stopDesktopFirst)
+                launchHeadlessSession(decision.model)
             }
         }
     }
@@ -1645,7 +1677,6 @@ class TensorFoldActivity : AppCompatActivity() {
 
     private fun launchHeadlessSession(
         model: ModelEntry,
-        stopDesktopFirst: Boolean,
     ) {
         val pageCheck = PageSizeGuard.decide(model.backend, pageSizeBytes(), model.name)
         if (pageCheck is PageSizeDecision.Refused) {
@@ -1670,56 +1701,56 @@ class TensorFoldActivity : AppCompatActivity() {
         activeJob =
             lifecycleScope.launch {
                 try {
-                    if (stopDesktopFirst || ProotService.hasLiveProcesses()) {
-                        showProgress(
-                            detail = getString(R.string.tf_progress_stopping_desktop),
-                        )
-                        withContext(Dispatchers.IO) {
-                            ProotService.stopAndAwait(applicationContext, PREVIOUS_SESSION_STOP_TIMEOUT_MS)
+                    WorkspaceResources.preparation.withLock {
+                        val prepared = withContext(Dispatchers.IO) {
+                            ProotService.awaitVacant(SessionKind.AI, PREVIOUS_SESSION_STOP_TIMEOUT_MS)
+                            if (BuildConfig.FLAVOR == "omdroid") {
+                                PhoneGuest.prepare(applicationContext)
+                                chatPage = checkNotNull(PhoneGuest.page)
+                                true
+                            } else false
+                        } || prepareGuestEnvironment()
+                        if (!prepared) {
+                            startInProgress = false
+                            hideSplash()
+                            updateSessionBar(starting = false, headlessRunning = false)
+                            renderModelRows()
+                            return@launch
                         }
-                    }
 
-                    val prepared = prepareGuestEnvironment()
-                    if (!prepared) {
-                        startInProgress = false
-                        hideSplash()
-                        updateSessionBar(starting = false, headlessRunning = false)
-                        renderModelRows()
-                        return@launch
-                    }
-
-                    val tmpDir = File(prefixDir(), "tmp")
-                    withContext(Dispatchers.IO) {
-                        SessionPrep(tmpDir).prepare(keepXServer = true)
-                        RootBrokerToken.writeFresh(File(tmpDir, "omarchy-runtime"))
-                        GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
-                            ensureAgentModelsMigrated(root)
-                            AiModelFile(root).write(model.path)
-                            // The backend travels as ai-engine: written for llama.cpp, deleted for TensorFold,
-                            // whose guest path is then exactly the one it had before the file existed.
-                            val engineFile = AiEngineFile(root)
-                            when (model.backend) {
-                                InferenceBackend.TENSORFOLD -> {
-                                    if (!engineFile.clear()) android.util.Log.w(TAG, "tensorfold: could not delete ai-engine")
-                                }
-                                InferenceBackend.LLAMACPP -> {
-                                    val launch = LlamaServerLaunch.build(model, pickLoopbackPort(), llamaThreadPlan())
-                                    engineFile.write(launch)
-                                    android.util.Log.i(TAG, "tensorfold: wrote ai-engine port=${launch.port} args=${launch.args}")
+                        val tmpDir = File(prefixDir(), "tmp")
+                        withContext(Dispatchers.IO) {
+                            SessionPrep(tmpDir, "omdroid-agent").prepare(keepXServer = true, sharedLive = ProotService.hasLiveProcesses())
+                            chatSessionKey = AgentRunToken.writeFresh(File(tmpDir, "omdroid-agent"))
+                            GuestRuntimeAccess.withWritableRoot(this@TensorFoldActivity) { root ->
+                                ensureAgentModelsMigrated(root)
+                                AiModelFile(root).write(model.path)
+                                // The backend travels as ai-engine: written for llama.cpp, deleted for TensorFold,
+                                // whose guest path is then exactly the one it had before the file existed.
+                                val engineFile = AiEngineFile(root)
+                                when (model.backend) {
+                                    InferenceBackend.TENSORFOLD -> {
+                                        if (!engineFile.clear()) android.util.Log.w(TAG, "tensorfold: could not delete ai-engine")
+                                    }
+                                    InferenceBackend.LLAMACPP -> {
+                                        val launch = LlamaServerLaunch.build(model, pickLoopbackPort(), llamaThreadPlan())
+                                        engineFile.write(launch)
+                                        android.util.Log.i(TAG, "tensorfold: wrote ai-engine port=${launch.port} args=${launch.args}")
+                                    }
                                 }
                             }
                         }
-                    }
-                    android.util.Log.i(TAG, "tensorfold: wrote ai-model=${model.path}, starting headless service")
+                        android.util.Log.i(TAG, "tensorfold: wrote ai-model=${model.path}, starting headless service")
 
-                    showProgress(
-                        detail = getString(R.string.tf_progress_starting_session),
-                    )
-                    ProotService.startHeadless(
-                        context = this@TensorFoldActivity,
-                        modelName = model.name,
-                        modelPath = model.path,
-                    )
+                        showProgress(
+                            detail = getString(R.string.tf_progress_starting_session),
+                        )
+                        ProotService.startHeadless(
+                            context = this@TensorFoldActivity,
+                            modelName = model.name,
+                            modelPath = model.path,
+                        )
+                    }
                     startInProgress = false
                     refreshMastheadModel()
                     updateSessionBar(starting = false, headlessRunning = true)
@@ -1731,7 +1762,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     android.util.Log.e(TAG, "tensorfold: start failed", e)
                     startInProgress = false
                     engineReady = false
-                    ProotService.stop(applicationContext)
+                    ProotService.stopAgent(applicationContext)
                     showFailure(
                         detail = "Startup failed: ${e.message ?: e.javaClass.simpleName}",
                         starting = false,
@@ -1809,7 +1840,7 @@ class TensorFoldActivity : AppCompatActivity() {
                     engineReady = false
                     when (decision.reason) {
                         TensorFoldFailureReason.SESSION_EXITED -> {
-                            val code = ProotService.lastExitCode
+                            val code = ProotService.lastHeadlessExitCode
                             val headline =
                                 if (code != Int.MIN_VALUE) {
                                     getString(R.string.tf_error_exited, code)
@@ -1825,7 +1856,7 @@ class TensorFoldActivity : AppCompatActivity() {
                             )
                         }
                         TensorFoldFailureReason.TIMED_OUT -> {
-                            ProotService.stop(applicationContext)
+                            ProotService.stopAgent(applicationContext)
                             val tail = ProotService.lastHeadlessOutput.trim().ifEmpty { readAiLogTail() }
                             val base = getString(R.string.tf_error_timeout)
                             val detail = if (tail.isEmpty()) base else "$base\n\n$tail"
@@ -1882,8 +1913,10 @@ class TensorFoldActivity : AppCompatActivity() {
         startInProgress = false
         engineReady = false
         webViewLoadedForCurrentSession = false
-        ProotService.stop(applicationContext)
-        RootBrokerToken.clear(File(prefixDir(), "tmp/omarchy-runtime"))
+        ProotService.stopAgent(applicationContext)
+        chatSessionKey = null
+        chatPage = null
+        AgentRunToken.clear(File(prefixDir(), "tmp/omdroid-agent"))
         chatWebView.stopLoading()
         chatWebView.loadUrl("about:blank")
         chatWebView.visibility = View.GONE
@@ -2018,7 +2051,9 @@ class TensorFoldActivity : AppCompatActivity() {
                     ProotLinkStorage.prepare(rootfsDir)
                     val t0 = SystemClock.elapsedRealtime()
                     // The verified downloaded overlay when its generation is above this APK's, else the APK's.
-                    val synced = OverlayOta.syncGuest(applicationContext, rootfsDir)
+                    val synced = OverlayOta.syncGuest(applicationContext, rootfsDir) { source ->
+                        chatPage = AgentChatPage(source)
+                    }
                     val elapsedMs = SystemClock.elapsedRealtime() - t0
                     android.util.Log.i(
                         TAG,
@@ -2937,6 +2972,14 @@ class TensorFoldActivity : AppCompatActivity() {
         @Volatile
         private var startInProgress = false
 
+        // The headless service survives Activity recreation. Reattach with its
+        // original key, even after the proxy consumed the one-time handoff file.
+        @Volatile
+        private var chatSessionKey: String? = null
+
+        @Volatile
+        private var chatPage: AgentChatPage? = null
+
         @Volatile
         private var engineReady = false
 
@@ -3130,31 +3173,24 @@ internal object AgentRuntimeRecovery {
     }
 }
 
-/**
- * Generates and stores a fresh 256-bit per-session secret token for `omdroid-rootd.py` inside the
- * session's 0700 `XDG_RUNTIME_DIR` (`<prefix>/tmp/omarchy-runtime/omdroid-root.token`, mode 0600).
- *
- * Desktop launches wipe `omarchy-runtime` in `SessionPrep` without writing this file, so desktop
- * `sudo`/`fakeroot` keep their existing behaviour while headless Agent sessions require the token.
- */
-internal object RootBrokerToken {
-    const val FILE_NAME = "omdroid-root.token"
-    private const val TOKEN_BYTES = 32
+/** A run subscriber never receives the separate workspace broker credential. */
+internal object AgentRunToken {
+    private const val fileName = "omdroid-run.token"
     private val secureRandom = SecureRandom()
 
-    fun tokenFile(runtimeDir: File): File = File(runtimeDir, FILE_NAME)
+    fun tokenFile(runtimeDir: File): File = File(runtimeDir, fileName)
 
     fun writeFresh(runtimeDir: File): String {
         val dirPath = runtimeDir.toPath()
         check(!Files.isSymbolicLink(dirPath)) { "Session runtime directory is a symlink" }
         check(runtimeDir.isDirectory || runtimeDir.mkdirs()) { "Cannot create session runtime directory" }
-        val bytes = ByteArray(TOKEN_BYTES).also { secureRandom.nextBytes(it) }
+        val bytes = ByteArray(32).also { secureRandom.nextBytes(it) }
         val token = bytes.joinToString("") { "%02x".format(it) }
         val target = tokenFile(runtimeDir)
         val targetPath = target.toPath()
-        check(!Files.isSymbolicLink(targetPath)) { "Session broker token path is a symlink" }
+        check(!Files.isSymbolicLink(targetPath)) { "Session token path is a symlink" }
         val ownerOnly = PosixFilePermissions.fromString("rw-------")
-        val tmp = File(runtimeDir, ".$FILE_NAME.tmp.${System.nanoTime()}")
+        val tmp = File(runtimeDir, ".$fileName.tmp.${System.nanoTime()}")
         val tmpPath = tmp.toPath()
         check(!Files.exists(tmpPath, LinkOption.NOFOLLOW_LINKS)) { "Temporary token path already exists" }
         try {
@@ -3176,6 +3212,7 @@ internal object RootBrokerToken {
     }
 
     fun clear(runtimeDir: File) {
+        if (Files.isSymbolicLink(runtimeDir.toPath())) return
         val targetPath = tokenFile(runtimeDir).toPath()
         if (!Files.isSymbolicLink(targetPath)) {
             runCatching { Files.deleteIfExists(targetPath) }

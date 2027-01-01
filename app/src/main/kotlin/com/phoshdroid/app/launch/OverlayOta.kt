@@ -52,11 +52,16 @@ object OverlayOta {
     }
 
     /** The cold-start sync: the verified downloaded overlay when its generation is above this APK's, else the APK's. */
-    fun syncGuest(context: Context, guestRoot: File): GuestOverlaySync.Result {
+    fun syncGuest(
+        context: Context,
+        guestRoot: File,
+        onApplied: (GuestOverlaySource) -> Unit = {},
+    ): GuestOverlaySync.Result {
         val store = store(context)
         val result = GuestOverlaySync.run(
             guestRoot = guestRoot,
             apk = GuestOverlayAssets(context.assets),
+            onApplied = onApplied,
             ota = store,
             verifier = verifier(context),
             install = install,

@@ -80,7 +80,6 @@ class OmdroidAiSupervisorTest {
             File(aiOverlay, "omdroid-ai.sh")
                 .readText()
                 .replace("/etc/phoshdroid/ai", stage.absolutePath)
-                .replace("--port 8081", "--port $proxyPort")
         val script =
             File(stage, "omdroid-ai.sh").apply {
                 writeText(scriptText)
@@ -157,6 +156,7 @@ class OmdroidAiSupervisorTest {
                 .redirectOutput(stdoutFile)
                 .redirectError(stderrFile)
         pb.environment().clear()
+        pb.environment()["OMDROID_PROXY_PORT"] = sandbox.proxyPort.toString()
         pb.environment()["HOME"] = sandbox.home.absolutePath
         pb.environment()["PATH"] = "/usr/bin:/bin"
         pb.environment()["LANG"] = "C.UTF-8"

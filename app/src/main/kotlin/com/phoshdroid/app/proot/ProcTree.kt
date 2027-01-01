@@ -55,6 +55,27 @@ object ProcTree {
 
     fun descendants(root: Int): List<Int> = descendantsOf(root, readParents())
 
+    /**
+     * Same-uid processes whose parent is init: daemonised workers left behind when a tracer dies.
+     * Chromium's zygote reparents itself and can outlive a killed PRoot or browser process.
+     */
+    fun orphaned(uid: Int, proc: File = File("/proc")): List<Int> {
+        val parents = readParents(proc)
+        return proc.listFiles().orEmpty().mapNotNull { dir ->
+            val pid = dir.name.toIntOrNull() ?: return@mapNotNull null
+            if (parents[pid] != 1) return@mapNotNull null
+            val owner = try {
+                File(dir, "status").useLines { lines ->
+                    lines.firstOrNull { it.startsWith("Uid:") }
+                        ?.substringAfter(':')?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.toIntOrNull()
+                }
+            } catch (_: Exception) {
+                null // Other Android UIDs and processes that exited are not readable.
+            }
+            pid.takeIf { owner == uid }
+        }
+    }
+
     /** PRoot still traces daemonized workers even after their parent becomes init. */
     fun tracees(tracer: Int, proc: File = File("/proc")): List<Int> =
         checkNotNull(proc.listFiles()) { "Cannot inspect guest update processes" }.mapNotNull { dir ->

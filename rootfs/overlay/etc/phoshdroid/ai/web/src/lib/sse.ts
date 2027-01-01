@@ -13,6 +13,7 @@ export type NormalizedStreamEvent =
       cwd?: string;
       why?: string;
       autoRun?: boolean;
+      expiresAt?: number;
       root?: boolean;
       step?: number;
       protocolViolation?: string;
@@ -113,6 +114,7 @@ export function normalizeSsePayload(obj: unknown): NormalizedStreamEvent | null 
       cwd: asOptionalString(rec.cwd),
       why: asOptionalString(rec.why) ?? asOptionalString(rec.reason),
       autoRun: typeof rec.auto_run === 'boolean' ? rec.auto_run : undefined,
+      expiresAt: asOptionalNumber(rec.expires_at_ms),
       root: typeof rec.root === 'boolean' ? rec.root : undefined,
       step: asOptionalNumber(rec.step),
       protocolViolation: asOptionalString(rec.protocol_violation),

@@ -1,5 +1,9 @@
 package com.phoshdroid.app.proot
 
+import com.phoshdroid.app.GameGraphics
+import com.phoshdroid.app.GameRenderer
+import com.phoshdroid.app.DirectGame
+import com.phoshdroid.app.launch.GameRuntime
 import com.phoshdroid.app.launch.GpuMode
 import com.phoshdroid.app.launch.GpuModeRule
 import com.phoshdroid.app.storage.AgentStorage
@@ -21,13 +25,17 @@ class ProotCommandBuilder(
     private val prefixDir: String,
     private val distroName: String,
     private val filesDir: String? = null,
+    private val runtimeName: String = "omarchy-runtime",
+    private val joining: Boolean = false,
+    private val homeLauncher: Boolean = false,
+    private val gameRuntime: GameRuntime = GameRuntime.PROOT,
 ) {
     private val prootPath = "$nativeLibDir/libproot.so"
     private val rootfsDir get() = "$prefixDir/var/lib/proot-distro/installed-rootfs/$distroName"
     private val fakeProc get() = "$rootfsDir/etc/phoshdroid/fake-proc"
 
     /** The guest's XDG_RUNTIME_DIR, bound below; the Wayland socket lives here. */
-    val runtimeDir: String get() = "$prefixDir/tmp/omarchy-runtime"
+    val runtimeDir: String get() = "$prefixDir/tmp/$runtimeName"
 
     /** App-private agent storage outside the rootfs, bound only into headless agent sessions. */
     val agentStorage: AgentStorageLayout
@@ -45,6 +53,69 @@ class ProotCommandBuilder(
             program = listOf("/bin/bash", startupScript),
             bindSdcard = bindSdcard,
         )
+
+    internal fun buildWindowCommand(id: String, bindSdcard: Boolean = false): List<String> {
+        require(WINDOW_ID.matches(id)) { "Invalid Linux app ID" }
+        return buildCommand(
+            identityArgs = listOf("-i", "1000:1000"),
+            workDir = "/home/omarchy",
+            program = listOf(
+                "/usr/bin/dbus-run-session", "--", "/usr/bin/bash",
+                "/etc/phoshdroid/complete/home-window.sh", id,
+            ),
+            bindSdcard = bindSdcard,
+            // A private Wayland task has neither Desktop's portal backend nor a FUSE mount.
+            // Avoid starting that service tree on every GTK launch. Keep dconf and AT-SPI.
+            extraBinds = listOf("-b", "/dev/null:/usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service"),
+        )
+    }
+
+    /** Fixed argv and a task-private X socket directory. No Steam URL or Exec field crosses Android. */
+    internal fun buildGameCommand(
+        appId: String, graphics: DirectGame.Graphics, share: Boolean,
+        mode: GameGraphics.Compatibility = GameGraphics.Compatibility.AUTO,
+    ): List<String> {
+        require(DirectGame.validAppId(appId))
+        val args = listOf(appId, graphics.cap, if (graphics.hud) "hud" else "off")
+        return privateDisplay(if (mode == GameGraphics.Compatibility.AUTO) args else args + mode.wire, share)
+    }
+
+    internal fun buildPowderCommand(renderer: GameRenderer, share: Boolean) =
+        privateDisplay(listOf("powder", renderer.argument, "off"), share)
+
+    private fun privateDisplay(arguments: List<String>, share: Boolean): List<String> {
+        val program = listOf(
+            "/usr/bin/dbus-run-session", "--", "/usr/bin/python3",
+            "/etc/phoshdroid/complete/steam_contained.py",
+        ) + arguments
+        if (gameRuntime == GameRuntime.NATIVE) {
+            return GameRuntime.nativeGameCommand(nativeLibDir, prefixDir, runtimeName, share, program)
+        }
+        return buildCommand(
+            identityArgs = listOf("-i", "1000:1000"),
+            workDir = "/home/omarchy",
+            program = program,
+            bindSdcard = share,
+            tmp = "$runtimeDir/tmp",
+            extraBinds = listOf("-b", "/dev/null:/usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service"),
+        )
+    }
+
+    internal fun buildGameEnvironment(
+        share: Boolean, gpu: GpuMode, source: String, graphics: DirectGame.Graphics = DirectGame.Graphics(),
+    ) = buildEnvironment(
+        graphics.resolution.width, graphics.resolution.height, 1, graphics.fps * 1000, share, gpu, source,
+        textFocusEnabled = false,
+    ).toMutableMap().apply {
+        remove("OMDROID_HOME")
+        put("WAYLAND_DISPLAY", WINDOW_SOCKET)
+        put("OMDROID_GAME_WINDOW", "1")
+        put("PULSE_SERVER", "tcp:127.0.0.1:4715")
+        put("LD_LIBRARY_PATH", "/etc/phoshdroid/lib:" + getValue("LD_LIBRARY_PATH"))
+        if (gameRuntime == GameRuntime.NATIVE) {
+            GameRuntime.stripProotEnvironment(this, nativeLibDir)
+        }
+    }
 
     /** Last storage report produced by [prepareHeadlessStorage] or [buildHeadlessCommand]. */
     @Volatile
@@ -113,6 +184,7 @@ class ProotCommandBuilder(
         program: List<String>,
         bindSdcard: Boolean,
         extraBinds: List<String> = emptyList(),
+        tmp: String = "$prefixDir/tmp",
     ): List<String> {
         val cmd =
             mutableListOf(
@@ -134,9 +206,9 @@ class ProotCommandBuilder(
                 "-b",
                 "/sys",
                 "-b",
-                "$prefixDir/tmp:/tmp",
+                "$tmp:/tmp",
                 "-b",
-                "$prefixDir/tmp:/dev/shm",
+                "$tmp:/dev/shm",
                 // XDG_RUNTIME_DIR: the guest's compositor and its clients must
                 // see the same socket.
                 "-b",
@@ -248,6 +320,8 @@ class ProotCommandBuilder(
                 // proot's ELF loader — must be executable (in nativeLibDir)
                 "PROOT_LOADER" to "$nativeLibDir/libproot-loader.so",
             )
+        if (homeLauncher) env["OMDROID_HOME"] = "1"
+        if (joining) env["OMDROID_ATTACH"] = "1"
         env.putAll(gpuEnvironment(gpu, mesa))
         env["OMDROID_GPU"] = gpu.value
         env["OMDROID_GPU_SOURCE"] = gpuSource
@@ -283,7 +357,24 @@ class ProotCommandBuilder(
         bindSdcard: Boolean = false,
         gpu: GpuMode = GpuMode.KGSL,
         gpuSource: String = GpuModeRule.SOURCE_SETTING,
-    ): Map<String, String> {
+    ): Map<String, String> = buildClientEnvironment(bindSdcard, gpu, gpuSource).apply {
+        val endpoints = com.phoshdroid.app.ai.TensorFoldEndpoints
+        put("OMDROID_PROXY_PORT", endpoints.proxyPort.toString())
+        put("OMDROID_ENGINE_PORT", endpoints.enginePort.toString())
+    }
+
+    /** The Android compositor consumes shared memory buffers, with one private socket per app. */
+    internal fun buildWindowEnvironment(bindSdcard: Boolean = false): Map<String, String> =
+        buildClientEnvironment(bindSdcard, GpuMode.SOFTWARE, GpuModeRule.SOURCE_SETTING).apply {
+            put("WAYLAND_DISPLAY", WINDOW_SOCKET)
+            put("XDG_SESSION_TYPE", "wayland")
+        }
+
+    private fun buildClientEnvironment(
+        bindSdcard: Boolean,
+        gpu: GpuMode,
+        gpuSource: String,
+    ): MutableMap<String, String> {
         val mesa = "/opt/omarchy-android/mesa"
         val env =
             mutableMapOf(
@@ -303,6 +394,8 @@ class ProotCommandBuilder(
                 "TMPDIR" to "/tmp",
                 "PROOT_LOADER" to "$nativeLibDir/libproot-loader.so",
             )
+        env["PROOT_L2S_DIR"] = ProotLinkStorage.directory(File(rootfsDir)).path
+        if (joining) env["OMDROID_ATTACH"] = "1"
         env.putAll(gpuEnvironment(gpu, mesa) - "HYPRLAND_ANDROID_DMABUF")
         env["OMDROID_GPU"] = gpu.value
         env["OMDROID_GPU_SOURCE"] = gpuSource
@@ -346,6 +439,9 @@ class ProotCommandBuilder(
         }
 
     companion object {
+        internal const val WINDOW_SOCKET = "wayland-0"
+        internal val WINDOW_ID = Regex("""[A-Za-z0-9_+.-]{1,180}\.desktop""")
+
         /** The broker the rootfs overlay installs; ProotService runs it as the root proot's program. */
         const val BROKER_SCRIPT = "/etc/phoshdroid/omdroid-rootd.py"
 

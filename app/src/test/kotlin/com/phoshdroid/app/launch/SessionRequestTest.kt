@@ -10,6 +10,8 @@ class SessionRequestTest {
 
     @Test
     fun `each known action parses with a fresh stamp`() {
+        assertEquals(SessionAction.WORKSPACE, SessionRequest.parse("workspace $now", now))
+        assertNull(SessionRequest.parse("workspace ${now - 31}", now))
         assertEquals(SessionAction.STOP, SessionRequest.parse("stop $now\n", now))
         assertEquals(SessionAction.RESTART, SessionRequest.parse("restart $now", now))
         assertEquals(SessionAction.SHUTDOWN, SessionRequest.parse("shutdown ${now - 5}\n", now))

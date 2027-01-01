@@ -1,5 +1,9 @@
 package com.phoshdroid.app
 
+import com.phoshdroid.app.launch.PhoneGuest
+import com.phoshdroid.app.launch.SessionKind
+import com.phoshdroid.app.proot.WorkspaceResources
+import kotlinx.coroutines.sync.withLock
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -52,10 +56,14 @@ import com.phoshdroid.app.launch.ReadyDecision
 import com.phoshdroid.app.launch.RefreshRate
 import com.phoshdroid.app.launch.SessionPrep
 import com.phoshdroid.app.launch.SoftwareResolution
+import com.phoshdroid.app.launch.ThemeSyncDecision
+import com.phoshdroid.app.launch.ThemeSyncFile
+import com.phoshdroid.app.launch.ThemeSyncPolicy
 import com.phoshdroid.app.launch.UiModeFile
 import com.phoshdroid.app.launch.UiModePolicy
 import com.phoshdroid.app.launch.UiScale
 import com.phoshdroid.app.launch.UiScaleFile
+import com.phoshdroid.app.launch.WorkspacePolicy
 import com.phoshdroid.app.launch.X11SocketWaiter
 import com.phoshdroid.app.launch.XGeometry
 import com.phoshdroid.app.proot.ProotCommandBuilder
@@ -111,6 +119,7 @@ class LauncherActivity : AppCompatActivity() {
         }
 
         showLauncher()
+        if (intent.action == Intent.ACTION_MAIN || intent.action == WorkspaceRouting.GAMES) WorkspaceRouting.explicitDesktop(this)
 
         if (checkForDisplayShift("onCreate")) return
 
@@ -153,6 +162,11 @@ class LauncherActivity : AppCompatActivity() {
                 startBootstrap()
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) intent.getStringExtra(WebLinkActivity.TICKET)?.let(WebLinkActivity.inbox::cancel)
+        super.onDestroy()
     }
 
     private fun showSettings() {
@@ -207,11 +221,13 @@ class LauncherActivity : AppCompatActivity() {
         // LauncherActivity was already alive in the background. The same
         // decision as onCreate: forward if the desktop is up, wait if a
         // bootstrap is running, start otherwise (the previous session ended).
+        this.intent.getStringExtra(WebLinkActivity.TICKET)?.let(WebLinkActivity.inbox::cancel)
         setIntent(intent)
         if (intent.action == ACTION_SETTINGS) {
             showSettings()
             return
         }
+        if (intent.action == Intent.ACTION_MAIN || intent.action == WorkspaceRouting.GAMES) WorkspaceRouting.explicitDesktop(this)
         if (showingSettings) {
             showLauncher()
             if (checkForDisplayShift("settings return")) return
@@ -269,7 +285,7 @@ class LauncherActivity : AppCompatActivity() {
                 // bootstrap() returning false means the error screen is up: the
                 // flag stays unset, so the next icon tap takes the START path
                 // again instead of forwarding to a display nothing draws on.
-                if (bootstrap() && ProotService.isDesktopRunning()) bootstrapCompleted = true
+                if (WorkspaceResources.preparation.withLock { bootstrap() } && ProotService.isDesktopRunning()) bootstrapCompleted = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -325,7 +341,7 @@ class LauncherActivity : AppCompatActivity() {
 
         if (lastW != 0 && (lastW != currentW || lastH != currentH || lastId != currentId)) {
             val freshProcess = !bootstrapCompleted && !bootstrapInProgress && !ProotService.isDesktopRunning()
-            val restart = RESTART_SESSION_ON_DISPLAY_SHIFT && !freshProcess
+            val restart = RESTART_SESSION_ON_DISPLAY_SHIFT && !freshProcess && !ProotService.phoneRunning()
             android.util.Log.i(
                 "Phoshdroid",
                 "[$source] display shift ${lastW}x$lastH@$lastId -> ${currentW}x$currentH@$currentId, " +
@@ -439,6 +455,15 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun forwardToMainActivity() {
+        if (isFinishing) return
+        // The X server and guest are already running. For an Android Steam
+        // connection return to the caller without opening an X11 surface.
+        if (HomeLibrary.completeSession(intent.getStringExtra(WorkspaceRouting.HOME_TICKET))) {
+            intent.removeExtra(WorkspaceRouting.HOME_TICKET)
+            logLaunch("desktop ready for Android")
+            finish()
+            return
+        }
         // A re-forward in this process (notification tap, onResume) may be the
         // first hand-over this activity instance sees; predict the geometry now
         // so the margins match the running X root.
@@ -455,19 +480,57 @@ class LauncherActivity : AppCompatActivity() {
             // a4: docked, the X activity belongs on the monitor. A refusal (a
             // private display, or a device without secondary-display activities)
             // falls back to exactly the old launch.
-            val onTarget = DisplayLaunch.start(this, waylandIntent, dock.launchDisplayId)
+            if (!WorkspaceRouting.allowHandover(this, dock)) {
+                WorkspaceRouting.onHandoverStarted()
+                logLaunch("automatic handover cancelled")
+                finish()
+                return
+            }
+            val display = dock.launchDisplayId
+            val onTarget = if (WorkspaceRouting.phone(this) && display != null) {
+                startActivity(waylandIntent, DisplayLaunch.options(display))
+                true
+            } else DisplayLaunch.start(this, waylandIntent, display)
+            WorkspaceRouting.onHandoverStarted()
+            WorkspaceRouting.verify(this, if (onTarget) display ?: 0 else 0)
+            intent.getStringExtra(WebLinkActivity.TICKET)?.let { ticket ->
+                intent.removeExtra(WebLinkActivity.TICKET)
+                WebLinkBridge.deliver(this, ticket, WorkspaceResources::wakeBrowser)
+            }
+            val selection = HomeLibrary.consume(intent.getStringExtra(WorkspaceRouting.HOME_TICKET))
+            if (selection?.game == null) DirectPlay.leave(filesDir)
+            if (selection != null) {
+                intent.removeExtra(WorkspaceRouting.HOME_TICKET)
+                if (selection.game == null || !DirectPlay.rejoin(filesDir, selection.game)) {
+                    if (HomeLibrary.enqueue(filesDir, selection)) {
+                        selection.game?.let { DirectPlay.begin(filesDir, it) }
+                    } else {
+                        Toast.makeText(this, "Could not send the request. Try the desktop app menu.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            if (intent.action == WorkspaceRouting.GAMES) {
+                intent.action = Intent.ACTION_MAIN
+                if (!GameRequest.enqueue(filesDir)) {
+                    Toast.makeText(this, "Open Omdroid Games in the desktop app menu.", Toast.LENGTH_LONG).show()
+                }
+            }
             logLaunch("handover done display=${dock.launchDisplayId ?: "default"} on-target=$onTarget")
             finish()
             @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
         } catch (e: Exception) {
+            WorkspaceRouting.onHandoverStarted()
             android.util.Log.e("Phoshdroid", "Failed to forward to MainActivity", e)
-            statusText.text = "Display failed: ${e.message}"
+            if (WorkspaceRouting.phone(this)) {
+                WorkspaceRouting.refused(this)
+                finish()
+            } else statusText.text = "Display failed: ${e.message}"
         }
     }
 
     /** The dock state right now (a1), from the Android edge. */
-    private fun dockStatus(): DockStatus = DockStatusReader.read(this)
+    private fun dockStatus(): DockStatus = WorkspaceRouting.destination(this)
 
     /** a3: the scale is resolved against the display the desktop will be on. */
     private fun targetDensityDpi(dock: DockStatus): Int {
@@ -526,17 +589,23 @@ class LauncherActivity : AppCompatActivity() {
         // service yet, or a guest exit is still being noticed) stops it first:
         // one X server, one guest, one session. Off the main thread, bounded —
         // a guest that will not die must not hang the launch forever.
-        if (ProotService.hasLiveProcesses()) {
-            runInterruptible(Dispatchers.IO) { ProotService.stopAndAwait(applicationContext) }
-            logLaunch("stopped previous session")
-        }
-
-        // Phases 1 and 2: the Termux prefix with its host runtime, and the guest image.
+        runInterruptible(Dispatchers.IO) { ProotService.awaitVacant(SessionKind.DESKTOP) }
+        val joining = ProotService.hasLiveProcesses()
         val prefixDir = "$filesDir/usr"
-        var rootfsDir = extractHostAndGuest(filesDir, extractor) ?: return false
+        var rootfsDir = if (joining) withContext(Dispatchers.IO) {
+            val guest = PhoneGuest.join(applicationContext)
+            // Host audio lives outside the guest. Prepare it on first Desktop use.
+            val manifest = assets.open(HostRuntimeUpdate.MANIFEST_ASSET).use(HostRuntimeUpdate.Manifest::read)
+            HostRuntimeUpdate(File(filesDir, "host-runtime")).prepare(manifest, { assets.open("bootstrap.bin") }) { input, target ->
+                GuestImageInstaller.installFresh(target, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()),
+                    { input }, extractor)
+            }
+            logLaunch("attached to confirmed workspace")
+            guest
+        } else extractHostAndGuest(filesDir, extractor) ?: return false
         // Never mix a new native overlay with the old guest's libraries. A
         // complete dependency migration must finish before either is updated.
-        var desktopUpdate: DesktopUpdate? = null
+        var desktopUpdate: DesktopUpdate? = if (joining) DesktopUpdate(rootfsDir) else null
         val matchesTarget = withContext(Dispatchers.IO) { GuestRuntimeAccess.matchesTarget(applicationContext) }
         if (!matchesTarget) {
             if (!GuestRuntimeAccess.bootReady(this)) {
@@ -643,6 +712,9 @@ class LauncherActivity : AppCompatActivity() {
         // bottom gap, and the desktop UI — the same preference the geometry
         // prediction below reads back, so the two agree.
         val dock = dockStatus()
+        val effectiveDock =
+            if (dock.launchDisplayId != null) dock
+            else WorkspacePolicy.onDisplay(dock, DockState.DEFAULT_DISPLAY)
         android.util.Log.i("Phoshdroid", DockState.logLine(dock))
         android.util.Log.i("Phoshdroid", "dock: inputs ${DockStatusReader.describeInputs(this)}")
         // The predicted X root is computed before the Termux:X11 preferences because the
@@ -663,14 +735,14 @@ class LauncherActivity : AppCompatActivity() {
                 scale =
                     UiScale.resolve(
                         sessionPrefs.uiScale,
-                        targetDensityDpi(dock),
+                        targetDensityDpi(effectiveDock),
                         minOf(winWidth, winHeight),
                     ),
-                docked = dock.docked,
+                docked = effectiveDock.docked,
                 preference = sessionPrefs.displayResolution,
                 tightMemory = memoryTier.tightMemory,
             )
-        val targetDisplay = if (dock.docked) dock.display else dock.builtin
+        val targetDisplay = if (effectiveDock.docked) effectiveDock.display else effectiveDock.builtin
         val sessionRefreshMhz =
             RefreshRate.resolve(
                 stored = sessionPrefs.refreshMode,
@@ -752,7 +824,7 @@ class LauncherActivity : AppCompatActivity() {
             withContext(Dispatchers.IO) {
                 tmpDir.mkdirs()
                 File(tmpDir, ".X11-unix").mkdirs()
-                SessionPrep(tmpDir).prepare(keepXServer = xServerStarted)
+                SessionPrep(tmpDir).prepare(keepXServer = xServerStarted, sharedLive = joining)
             }
         removedStale.forEach {
             android.util.Log.i("Phoshdroid", "launch: removed stale $it")
@@ -777,18 +849,45 @@ class LauncherActivity : AppCompatActivity() {
         val (keyCapture, ui, scaleOutcome) =
             withContext(Dispatchers.IO) {
                 val kc = KeyCapture.enable(this@LauncherActivity)
-                val uiResult =
-                    UiModeFile(rootfsDir).apply(
-                        keyboard = dock.keyboard,
-                        diagonalInches = dock.builtinDiagonalInches,
-                        thresholdInches = sessionPrefs.uiModeThreshold,
-                    )
                 val scaleResult =
                     try {
                         UiScaleFile(rootfsDir).apply(sessionScale)
                     } catch (e: Exception) {
                         null
                     }
+                val uiResult =
+                    UiModeFile(rootfsDir).apply(
+                        keyboard = effectiveDock.keyboard,
+                        diagonalInches = effectiveDock.builtinDiagonalInches,
+                        thresholdInches = sessionPrefs.uiModeThreshold,
+                        requested = WorkspaceRouting.mode(applicationContext, effectiveDock),
+                    )
+                if (BuildConfig.HOME_ENABLED) {
+                    runCatching {
+                        val homePrefs = getSharedPreferences("home", MODE_PRIVATE)
+                        val homeAppearance = HomeAppearance.read(homePrefs.all)
+                        val sync = ThemeSyncFile(rootfsDir)
+                        if (homeAppearance.syncDesktopTheme) {
+                            val lastSynced = homePrefs.getString(HomeActivity.LAST_SYNCED_THEME, null)
+                            val decision = ThemeSyncPolicy.decideOnHomeResume(
+                                syncEnabled = true,
+                                homeSlug = homeAppearance.theme.id,
+                                lastSyncedSlug = lastSynced,
+                                guestCurrentSlug = sync.readGuestCurrentSlug(),
+                                hasPendingHostRequest = sync.hasPendingHostRequest(),
+                            )
+                            if (decision is ThemeSyncDecision.PushToDesktop) {
+                                sync.stageWallpaperIfAbsent(homeAppearance.theme.id, homeAppearance.theme.paper) {
+                                    assets.open(homeAppearance.theme.wallpaper)
+                                }
+                                sync.writeDesired(decision.slug)
+                                homePrefs.edit().putString(HomeActivity.LAST_SYNCED_THEME, decision.slug).apply()
+                            }
+                        } else {
+                            sync.clear()
+                        }
+                    }
+                }
                 Triple(kc, uiResult, scaleResult)
             }
         logLaunch("key-capture ${keyCapture.detail}")
@@ -798,6 +897,7 @@ class LauncherActivity : AppCompatActivity() {
         withContext(Dispatchers.IO) {
             val socketFile = File(prefixDir, "tmp/.X11-unix/X0")
             val wait = X11SocketWaiter.waitUntilConnectable(socketFile)
+            check(wait.connectable) { "The X server did not open its socket" }
             android.util.Log.e(
                 "Phoshdroid",
                 "X11 socket connectable: ${wait.connectable} (exists=${socketFile.exists()}, attempts=${wait.attempts}, ${wait.elapsedMs}ms)",
@@ -848,8 +948,9 @@ class LauncherActivity : AppCompatActivity() {
             val reason = decision.reason.name.lowercase()
             logLaunch("failed $reason")
             runInterruptible(Dispatchers.IO) {
-                if (ProotService.isDesktopRunning()) ProotService.stopAndAwait(applicationContext)
-                GuestRuntimeAccess.rejectUnconfirmed(applicationContext)
+                if (ProotService.isDesktopRunning()) ProotService.stop(applicationContext)
+                ProotService.awaitVacant(SessionKind.DESKTOP)
+                if (!ProotService.hasLiveProcesses()) GuestRuntimeAccess.rejectUnconfirmed(applicationContext)
             }
             // A guest that died during this launch is told by its exit code, like the ended screen.
             when (
@@ -1051,7 +1152,7 @@ class LauncherActivity : AppCompatActivity() {
         if (requireCurrentDesktop) check(!update.isRejected(manifest)) { "The desktop payload failed its previous boot" }
         // The downloaded overlay (docs/omarchy/overlay-ota.md) when it is verified and of a higher generation than this
         // APK, otherwise the APK's own; either way the same GuestOverlay.sync writes it.
-        val synced = OverlayOta.syncGuest(applicationContext, root)
+        val synced = OverlayOta.syncGuest(applicationContext, root, PhoneGuest::remember)
         logLaunch(
             "desktop-update version=${manifest.version} changed=$changed overlay=${synced.changed.size} " +
                 "overlay-source=${synced.origin}",
@@ -1085,16 +1186,8 @@ class LauncherActivity : AppCompatActivity() {
                     File(rootfsDir, "usr/share/X11/xkb"),
                     File(prefixDir, "share/X11/xkb"),
                 )
-            val xkbDir = xkbCandidates.firstOrNull { it.isDirectory }
-            if (xkbDir != null) {
-                Os.setenv("XKB_CONFIG_ROOT", xkbDir.absolutePath, true)
-                android.util.Log.i("Phoshdroid", "XKB_CONFIG_ROOT=${xkbDir.absolutePath}")
-            } else {
-                android.util.Log.e(
-                    "Phoshdroid",
-                    "no XKB config root found: ${xkbCandidates.joinToString { it.absolutePath }}",
-                )
-            }
+            val xkbDir = checkNotNull(xkbCandidates.firstOrNull { it.isDirectory }) { "Missing XKB configuration" }
+            Os.setenv("XKB_CONFIG_ROOT", xkbDir.absolutePath, true)
             // Tell the X server to boot at the real device size so its initial
             // root matches the surface. One prediction feeds XLORIE_WIDTH/HEIGHT,
             // the guest's OMARCHY_OUTPUT_* hint and MainActivity's bottom margin
@@ -1127,12 +1220,12 @@ class LauncherActivity : AppCompatActivity() {
                     android.util.Log.e("Phoshdroid", "X11 server running with Looper")
                     android.os.Looper.loop() // Keep alive for work queue processing
                 } catch (e: Throwable) {
+                    xServerStarted = false
                     android.util.Log.e("Phoshdroid", "X11 server error: ${e.message}", e)
                 }
-            }, "X11Server").start()
-            xServerStarted = true
+            }, "X11Server").also { xServerStarted = true }.start()
         } catch (e: Throwable) {
-            android.util.Log.e("Phoshdroid", "X11 setup failed", e)
+            throw IllegalStateException("X11 setup failed", e)
         }
     }
 
@@ -1262,6 +1355,10 @@ class LauncherActivity : AppCompatActivity() {
         message: String,
         copyable: Boolean = false,
     ) {
+        intent.getStringExtra(WebLinkActivity.TICKET)?.let {
+            WebLinkActivity.inbox.cancel(it)
+            intent.removeExtra(WebLinkActivity.TICKET)
+        }
         statusText.visibility = View.GONE
         progressBar.visibility = View.GONE
         errorText.visibility = View.VISIBLE

@@ -5,9 +5,14 @@ import android.app.NotificationManager
 import androidx.appcompat.app.AppCompatDelegate
 
 class PhoshdroidApp : com.termux.x11.LorieApp() {
+    internal val dockMonitor by lazy { DockMonitor(this) }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        if (BuildConfig.HOME_ENABLED) {
+            DesktopController.restoreSteamInput(getSharedPreferences("home", MODE_PRIVATE))
+        }
         if (resources.getBoolean(R.bool.desktop_mode_enabled)) {
             // Process-wide hook — fires once when the app foregrounds (cold
             // start, recents, notification-tap, fold/unfold) regardless of
@@ -18,7 +23,9 @@ class PhoshdroidApp : com.termux.x11.LorieApp() {
             // Dock edge (r7): a monitor appearing or disappearing writes the guest's
             // UI mode, hides the extra-key bar and re-launches the X activity on the
             // monitor when a session is already running.
-            DockMonitor(this).register()
+            WorkspaceActivity.publish(this)
+            registerActivityLifecycleCallbacks(WorkspaceRouting)
+            dockMonitor.register()
         } else {
             AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         }

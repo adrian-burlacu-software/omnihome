@@ -21,6 +21,10 @@ FLAGS = '''# Omdroid: Chromium through Hyprland with the owned Mesa GBM backend.
 --use-gl=angle
 --use-angle=gl
 --disable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan
+# Wayland advertises WebGPU-on-Vulkan-via-GL interop; without a DRM render node that
+# initializes Vulkan, logs "'--ozone-platform=wayland' is not compatible with Vulkan"
+# and fails WebGPU context creation. GLES skips the Vulkan path.
+--use-webgpu-adapter=opengles
 # Select Wayland software composition before the first page. Android lacks
 # Chromium's DRM render node; a late fallback invalidates live WebGL contexts.
 # ANGLE/OpenGL continues to render WebGL on the GPU, with compositor readback.

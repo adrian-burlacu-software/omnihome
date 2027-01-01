@@ -69,6 +69,27 @@ class GpuModeTest {
     }
 
     @Test
+    fun `a contained game verifies actual access without creating or modifying the node`() {
+        val node = File(dir, "kgsl-3d0")
+        assertEquals(GpuMode.SOFTWARE, GpuModeRule.resolveGame("auto", node))
+        assertFalse(node.exists())
+        node.writeText("unchanged")
+        assertEquals(GpuMode.KGSL, GpuModeRule.resolveGame(null, node))
+        assertEquals("unchanged", node.readText())
+    }
+
+    @Test
+    fun `a failed device open only changes automatic game graphics`() {
+        // A directory passes access checks but cannot be opened read-write.
+        assertTrue(GpuModeRule.isKgslUsable(dir))
+        assertEquals(GpuMode.SOFTWARE, GpuModeRule.resolveGame("auto", dir))
+        assertEquals(GpuMode.SOFTWARE, GpuModeRule.resolveGame("unknown", dir))
+        assertEquals(GpuMode.KGSL, GpuModeRule.resolveGame(" kgsl ", dir))
+        val node = File(dir, "kgsl-3d0").apply { writeText("") }
+        assertEquals(GpuMode.SOFTWARE, GpuModeRule.resolveGame("software", node))
+    }
+
+    @Test
     fun `a missing node is not usable`() {
         assertFalse(GpuModeRule.isKgslUsable(File(dir, "kgsl-3d0")))
     }

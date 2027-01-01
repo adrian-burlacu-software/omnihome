@@ -6,7 +6,13 @@ import type {
   StreamChatRequest,
   ToolDecision,
 } from './types.ts';
-import { SseLineParser, type NormalizedStreamEvent } from './sse.ts';
+import { normalizeSsePayload, SseLineParser, type NormalizedStreamEvent } from './sse.ts';
+
+// Only the Android host inserts this meta element into its private copy of the page.
+// A browser or an older host continues to use the original stream protocol.
+const session = typeof document === 'undefined'
+  ? undefined : document.querySelector<HTMLMetaElement>('meta[name="omdroid-runs-v1"]')?.content;
+export const persistentRuns = Boolean(session);
 
 export class ApiError extends Error {
   status: number;
@@ -32,21 +38,19 @@ async function readJsonSafe(resp: Response): Promise<Record<string, unknown>> {
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(url, {
     ...init,
+    redirect: 'error',
     headers: {
+      ...(session ? { 'X-Omdroid-Session': session } : {}),
       ...(init?.body ? { 'content-type': 'application/json' } : {}),
       ...(init?.headers ?? {}),
     },
   });
+  // A truncated 2xx body is a transport failure, including on the initial start.
+  if (resp.ok) return await resp.json() as T;
   const data = await readJsonSafe(resp);
-  if (!resp.ok) {
-    const msg =
-      typeof data.error === 'string' && data.error
-        ? data.error
-        : `HTTP ${resp.status}`;
-    const detail = typeof data.detail === 'string' ? data.detail : undefined;
-    throw new ApiError(resp.status, msg, detail);
-  }
-  return data as T;
+  const msg = typeof data.error === 'string' && data.error ? data.error : `HTTP ${resp.status}`;
+  const detail = typeof data.detail === 'string' ? data.detail : undefined;
+  throw new ApiError(resp.status, msg, detail);
 }
 
 export function fetchStatus(): Promise<StatusResponse> {
@@ -99,14 +103,21 @@ export function deleteChat(chatId: string): Promise<{ deleted: string }> {
 export function submitAgentDecision(
   id: string,
   decision: ToolDecision,
+  runId?: string,
 ): Promise<{ id: string; decision: ToolDecision; chat_id?: string; status?: string }> {
-  return requestJson('/api/agent/decision', {
+  if (persistentRuns && !runId) throw new Error('This run is no longer active.');
+  return requestJson(persistentRuns ? `/api/v1/runs/${runId}/decision` : '/api/agent/decision', {
     method: 'POST',
     body: JSON.stringify({ id, decision }),
   });
 }
 
 export async function stopAgentRun(opts: { run_id?: string; chat_id?: string }): Promise<void> {
+  if (persistentRuns) {
+    if (!opts.run_id) throw new Error('No active run.');
+    await requestJson(`/api/v1/runs/${opts.run_id}/stop`, { method: 'POST', body: '{}' });
+    return;
+  }
   if (!opts.run_id && !opts.chat_id) return;
   try {
     await fetch('/api/agent/stop', {
@@ -127,7 +138,7 @@ export async function stopAgentRun(opts: { run_id?: string; chat_id?: string }):
  */
 export function warmAgentPrefix(): void {
   try {
-    void fetch('/api/agent/warm', {
+    void requestJson('/api/agent/warm', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({}),
@@ -138,8 +149,71 @@ export function warmAgentPrefix(): void {
 }
 
 export interface StreamTurnCallbacks {
+  onReset?: () => void;
   onHeaders?: (info: { chatId?: string; runId?: string }) => void;
   onEvent: (event: NormalizedStreamEvent) => void;
+}
+
+interface RunPage {
+  run_id: string;
+  chat_id: string;
+  cursor: number;
+  state: string;
+  reset: boolean;
+  events: Array<{ seq: number }>;
+}
+
+// Retry a lost response with the original request ID or cursor. Decisions are
+// deliberately outside this loop. A transport error never submits consent.
+async function retryTransport<T>(signal: AbortSignal, send: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    if (signal.aborted) throw new DOMException('Detached', 'AbortError');
+    try {
+      return await send();
+    } catch (err) {
+      if (signal.aborted || err instanceof ApiError || attempt >= 4) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
+    }
+  }
+}
+
+export async function followRun(
+  payload: StreamChatRequest,
+  signal: AbortSignal,
+  callbacks: StreamTurnCallbacks,
+  resumeId?: string,
+): Promise<void> {
+  if (!payload.chat_id) throw new Error('Select a conversation first.');
+  let runId = resumeId;
+  if (!runId) {
+    const request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+      b.toString(16).padStart(2, '0'),
+    ).join('');
+    const body = JSON.stringify({ ...payload, request_id });
+    const started = await retryTransport(signal, () =>
+      requestJson<{ run_id: string }>('/api/v1/runs', { method: 'POST', body, signal }),
+    );
+    runId = started.run_id;
+  }
+  if (signal.aborted) throw new DOMException('Detached', 'AbortError');
+  callbacks.onHeaders?.({ chatId: payload.chat_id, runId });
+  let cursor = -1;
+  for (;;) {
+    const url: string = `/api/v1/runs/${runId}?after=${cursor}`;
+    const page: RunPage = await retryTransport<RunPage>(signal, () => requestJson<RunPage>(url, { signal }));
+    if (signal.aborted) throw new DOMException('Detached', 'AbortError');
+    if (page.run_id !== runId || page.chat_id !== payload.chat_id) {
+      throw new Error('Unexpected agent response.');
+    }
+    if (page.reset) callbacks.onReset?.();
+    for (const item of page.events) {
+      if (!page.reset && item.seq <= cursor) continue;
+      const event = normalizeSsePayload(item);
+      if (event) callbacks.onEvent(event);
+    }
+    cursor = page.cursor;
+    if (page.state !== 'active') return;
+  }
 }
 
 export async function streamChatTurn(

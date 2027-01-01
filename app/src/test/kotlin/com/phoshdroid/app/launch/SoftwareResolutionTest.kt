@@ -2,6 +2,7 @@ package com.phoshdroid.app.launch
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -167,5 +168,74 @@ class SoftwareResolutionTest {
                 tightMemory = true,
             ),
         )
+    }
+
+    @Test
+    fun `moving between a half-resolution phone and a 1080p monitor recomputes mode, scale and guestScale both ways`() {
+        val phone = DisplayInfo(0, isDefault = true, isPrivate = false, isPresentation = false, width = 1440, height = 3200, densityDpi = 480)
+        val monitor = DisplayInfo(2, isDefault = false, isPrivate = false, isPresentation = true, width = 1920, height = 1080, densityDpi = 160)
+        val undocked = DockState.decide(listOf(phone))
+        val docked = DockState.decide(listOf(phone, monitor))
+
+        for ((gpu, pref, tight) in listOf(
+            Triple(GpuMode.KGSL, SoftwareResolution.PREF_HALF, false),
+            Triple(GpuMode.SOFTWARE, SoftwareResolution.PREF_AUTO, false),
+            Triple(GpuMode.KGSL, SoftwareResolution.PREF_AUTO, true),
+        )) {
+            val onPhone = requireNotNull(
+                SoftwareResolution.forHostedDisplay(undocked, 0, "auto", gpu, pref, tight),
+            )
+            assertTrue(onPhone.session.halfResolution)
+            assertEquals("scaled", onPhone.session.resolutionMode)
+            assertEquals(200, onPhone.session.displayScale)
+            assertEquals(1, onPhone.session.guestScale)
+
+            // Confirmed move to the 1080p monitor switches back to native 100% (1920x1080, not 960x540).
+            val onMonitor = requireNotNull(
+                SoftwareResolution.forHostedDisplay(docked, 2, "auto", gpu, pref, tight),
+            )
+            assertFalse(onMonitor.session.halfResolution)
+            assertEquals("native", onMonitor.session.resolutionMode)
+            assertEquals(100, onMonitor.session.displayScale)
+            assertEquals(1, onMonitor.session.guestScale)
+            assertEquals(1920, onMonitor.display.width)
+
+            // Rejected move (monitor attached, but X remained on display 0) keeps the phone's layout.
+            val rejectedMove = requireNotNull(
+                SoftwareResolution.forHostedDisplay(docked, 0, "auto", gpu, pref, tight),
+            )
+            assertEquals(onPhone.session, rejectedMove.session)
+            assertEquals(1440, rejectedMove.display.width)
+
+            // Undocking returns from monitor native 100% back to phone half-resolution.
+            val backOnPhone = requireNotNull(
+                SoftwareResolution.forHostedDisplay(undocked, 0, "auto", gpu, pref, tight),
+            )
+            assertEquals(onPhone.session, backOnPhone.session)
+        }
+    }
+
+    @Test
+    fun `mirroring display on a 3200x1971 tablet keeps built-in scale 2 instead of shrinking to scale 1`() {
+        val tablet = DisplayInfo(0, isDefault = true, isPrivate = false, isPresentation = false, width = 3200, height = 1971, densityDpi = 320)
+        val mirror = DisplayInfo(2, isDefault = false, isPrivate = false, isPresentation = true, width = 1920, height = 1080, densityDpi = 160, canHostTasks = false)
+        val dockedMirror = DockState.decide(listOf(tablet, mirror))
+
+        assertNull(dockedMirror.launchDisplayId)
+        val hosted = requireNotNull(
+            SoftwareResolution.forHostedDisplay(
+                status = dockedMirror,
+                hostedDisplayId = 0,
+                uiScalePreference = "auto",
+                gpu = GpuMode.KGSL,
+                resolutionPreference = SoftwareResolution.PREF_AUTO,
+                tightMemory = false,
+            ),
+        )
+        assertFalse(hosted.status.docked)
+        assertEquals(tablet, hosted.display)
+        assertEquals("native", hosted.session.resolutionMode)
+        assertEquals(100, hosted.session.displayScale)
+        assertEquals(2, hosted.session.guestScale)
     }
 }

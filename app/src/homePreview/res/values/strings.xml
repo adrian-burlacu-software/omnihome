@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Omdroid Home</string>
+    <string name="share_root_title">Omdroid Home</string>
+    <string name="share_root_summary">Linux home in Omdroid Home</string>
+    <string name="key_capture_label">Omdroid Home keyboard capture</string>
+    <string name="home_badges_label">Omdroid Home notification dots</string>
+</resources>

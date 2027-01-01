@@ -14,6 +14,12 @@
 export PATH="$HOME/Android/Sdk/platform-tools:$PATH"
 T=${TABLET_SERIAL:?set TABLET_SERIAL to the adb serial of the test device}
 HERE=$(cd "$(dirname "$0")" && pwd)
+for f in gx.sh hc.sh hyprsock.py; do
+    if [ ! -f "$HERE/$f" ]; then
+        echo "sx.sh: missing $HERE/$f (keep the whole docs/omarchy/tools directory together)" >&2
+        exit 1
+    fi
+done
 W=${2:-20}
 TMP=$(mktemp -d)
 printf '%s\n' "$1" > "$TMP/sx-cmd.sh"

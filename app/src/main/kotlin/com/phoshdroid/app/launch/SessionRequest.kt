@@ -13,6 +13,9 @@ enum class SessionAction {
 
     /** Suspend and Lock: hand the screen back to Android; the session keeps running. */
     HOME,
+
+    /** Show the workspace chooser without stopping any workload. */
+    WORKSPACE,
 }
 
 /**
@@ -42,6 +45,7 @@ object SessionRequest {
                 "restart" -> SessionAction.RESTART
                 "shutdown" -> SessionAction.SHUTDOWN
                 "home" -> SessionAction.HOME
+                "workspace" -> SessionAction.WORKSPACE
                 else -> return null
             }
         val stamp = parts.getOrNull(1)?.toLongOrNull() ?: return null

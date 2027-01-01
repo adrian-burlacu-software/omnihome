@@ -36,12 +36,24 @@ object GuestRuntimeAccess {
         imageOverlays.all { it.versionCode in applied }
     }.getOrDefault(false)
 
+    private fun guestParent(context: Context) = File(context.filesDir, "usr/var/lib/proot-distro/installed-rootfs")
+
+    /** Speculative reads must not run state() recovery, create directories, or
+     * arm the migration boot gate. No selection or readiness result is retained. */
+    internal fun warmInstalledFiles(context: Context, keepReading: () -> Boolean): Int? {
+        if (accessGate.mutating || !File(context.filesDir, "usr/.extraction_complete").isFile) return null
+        val roots = GuestRootUpdate(guestParent(context), ProotService.DISTRO_NAME)
+        val requirement = context.assets.open(GuestRuntimeCompatibility.MANIFEST_ASSET)
+            .use(GuestRuntimeCompatibility.Requirement::read)
+        return HomePrewarm.read(roots, requirement, ::imageOverlaysReady) { !accessGate.mutating && keepReading() }
+    }
+
     /** Providers may initialize before Application.onCreate; do not rely on activity setup. */
     @Synchronized
     private fun state(context: Context): Selection {
         selection?.let { return it }
         val app = context.applicationContext
-        val parent = File(app.filesDir, "usr/var/lib/proot-distro/installed-rootfs")
+        val parent = guestParent(app)
         check(parent.isDirectory || parent.mkdirs()) { "Cannot create guest root parent" }
         val roots = GuestRootUpdate(parent, ProotService.DISTRO_NAME)
         // A reset can require deleting gigabytes. The launcher resumes that on
@@ -229,13 +241,20 @@ object GuestRuntimeAccess {
 
     /** Invoked only by the explicit factory-reset confirmation. */
     fun reset(context: Context) {
-        accessGate.beginMutation()
+        val preparation = com.phoshdroid.app.proot.WorkspaceResources.preparation
+        check(preparation.tryLock()) { "Wait for the workspace to finish starting" }
         try {
-            ProotService.stopAndAwait(context)
-            state(context).roots.reset()
-            retryRequested = false
+            check(!ProotService.phoneRunning()) { "Close Linux apps, Agent and Terminal before resetting the shared Linux home" }
+            accessGate.beginMutation()
+            try {
+                ProotService.stopAndAwait(context)
+                state(context).roots.reset()
+                retryRequested = false
+            } finally {
+                accessGate.endMutation()
+            }
         } finally {
-            accessGate.endMutation()
+            preparation.unlock()
         }
     }
 

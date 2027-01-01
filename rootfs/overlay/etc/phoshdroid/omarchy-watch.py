@@ -118,6 +118,9 @@ MONITOR_CONFIG = os.path.join(HOME, ".config", "hypr", "monitors.lua")
 SCALE_FOLLOW = os.environ.get("OMDROID_SCALE_FOLLOW", "1") != "0"
 UI_SCRIPT = os.environ.get("OMDROID_WATCH_UI_SCRIPT", "/etc/phoshdroid/omdroid-ui.sh")
 INDEX_SCRIPT = os.environ.get("OMDROID_WATCH_INDEX_SCRIPT", "/etc/phoshdroid/omarchy-plugin-index.sh")
+THEME_FILE = os.environ.get("OMDROID_WATCH_THEME_FILE", os.path.join(HOME, ".config", "omdroid", "theme"))
+THEME_APPLIED = os.environ.get("OMDROID_WATCH_THEME_APPLIED", os.path.join(HOME, ".local", "state", "omdroid", "theme-synced"))
+THEME_SYNC_SCRIPT = os.environ.get("OMDROID_WATCH_THEME_SCRIPT", "/etc/phoshdroid/complete/omdroid-theme-sync.sh")
 # The mobile UI's bottom layer (omamobile.launcher): the dock on an empty
 # workspace, the home strip under an app. Both are Variants over
 # Quickshell.screens and neither is the shell's bar or background, so this
@@ -554,6 +557,93 @@ def evaluate(root=None, hypr_data=None):
         "bg_ok": bg_ok,
         "bar_ok": bar_ok,
     }
+
+
+def open_games(sig):
+    """One empty trigger per launch. Never interpret file contents as a command."""
+    path = os.path.join(RUNTIME, "open-games")
+    if not os.path.exists(path):
+        return
+    try:
+        os.unlink(path)
+    except OSError:
+        return
+    reply = socket_eval('hl.exec_cmd("python3 /etc/phoshdroid/complete/games.py")', sig)
+    log("games launcher requested: %s" % reply)
+
+
+HOME_ENABLED = os.environ.get("OMDROID_HOME") == "1"
+HOME_HELPER = "python3 /etc/phoshdroid/complete/home-app.py"
+_games_check = 0.0
+_steam_check = 0.0
+_control_check = 0.0
+_home_check = 0.0
+_home_refresh = 0.0
+_home_stamp = None
+
+
+def home_tick(sig, now, ready=True):
+    """Run the helper through Hyprland, which owns the actual display and bus."""
+    global _home_check, _home_refresh, _home_stamp, _games_check, _steam_check, _control_check
+    # Consume an empty wakeup. Only the helper receives the address, through
+    # the desktop socket after handover. No URL or caller data enters Lua.
+    trigger = os.path.join(RUNTIME, "open-web-link")
+    if os.path.lexists(trigger):
+        try:
+            os.unlink(trigger)
+        except OSError:
+            pass
+        else:
+            socket_eval('hl.exec_cmd("python3 /etc/phoshdroid/complete/web-links.py --receive")', sig)
+    request = os.path.join(RUNTIME, "open-home-app")
+    if os.path.lexists(request):
+        # Claim before dispatch, so the next tap cannot change this selection.
+        # Neither file contents nor desktop IDs enter the shell or Lua.
+        token = os.urandom(12).hex()
+        try:
+            os.replace(request, os.path.join(RUNTIME, ".home-app-" + token))
+        except OSError as exc:
+            log("home app request failed: %s" % exc)
+        else:
+            reply = socket_eval('hl.exec_cmd("%s --consume %s")' % (HOME_HELPER, token), sig)
+            log("home app requested: %s" % reply)
+    if now >= _control_check:
+        _control_check = now + 1.0
+        if os.path.isfile(os.path.join(RUNTIME, "steam-control")):
+            _control_check = now + 2.0
+            socket_eval('hl.exec_cmd("python3 /etc/phoshdroid/complete/steam_control.py")', sig)
+    # Android only requests snapshots while browsing. The worker reads the
+    # profile and appinfo off the compositor polling path, once per request.
+    if now >= _steam_check:
+        _steam_check = now + 1.0
+        if os.path.isfile(os.path.join(RUNTIME, "refresh-steam-shelf")):
+            _steam_check = now + 5.0
+            socket_eval('hl.exec_cmd("python3 /etc/phoshdroid/complete/steam_sync.py")', sig)
+    # Refresh from the Android library even for in-place manifest updates.
+    # Rate-limit retries if the guest helper is slow or unavailable.
+    refresh = (now >= _games_check and os.path.isfile(os.path.join(RUNTIME, "refresh-home-games")))
+    if not ready or (now < _home_check and not refresh):
+        return
+    if refresh:
+        _games_check = now + 10.0
+    _home_check = now + 15.0
+    dirs = [os.environ.get("XDG_DATA_HOME", os.path.join(HOME, ".local/share"))]
+    dirs.extend(os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":"))
+    stamp = []
+    folders = [os.path.join(base, "applications") for base in dirs]
+    folders.extend(os.path.join(HOME, folder, "steamapps")
+                   for folder in (".local/share/Steam", ".steam/steam", ".steam/debian-installation"))
+    for folder in folders:
+        try:
+            stamp.append(os.stat(folder).st_mtime_ns)
+        except OSError:
+            stamp.append(None)
+    if (refresh or stamp != _home_stamp or now >= _home_refresh
+            or not os.path.isfile(os.path.join(RUNTIME, "home-apps.json"))):
+        reply = socket_eval('hl.exec_cmd("%s --publish")' % HOME_HELPER, sig)
+        log("home catalog requested: %s" % reply)
+        _home_stamp = stamp
+        _home_refresh = now + 600.0  # in-place edits do not change the directory mtime
 
 
 def write_marker(st):
@@ -999,6 +1089,77 @@ def mark_exhausted(st):
     EXHAUSTED[:] = [tuple(st.get("mon") or ())]
 
 
+_LAST_THEME_STAT = [None]
+
+
+def inner_wayland_display():
+    """Return Hyprland's newest inner Wayland socket (wayland-N), never cage's wayland-omarchy."""
+    candidates = []
+    try:
+        for name in os.listdir(RUNTIME):
+            if not name.startswith("wayland-") or name.endswith(".lock"):
+                continue
+            suffix = name[len("wayland-"):]
+            if not suffix.isdigit():
+                continue
+            path = os.path.join(RUNTIME, name)
+            try:
+                candidates.append((os.path.getmtime(path), name))
+            except OSError:
+                continue
+    except OSError:
+        return None
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[-1][1]
+
+
+def sync_theme_if_needed(sig=None):
+    """Apply a live Home -> Desktop theme request when ~/.config/omdroid/theme changes."""
+    try:
+        st = os.stat(THEME_FILE)
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        _LAST_THEME_STAT[0] = None
+        return False
+    if stamp == _LAST_THEME_STAT[0]:
+        return False
+    _LAST_THEME_STAT[0] = stamp
+    try:
+        with open(THEME_FILE, "r") as fh:
+            req = fh.readline().strip()
+    except OSError:
+        return False
+    if not req:
+        return False
+    try:
+        with open(THEME_APPLIED, "r") as fh:
+            if fh.readline().strip() == req:
+                return False
+    except OSError:
+        pass
+    if not os.path.exists(THEME_SYNC_SCRIPT):
+        return False
+    env = dict(os.environ)
+    env.setdefault("OMARCHY_PATH", OMARCHY)
+    if sig:
+        env["HYPRLAND_INSTANCE_SIGNATURE"] = sig
+    inner_wl = inner_wayland_display()
+    if inner_wl:
+        env["WAYLAND_DISPLAY"] = inner_wl
+    elif env.get("WAYLAND_DISPLAY") == "wayland-omarchy":
+        env.pop("WAYLAND_DISPLAY", None)
+    try:
+        r = subprocess.run(["bash", THEME_SYNC_SCRIPT, "--live"],
+                           capture_output=True, text=True, timeout=30, env=env)
+        log("theme sync (%s): rc=%d" % (req.split()[0], r.returncode))
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log("theme sync failed: %s" % e)
+        return False
+
+
 def main():
     last_ui = ui_mode()
     log("start pid=%d runtime=%s act=%s ui=%s heartbeat=%.1fs legacy=%s hot_poll=%.0fms xevents=%s" %
@@ -1053,6 +1214,15 @@ def main():
             hypr_data = (hypr("monitors", sig) if sig else None,
                          hypr("layers", sig) if sig else None)
             last_query = now
+        # After the 25 s fallback the host can post an explicit tap even if the
+        # shell layers never fit. A live monitor can already display the app.
+        if sig and (ready or (HOME_ENABLED and hypr_data[0])):
+            open_games(sig)
+            if HOME_ENABLED:
+                home_tick(sig, now, ready)
+        if ready and ACT and sig:
+            if sync_theme_if_needed(sig):
+                hot_until = time.monotonic() + HOT_S
         # The host writes the mode file (and the user may pin one); the switch
         # itself stays in here, where omdroid-ui.sh, the plugin index and the
         # shell live (contract section 8). Checked before the readiness gate so a

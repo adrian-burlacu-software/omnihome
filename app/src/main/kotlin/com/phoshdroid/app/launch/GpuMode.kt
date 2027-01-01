@@ -1,6 +1,9 @@
 package com.phoshdroid.app.launch
 
 import java.io.File
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 
 /**
  * Which GPU path the guest session uses (contract section 9).
@@ -56,6 +59,24 @@ object GpuModeRule {
             SOFTWARE -> GpuMode.SOFTWARE
             else -> if (kgslUsable) GpuMode.KGSL else GpuMode.SOFTWARE
         }
+
+    /**
+     * IO thread only. A contained game skips Desktop's startup retry. Some
+     * kernels allow access(2) but reject the driver's open(2), so check both
+     * before selecting KGSL automatically. Never create or write a device.
+     * This checks access only, not the driver's EGL or Vulkan capabilities.
+     */
+    internal fun resolveGame(preference: String?, device: File = File(KGSL_DEVICE)): GpuMode {
+        if (normalise(preference) != AUTO) return resolve(preference, kgslUsable = false)
+        if (!isKgslUsable(device)) return GpuMode.SOFTWARE
+        return try {
+            FileChannel.open(device.toPath(), StandardOpenOption.READ, StandardOpenOption.WRITE).use { GpuMode.KGSL }
+        } catch (_: IOException) {
+            GpuMode.SOFTWARE
+        } catch (_: SecurityException) {
+            GpuMode.SOFTWARE
+        }
+    }
 
     /** `auto` or `setting`: who made the choice, so the guest knows whether it may change it. */
     fun source(preference: String?): String =

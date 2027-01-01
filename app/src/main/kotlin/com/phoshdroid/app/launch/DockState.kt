@@ -21,6 +21,8 @@ data class DisplayInfo(
     val xdpi: Float = 0f,
     val ydpi: Float = 0f,
     val refreshHz: Float = 0f,
+    val isInternal: Boolean = false,
+    val canHostTasks: Boolean = true,
 )
 
 /** The input devices Android reports, for the dock log line and the UI mode rule. */
@@ -185,6 +187,7 @@ object DockState {
                 .filter { !it.isDefault }
                 .sortedWith(
                     compareByDescending<DisplayInfo> { it.isPresentation }
+                        .thenByDescending { !it.isPrivate && it.canHostTasks }
                         .thenByDescending { !it.isPrivate }
                         .thenBy { it.id },
                 ).firstOrNull()
@@ -205,7 +208,7 @@ object DockState {
             docked = true,
             displayId = external.id,
             display = external,
-            launchDisplayId = if (external.isPrivate) null else external.id,
+            launchDisplayId = if (external.isPrivate || !external.canHostTasks) null else external.id,
             keyboard = inputs.keyboard,
             mouse = inputs.mouse,
             deskMode = deskMode,
@@ -220,10 +223,15 @@ object DockState {
      */
     fun logLine(status: DockStatus): String {
         val display = status.display ?: return "dock: undocked"
-        val private = if (display.isPrivate) " private" else ""
+        val access =
+            when {
+                display.isPrivate -> " private"
+                !display.canHostTasks -> " mirror"
+                else -> ""
+            }
         val kbd = if (status.keyboard) 1 else 0
         val mouse = if (status.mouse) 1 else 0
         return "dock: docked display=${display.id} ${display.width}x${display.height}" +
-            "@${display.densityDpi}$private kbd=$kbd mouse=$mouse"
+            "@${display.densityDpi}$access kbd=$kbd mouse=$mouse"
     }
 }

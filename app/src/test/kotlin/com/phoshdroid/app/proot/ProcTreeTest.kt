@@ -22,6 +22,20 @@ class ProcTreeTest {
     }
 
     @Test
+    fun `orphaned same-uid processes are those parented to init`() {
+        fun process(pid: Int, ppid: Int, uid: Int) {
+            File(proc, "$pid").mkdir()
+            File(proc, "$pid/stat").writeText("$pid (chromium) S $ppid 1 1 0 -1")
+            File(proc, "$pid/status").writeText("Uid:\t$uid\t$uid\t$uid\t$uid\n")
+        }
+        process(101, 1, 10227) // orphaned zygote of our app
+        process(102, 500, 10227) // still parented to its tracer
+        process(201, 1, 9999) // orphaned, but another app
+        File(proc, "999").mkdir() // exited before its status could be read
+        assertEquals(listOf(101), ProcTree.orphaned(10227, proc))
+    }
+
+    @Test
     fun `the parent pid is read after the last parenthesis`() {
         assertEquals(1234, ProcTree.parsePpid("5678 (libproot.so) S 1234 5678 5678 0 -1"))
         assertEquals(1234, ProcTree.parsePpid("5678 (a) b) c (d) S 1234 5678 5678 0 -1"))

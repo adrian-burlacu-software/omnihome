@@ -2,9 +2,13 @@ package com.phoshdroid.app.launch
 
 import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
+import android.os.Build
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
@@ -25,17 +29,55 @@ import android.view.Display
  * alphabetic keyboard for `keyboard`, `SOURCE_MOUSE` or `SOURCE_TOUCHPAD` for
  * `mouse`. A tablet keyboard case is reported as a built-in device rather than
  * external, while gpio-keys/pmic_pwrkey are non-alphabetic and the on-screen
- * IME is virtual, so those stay excluded without consulting `isExternal`.
+ * IME is virtual. Only a foldable requires external hardware for docking.
  */
 object DockStatusReader {
     private const val TAG = "Phoshdroid"
 
-    fun read(context: Context): DockStatus =
-        DockState.decide(
-            displays = readDisplays(context),
+    // Cache the physical device capability, never the current posture or panel.
+    // No sensor listener or permission is needed to check for a static hinge.
+    @Volatile private var foldableHardware: Boolean? = null
+
+    internal fun foldable(context: Context): Boolean {
+        foldableHardware?.let { return it }
+        val app = context.applicationContext
+        val pc = runCatching { app.packageManager.hasSystemFeature(PackageManager.FEATURE_PC) }.getOrDefault(false)
+        val hasHinge = !pc && (
+            runCatching { app.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE) }
+                .getOrDefault(false) ||
+                runCatching {
+                    app.getSystemService(SensorManager::class.java)?.getSensorList(Sensor.TYPE_HINGE_ANGLE)
+                        ?.isNotEmpty() == true
+                }.getOrDefault(false)
+            )
+        return WorkspacePolicy.fold(Build.MODEL, hasHinge, pc).also { foldableHardware = it }
+    }
+
+    private fun canHostActivities(context: Context, displayId: Int): Boolean =
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS) &&
+            runCatching {
+                checkNotNull(context.getSystemService(android.app.ActivityManager::class.java))
+                    .isActivityStartAllowedOnDisplay(
+                        context,
+                        displayId,
+                        android.content.Intent(context, com.termux.x11.MainActivity::class.java),
+                    )
+            }.getOrDefault(false)
+
+    fun read(context: Context): DockStatus {
+        val allDisplays = readDisplays(context)
+        return DockState.decide(
+            displays = if (!com.phoshdroid.app.WorkspaceRouting.phone(context)) {
+                allDisplays
+            } else {
+                WorkspacePolicy.screens(allDisplays) { id ->
+                    allDisplays.firstOrNull { it.id == id }?.canHostTasks ?: canHostActivities(context, id)
+                }
+            },
             inputs = readInputs(context),
             deskMode = deskMode(context),
         )
+    }
 
     fun readDisplays(context: Context): List<DisplayInfo> {
         val manager =
@@ -75,6 +117,10 @@ object DockStatusReader {
                     xdpi = real.xdpi,
                     ydpi = real.ydpi,
                     refreshHz = display.refreshRate,
+                    // One UI also advertises the other built-in Fold panel for presentation.
+                    isInternal = Build.VERSION.SDK_INT >= 36 &&
+                        Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1 && display.isInternal,
+                    canHostTasks = display.displayId == Display.DEFAULT_DISPLAY || canHostActivities(context, display.displayId),
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "dock: skipped display ${display.displayId}: ${e.message}")
@@ -85,6 +131,7 @@ object DockStatusReader {
 
     fun readInputs(context: Context): InputPresence {
         val devices = mutableListOf<InputDeviceInfo>()
+        val fold = foldable(context)
         try {
             val manager = context.getSystemService(InputManager::class.java) ?: return InputPresence()
             for (id in manager.inputDeviceIds) {
@@ -94,6 +141,7 @@ object DockStatusReader {
                     } catch (e: Exception) {
                         null
                     } ?: continue
+                if (!WorkspacePolicy.dockInput(fold, device.isVirtual, device.isExternal)) continue
                 devices +=
                     InputDeviceInfo(
                         isVirtual = device.isVirtual,

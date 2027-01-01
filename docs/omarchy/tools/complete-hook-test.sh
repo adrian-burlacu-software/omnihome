@@ -71,6 +71,9 @@ rm -f "$BIN/omarchy-pkg-add-curated"
 
 # --- default run
 hook OMDROID_X=1
+apps=$HOME/.local/share/applications
+check "workspace: desktop links reach both clients" "[ -f $apps/omdroid-phone-terminal.desktop ] && [ -f $apps/omdroid-follow-agent.desktop ]"
+check "workspace: phone terminal is not advertised as xdg TerminalEmulator" "! grep -q 'TerminalEmulator' $apps/omdroid-phone-terminal.desktop"
 for n in lock logout reboot shutdown; do
     check "default: omarchy-system-$n is our wrapper" "[ \"\$(readlink $BIN/omarchy-system-$n)\" = $D/bin/omarchy-system-$n ]"
 done
@@ -134,6 +137,11 @@ check "MENU=0: the block is removed and the file is as it was" "! grep -q 'omdro
 hook OMDROID_X=1
 hook OMDROID_COMPLETE=0
 check "COMPLETE=0: everything is undone" "[ ! -e $FLAG ] && [ ! -e $BIN/systemctl ] && ! grep -q 'omdroid:begin' $EXTF && [ \"\$(readlink $BIN/omarchy-system-reboot)\" = $T/omarchy-bin/omarchy-system-reboot ]"
+check "workspace: opt-out removes only managed shortcuts" "[ ! -L $apps/omdroid-phone-terminal.desktop ] && [ ! -L $apps/omdroid-follow-agent.desktop ]"
+printf 'personal\n' > "$apps/omdroid-phone-terminal.desktop"
+hook OMDROID_X=1
+hook OMDROID_COMPLETE=0
+check "workspace: preserve a personal shortcut" "grep -qx personal $apps/omdroid-phone-terminal.desktop"
 check "COMPLETE=0: agent launcher is removed" "[ ! -L $BIN/omdroid-codex ]"
 check "COMPLETE=0: terminal-query stub link is removed" "[ ! -e $BIN/omarchy-default-terminal ] && [ ! -L $BIN/omarchy-default-terminal ]"
 
@@ -157,13 +165,15 @@ host_loop &
 HOST=$!
 bash "$D/bin/omdroid-session" home; rc=$?
 check "home: a host that takes the request gets 'home <epoch>' and the script exits 0" "[ $rc = 0 ] && grep -qE '^home [0-9]+\$' $T/seen"
+bash "$D/bin/omdroid-session" workspace
+check "workspace opens the chooser without ending the session" "grep -q '^workspace ' $T/seen && [ ! -s $T/hyprctl.calls ] && [ ! -s $T/pkill.calls ]"
 bash "$D/bin/omdroid-session" lock
 check "lock is mapped to home" "[ \$(grep -c '^home ' $T/seen) = 2 ]"
 bash "$D/bin/omdroid-session" stop; bash "$D/bin/omdroid-session" restart; bash "$D/bin/omdroid-session" shutdown
 check "stop, restart and shutdown are written as such" "grep -q '^stop ' $T/seen && grep -q '^restart ' $T/seen && grep -q '^shutdown ' $T/seen"
 check "stop, restart and shutdown end the session through Hyprland's exit dispatcher (3 calls)" "[ \$(grep -c -F 'dispatch hl.dsp.exit()' $T/hyprctl.calls) = 3 ]"
-check "... and tell the root broker to end each time, never signal Hyprland while the dispatcher works" "[ \$(grep -c -F '[o]mdroid-rootd' $T/pkill.calls) = 3 ] && ! grep -q -- '-x Hyprland' $T/pkill.calls"
-check "home and lock never touch Hyprland or the broker" "[ \$(grep -c . $T/hyprctl.calls) = 3 ] && [ \$(grep -c . $T/pkill.calls) = 3 ]"
+check "the shared broker and Hyprland receive no signal when the dispatcher works" "[ ! -s $T/pkill.calls ]"
+check "home and lock never touch Hyprland or the broker" "[ \$(grep -c . $T/hyprctl.calls) = 3 ] && [ ! -s $T/pkill.calls ]"
 HYPRCTL_RC=1 bash "$D/bin/omdroid-session" stop
 check "when the exit dispatcher fails the guest falls back to SIGTERM on Hyprland" "grep -q -- '-TERM -x Hyprland' $T/pkill.calls"
 OMDROID_SESSION_END=term bash "$D/bin/omdroid-session" stop
@@ -233,7 +243,7 @@ unset XDG_CONFIG_HOME
 CF=$HOME/.config/chromium-flags.conf
 printf '%s\n' '--ozone-platform=x11' > "$CF"
 python3 "$D/omdroid-chromium-flags.py" apply > /dev/null 2>&1
-check "chromium flags: the proot sandbox flags are written" "grep -qx -- '--no-sandbox' $CF && grep -qx -- '--disable-dev-shm-usage' $CF && grep -qx -- '--password-store=basic' $CF"
+check "chromium flags: the proot sandbox flags are written" "grep -qx -- '--no-sandbox' $CF && grep -qx -- '--disable-dev-shm-usage' $CF && grep -qx -- '--password-store=basic' $CF && grep -qx -- '--use-webgpu-adapter=opengles' $CF"
 check "chromium flags: the image's own lines survive" "grep -qx -- '--ozone-platform=x11' $CF"
 python3 "$D/omdroid-chromium-flags.py" apply > /dev/null 2>&1
 check "chromium flags: a second apply adds nothing" "[ \$(grep -c -- '--no-sandbox' $CF) = 1 ]"
