@@ -115,16 +115,19 @@ class SteamWindowTest {
         val dir = File(temp, "runtime").apply { mkdir() }
         val status = File(dir, "steam-contained")
         val witcher = SteamWindow.key("292030")
+        val otherSteam = SteamWindow.key("2523770")
         for (phase in SteamWindow.Phase.entries) {
             status.writeText(phase.wire)
-            assertEquals(phase, SteamWindow.read(dir, witcher))
-            assertEquals(phase.wire in listOf("running", "prompt"), phase.reveal)
-            for (other in listOf("steam:42", "steam:2920300", SteamWindow.POWDER)) {
-                assertEquals(phase.takeUnless { it.wire.startsWith("ge-") }, SteamWindow.read(dir, other))
-                assertNull(SteamWindow.GePrompt.forPhase(dir, other, phase))
+            for (steamId in listOf(witcher, otherSteam, "steam:42")) {
+                assertEquals(phase, SteamWindow.read(dir, steamId))
+                assertEquals(phase.wire in listOf("ge-select", "ge-install"),
+                    SteamWindow.GePrompt.forPhase(dir, steamId, phase) != null)
             }
-            assertEquals(phase.wire in listOf("ge-select", "ge-install"),
-                SteamWindow.GePrompt.forPhase(dir, witcher, phase) != null)
+            assertEquals(phase.wire in listOf("running", "prompt"), phase.reveal)
+            for (nonSteam in listOf(SteamWindow.POWDER, "omacalc.desktop", "steam:0")) {
+                assertEquals(phase.takeUnless { it.wire.startsWith("ge-") }, SteamWindow.read(dir, nonSteam))
+                assertNull(SteamWindow.GePrompt.forPhase(dir, nonSteam, phase))
+            }
         }
         for (bad in listOf("", "running\n", "unknown", "waiting".repeat(20))) {
             status.writeText(bad)
@@ -145,21 +148,23 @@ class SteamWindowTest {
     }
 
     @Test fun `both GE prompts allow exactly one empty reply in this launch`(@TempDir temp: File) {
-        for (phase in listOf(SteamWindow.Phase.GE_SELECT, SteamWindow.Phase.GE_INSTALL)) {
-            for (accept in listOf(true, false)) {
-                val dir = File(temp, "${phase.wire}-$accept").apply { mkdir() }
-                File(dir, "steam-contained").writeText(phase.wire)
-                val prompt = checkNotNull(SteamWindow.GePrompt.forPhase(dir, SteamWindow.key("292030"), phase))
-                val marker = if (accept) "steam-${phase.wire}" else "steam-ge-skip"
-                assertTrue(prompt.answer(accept))
-                assertEquals(setOf("steam-contained", marker), dir.list()!!.toSet())
-                val reply = File(dir, marker)
-                assertTrue(reply.isFile)
-                assertEquals(0L, reply.length())
-                assertTrue(reply.delete())
-                // The guest consumed the marker. A stale Activity still cannot send a second choice.
-                assertFalse(prompt.answer(!accept))
-                assertEquals(listOf("steam-contained"), dir.list()!!.toList())
+        for (gameId in listOf(SteamWindow.key("292030"), SteamWindow.key("2523770"))) {
+            for (phase in listOf(SteamWindow.Phase.GE_SELECT, SteamWindow.Phase.GE_INSTALL)) {
+                for (accept in listOf(true, false)) {
+                    val dir = File(temp, "${gameId.removePrefix("steam:")}-${phase.wire}-$accept").apply { mkdir() }
+                    File(dir, "steam-contained").writeText(phase.wire)
+                    val prompt = checkNotNull(SteamWindow.GePrompt.forPhase(dir, gameId, phase))
+                    val marker = if (accept) "steam-${phase.wire}" else "steam-ge-skip"
+                    assertTrue(prompt.answer(accept))
+                    assertEquals(setOf("steam-contained", marker), dir.list()!!.toSet())
+                    val reply = File(dir, marker)
+                    assertTrue(reply.isFile)
+                    assertEquals(0L, reply.length())
+                    assertTrue(reply.delete())
+                    // The guest consumed the marker. A stale Activity still cannot send a second choice.
+                    assertFalse(prompt.answer(!accept))
+                    assertEquals(listOf("steam-contained"), dir.list()!!.toList())
+                }
             }
         }
     }

@@ -221,12 +221,14 @@ both. The companion contains no Linux assets and pairs with both
 The outputs are `app/build/outputs/apk/omdroid/debug/app-omdroid-debug.apk`
 and `games/build/outputs/apk/debug/games-debug.apk`.
 
-### The Witcher 3 setup after an install or update
+### Automatic Windows setup after an install or update
 
 With **Graphics → Show Windows settings → Windows launch → Automatic**, choose **Play** from
-Home. For the reviewed game build on Adreno graphics, Home checks for
+Home. For installed Windows Steam games on Adreno graphics, Home checks for
 Omdroid GE-Proton and the game's Steam compatibility setting before it
-starts the client. This also works on an existing guest after an APK upgrade.
+starts the client (native Linux builds and games already covered by a global
+or explicit per-game tool are left alone). This also works on an existing
+guest after an APK upgrade.
 
 - **Select GE-Proton and play** reuses the installed tool. An older,
   unmodified Home launcher is refreshed from the APK.
@@ -252,10 +254,10 @@ Steam app ID. These settings leave the native Linux path and Desktop unchanged.
 
 | Choice | Effect on the next Play |
 | --- | --- |
-| Automatic | Use the game-specific fix when every check matches. Otherwise keep the standard command. |
+| Automatic | Enable the portable file reader, Wayland driver and VKD3D shader cache on Adreno (plus the reviewed Witcher 3 DX12 launch profile when it matches). |
 | Standard | Skip the additional Home profile. Existing Steam options still run. |
-| Portable file reader | Ask Wine to copy private PE sections on Android storage. Try this for startup failures. |
-| Portable file reader + Wayland | Also request Wine's Wayland driver. Try this if the game has display problems. |
+| Portable file reader | Ask Wine to copy private PE sections on Android storage without forcing Wayland (X11 fallback). |
+| Portable file reader + Wayland | Explicitly request the portable reader and Wine's Wayland driver. |
 
 The first automatic profile is Steam app 292030, The Witcher 3 build
 26940956 in the default library. Only the default REDprelauncher command
@@ -351,9 +353,9 @@ tools, custom launchers and native Linux games can have different input paths.
 The standalone Steam Client supports menu navigation while the Android
 Desktop is focused. For Windows game input, launch the game from Home.
 The Powder Toy keeps its keyboard layouts. Leaving a game or disconnecting
-the controller releases held controls. When Steam first reserves an output,
-hold a direction briefly. A tap shorter than the 60 ms wait for Steam's
-first mapping can end before direct input begins.
+the controller releases held controls and drops any pending tap. When Steam
+first reserves an output, Wine waits up to 60 ms for a mapped frame and
+replays a short first tap cleanly if Steam stays silent.
 
 ### Keyboard and mouse layouts
 

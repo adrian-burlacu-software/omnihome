@@ -10,6 +10,7 @@
 // A B X Y, Back Guide Start, stick clicks, shoulders, up down left right.
 #define PAD_SDL_BUTTONS { 0x1000, 0x2000, 0x4000, 0x8000, 0x20, 0x400, 0x10, 0x40, 0x80, 0x100, 0x200, 1, 2, 4, 8 }
 enum pad_output { PAD_DIRECT = 0, PAD_MAPPED = 1, PAD_WAITING = 2 };
+enum pad_input_state { PAD_INPUT_ACTIVE = 0, PAD_INPUT_RESET = 1 };
 enum pad_marker { STEAM_READY, WINE_READY, STEAM_INPUT, WINE_INPUT, WINE_MAPPED };
 void pad_mark(enum pad_marker marker);
 struct pad_state {

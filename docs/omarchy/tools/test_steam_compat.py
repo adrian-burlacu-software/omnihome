@@ -145,29 +145,67 @@ class SteamCompatibility(unittest.TestCase):
             self.assertEqual(game.launch_progress(self.runtime), "option")
 
     def test_other_versions_files_and_custom_launches_are_not_rewritten(self):
-        for args in ([], ["run", self.args[1]], ["getcompatpath", self.args[1]], self.args + ["-custom"],
-                     ["waitforexitandrun", str(self.exe)], ["waitforexitandrun", "REDprelauncher.exe"]):
+        for args in ([], ["run", self.args[1]], ["getcompatpath", self.args[1]]):
             self.unchanged(args)
-        for change in (dict(SteamAppId="123"), dict(SteamGameId="123"), dict(OMDROID_GAME_WINDOW=""),
+        # Non-matching Witcher commands/builds in Automatic mode still never rewrite
+        # args, cwd, nsiproxy or VKD3D_FRAME_RATE, while keeping generic Adreno compat.
+        for args in (self.args + ["-custom"], ["waitforexitandrun", str(self.exe)],
+                     ["waitforexitandrun", "REDprelauncher.exe"]):
+            argv, env, cwd = self.call(args=args)
+            self.assertEqual(argv, args)
+            self.assertIsNone(cwd)
+            self.assertEqual(env["OMDROID_WINE_PORTABLE"], "1")
+            self.assertEqual(env["PROTON_ENABLE_WAYLAND"], "1")
+            self.assertNotIn("nsiproxy", env["WINEDLLOVERRIDES"])
+            self.assertNotIn("VKD3D_FRAME_RATE", env)
+            self.assertEqual(game.launch_progress(self.runtime), "compat")
+        for change in (dict(SteamAppId="123"), dict(SteamGameId="123"),
                        dict(OMDROID_GPU="software"), dict(PROTON_USE_WINED3D="1"), dict(OMDROID_3D_TEST="legacy"),
                        dict(WAYLAND_DISPLAY="wayland-0"), dict(DISPLAY=":5"), dict(HYPRLAND_INSTANCE_SIGNATURE="other"),
                        dict(STEAM_COMPAT_CLIENT_INSTALL_PATH=str(self.home))):
             self.unchanged(**change)
-        for path in (self.exe, self.manifest, self.tool / ".omdroid-ge"):
+        for path in (self.exe, self.manifest):
             original = path.read_bytes()
             path.write_bytes(b"unknown")
-            self.unchanged()
+            argv, env, cwd = self.call()
+            self.assertEqual(argv, self.args)
+            self.assertIsNone(cwd)
+            self.assertEqual(env["OMDROID_WINE_PORTABLE"], "1")
+            self.assertNotIn("nsiproxy", env["WINEDLLOVERRIDES"])
+            self.assertEqual(game.launch_progress(self.runtime), "compat")
             path.write_bytes(original)
+        marker = self.tool / ".omdroid-ge"
+        original_marker = marker.read_bytes()
+        marker.write_bytes(b"unknown")
+        self.unchanged()
+        marker.write_bytes(original_marker)
         real = self.home / "moved"
         self.exe.rename(real)
         self.exe.symlink_to(real)
-        self.unchanged()
+        argv, env, cwd = self.call()
+        self.assertEqual(argv, self.args)
+        self.assertIsNone(cwd)
+        self.assertNotIn("nsiproxy", env["WINEDLLOVERRIDES"])
 
-    def test_portable_and_wayland_are_per_game_and_never_replace_unknown_executables(self):
+    def test_automatic_enables_portable_and_wayland_for_all_adreno_games_with_fallbacks(self):
         args = ["waitforexitandrun", "C:/My Game/game.exe", "", "x;touch bad", "-windowed"]
-        env = dict(self.env, SteamAppId="42", SteamGameId="42", LD_PRELOAD="extra.so")
+        env = dict(self.env, SteamAppId="2523770", SteamGameId="2523770", LD_PRELOAD="extra.so")
+        # Default Automatic mode applies portable reader + Wayland + shader cache without exe rewrite.
+        self.profile.write_text("2523770:30:hud")
+        argv, auto_env, cwd = self.call(env, args)
+        self.assertEqual(argv, args)
+        self.assertIsNone(cwd)
+        self.assertEqual(game.launch_progress(self.runtime), "compat")
+        self.assertEqual(auto_env["OMDROID_WINE_PORTABLE"], "1")
+        self.assertEqual(auto_env["PROTON_ENABLE_WAYLAND"], "1")
+        self.assertEqual(auto_env["DISABLE_WINE_WAYLAND_STEAM_OVERLAY_LAYER"], "1")
+        self.assertEqual(auto_env["VKD3D_SHADER_CACHE_PATH"], str(self.home / ".cache"))
+        self.assertNotIn("nsiproxy", auto_env["WINEDLLOVERRIDES"])
+        self.assertEqual(auto_env["LD_PRELOAD"], f"{compat.READER}:{steam.IPC_LIB}:/usr/lib/libXrandr.so.2:extra.so")
+        self.assertEqual((auto_env["VKD3D_FRAME_RATE"], auto_env["DXVK_FRAME_RATE"]), ("30", "30"))
+        # Explicit per-game overrides still work for portable-only (X11) and wayland.
         for mode in ("portable", "wayland"):
-            self.profile.write_text(f"42:30:hud:{mode}")
+            self.profile.write_text(f"2523770:30:hud:{mode}")
             argv, forwarded, cwd = self.call(env, args)
             self.assertEqual(argv, args)
             self.assertEqual(game.launch_progress(self.runtime), "compat")
@@ -177,9 +215,33 @@ class SteamCompatibility(unittest.TestCase):
             self.assertEqual((forwarded["VKD3D_FRAME_RATE"], forwarded["DXVK_FRAME_RATE"]), ("30", "30"))
             self.assertIsNone(cwd)
             self.unchanged()
-        self.profile.write_text("42:30:off")
-        self.unchanged(args, SteamAppId="42", SteamGameId="42")
+        # Standard mode cleanly opts out of Home fixes.
+        self.profile.write_text("2523770:30:off:standard")
+        self.unchanged(args, SteamAppId="2523770", SteamGameId="2523770")
         self.assertEqual(game.launch_progress(self.runtime), "standard")
+
+    def test_desktop_steam_applies_portable_reader_and_wayland_without_rewriting_commands(self):
+        args = ["waitforexitandrun", "C:/Game/witn.exe"]
+        desktop = dict(self.env, SteamAppId="2523770", SteamGameId="2523770", OMDROID_GAME_WINDOW="")
+        argv, forwarded, cwd = self.call(desktop, args)
+        self.assertEqual(argv, args)
+        self.assertIsNone(cwd)
+        self.assertFalse((self.runtime / "steam-compat").exists())
+        self.assertEqual(forwarded["OMDROID_WINE_PORTABLE"], "1")
+        self.assertEqual(forwarded["PROTON_ENABLE_WAYLAND"], "1")
+        self.assertEqual(forwarded["VKD3D_SHADER_CACHE_PATH"], str(self.home / ".cache"))
+        self.assertNotIn("nsiproxy", forwarded["WINEDLLOVERRIDES"])
+        # Without a live Wayland socket, Desktop still enables the portable reader without forcing Wayland.
+        _, no_wl, _ = self.call(dict(desktop, WAYLAND_DISPLAY="wayland-99"), args)
+        self.assertEqual(no_wl["OMDROID_WINE_PORTABLE"], "1")
+        self.assertNotIn("PROTON_ENABLE_WAYLAND", no_wl)
+        # Explicit user overrides and software GPU are respected in Desktop too.
+        _, opt_out, _ = self.call(dict(desktop, OMDROID_WINE_PORTABLE="0"), args)
+        self.assertEqual(opt_out["OMDROID_WINE_PORTABLE"], "0")
+        self.assertNotIn(str(compat.READER), opt_out["LD_PRELOAD"])
+        _, soft, _ = self.call(dict(desktop, OMDROID_GPU="software"), args)
+        self.assertNotIn("OMDROID_WINE_PORTABLE", soft)
+        self.assertNotIn("PROTON_ENABLE_WAYLAND", soft)
 
     def test_explicit_environment_settings_win_and_stale_or_invalid_markers_are_ignored(self):
         self.profile.write_text("292030:30:hud")

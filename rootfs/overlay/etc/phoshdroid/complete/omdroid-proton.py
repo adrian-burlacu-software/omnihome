@@ -101,20 +101,24 @@ def game_environment(source):
 
 def launch(tool, args, source):
     env = game_environment(source)
-    match = read_profile(env) if env.get("OMDROID_GAME_WINDOW") == "1" else None
-    if match:
+    game_window = env.get("OMDROID_GAME_WINDOW") == "1"
+    match = read_profile(env) if game_window else None
+    if match or (not game_window and args and args[0] == "waitforexitandrun"):
         # Installed wrappers live outside the overlay. Load the current
         # reviewed profiles from the APK, never from the game directory.
         sys.path.insert(0, "/etc/phoshdroid/complete")
         try:
             import steam_compat
-            mode = (match[4] or b"auto").decode()
-            command, settings, cwd, phase = steam_compat.prepare(tool, args, env, mode)
-            if cwd is not None:
-                os.chdir(cwd)
-            args, env = command, settings
-            if phase:
-                steam_compat.report(phase)
+            if match:
+                mode = (match[4] or b"auto").decode()
+                command, settings, cwd, phase = steam_compat.prepare(tool, args, env, mode)
+                if cwd is not None:
+                    os.chdir(cwd)
+                args, env = command, settings
+                if phase:
+                    steam_compat.report(phase)
+            else:
+                env = steam_compat.prepare_desktop(tool, args, env)
         except (ImportError, OSError, ValueError, RuntimeError):
             pass  # Older overlays and unrecognised builds keep Steam's own route.
     if env.get("OMDROID_RUNTIME") == "native" and env.get("PROTON_NO_ESYNC") != "1":

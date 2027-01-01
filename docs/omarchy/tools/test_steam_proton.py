@@ -260,6 +260,7 @@ class Proton(unittest.TestCase):
         with patch.object(ge, "PRIOR_LAUNCHERS", ge.PRIOR_LAUNCHERS | {prior_sha}):
             ge.refresh_launcher(self.root)
         self.assertEqual(launcher.read_bytes(), ge.LAUNCHER.read_bytes())
+        self.assertIn("bca82f279df12ce60267769db7248384137bedc76b8348d6ff1db817d880d4f3", ge.PRIOR_LAUNCHERS)
         self.assertIn("5f0b5f66cb1e02ec94303e65affc43ae68433741341daf2f550721f8d9c6189b", ge.PRIOR_LAUNCHERS)
 
     def test_adreno_profile_is_restored_for_a_game_after_software_steam_ui(self):

@@ -20,7 +20,7 @@ internal object GameGraphics {
     private fun prefs(context: Context) = context.getSharedPreferences("steam-graphics", Context.MODE_PRIVATE)
 
     enum class Compatibility(val wire: String, val label: String) {
-        AUTO("auto", "Automatic · use matching game fixes"),
+        AUTO("auto", "Automatic · recommended Android fixes"),
         STANDARD("standard", "Standard · skip Home fixes"),
         PORTABLE("portable", "Portable file reader"),
         WAYLAND("wayland", "Portable file reader + Wayland");
@@ -177,8 +177,9 @@ internal object GameGraphics {
                 setPadding(0, pad, 0, 0)
                 addView(heading("Windows launch · next Play"))
                 addView(modes)
-                addView(note("Select Omdroid GE-Proton ARM64 in Steam. On Adreno, try the portable reader " +
-                    "if startup stalls, or Wayland for display issues. Steam launch options still apply." +
+                addView(note("On Adreno, Automatic uses the portable file reader and Wayland with Omdroid " +
+                    "GE-Proton ARM64. Switch to Portable file reader for X11 fallback, or Standard to skip Home " +
+                    "fixes. Steam launch options still apply." +
                     if (id == "292030") "\n\nAutomatic starts the matching Witcher 3 build in DirectX 12 " +
                         "with a default 60 FPS limit. An existing Steam launcher takes priority." else ""))
                 addView(hud)

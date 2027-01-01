@@ -70,10 +70,10 @@ internal class SteamPad private constructor() {
                     try {
                         for (frame in updates) {
                             writer.publish(frame)
-                            if (!sentInput && frame != SteamPadFrame()) sentInput = true
+                            if (!sentInput && frame.engaged) sentInput = true
                         }
                     } finally {
-                        writer.publish(SteamPadFrame())
+                        writer.publish(SteamPadFrame(reset = true))
                     }
                 }
             } catch (_: IOException) {
@@ -103,7 +103,7 @@ internal class SteamPad private constructor() {
             bytes.putShort(frame.lx.toShort()).putShort(frame.ly.toShort())
             bytes.putShort(frame.rx.toShort()).putShort(frame.ry.toShort())
             bytes.putShort(frame.lt.toShort()).putShort(frame.rt.toShort())
-            bytes.putInt(0).putInt(sequence)
+            bytes.putInt(if (frame.reset) 1 else 0).putInt(sequence)
             write(0, 8)
             write(8, 32)
             bytes.putInt(4, sequence)
