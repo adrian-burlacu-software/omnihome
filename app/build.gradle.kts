@@ -214,6 +214,10 @@ android {
 }
 
 if (homeMode) {
+    // TensorFold has HOME_ENABLED=false and never loads Home's standalone Wayland bridge.
+    androidComponents.onVariants(androidComponents.selector().withFlavor("product" to "tensorfold")) { variant ->
+        variant.packaging.jniLibs.excludes.add("**/libwlbridge.so")
+    }
     val runtime = rootProject.file("rootfs/native-runtime")
     val jni = layout.buildDirectory.dir("generated/runtimeJni")
     val ndk = androidComponents.sdkComponents.ndkDirectory
