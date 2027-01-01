@@ -39,7 +39,7 @@ class HomeApps(unittest.TestCase):
         }, clear=True)
         env.start()
         cls.addClassCleanup(env.stop)
-        for exe in ("omacalc", "omarchy-launch-webapp"):
+        for exe in ("omacalc", "omarchy-launch-webapp", "omarchy-shell"):
             script = path / exe
             script.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/args"\nexit 16\n')
             script.chmod(0o700)
