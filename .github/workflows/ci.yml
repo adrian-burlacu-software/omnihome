@@ -30,8 +30,8 @@ jobs:
       - name: Committed ELF hash pins
         run: python3 docs/omarchy/tools/check-elf-pins.py
 
-      - name: Install Lua, accessibility bus, and GLES shader test dependencies
-        run: sudo apt-get update && sudo apt-get install -y lua5.4 at-spi2-core libglib2.0-bin dbus-daemon python3-gi gir1.2-atspi-2.0 libatspi2.0-dev pkg-config cmake libegl-dev libgles-dev libgl1-mesa-dri xdg-utils
+      - name: Install Lua, accessibility bus, GTK/GdkPixbuf, and GLES shader test dependencies
+        run: sudo apt-get update && sudo apt-get install -y lua5.4 at-spi2-core libglib2.0-bin dbus-daemon python3-gi gir1.2-atspi-2.0 gir1.2-gdkpixbuf-2.0 gir1.2-gtk-4.0 librsvg2-common libatspi2.0-dev pkg-config cmake libegl-dev libegl-mesa0 libgles-dev libgl1-mesa-dri xdg-utils
 
       - name: Accessibility bus startup contract
         run: python3 docs/omarchy/tools/test_a11y_startup.py -v
