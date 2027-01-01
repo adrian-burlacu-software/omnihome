@@ -39,6 +39,28 @@ internal fun homeCatalogItem(obj: JSONObject): HomeItem? {
     }, game, window, steam, steamId, steamId?.let { obj.positiveLong("steamBytes") })
 }
 
+/** Tracks pending Android package rescans so a cached onResume reload can never
+ * cancel and discard an in-flight install, uninstall or profile-availability scan. */
+internal class CatalogRefreshGate {
+    data class Ticket(val generation: Long, val refreshAndroid: Boolean)
+
+    private var requested = 1L
+    private var completed = 0L
+
+    @Synchronized
+    fun request(refreshAndroid: Boolean): Ticket {
+        if (refreshAndroid) requested++
+        return Ticket(requested, requested > completed)
+    }
+
+    @Synchronized
+    fun complete(ticket: Ticket) {
+        if (ticket.refreshAndroid && ticket.generation > completed) {
+            completed = ticket.generation
+        }
+    }
+}
+
 /** Names and icons are display-only. Launches always use Android components or guest registry IDs. */
 internal class HomeCatalog(private val app: Context) {
     private val launcher = app.getSystemService(LauncherApps::class.java)

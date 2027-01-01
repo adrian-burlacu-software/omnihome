@@ -136,6 +136,7 @@ class HomeActivity : AppCompatActivity() {
     private var running = emptySet<String>()
     private var shelf = Shelf.ALL
     private var refresh: Job? = null
+    private val refreshGate = CatalogRefreshGate()
     private var pendingGame: Job? = null
     private var backgroundJob: Job? = null
     internal var dialog: Dialog? = null
@@ -407,17 +408,20 @@ class HomeActivity : AppCompatActivity() {
     }
 
     internal fun reload(phone: Boolean) {
+        val ticket = refreshGate.request(phone)
+        if (phone) packLoaded = false
         refresh?.cancel()
         refresh = lifecycleScope.launch {
-            if (phone) packLoaded = false
             if (!packLoaded) {
                 controls.updatePack(withContext(catalogWorker) { controls.loadPack() })
                 packLoaded = true
                 revision++
             }
-            items = withContext(catalogWorker) { apps.read(phone) }.map { item ->
+            val nextItems = withContext(catalogWorker) { apps.read(ticket.refreshAndroid) }.map { item ->
                 settings.getString("alias/${item.key}", null)?.let { item.copy(name = it) } ?: item
             }
+            refreshGate.complete(ticket)
+            items = nextItems
             catalogReady = true
             val status = if (ProotService.isDesktopRunning()) {
                 withContext(workers) { HomeGames.status(filesDir) }
