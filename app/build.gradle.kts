@@ -81,8 +81,8 @@ android {
         }
         minSdk = 31
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.0.39-alpha"
+        versionCode = 100
+        versionName = "1.0.0"
         // Only ARM64 carries the host PRoot binaries, matching Arch guest and native game loader.
         ndk.abiFilters.add("arm64-v8a")
         buildConfigField("boolean", "HOME_ENABLED", homeMode.toString())

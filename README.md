@@ -127,7 +127,7 @@ is **16 KiB ELF LOAD-aligned** for modern Android 15–17 devices.
 
 ## Download
 
-Pre-release APKs are attached to [GitHub Releases](https://github.com/zweck/omdroid/releases).
+Release APKs are attached to [GitHub Releases](https://github.com/zweck/omdroid/releases).
 There is no store listing: the full APK is about 1.2 GB, outside Play Store size limits.
 
 | Package | Android package | What you get |
@@ -141,7 +141,7 @@ There is no store listing: the full APK is about 1.2 GB, outside Play Store size
 
 | Package | Release | File | Size | sha256 |
 | --- | --- | --- | --- | --- |
-| **Omdroid** | [`v0.0.39-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.0.39-alpha) | `omdroid-0.0.39-alpha.apk` | 1,254,951,436 bytes (1,197 MiB) | `5bea8f75470667610c7b53918699bc1c34fbb6b54ced0de3cc0c83ed4f272ced` |
+| **Omdroid** | [`v1.0.0`](https://github.com/zweck/omdroid/releases/tag/v1.0.0) | `omdroid-1.0.0.apk` | 1,231,033,179 bytes (1,174 MiB) | `96d95edf24a58596ab288097c3ccd1ffada793b909f5497f44a68917ec2b61d4` |
 | **Omdroid Agent** (local AI) | [`v0.1.12-alpha`](https://github.com/zweck/omdroid/releases/tag/v0.1.12-alpha) | `omdroid-agent-0.1.12-alpha.apk` | 349,571,140 bytes (333 MiB) | `c391366277635597c53aa68bbc955835ea248ad242bd880bf9d844057e01cd89` |
 
 </details>
@@ -150,7 +150,9 @@ Install with `adb install <file>.apk`, or open the APK from a file manager on th
 MIUI refuse `adb install`; `docs/omarchy/tools/install.sh` works around that via `/data/local/tmp`,
 grants the permissions Omdroid needs (`POST_NOTIFICATIONS`, `WRITE_SECURE_SETTINGS`, storage access),
 and raises the Android 12 phantom-process limit on API 31. App data and your extracted guest survive an
-in-place update with a compatible signature.
+in-place update with a compatible signature (note: `v1.0.0` switches from the alpha debug keystore to a
+dedicated release certificate, so upgrading from `0.0.x-alpha` requires backing up external files and
+reinstalling once; future `1.0.x+` releases update in place).
 
 Omdroid began as Phoshdroid (postmarketOS + Phosh under the same package id). Uninstall Phoshdroid
 before installing Omdroid.
@@ -407,8 +409,9 @@ APK automatically (`GuestOverlay`).
 
 - **High-end hardware strongly recommended:** Budget/mid-range phones (< 8 GB RAM) and non-Adreno GPUs
   cannot match flagship Snapdragon performance; 3D Steam games and TensorFold Vulkan AI require Adreno KGSL.
-- The default package ID remains `com.phoshdroid.app` so existing Omdroid installs upgrade cleanly in
-  place. Preview installs (`com.phoshdroid.home`) continue updating via `-PhomePreview=true`.
+- The default package ID remains `com.phoshdroid.app` so `1.0.x+` releases upgrade cleanly in place
+  (upgrading once from `0.0.x-alpha` requires reinstalling for the new release signing certificate).
+  Preview installs (`com.phoshdroid.home`) continue updating via `-PhomePreview=true`.
 - `libomdroid-native.so` applies only to private game windows; Desktop, Terminal, Agent, the broker, and
   ordinary Linux windows stay on PRoot.
 - On Samsung Galaxy Z Fold, Android recognises `com.phoshdroid.games` as a game while Samsung's vendor
