@@ -68,13 +68,21 @@ object GpuModeRule {
      */
     internal fun resolveGame(preference: String?, device: File = File(KGSL_DEVICE)): GpuMode {
         if (normalise(preference) != AUTO) return resolve(preference, kgslUsable = false)
-        if (!isKgslUsable(device)) return GpuMode.SOFTWARE
+        return if (isKgslOpenable(device)) GpuMode.KGSL else GpuMode.SOFTWARE
+    }
+
+    /**
+     * IO thread only. Stronger than [isKgslUsable]: verifies the kernel actually allows `open(2)`
+     * for reading and writing on `/dev/kgsl-3d0` without creating or writing the device.
+     */
+    fun isKgslOpenable(device: File = File(KGSL_DEVICE)): Boolean {
+        if (!isKgslUsable(device)) return false
         return try {
-            FileChannel.open(device.toPath(), StandardOpenOption.READ, StandardOpenOption.WRITE).use { GpuMode.KGSL }
+            FileChannel.open(device.toPath(), StandardOpenOption.READ, StandardOpenOption.WRITE).use { true }
         } catch (_: IOException) {
-            GpuMode.SOFTWARE
+            false
         } catch (_: SecurityException) {
-            GpuMode.SOFTWARE
+            false
         }
     }
 

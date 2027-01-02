@@ -77,6 +77,8 @@ import com.phoshdroid.app.ai.resolveNight
 import android.system.Os
 import android.system.OsConstants
 import com.phoshdroid.app.ai.AiEngineFile
+import com.phoshdroid.app.ai.GpuBackendDecision
+import com.phoshdroid.app.ai.GpuBackendGuard
 import com.phoshdroid.app.ai.InferenceBackend
 import com.phoshdroid.app.ai.LlamaServerLaunch
 import com.phoshdroid.app.ai.LlamaThreadPlan
@@ -84,6 +86,9 @@ import com.phoshdroid.app.ai.PageSizeDecision
 import com.phoshdroid.app.ai.PageSizeGuard
 import com.phoshdroid.app.ai.ThreadPlan
 import com.phoshdroid.app.launch.DockStatusReader
+import com.phoshdroid.app.launch.GpuMode
+import com.phoshdroid.app.launch.GpuModeRule
+import com.phoshdroid.app.settings.PhoshdroidPreferences
 import java.net.InetAddress
 import java.net.ServerSocket
 import com.phoshdroid.app.ai.ModelDeleteDecision
@@ -599,16 +604,25 @@ class TensorFoldActivity : AppCompatActivity() {
     private fun loadCatalogue() {
         try {
             val loaded = assets.open(ModelCatalogue.ASSET_NAME).use(ModelCatalogue::parse)
-            // An entry whose backend cannot run on this kernel (the llama.cpp pager on 16 KiB pages) is
-            // not offered at all: a picker row that can never start is worse than no row.
+            // An entry whose backend cannot run on this device (the llama.cpp pager on 16 KiB pages,
+            // or TensorFold Vulkan compute without Adreno KGSL) is not offered at all: a picker row
+            // that can never start is worse than no row.
             val pageSize = pageSizeBytes()
-            val runnable = PageSizeGuard.runnableModels(loaded.models, pageSize)
+            val gpu = resolvedGpuMode()
+            val runnableByPage = PageSizeGuard.runnableModels(loaded.models, pageSize)
+            val runnable = GpuBackendGuard.runnableModels(runnableByPage, gpu)
             if (runnable.size != loaded.models.size) {
                 val hidden = loaded.models.filter { it !in runnable }.joinToString(",") { it.id }
-                android.util.Log.i(TAG, "tensorfold: page size $pageSize hides catalogue entries: $hidden")
+                android.util.Log.i(TAG, "tensorfold: hardware (pageSize=$pageSize gpu=${gpu.value}) hides catalogue entries: $hidden")
             }
             catalogue = loaded.copy(models = runnable)
             refreshInstalledModels()
+            if (runnable.isEmpty() && loaded.models.isNotEmpty()) {
+                noModelsMessage =
+                    "No local AI backend in this catalogue can run on this device " +
+                        "(kernel page size ${pageSize / 1024L} KiB, GPU mode ${gpu.value}). " +
+                        "TensorFold models require Adreno KGSL Vulkan, and the llama.cpp MoE pager requires 4 KiB pages."
+            }
             renderModelRows()
         } catch (e: Exception) {
             android.util.Log.e(TAG, "Failed to parse ${ModelCatalogue.ASSET_NAME}", e)
@@ -1688,6 +1702,16 @@ class TensorFoldActivity : AppCompatActivity() {
             )
             return
         }
+        val gpuCheck = GpuBackendGuard.decide(model.backend, resolvedGpuMode(), model.name)
+        if (gpuCheck is GpuBackendDecision.Refused) {
+            android.util.Log.i(TAG, "tensorfold: start refused by the GPU guard: ${gpuCheck.message}")
+            showFailure(
+                detail = gpuCheck.message,
+                starting = false,
+                headlessRunning = false,
+            )
+            return
+        }
         clearError(refreshBar = false)
         ProotService.clearHeadlessExitEvent()
         requestNotificationPermission()
@@ -2101,6 +2125,13 @@ class TensorFoldActivity : AppCompatActivity() {
             Os.sysconf(OsConstants._SC_PAGESIZE)
         } catch (_: Exception) {
             -1L
+        }
+
+    private fun resolvedGpuMode(): GpuMode =
+        try {
+            GpuModeRule.resolve(PhoshdroidPreferences(this).gpuMode, GpuModeRule.isKgslUsable())
+        } catch (_: Exception) {
+            GpuModeRule.resolve(GpuModeRule.AUTO, GpuModeRule.isKgslUsable())
         }
 
     /** A free loopback port recorded for the explicit TCP fallback; the default launch is a unix socket. */

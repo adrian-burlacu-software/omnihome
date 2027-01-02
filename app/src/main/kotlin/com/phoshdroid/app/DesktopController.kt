@@ -25,11 +25,52 @@ internal fun Int.isControllerKeySource(code: Int) =
     isControllerSource() || hasSource(InputDevice.SOURCE_DPAD) ||
         (hasSource(InputDevice.SOURCE_KEYBOARD) && code in KeyEvent.KEYCODE_BUTTON_A..KeyEvent.KEYCODE_BUTTON_MODE)
 
-internal fun isPhysicalController(sources: Int, isVirtual: Boolean) =
-    !isVirtual && sources.isControllerSource()
+internal fun isPhysicalController(
+    sources: Int,
+    isVirtual: Boolean,
+    hasControllerHardware: Boolean = true,
+): Boolean =
+    !isVirtual &&
+        sources.isControllerSource() &&
+        !sources.hasSource(InputDevice.SOURCE_TOUCHSCREEN) &&
+        !sources.hasSource(InputDevice.SOURCE_STYLUS) &&
+        hasControllerHardware
 
-internal fun InputDevice?.isPhysicalController() =
-    this != null && isPhysicalController(sources, isVirtual)
+internal fun hasControllerHardwareCapabilities(
+    controllerNumber: Int,
+    isExternal: Boolean,
+    hasGamepadButtons: Boolean,
+    hasJoystickAxes: Boolean,
+): Boolean =
+    controllerNumber > 0 ||
+        (isExternal && (hasGamepadButtons || hasJoystickAxes)) ||
+        (!isExternal && hasGamepadButtons && hasJoystickAxes)
+
+private val GAMEPAD_PROBE_KEYS = intArrayOf(
+    KeyEvent.KEYCODE_BUTTON_A,
+    KeyEvent.KEYCODE_BUTTON_B,
+    KeyEvent.KEYCODE_BUTTON_X,
+    KeyEvent.KEYCODE_BUTTON_Y,
+    KeyEvent.KEYCODE_BUTTON_L1,
+    KeyEvent.KEYCODE_BUTTON_R1,
+    KeyEvent.KEYCODE_BUTTON_START,
+    KeyEvent.KEYCODE_BUTTON_1,
+)
+
+internal fun InputDevice?.isPhysicalController(): Boolean {
+    if (this == null) return false
+    if (!isPhysicalController(sources, isVirtual, hasControllerHardware = true)) return false
+    val hasButtons = runCatching { hasKeys(*GAMEPAD_PROBE_KEYS).any { it } }.getOrDefault(false)
+    val hasAxes = runCatching {
+        motionRanges.any { (it.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK }
+    }.getOrDefault(false)
+    return hasControllerHardwareCapabilities(
+        controllerNumber = controllerNumber,
+        isExternal = isExternal,
+        hasGamepadButtons = hasButtons,
+        hasJoystickAxes = hasAxes,
+    )
+}
 
 /** Merge physical buttons, a digital hat and analogue stick without repeating key-downs. */
 internal class ControllerKeys(private val emit: (Int, Boolean) -> Unit) {

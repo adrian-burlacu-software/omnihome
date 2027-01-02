@@ -212,6 +212,35 @@ class DesktopControllerTest {
         pointer.advance(.01f) { _, _ -> error("Pointer moved after focus loss") }
     }
 
+    @Test fun `styluses touchscreens and internal OEM uinput pseudo-devices are not physical controllers`() {
+        val stylusJoystick = InputDevice.SOURCE_KEYBOARD or InputDevice.SOURCE_TOUCHSCREEN or
+            InputDevice.SOURCE_STYLUS or InputDevice.SOURCE_JOYSTICK
+        assertFalse(isPhysicalController(stylusJoystick, isVirtual = false))
+        val touchGamepad = InputDevice.SOURCE_TOUCHSCREEN or InputDevice.SOURCE_GAMEPAD
+        assertFalse(isPhysicalController(touchGamepad, isVirtual = false))
+
+        // Internal OEM devices (e.g. uinput-xiaomi, Xiaomi Consumer) report controllerNum=0 without real axes/buttons.
+        assertFalse(hasControllerHardwareCapabilities(
+            controllerNumber = 0, isExternal = false, hasGamepadButtons = false, hasJoystickAxes = false,
+        ))
+        assertFalse(hasControllerHardwareCapabilities(
+            controllerNumber = 0, isExternal = false, hasGamepadButtons = true, hasJoystickAxes = false,
+        ))
+        // Real external Bluetooth/USB pads and built-in gaming handheld controllers pass cleanly.
+        assertTrue(hasControllerHardwareCapabilities(
+            controllerNumber = 1, isExternal = true, hasGamepadButtons = false, hasJoystickAxes = false,
+        ))
+        assertTrue(hasControllerHardwareCapabilities(
+            controllerNumber = 1, isExternal = false, hasGamepadButtons = true, hasJoystickAxes = true,
+        ))
+        assertTrue(hasControllerHardwareCapabilities(
+            controllerNumber = 0, isExternal = true, hasGamepadButtons = true, hasJoystickAxes = false,
+        ))
+        assertTrue(hasControllerHardwareCapabilities(
+            controllerNumber = 0, isExternal = false, hasGamepadButtons = true, hasJoystickAxes = true,
+        ))
+    }
+
     @Test fun `games trigger is empty coalesces repeated taps and refuses redirected paths`(@TempDir root: File) {
         assertFalse(GameRequest.enqueue(root))
         val runtime = File(root, "usr/tmp/omarchy-runtime").apply { mkdirs() }

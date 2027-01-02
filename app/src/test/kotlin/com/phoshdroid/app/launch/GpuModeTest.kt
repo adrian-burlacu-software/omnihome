@@ -92,5 +92,9 @@ class GpuModeTest {
     @Test
     fun `a missing node is not usable`() {
         assertFalse(GpuModeRule.isKgslUsable(File(dir, "kgsl-3d0")))
+        assertFalse(GpuModeRule.isKgslOpenable(File(dir, "kgsl-3d0")))
+        assertFalse(GpuModeRule.isKgslOpenable(dir))
+        val node = File(dir, "kgsl-3d0").apply { writeText("") }
+        assertTrue(GpuModeRule.isKgslOpenable(node))
     }
 }

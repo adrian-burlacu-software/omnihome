@@ -44,6 +44,12 @@
     </PreferenceCategory>
 
     <PreferenceCategory app:title="Graphics">
+        <Preference
+            app:key="hardware_profile"
+            app:title="Device hardware"
+            app:summary="Omdroid is recommended for higher-end ARM64 Android devices (12 GB+ RAM flagship recommended)"
+            app:selectable="false" />
+
         <ListPreference
             app:key="gpu_mode"
             app:title="Graphics"

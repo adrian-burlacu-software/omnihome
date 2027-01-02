@@ -23,6 +23,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.os.bundleOf
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import com.phoshdroid.app.launch.DeviceHardware
 import com.phoshdroid.app.launch.DockStatusReader
 import com.phoshdroid.app.launch.DockSummary
 import kotlinx.coroutines.Dispatchers
@@ -204,6 +205,7 @@ internal class HomeSettingsDialog(
             setPadding(8.dp, 10.dp, 8.dp, 0)
         })
         dockAndDex()
+        hardwareCompatibility()
         section("Web links")
         toggle("Open Linux links in Android", { links.toAndroid }) {
             links = links.copy(toAndroid = !links.toAndroid)
@@ -282,12 +284,51 @@ internal class HomeSettingsDialog(
             WorkspaceRouting.open(host, touch = true, here = true)
         }
         content.addView(text(
-            "Local launches apply once. Normal Desktop launches follow your external monitor or Samsung DeX when connected.",
+            "Local launches apply once. Normal Desktop launches follow your external USB-C/HDMI monitor, Android Desktop Mode, Ready For, or Samsung DeX when connected.",
             13f,
         ).apply {
             gravity = Gravity.START
             setPadding(8.dp, 6.dp, 8.dp, 0)
         })
+    }
+
+    private fun hardwareCompatibility() {
+        section("Device & hardware")
+        val card = column().apply {
+            setPadding(12.dp, 10.dp, 12.dp, 10.dp)
+            updates += { background = context.homeGlass(theme, HomeGlassTier.CONTROL) }
+        }
+        val tierLine = text("Checking device hardware…", 14f).apply {
+            typeface = context.resources.getFont(R.font.jetbrains_mono_bold)
+            gravity = Gravity.START
+            updates += { setTextColor(theme.accent) }
+        }
+        val specLine = text("", 13f).apply {
+            gravity = Gravity.START
+            setPadding(0, 4.dp, 0, 0)
+        }
+        val noteLine = text("", 13f).apply {
+            gravity = Gravity.START
+            setPadding(0, 6.dp, 0, 0)
+        }
+        card.addView(tierLine)
+        card.addView(specLine)
+        card.addView(noteLine)
+        content.addView(card, LayoutParams(-1, -2).apply { bottomMargin = 6.dp })
+        host.lifecycleScope.launch(Dispatchers.IO) {
+            val profile = runCatching { DeviceHardware.read(host.applicationContext) }.getOrNull() ?: return@launch
+            withContext(Dispatchers.Main) {
+                if (!isShowing) return@withContext
+                tierLine.text = profile.tier.title
+                specLine.text = profile.summaryLine()
+                noteLine.text =
+                    "${profile.recommendation}\n\n" +
+                        "Linux apps: ${profile.pillars.homeAndLinuxApps}\n" +
+                        "Desktop: ${profile.pillars.desktop}\n" +
+                        "Games: ${profile.pillars.steamGames}\n" +
+                        "Local AI: ${profile.pillars.localAi}"
+            }
+        }
     }
 
     private fun preview(path: String) = ImageView(context).apply {

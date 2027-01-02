@@ -383,6 +383,43 @@ class SteamContained(unittest.TestCase):
             self.assertTrue(client.shutdown(self.runtime))
             self.assertEqual(invoke.call_args.args[0], [str(self.root / steam.UPDATER), "-shutdown"])
 
+    def test_auto_kgsl_compositor_crash_falls_back_once_to_software(self):
+        os.environ.update({
+            "OMDROID_GPU": "kgsl",
+            "OMDROID_GPU_SOURCE": "auto",
+            "VK_ICD_FILENAMES": "/opt/omarchy-android/mesa/freedreno_icd.json",
+            "FD_KGSL_ENABLE_DMABUF": "1",
+            "HYPRLAND_ANDROID_DMABUF": "1",
+        })
+        crashed = Mock()
+        crashed.poll.return_value = 1
+        healthy = Mock()
+        healthy.poll.return_value = None
+        with patch.object(subprocess, "Popen", side_effect=[crashed, healthy]) as spawn, \
+                patch.object(game, "nested_display", side_effect=[False, True]):
+            compositor, ready = game._start_compositor(self.runtime, "wayland-0", 1280, 720, 60)
+        self.assertTrue(ready)
+        self.assertIs(compositor, healthy)
+        self.assertEqual(spawn.call_count, 2)
+        self.assertEqual(os.environ["OMDROID_GPU"], "software")
+        self.assertEqual(os.environ["GALLIUM_DRIVER"], "llvmpipe")
+        self.assertEqual(os.environ["PROTON_USE_WINED3D"], "1")
+        self.assertNotIn("VK_ICD_FILENAMES", os.environ)
+        self.assertNotIn("FD_KGSL_ENABLE_DMABUF", os.environ)
+        self.assertNotIn("HYPRLAND_ANDROID_DMABUF", os.environ)
+
+    def test_explicit_kgsl_setting_never_falls_back_to_software(self):
+        os.environ.update({"OMDROID_GPU": "kgsl", "OMDROID_GPU_SOURCE": "setting"})
+        crashed = Mock()
+        crashed.poll.return_value = 1
+        with patch.object(subprocess, "Popen", return_value=crashed) as spawn, \
+                patch.object(game, "nested_display", return_value=False):
+            compositor, ready = game._start_compositor(self.runtime, "wayland-0", 1280, 720, 60)
+        self.assertFalse(ready)
+        self.assertIs(compositor, crashed)
+        self.assertEqual(spawn.call_count, 1)
+        self.assertEqual(os.environ["OMDROID_GPU"], "kgsl")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
