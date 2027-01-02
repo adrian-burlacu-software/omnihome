@@ -99,7 +99,7 @@
         <SwitchPreferenceCompat
             app:key="phantom_limit_fix"
             app:title="Lift Android's child-process limit"
-            app:summary="Stops Android 12+ from killing desktop apps past 32 background processes. Needs the one-time adb grant from install.sh, otherwise the notification shows the command"
+            app:summary="Stops Android 12+ from killing desktop apps past 32 background processes. Needs the one-time adb setup from install.sh: device_config max_phantom_processes on Android 12 before QPR3, otherwise the settings grant. The notification shows the command when missing"
             app:defaultValue="true" />
 
         <SwitchPreferenceCompat

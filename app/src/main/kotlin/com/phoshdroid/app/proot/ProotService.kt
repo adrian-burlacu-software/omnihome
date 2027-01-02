@@ -867,6 +867,7 @@ class ProotService : Service() {
             prootProcess = null
             val lingering = detachActiveSession(clearDesktopBootstrap = true)
             coordinator.stop(lingering)
+            killOrphanedGuestProcesses()
             stopForeground(STOP_FOREGROUND_REMOVE)
             when (action) {
                 SessionAction.RESTART -> showLauncher(restart = true)
@@ -910,6 +911,19 @@ class ProotService : Service() {
     }
 
     /**
+     * A phantom kill or a dead tracer can leave a daemonised guest worker (Chromium's zygote)
+     * parented to init, outside the tree PRoot's stop signals. The desktop is over: kill every
+     * orphaned same-uid process now so it does not outlive the session.
+     */
+    private fun killOrphanedGuestProcesses() {
+        val myUid = android.os.Process.myUid()
+        val myPid = android.os.Process.myPid()
+        ProcTree.orphaned(myUid)
+            .filter { it != myPid }
+            .forEach { android.os.Process.sendSignal(it, 9) }
+    }
+
+    /**
      * The session ended on its own. Runs on the main thread so the flag, the
      * notification and the service teardown are ordered: a launcher that reads
      * [isRunning] right after this sees the truth, and the "running"
@@ -935,6 +949,7 @@ class ProotService : Service() {
             prootProcess = null
             val lingering = detachActiveSession(clearDesktopBootstrap = true)
             coordinator.stop(lingering)
+            killOrphanedGuestProcesses()
             stopForeground(STOP_FOREGROUND_REMOVE)
             val shown =
                 try {

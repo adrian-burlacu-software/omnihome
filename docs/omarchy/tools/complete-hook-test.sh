@@ -233,7 +233,7 @@ unset XDG_CONFIG_HOME
 CF=$HOME/.config/chromium-flags.conf
 printf '%s\n' '--ozone-platform=x11' > "$CF"
 python3 "$D/omdroid-chromium-flags.py" apply > /dev/null 2>&1
-check "chromium flags: the proot sandbox flags are written" "grep -qx -- '--no-sandbox' $CF && grep -qx -- '--disable-dev-shm-usage' $CF && grep -qx -- '--password-store=basic' $CF"
+check "chromium flags: the proot sandbox flags are written" "grep -qx -- '--no-sandbox' $CF && grep -qx -- '--disable-dev-shm-usage' $CF && grep -qx -- '--password-store=basic' $CF && grep -qx -- '--use-webgpu-adapter=opengles' $CF"
 check "chromium flags: the image's own lines survive" "grep -qx -- '--ozone-platform=x11' $CF"
 python3 "$D/omdroid-chromium-flags.py" apply > /dev/null 2>&1
 check "chromium flags: a second apply adds nothing" "[ \$(grep -c -- '--no-sandbox' $CF) = 1 ]"

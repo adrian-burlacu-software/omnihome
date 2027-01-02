@@ -20,8 +20,8 @@ class ProcessLimitsTest {
     }
 
     @Test
-    fun `a monitor that is already off is left alone on every release`() {
-        for (sdk in listOf(31, 32, 33, 34, 35, 36)) {
+    fun `a monitor that is already off is left alone on every release with the switch`() {
+        for (sdk in listOf(32, 33, 34, 35, 36)) {
             assertEquals(Action.NOTHING_TO_DO, ProcessLimits.decide(sdk, off, canWriteSecureSettings = true), "sdk $sdk")
             assertEquals(Action.NOTHING_TO_DO, ProcessLimits.decide(sdk, off, canWriteSecureSettings = false), "sdk $sdk")
         }
@@ -29,9 +29,25 @@ class ProcessLimitsTest {
 
     @Test
     fun `with the grant a monitor that is on or unset is switched off`() {
-        for (sdk in listOf(31, 32, 33, 34, 35, 36)) {
+        for (sdk in listOf(32, 33, 34, 35, 36)) {
             assertEquals(Action.DISABLE, ProcessLimits.decide(sdk, unset, canWriteSecureSettings = true), "unset sdk $sdk")
             assertEquals(Action.DISABLE, ProcessLimits.decide(sdk, on, canWriteSecureSettings = true), "on sdk $sdk")
+        }
+    }
+
+    @Test
+    fun `Android 12 before QPR3 ignores the global setting and always asks for device_config`() {
+        for (setting in listOf(unset, on, off)) {
+            assertEquals(
+                Action.TELL_USER,
+                ProcessLimits.decide(31, setting, canWriteSecureSettings = true),
+                "granted $setting",
+            )
+            assertEquals(
+                Action.TELL_USER,
+                ProcessLimits.decide(31, setting, canWriteSecureSettings = false),
+                "not granted $setting",
+            )
         }
     }
 
@@ -59,8 +75,8 @@ class ProcessLimitsTest {
     }
 
     @Test
-    fun `the instruction carries the exact adb command on every release`() {
-        for (sdk in listOf(31, 32, 33, 34, 36)) {
+    fun `the instruction carries the exact adb command on every release with the switch`() {
+        for (sdk in listOf(32, 33, 34, 35, 36)) {
             assertTrue(
                 ProcessLimits.instruction(sdk).contains("adb shell settings put global settings_enable_monitor_phantom_procs false"),
                 "sdk $sdk",
@@ -71,6 +87,8 @@ class ProcessLimitsTest {
     @Test
     fun `Android 12 gets the device_config commands and Android 14 the Developer options toggle`() {
         assertTrue(ProcessLimits.instruction(31).contains("max_phantom_processes 2147483647"))
+        assertTrue(ProcessLimits.instruction(31).contains("device_config set_sync_disabled_for_tests persistent"))
+        assertTrue(!ProcessLimits.instruction(31).contains("settings put global"))
         assertTrue(ProcessLimits.instruction(34).contains("Disable child process restrictions"))
         assertTrue(!ProcessLimits.instruction(33).contains("Developer options"))
         assertTrue(!ProcessLimits.instruction(32).contains("device_config"))

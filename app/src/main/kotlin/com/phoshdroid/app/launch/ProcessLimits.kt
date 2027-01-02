@@ -19,7 +19,8 @@ import android.provider.Settings
  * `android12L-release`, `android14-release`, `android16-release`, read for this round):
  *
  * - Android 11 and older: there is no monitor.
- * - Android 12 (API 31) up to QPR2: no switch at all in the platform. Only
+ * - Android 12 (API 31) up to QPR2: no switch at all in the platform, and the monitor does not read
+ *   `settings_enable_monitor_phantom_procs` even when that key is already false. Only
  *   `device_config put activity_manager max_phantom_processes <n>`, which needs `WRITE_DEVICE_CONFIG`
  *   and so adb. `android12-qpr3-release` and every later release carry the switch below.
  * - Android 12 QPR3, 12L (API 32), 13 and later: both kills are skipped when
@@ -78,6 +79,11 @@ object ProcessLimits {
     ): Action =
         when {
             sdkInt < FIRST_SDK_WITH_MONITOR -> Action.NOTHING_TO_DO
+            // API 31 has no platform switch: PhantomProcessList ignores SETTING and always enforces
+            // DeviceConfig's max_phantom_processes. Treating a false SETTING as off here hid the
+            // limit on an Android 12 ZenFone (the key was already false while the desktop kept
+            // dying), and WRITE_SECURE_SETTINGS cannot change device_config.
+            sdkInt == FIRST_SDK_WITH_MONITOR -> Action.TELL_USER
             setting is Reading.Value && !monitorOn(setting.raw) -> Action.NOTHING_TO_DO
             canWriteSecureSettings -> Action.DISABLE
             else -> Action.TELL_USER
@@ -98,7 +104,8 @@ object ProcessLimits {
                 "Fix it once from a computer with USB debugging on: $ADB_COMMAND"
         return when {
             sdkInt == FIRST_SDK_WITH_MONITOR ->
-                "$base . If that changes nothing (an Android 12 build before QPR3 has no such setting), run instead: $ADB_COMMAND_ANDROID_12"
+                "Android 12 before QPR3 has no settings switch and always enforces its 32-process " +
+                    "limit. Fix it once from a computer with USB debugging on: $ADB_COMMAND_ANDROID_12"
             sdkInt >= 34 ->
                 "$base . Or turn on Settings > Developer options > Disable child process restrictions " +
                     "(it resets when Developer options are switched off)."
@@ -138,7 +145,12 @@ object ProcessLimits {
         return when (decide(sdkInt, reading, canWrite)) {
             Action.NOTHING_TO_DO -> Outcome(Action.NOTHING_TO_DO, "$seen -> nothing to do")
             Action.TELL_USER ->
-                Outcome(Action.TELL_USER, "$seen -> tell user: $ADB_COMMAND", instruction(sdkInt))
+                Outcome(
+                    Action.TELL_USER,
+                    "$seen -> tell user: " +
+                        (if (sdkInt == FIRST_SDK_WITH_MONITOR) ADB_COMMAND_ANDROID_12 else ADB_COMMAND),
+                    instruction(sdkInt),
+                )
             Action.DISABLE ->
                 try {
                     Settings.Global.putString(resolver, SETTING, "false")
