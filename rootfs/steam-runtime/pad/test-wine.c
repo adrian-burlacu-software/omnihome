@@ -231,6 +231,93 @@ int main(int argc, char **argv) {
     pad_publish(raw, &(struct pad_state){0});
     pad_publish(out, &(struct pad_state){0});
     while (SDL_WaitEventTimeout(&event, 5)) {}
+
+    // A short first tap (< 60 ms) while Steam stays silent replays press + release cleanly.
+    pad_publish(out, &(struct pad_state){ .active = PAD_WAITING });
+    pad_publish(raw, &(struct pad_state){ .buttons = 0x1000 });
+    SDL_PumpEvents();
+    assert(!SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A));
+    SDL_Delay(20);
+    pad_publish(raw, &(struct pad_state){0});
+    SDL_PumpEvents();
+    assert(!SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A));
+    int saw_short_down = 0, saw_short_up = 0;
+    for (int i = 0; i < 30; i++) {
+        if (SDL_WaitEventTimeout(&event, 10)) {
+            if (event.type == SDL_JOYBUTTONDOWN && event.jbutton.button == SDL_CONTROLLER_BUTTON_A)
+                saw_short_down = 1;
+            if (event.type == SDL_JOYBUTTONUP && event.jbutton.button == SDL_CONTROLLER_BUTTON_A) {
+                assert(saw_short_down);
+                saw_short_up = 1;
+                break;
+            }
+        }
+    }
+    assert(saw_short_down && saw_short_up);
+    assert(!SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A));
+
+    // Drop a buffered short tap if Steam maps it before the 60 ms deadline (never fire both).
+    pad_publish(out, &(struct pad_state){0});
+    SDL_PumpEvents();
+    while (SDL_WaitEventTimeout(&event, 0)) {}
+    pad_publish(out, &(struct pad_state){ .active = PAD_WAITING });
+    pad_publish(raw, &(struct pad_state){ .buttons = 0x1000 });
+    SDL_PumpEvents();
+    SDL_Delay(15);
+    pad_publish(raw, &(struct pad_state){0});
+    SDL_PumpEvents();
+    pad_publish(out, &(struct pad_state){ .active = PAD_MAPPED, .buttons = 0x8000 });
+    int saw_direct_a = 0, saw_mapped_y = 0;
+    for (int i = 0; i < 12; i++) {
+        while (SDL_WaitEventTimeout(&event, 10)) {
+            if (event.type == SDL_JOYBUTTONDOWN && event.jbutton.button == SDL_CONTROLLER_BUTTON_A)
+                saw_direct_a = 1;
+            if (event.type == SDL_JOYBUTTONDOWN && event.jbutton.button == SDL_CONTROLLER_BUTTON_Y)
+                saw_mapped_y = 1;
+        }
+    }
+    assert(!saw_direct_a && saw_mapped_y);
+
+    // Drop a buffered short tap on focus loss / controller disconnect (PAD_INPUT_RESET).
+    pad_publish(out, &(struct pad_state){0});
+    pad_publish(raw, &(struct pad_state){0});
+    SDL_PumpEvents();
+    while (SDL_WaitEventTimeout(&event, 0)) {}
+    pad_publish(out, &(struct pad_state){ .active = PAD_WAITING });
+    pad_publish(raw, &(struct pad_state){ .buttons = 0x1000 });
+    SDL_PumpEvents();
+    SDL_Delay(15);
+    pad_publish(raw, &(struct pad_state){0});
+    SDL_PumpEvents();
+    pad_publish(raw, &(struct pad_state){ .active = PAD_INPUT_RESET });
+    SDL_PumpEvents();
+    int saw_ghost = 0;
+    for (int i = 0; i < 10; i++) {
+        while (SDL_WaitEventTimeout(&event, 10)) {
+            if (event.type == SDL_JOYBUTTONDOWN) saw_ghost = 1;
+        }
+    }
+    assert(!saw_ghost);
+
+    // Drop a buffered short tap if Steam changes its reservation before the deadline.
+    pad_publish(out, &(struct pad_state){ .active = PAD_WAITING });
+    pad_publish(raw, &(struct pad_state){ .buttons = 0x2000 });
+    SDL_PumpEvents();
+    SDL_Delay(15);
+    pad_publish(raw, &(struct pad_state){0});
+    SDL_PumpEvents();
+    pad_publish(out, &(struct pad_state){ .active = PAD_WAITING });
+    SDL_PumpEvents();
+    for (int i = 0; i < 10; i++) {
+        while (SDL_WaitEventTimeout(&event, 10)) {
+            if (event.type == SDL_JOYBUTTONDOWN) saw_ghost = 1;
+        }
+    }
+    assert(!saw_ghost);
+
+    pad_publish(raw, &(struct pad_state){0});
+    pad_publish(out, &(struct pad_state){0});
+    while (SDL_WaitEventTimeout(&event, 5)) {}
     SDL_Event quit = { .type = SDL_QUIT };
     assert(SDL_PushEvent(&quit) == 1);
     assert(SDL_WaitEventTimeout(&event, 10) == 1 && event.type == SDL_QUIT);

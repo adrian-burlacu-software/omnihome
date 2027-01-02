@@ -483,11 +483,13 @@ existing KGSL device for reading and writing before selecting the GPU path.
 An open failure selects software rendering. The check leaves explicit choices
 alone and does not establish Vulkan support.
 
-Before starting the private compositor, Home 11.14 checks the dependencies
-of Steam app 292030 in Automatic mode on Adreno. The guest requires the
-managed Steam root and the reviewed build, default library, DirectX 12
-executable and portable reader. Other games, explicit alternate tools and
-Desktop launches keep their existing routes.
+Before starting the private compositor, Home checks GE-Proton setup for
+installed Windows Steam games in Automatic mode on Adreno (the reviewed
+Witcher 3 build, or any installed Steam manifest recording
+`platform_override_source="windows"` and `platform_override_dest="linux"`).
+The guest requires the managed Steam root and verified portable reader.
+Native Linux builds, explicit alternate per-game tools, and an existing
+global `omdroid-ge-11-20-arm64` default skip prompting.
 
 The private `steam-contained` phases `ge-select` and `ge-install` ask Android
 to confirm use of the installed tool or installation and selection respectively.
@@ -522,11 +524,16 @@ managed Steam installation. A private session holds an exclusive display
 lock. Desktop requests take a shared lock and cannot forward to a private
 client. A busy client stays on its original display. The private profile
 file extends Desktop's DXVK record with the optional fourth argument
-after a colon. The managed GE-Proton entry point also applies explicit
-frame limits to VKD3D. It checks the Steam ID, matching private display,
-installed tool and bounded profile before applying any per-game fix.
-`steam-compat` is the wrapper's progress marker for the supervisor.
-The wrapper never selects a compatibility tool or changes Steam properties.
+after a colon. The managed GE-Proton entry point also applies explicit frame limits to
+VKD3D. On Adreno in Automatic mode it enables the verified portable PE
+reader, Wine's Wayland driver and a persistent VKD3D shader cache path for
+all Windows games (keeping Witcher 3's executable rewrite, `nsiproxy.sys`
+override and default 60 FPS cap scoped to the reviewed 292030 build), and
+applies the same portable reader and Wayland driver for Desktop Steam
+launches when a live Wayland socket is present. `Standard` opts out, and
+`Portable` disables Wayland for X11 fallback. `steam-compat` is the
+wrapper's progress marker for the supervisor. The wrapper never selects a
+compatibility tool or changes Steam properties.
 Powder uses the reviewed Box64 installer, its own file lock and its
 existing working directory.
 
@@ -556,7 +563,7 @@ Xbox output. Both files are 32-byte little-endian snapshots.
 | 8 | Unsigned 32-bit XInput button mask, Guide at bit 10 |
 | 12 | Four signed 16-bit axes LX, LY, RX, RY from −32767 to 32767, positive Y down |
 | 20 | Unsigned 16-bit LT and RT, each 0 through 255 |
-| 24 | Unsigned 32-bit output state. 0 direct, 1 mapped, 2 waiting for first mapped input. Always 0 in the Android record |
+| 24 | Unsigned 32-bit state. Output record (`steam-pad-out`): 0 direct, 1 mapped, 2 waiting for first mapped input. Android record (`steam-pad`): 0 active/normal, 1 focus-loss/disconnect reset |
 | 28 | Unsigned 32-bit copy of the sequence |
 
 Each file has a single writer. It marks the leading sequence odd before
@@ -565,7 +572,10 @@ front. Readers keep the last good state across incomplete updates.
 Steam reads the Android snapshot via SDL3. Creating a virtual output starts
 state 2. Neutral synchronization packets leave that reservation unchanged.
 On the first physical input Winebus allows 60 ms for a mapping to respond,
-then passes through the current Android state if Steam is still silent.
+then passes through the current Android state (or briefly replays a short
+first tap that already released before the deadline) if Steam is still silent.
+Any buffered tap is dropped immediately on a mapped Steam frame, reservation
+change, or Android focus-loss/disconnect reset (`active=1`).
 The first non-neutral Steam report selects state 1 through all subsequent
 releases until device destruction or close. The client and managed GE-Proton
 tool verify their separate ARM64 libraries before use. For the opted-in

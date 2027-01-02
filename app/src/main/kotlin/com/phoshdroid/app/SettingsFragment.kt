@@ -11,6 +11,7 @@ import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.lifecycle.lifecycleScope
+import com.phoshdroid.app.launch.DeviceHardware
 import com.phoshdroid.app.launch.GuestRuntimeAccess
 import com.phoshdroid.app.launch.OverlayOta
 import com.phoshdroid.app.launch.UiMode
@@ -142,6 +143,19 @@ class SettingsFragment : PreferenceFragmentCompat() {
         }
         refreshUiModePin()
         refreshOverlayStatus()
+        refreshHardwareProfile()
+    }
+
+    private fun refreshHardwareProfile() {
+        val pref = findPreference<Preference>("hardware_profile") ?: return
+        val app = requireContext().applicationContext
+        lifecycleScope.launch {
+            val profile = withContext(Dispatchers.IO) { runCatching { DeviceHardware.read(app) }.getOrNull() }
+            if (profile != null) {
+                pref.title = profile.tier.title
+                pref.summary = "${profile.summaryLine()}\n${profile.recommendation}"
+            }
+        }
     }
 
     /** What the mode means right now, including the grant that decides `auto`. */

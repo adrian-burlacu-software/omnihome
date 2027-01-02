@@ -1,11 +1,15 @@
 package com.phoshdroid.app
 
 import com.phoshdroid.app.launch.SessionPrep
+import com.phoshdroid.app.proot.AudioOwners
+import com.phoshdroid.app.proot.NativeAudio
 import com.phoshdroid.app.proot.windowExitReason
+import com.phoshdroid.app.proot.windowNeedsAudio
 import kotlinx.coroutines.CancellationException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -36,6 +40,29 @@ class HomeMediaInputTest {
         for (id in listOf("foot.desktop", "mpv.desktop.sh", "../mpv.desktop", "MPV.desktop")) {
             assertNull(HomeMediaInput.forApp(id))
         }
+    }
+
+    @Test
+    fun `audio-capable media windows and games acquire audio while silent tools stay cheap`(@TempDir tmp: File) {
+        for (id in listOf("mpv.desktop", "omacut.desktop", "omaview.desktop", SteamWindow.key("2523770"), SteamWindow.POWDER)) {
+            assertTrue(windowNeedsAudio(id), id)
+        }
+        for (id in listOf("omacalc.desktop", "omawrite.desktop", "foot.desktop", "imv.desktop", "omasnap.desktop", "folio.desktop")) {
+            assertFalse(windowNeedsAudio(id), id)
+        }
+        // Cold media player without Desktop acquires and releases its own audio server;
+        // closing Desktop while a media player is active keeps audio alive until the player closes.
+        val audio = AudioOwners()
+        val started = mutableListOf<NativeAudio>()
+        fun attach(owner: String) = audio.acquire(owner, { NativeAudio(tmp) {} }) { server, _ -> started += server }
+        attach("mpv.desktop")
+        assertEquals(1, started.size)
+        assertSame(started.single(), audio.release("mpv.desktop")?.process)
+        attach("desktop")
+        attach("mpv.desktop")
+        assertEquals(2, started.size)
+        assertNull(audio.release("desktop"))
+        assertSame(started.last(), audio.release("mpv.desktop")?.process)
     }
 
     @Test

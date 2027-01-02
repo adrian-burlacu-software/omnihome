@@ -18,12 +18,17 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.atomic.AtomicReference
 
 /** Only the picker grants a document. No provider name, path or URI reaches the guest. */
-internal enum class HomeMediaInput(val prompt: String, val explanation: String, vararg val types: String) {
-    IMAGE("Choose image", "Image Viewer opens your image in Omaview.", "image/*"),
-    ANNOTATE("Choose image", "Screenshot opens an existing image to annotate.", "image/*"),
-    VIDEO("Choose video", "Play a video in mpv.", "video/*"),
-    EDIT("Choose video", "Open a video in Omacut.", "video/*"),
-    MEDIA("Choose image or video", "Open an image in Omaview or play a video in mpv.", "image/*", "video/*");
+internal enum class HomeMediaInput(
+    val prompt: String,
+    val explanation: String,
+    val usesAudio: Boolean,
+    vararg val types: String,
+) {
+    IMAGE("Choose image", "Image Viewer opens your image in Omaview.", false, "image/*"),
+    ANNOTATE("Choose image", "Screenshot opens an existing image to annotate.", false, "image/*"),
+    VIDEO("Choose video", "Play a video in mpv.", true, "video/*"),
+    EDIT("Choose video", "Open a video in Omacut.", true, "video/*"),
+    MEDIA("Choose image or video", "Open an image in Omaview or play a video in mpv.", true, "image/*", "video/*");
 
     fun accepts(type: String?) = type != null && types.any { type.startsWith(it.dropLast(1), ignoreCase = true) }
 

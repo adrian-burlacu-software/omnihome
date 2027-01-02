@@ -23,6 +23,16 @@ internal class HomeIcons private constructor(
         if (id == 0) null else resources.getDrawable(id, null)
     }.getOrNull()
 
+    fun tileIcon(
+        key: String,
+        override: String?,
+        targetResources: Resources,
+        sidePx: Int = HomeIconShape.iconSidePx(targetResources.displayMetrics.density),
+    ): HomeTileIcon? {
+        val raw = icon(key, override) ?: return null
+        return HomeIconShape.square(targetResources, raw, sidePx) ?: HomeTileIcon(raw, fullBleed = false)
+    }
+
     val names by lazy { mapping.values.distinct().sorted() }
 
     companion object {

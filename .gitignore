@@ -40,3 +40,8 @@ rootfs/prefix-seed/
 
 # Android externalNativeBuild staging
 /app/.cxx/
+
+# Local Android release signing credentials and keystores (never commit)
+signing.properties
+*.keystore
+*.jks

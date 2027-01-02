@@ -60,6 +60,52 @@ def witcher_command(root, args):
     return None
 
 
+def _wayland_socket(env):
+    runtime = env.get("XDG_RUNTIME_DIR", "")
+    wayland = env.get("WAYLAND_DISPLAY", "")
+    if not runtime or not os.path.isabs(runtime) or not re.fullmatch(r"wayland-[0-9]{1,3}", wayland):
+        return False
+    return (Path(runtime) / wayland).is_socket()
+
+
+def _build_compat_env(env, *, wayland):
+    # Keep explicit settings, including the earlier tablet launcher. The
+    # portable reader must never be stacked with a second implementation.
+    if "OMDROID_WINE_PORTABLE" in env or not matches(READER, READER_SHA, 64 * 1024):
+        return None
+    preload = [str(READER)]
+    inherited = env.get("LD_PRELOAD", "")
+    if env.get("OMDROID_STEAM_IPC"):
+        ipc = steam_arm64.IPC_LIB
+        if not matches(ipc, steam_arm64.IPC_SHA, steam_arm64.IPC_SIZE):
+            return None
+        entries = re.split(r"[\s:]+", inherited)
+        preload.extend(lib for lib in (str(ipc), "/usr/lib/libXrandr.so.2") if lib not in entries)
+    if inherited:
+        preload.append(inherited)
+    launch = dict(env, OMDROID_WINE_PORTABLE="1", LD_PRELOAD=":".join(preload))
+    if wayland:
+        launch.setdefault("PROTON_ENABLE_WAYLAND", "1")
+        launch.setdefault("DISABLE_WINE_WAYLAND_STEAM_OVERLAY_LAYER", "1")
+    launch.setdefault("VKD3D_SHADER_CACHE_PATH", str(Path.home() / ".cache"))
+    return launch
+
+
+def prepare_desktop(tool, args, env):
+    """Enable portable PE loading (and Wayland when present) for Desktop Steam on Adreno."""
+    root = steam_arm64.destination()
+    appid = env.get("SteamAppId")
+    if (not args or args[0] != "waitforexitandrun" or not appid or env.get("SteamGameId", appid) != appid
+            or env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") != str(root)
+            or tool != root / "compatibilitytools.d" / steam_proton.TOOL
+            or not steam_proton.ready(tool)):
+        return env
+    if env.get("OMDROID_GPU") != "kgsl" or env.get("PROTON_USE_WINED3D") == "1" or "OMDROID_3D_TEST" in env:
+        return env
+    launch = _build_compat_env(env, wayland=_wayland_socket(env))
+    return env if launch is None else launch
+
+
 def prepare(tool, args, env, mode):
     """Return a complete plan or leave Steam's command and environment intact."""
     root = steam_arm64.destination()
@@ -75,34 +121,13 @@ def prepare(tool, args, env, mode):
     standard = args, env, None, "standard"
     if mode == "standard" or env.get("OMDROID_GPU") != "kgsl" or env.get("PROTON_USE_WINED3D") == "1":
         return standard
-    exe = None
-    if mode == "auto":
-        if appid != WITCHER_ID:
-            return standard
-        exe = witcher_command(root, args)
-        if exe is None:
-            return standard
-    elif mode not in ("portable", "wayland"):
+    if mode not in ("auto", "portable", "wayland"):
         return standard
+    exe = witcher_command(root, args) if mode == "auto" and appid == WITCHER_ID else None
 
-    # Keep explicit settings, including the earlier tablet launcher. The
-    # experimental reader must never be stacked with a second implementation.
-    if "OMDROID_WINE_PORTABLE" in env or not matches(READER, READER_SHA, 64 * 1024):
+    launch = _build_compat_env(env, wayland=(mode != "portable"))
+    if launch is None:
         return standard
-    preload = [str(READER)]
-    inherited = env.get("LD_PRELOAD", "")
-    if env.get("OMDROID_STEAM_IPC"):
-        ipc = steam_arm64.IPC_LIB
-        if not matches(ipc, steam_arm64.IPC_SHA, steam_arm64.IPC_SIZE):
-            return standard
-        entries = re.split(r"[\s:]+", inherited)
-        preload.extend(lib for lib in (str(ipc), "/usr/lib/libXrandr.so.2") if lib not in entries)
-    if inherited:
-        preload.append(inherited)
-    launch = dict(env, OMDROID_WINE_PORTABLE="1", LD_PRELOAD=":".join(preload))
-    if mode != "portable":
-        launch.setdefault("PROTON_ENABLE_WAYLAND", "1")
-        launch.setdefault("DISABLE_WINE_WAYLAND_STEAM_OVERLAY_LAYER", "1")
     if exe is None:
         return args, launch, None, "compat"
     # This game's startup blocked on Wine's interface query on Android.
@@ -112,7 +137,6 @@ def prepare(tool, args, env, mode):
             (launch.get("OMDROID_STEAM_PAD") == "game" and overrides == "wineusb.sys,winebth.sys=d")):
         launch["WINEDLLOVERRIDES"] = overrides.removesuffix("=d") + ",nsiproxy.sys=d"
     launch.setdefault("VKD3D_FRAME_RATE", "60")
-    launch.setdefault("VKD3D_SHADER_CACHE_PATH", str(Path.home() / ".cache"))
     return [*args[:-1], str(exe)], launch, exe.parent, "profile"
 
 

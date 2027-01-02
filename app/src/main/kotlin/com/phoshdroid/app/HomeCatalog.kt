@@ -39,15 +39,43 @@ internal fun homeCatalogItem(obj: JSONObject): HomeItem? {
     }, game, window, steam, steamId, steamId?.let { obj.positiveLong("steamBytes") })
 }
 
+/** Tracks pending Android package rescans so a cached onResume reload can never
+ * cancel and discard an in-flight install, uninstall or profile-availability scan. */
+internal class CatalogRefreshGate {
+    data class Ticket(val generation: Long, val refreshAndroid: Boolean)
+
+    private var requested = 1L
+    private var completed = 0L
+
+    @Synchronized
+    fun request(refreshAndroid: Boolean): Ticket {
+        if (refreshAndroid) requested++
+        return Ticket(requested, requested > completed)
+    }
+
+    @Synchronized
+    fun complete(ticket: Ticket) {
+        if (ticket.refreshAndroid && ticket.generation > completed) {
+            completed = ticket.generation
+        }
+    }
+}
+
 /** Names and icons are display-only. Launches always use Android components or guest registry IDs. */
 internal class HomeCatalog(private val app: Context) {
     private val launcher = app.getSystemService(LauncherApps::class.java)
-    private val cache = LruCache<String, Drawable>(64)
+    private val cache = LruCache<String, HomeTileIcon>(64)
+    @Volatile private var cacheEpoch = 0
     @Volatile private var native = mapOf<String, LauncherActivityInfo>()
     private var phone = listOf<HomeItem>()
     private var entries = listOf<HomeItem>()
     @Volatile private var png = mapOf<String, String>()
     private var previous: String? = null
+
+    private fun clearCache() {
+        cacheEpoch++
+        cache.evictAll()
+    }
 
     fun read(refreshAndroid: Boolean): List<HomeItem> {
         if (refreshAndroid || native.isEmpty()) {
@@ -61,7 +89,7 @@ internal class HomeCatalog(private val app: Context) {
                         .map { "android/$serial/${it.componentName.flattenToString()}" to it }
                 }.getOrNull().orEmpty()
             }.toMap()
-            cache.evictAll()
+            clearCache()
             phone = native.mapNotNull { (key, activity) ->
                 runCatching {
                     val name = activity.label.toString().replace(Regex("\\s+"), " ").take(90)
@@ -78,7 +106,7 @@ internal class HomeCatalog(private val app: Context) {
                     .getOrDefault(emptyList())
             entries = parsed
             previous = live
-            cache.evictAll()
+            clearCache()
         }
         return HomeLibrary.dock + HomeLibrary.vectorRun + HomeGames.powder + HomeGames.library + HomeGames.store + HomeGames.client + phone + entries
     }
@@ -99,19 +127,42 @@ internal class HomeCatalog(private val app: Context) {
         return items.distinctBy { it.key }
     }
 
-    fun icon(key: String): Drawable? {
-        cache.get(key)?.let { return it.constantState?.newDrawable(app.resources) ?: it }
+    fun cachedTileIcon(key: String): HomeTileIcon? =
+        cache.get(key)?.copy(app.resources)
+
+    fun tileIcon(key: String): HomeTileIcon? {
+        cache.get(key)?.let { return it.copy(app.resources) }
+        val epoch = cacheEpoch
         val result = runCatching {
-            native[key]?.getBadgedIcon(0) ?: png[key]?.let {
+            native[key]?.let(::loadAndroidIcon) ?: png[key]?.let {
                 val data = Base64.decode(it, Base64.DEFAULT)
                 val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(data, 0, data.size, size)
                 if (size.outWidth !in 1..64 || size.outHeight !in 1..64 || size.outMimeType != "image/png") return null
-                BitmapFactory.decodeByteArray(data, 0, data.size)?.let { bitmap -> bitmap.toDrawable(app.resources) }
+                BitmapFactory.decodeByteArray(data, 0, data.size)?.let { bitmap ->
+                    HomeTileIcon(bitmap.toDrawable(app.resources), fullBleed = false)
+                }
             }
         }.getOrNull()
-        if (result != null) cache.put(key, result)
-        return result
+        if (result != null && epoch == cacheEpoch) cache.put(key, result)
+        return result?.copy(app.resources)
+    }
+
+    fun icon(key: String): Drawable? = tileIcon(key)?.drawable
+
+    private fun loadAndroidIcon(activity: LauncherActivityInfo): HomeTileIcon? {
+        val launcherIcon = runCatching { activity.getIcon(0) }.getOrNull()
+        val squared = HomeIconShape.squareAndroidIcon(
+            packageManager = app.packageManager,
+            applicationInfo = activity.applicationInfo,
+            iconRes = activity.activityInfo.iconResource,
+            primaryDrawable = launcherIcon,
+            resources = app.resources,
+        ) ?: return null
+        val badged = runCatching {
+            app.packageManager.getUserBadgedIcon(squared.drawable, activity.user)
+        }.getOrDefault(squared.drawable)
+        return squared.copy(drawable = badged)
     }
 
     fun shortcuts(key: String): List<Pair<String, () -> Unit>> = runCatching {

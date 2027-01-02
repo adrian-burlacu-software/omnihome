@@ -31,8 +31,10 @@ device ID while games keep the same controller slot.
   The helper attaches one pad after successful game controller initialization.
   The managed launcher uses the SDL backend to avoid a second Wine controller
   path. A reserved output gets 60 ms on the first physical input to send a
-  mapped action. A silent output allows direct input. A mapped output keeps
-  priority through neutral releases until closed.
+  mapped action. If Steam stays silent, direct input passes through (including
+  replaying a short first tap that released before 60 ms); any buffered tap is
+  dropped on remap, reservation change, focus loss or disconnect. A mapped
+  output keeps priority through neutral releases until closed.
   The Wine USB and Bluetooth drivers stay disabled. The Witcher profile also
   keeps its previous network-driver exclusion. Native game input still
   depends on the title, the compatibility tool and the user's Steam settings.

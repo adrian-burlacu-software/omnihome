@@ -111,7 +111,9 @@ class HomeWindowService : Service() {
                 prepared = true
                 if (appId != null) {
                     check(File(prefix, "tmp/$name/tmp").mkdir()) { "Cannot create game workspace" }
-                    // A game can be the first graphics session after an APK upgrade.
+                }
+                if (windowNeedsAudio(client.id)) {
+                    // A game or media window can be the first audio session after an APK upgrade.
                     val manifest = assets.open(HostRuntimeUpdate.MANIFEST_ASSET).use(HostRuntimeUpdate.Manifest::read)
                     HostRuntimeUpdate(File(filesDir, "host-runtime")).prepare(manifest, { assets.open("bootstrap.bin") }) { stream, target ->
                         GuestImageInstaller.installFresh(target, GuestImage("bootstrap.bin", BuildConfig.VERSION_CODE.toLong()), { stream })
@@ -167,7 +169,7 @@ class HomeWindowService : Service() {
             if (prepared) {
                 WorkspaceAudio.release(client)?.let {
                     ProcessStop.stopAsync(it.name, it.process, 2_000, 2_000) { result ->
-                        Log.i("OmdroidAudio", "Game audio stopped ($result)")
+                        Log.i("OmdroidAudio", "Workspace audio stopped ($result)")
                     }
                 }
                 runCatching { runtime.removeWindowRuntime() }
@@ -238,6 +240,10 @@ class HomeWindowService : Service() {
         }
     }
 }
+
+/** Games and audio-capable media windows share the host PulseAudio server; silent tools stay cheap. */
+internal fun windowNeedsAudio(id: String): Boolean =
+    SteamWindow.appId(id) != null || HomeMediaInput.forApp(id)?.usesAudio == true
 
 /** Only trust fixed launcher statuses before the first frame. Never show guest stderr. */
 internal fun windowExitReason(id: String, code: Int, presented: Boolean): String? = when {

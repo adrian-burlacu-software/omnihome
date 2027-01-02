@@ -29,9 +29,21 @@ internal data class TextField(
     val terminal get() = purpose == 13
 
     fun acceptsTap(y: Float): Boolean {
-        if (hint and 0x200 != 0 || cursorY == null || cursorHeight <= 0) return true
-        // Allow a little padding around a single line, including Foot's prompt.
+        if (terminal || hint and 0x200 != 0 || cursorY == null || cursorHeight <= 0) return true
+        // Allow a little padding around a single-line input field.
         return y >= cursorY - cursorHeight / 2f && y < cursorY + cursorHeight * 1.5f
+    }
+
+    fun shouldShowKeyboard(
+        waitForTap: Boolean,
+        pointerDown: Boolean,
+        autoShowTerminal: Boolean,
+        tapped: Boolean,
+        tapY: Float?,
+    ): Boolean {
+        if (waitForTap || pointerDown) return false
+        if (!tapped) return !terminal || autoShowTerminal
+        return tapY == null || acceptsTap(tapY)
     }
 }
 

@@ -17,7 +17,11 @@ internal data class SteamPadFrame(
     val ry: Int = 0,
     val lt: Int = 0,
     val rt: Int = 0,
-)
+    val reset: Boolean = false,
+) {
+    val engaged: Boolean
+        get() = buttons != 0 || lx != 0 || ly != 0 || rx != 0 || ry != 0 || lt != 0 || rt != 0
+}
 
 /** A single physical controller owns the slot until removal or loss of focus. */
 internal class SteamPadInput(private val send: (SteamPadFrame) -> Unit) {
@@ -111,8 +115,9 @@ internal class SteamPadInput(private val send: (SteamPadFrame) -> Unit) {
         owner = null
         held.clear()
         axes = SteamPadFrame()
-        if (last != axes) send(axes)
-        last = axes
+        val cleared = SteamPadFrame(reset = true)
+        if (last != cleared) send(cleared)
+        last = cleared
     }
 
     private companion object {

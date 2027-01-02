@@ -12,6 +12,13 @@ android {
         versionCode = 2
         versionName = "0.2"
     }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            // Release signing is finalized in root build.gradle.kts so :games
+            // shares the exact certificate with :app (required by GameLink).
+        }
+    }
     buildFeatures.aidl = true
     sourceSets.getByName("main").apply {
         aidl.directories.add(rootProject.file("game-window/aidl").path)

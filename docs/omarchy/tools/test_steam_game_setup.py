@@ -222,6 +222,44 @@ class GameSetup(unittest.TestCase):
         self.sleep.assert_not_called()
         self.assertEqual(self.base, self.config.read_bytes())
 
+    def test_any_windows_game_prompts_while_native_linux_and_global_ge_skip(self):
+        # Windows Steam game installed on Linux via Steam Play (MountedConfig override).
+        win_dir = self.root / "steamapps/common/WarInTheNorth"
+        win_dir.mkdir(parents=True)
+        (self.root / "steamapps/appmanifest_2523770.acf").write_text(
+            '"AppState" {"appid" "2523770" "StateFlags" "4" "name" "War in the North" '
+            '"installdir" "WarInTheNorth" '
+            '"MountedConfig" {"platform_override_dest" "linux" "platform_override_source" "windows"}}'
+        )
+        # Native Linux game has no Windows platform override.
+        linux_dir = self.root / "steamapps/common/Transistor"
+        linux_dir.mkdir(parents=True)
+        (self.root / "steamapps/appmanifest_237930.acf").write_text(
+            '"AppState" {"appid" "237930" "StateFlags" "4" "name" "Transistor" "installdir" "Transistor"}'
+        )
+        self.assertIsNone(self.prepare("237930"))
+        self.assertFalse(self.phase.exists())
+        self.assertEqual(self.base, self.config.read_bytes())
+
+        self.assertIsNone(self.prepare("2523770"))
+        self.assertEqual(self.mapping()["2523770"], dict(name=ge.TOOL, config="", priority="250"))
+        self.phase.unlink()
+        self.sleep.reset_mock()
+        # Second start for 2523770 skips prompt.
+        self.assertIsNone(self.prepare("2523770"))
+        self.assertFalse(self.phase.exists())
+
+        # If Omdroid GE-Proton is already Steam's global default ("0"), another Windows game skips prompting.
+        win2_dir = self.root / "steamapps/common/OtherWin"
+        win2_dir.mkdir(parents=True)
+        (self.root / "steamapps/appmanifest_9999.acf").write_text(
+            '"AppState" {"appid" "9999" "StateFlags" "4" "name" "OtherWin" "installdir" "OtherWin" '
+            '"UserConfig" {"platform_override_dest" "linux" "platform_override_source" "windows"}}'
+        )
+        self.config.write_bytes(self.base.replace(b'"proton_experimental"', f'"{ge.TOOL}"'.encode()))
+        self.assertIsNone(self.prepare("9999"))
+        self.assertFalse(self.phase.exists())
+
     def test_invalid_or_preexisting_answers_do_not_authorize_setup(self):
         self.next = "ge-install"
         self.assertEqual(self.prepare(), setup.SELECTION_FAILED)

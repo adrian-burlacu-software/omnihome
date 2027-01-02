@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Omdroid Games</string>
-    <string name="missing_home">Install the matching Omdroid Home to open your library.</string>
-    <string name="lost_host">Returning to the Home game window.</string>
+    <string name="missing_home">Install the matching Omdroid app to open your library.</string>
+    <string name="lost_host">Returning to the Omdroid game window.</string>
     <string name="game_screen">Game screen. Tap with two fingers for controls.</string>
-    <color name="ink">#0E1217</color>
+    <color name="ink">#1A1B26</color>
 </resources>

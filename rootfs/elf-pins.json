@@ -10,7 +10,7 @@
     "rootfs/overlay/etc/phoshdroid/bin/omdroid-text-focus-cursor.so": "4990c168a57229576cd9152fb18245fb2de4284e68954966f2b057c3a9b9a8dd",
     "rootfs/overlay/etc/phoshdroid/complete/steam-ipc-arm64.so": "d09802df98c58e09db3399ea5d70cf0b7ad8996cf119b5be85e3b817929c0b07",
     "rootfs/overlay/etc/phoshdroid/complete/steam-pad-arm64.so": "c4f23759475ba6217118b33b3cbf14ac08a74937ef02c6524ff81534e0a0395b",
-    "rootfs/overlay/etc/phoshdroid/complete/steam-pad-sdl2-arm64.so": "fc8b6b3dbe918c64cce46582f8e5f56dfe1691310407878d97abbcb8f8ace835",
+    "rootfs/overlay/etc/phoshdroid/complete/steam-pad-sdl2-arm64.so": "16502f8a5556315114c19af8d7a78d035e4c4dfa713820028401becd20db6ce3",
     "rootfs/overlay/etc/phoshdroid/complete/steam-pad-wine-arm64.so": "06746b95b61950942266cac382486896cf0d2e5a888a5b51eb16b19d92826a3d",
     "rootfs/overlay/etc/phoshdroid/complete/wine-portable-arm64.so": "27606bf749b0d26ec660e7cd8195f3292c7145988efa8117b878f920baa48fea",
     "rootfs/overlay/etc/phoshdroid/lib/libaquamarine.so.15": "23b8a849b88cdfbdcfeb9da30a7087c0cc26b812ac36236f2e1b0695fdf2a001",

@@ -117,11 +117,15 @@ class SteamPadTest {
         pad.release(5)
         pad.release()
         key(KeyEvent.KEYCODE_BUTTON_B, repeat = 4)
-        assertEquals(listOf(SteamPadFrame(0x2000), SteamPadFrame()), frames)
+        assertEquals(listOf(SteamPadFrame(0x2000), SteamPadFrame(reset = true)), frames)
         key(KeyEvent.KEYCODE_BUTTON_Y, device = 8)
         assertEquals(SteamPadFrame(0x8000), frames.last())
-        pad.release()
+        // Releasing a button while still focused emits an active neutral frame;
+        // focus loss afterwards still emits a reset frame so Wine drops any pending short tap.
+        key(KeyEvent.KEYCODE_BUTTON_Y, down = false, device = 8)
         assertEquals(SteamPadFrame(), frames.last())
+        pad.release()
+        assertEquals(SteamPadFrame(reset = true), frames.last())
     }
 
     private fun bytes(hex: String) = hex.replace(" ", "").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
@@ -158,7 +162,7 @@ class SteamPadTest {
             worker.cancelAndJoin()
         }
         assertFalse(stream.ready)
-        assertArrayEquals(bytes("4f504431 06000000 00000000 00000000 00000000 00000000 00000000 06000000"),
+        assertArrayEquals(bytes("4f504431 06000000 00000000 00000000 00000000 00000000 01000000 06000000"),
             file.readBytes())
     }
 

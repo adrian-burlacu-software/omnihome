@@ -25,32 +25,25 @@ static uint64_t now_ms(void) {
     return (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
 }
 
-// Give Steam's first mapped frame a few polls to arrive before passing
-// through the physical action. Never block the SDL thread, time out an
-// established layout, or synthesize a press after focus was lost.
-static int awaiting_mapping(uint32_t reservation, const struct pad_state *physical, uint64_t *until) {
-    static uint32_t pending;
-    static uint64_t deadline;
-    if (pending != reservation) {
-        pending = reservation;
-        deadline = 0;
-    }
-    if (!pad_engaged(physical)) {
-        *until = 0;
-        return 0;
-    }
-    uint64_t ms = now_ms();
-    if (!ms) {
-        *until = 0;
-        return 0;
-    }
-    if (!deadline) deadline = ms + 60;
-    if (ms < deadline) {
-        *until = deadline;
-        return 1;
-    }
-    *until = 0;
-    return 0;
+// Give Steam's first mapped frame 60 ms to arrive before passing through the
+// physical action. Preserve a short first tap that finishes before the wait
+// expires if Steam stays silent, but drop any buffered tap on remap,
+// reservation change, focus loss or controller disconnect.
+struct wait_state {
+    int active;
+    uint32_t reservation;
+    uint64_t deadline;
+    int has_tap;
+    struct pad_state tap;
+    uint64_t replay_until;
+};
+
+static struct wait_state wait_ctx;
+
+static void clear_wait_state(void) {
+    wait_ctx.deadline = 0;
+    wait_ctx.has_tap = 0;
+    wait_ctx.replay_until = 0;
 }
 
 static void update(void *unused) {
@@ -63,15 +56,69 @@ static void update(void *unused) {
     static const struct pad_state *last;
     static uint32_t last_seq;
     const struct pad_state *source = out_state.active == PAD_MAPPED ? output : raw;
-    uint64_t deadline = 0;
+    uint64_t next_wake = 0;
     uint32_t raw_seq = 0;
+    if (out_state.active != PAD_WAITING) {
+        wait_ctx.active = 0;
+        clear_wait_state();
+    }
     if (source == raw) {
         struct pad_state physical;
         if (!pad_read(raw, &physical)) return;
         raw_seq = physical.seq;
-        if (out_state.active == PAD_WAITING && awaiting_mapping(out_state.seq, &physical, &deadline)) {
-            // Release any previous mapping while waiting for this one.
-            source = output;
+        if (out_state.active == PAD_WAITING) {
+            if (!wait_ctx.active || wait_ctx.reservation != out_state.seq) {
+                wait_ctx.active = 1;
+                wait_ctx.reservation = out_state.seq;
+                clear_wait_state();
+            }
+            uint64_t ms = now_ms();
+            if (physical.active == PAD_INPUT_RESET) {
+                wait_ctx.has_tap = 0;
+                wait_ctx.replay_until = 0;
+                if (wait_ctx.deadline && ms && ms < wait_ctx.deadline) {
+                    wait_ctx.deadline = 0;
+                }
+                state = physical;
+            } else if (!ms) {
+                clear_wait_state();
+                state = physical;
+            } else if (wait_ctx.replay_until) {
+                if (pad_engaged(&physical) || ms >= wait_ctx.replay_until) {
+                    wait_ctx.replay_until = 0;
+                    state = physical;
+                } else {
+                    state = wait_ctx.tap;
+                    next_wake = wait_ctx.replay_until;
+                }
+            } else if (!wait_ctx.deadline) {
+                if (pad_engaged(&physical)) {
+                    wait_ctx.deadline = ms + 60;
+                    wait_ctx.has_tap = 1;
+                    wait_ctx.tap = physical;
+                    next_wake = wait_ctx.deadline;
+                    source = output;
+                } else {
+                    state = physical;
+                }
+            } else if (ms < wait_ctx.deadline) {
+                if (pad_engaged(&physical)) {
+                    wait_ctx.has_tap = 1;
+                    wait_ctx.tap = physical;
+                }
+                next_wake = wait_ctx.deadline;
+                source = output;
+            } else if (pad_engaged(&physical)) {
+                wait_ctx.has_tap = 0;
+                state = physical;
+            } else if (wait_ctx.has_tap) {
+                wait_ctx.has_tap = 0;
+                wait_ctx.replay_until = ms + 20;
+                next_wake = wait_ctx.replay_until;
+                state = wait_ctx.tap;
+            } else {
+                state = physical;
+            }
         } else {
             state = physical;
         }
@@ -83,7 +130,7 @@ static void update(void *unused) {
     } else {
         atomic_store_explicit(&polled_raw_seq, raw_seq, memory_order_release);
         atomic_store_explicit(&polled_mapped, 0, memory_order_release);
-        atomic_store_explicit(&waiting_until, deadline, memory_order_release);
+        atomic_store_explicit(&waiting_until, next_wake, memory_order_release);
     }
     atomic_store_explicit(&polled_ready, 1, memory_order_release);
 

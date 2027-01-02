@@ -307,6 +307,42 @@ def powder(runtime, compositor, renderer):
         return FAILED
 
 
+def _apply_software_gpu_env():
+    """Switch the private game display and child Proton launch to software Mesa."""
+    os.environ["OMDROID_GPU"] = "software"
+    os.environ["OMARCHY_GPU_MODE"] = "software"
+    os.environ["MESA_LOADER_DRIVER_OVERRIDE"] = "swrast"
+    os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    os.environ["GALLIUM_DRIVER"] = "llvmpipe"
+    os.environ["PROTON_USE_WINED3D"] = "1"
+    for key in ("VK_ICD_FILENAMES", "FD_KGSL_ENABLE_DMABUF", "HYPRLAND_ANDROID_DMABUF"):
+        os.environ.pop(key, None)
+
+
+def _start_compositor(runtime, parent, width, height, hz):
+    """Start private Hyprland; in automatic KGSL mode retry once in software if it crashes on boot."""
+    address = runtime / "steam-display"
+    for attempt in range(2):
+        if attempt > 0:
+            address.unlink(missing_ok=True)
+        os.environ["OMDROID_GAME_MODE"] = f"{width}x{height}@{hz}.000"
+        compositor = subprocess.Popen([HYPRLAND, "--config", str(CONFIG)], stdin=subprocess.DEVNULL)
+        ready = nested_display(runtime, parent, compositor)
+        if ready or steam_arm64.regular(runtime / "steam-close"):
+            return compositor, ready
+        can_fallback = (
+            attempt == 0
+            and os.getenv("OMDROID_GPU") == "kgsl"
+            and os.getenv("OMDROID_GPU_SOURCE") == "auto"
+            and os.getenv("OMDROID_GPU_FALLBACK", "1") != "0"
+            and compositor.poll() not in (None, 0)
+        )
+        if not can_fallback:
+            return compositor, False
+        _apply_software_gpu_env()
+    return compositor, False
+
+
 def launch(runtime, root, appid, cap, hud, mode="auto"):
     status = runtime / "steam-contained"
     parent = os.environ["WAYLAND_DISPLAY"]
@@ -328,8 +364,6 @@ def launch(runtime, root, appid, cap, hud, mode="auto"):
     os.environ.pop("DISPLAY", None)
     os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
     os.environ["AQ_WAYLAND_SWAPCHAIN"] = "2"
-    # The Lua config receives only a mode assembled from the fixed table.
-    os.environ["OMDROID_GAME_MODE"] = f"{width}x{height}@{hz}.000"
     # The Android server binds a socket without libwayland's advisory lock.
     # Reserve it while Hyprland picks the inner server name.
     fd = os.open(runtime / (parent + ".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -338,10 +372,9 @@ def launch(runtime, root, appid, cap, hud, mode="auto"):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             pass  # A libwayland parent already holds this lock.
-        compositor = subprocess.Popen([HYPRLAND, "--config", str(CONFIG)], stdin=subprocess.DEVNULL)
+        compositor, ready = _start_compositor(runtime, parent, width, height, hz)
         profile = runtime / "omdroid-game-profile"
         try:
-            ready = nested_display(runtime, parent, compositor)
             if steam_arm64.regular(runtime / "steam-close"):
                 return 0
             if not ready:

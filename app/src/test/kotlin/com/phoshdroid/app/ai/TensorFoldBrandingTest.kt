@@ -266,12 +266,12 @@ class TensorFoldBrandingTest {
     }
 
     @Test
-    fun `standalone tensorfold adaptive icon is the same disc triple, and no gradient survives`() {
+    fun `standalone tensorfold adaptive icon is unified Agent suite mark, and no gradient survives`() {
         val androidNs = "http://schemas.android.com/apk/res/android"
 
         // The flavour source set wins over main for these names, so this is what the standalone APK
-        // on the phone loads. Every declaration must name the disc triple from main/res.
-        val stagedDisc = File(repoRoot, "docs/brand/concepts/d/android/ic_launcher_tensorfold.xml").readText()
+        // on the phone loads. Every declaration must name the unified Agent triple from main/res.
+        val stagedAgent = File(repoRoot, "docs/brand/suite/agent/android/ic_launcher_tensorfold.xml").readText()
         for (mipmap in listOf("ic_launcher.xml", "ic_launcher_round.xml", "ic_launcher_tensorfold.xml")) {
             val path = "app/src/tensorfold/res/mipmap-anydpi-v26/$mipmap"
             val iconDoc = parseXml(path)
@@ -283,30 +283,30 @@ class TensorFoldBrandingTest {
             assertEquals("@drawable/ic_tensorfold_monochrome", mono.getAttributeNS(androidNs, "drawable"))
             // The flavour mipmaps are the generator's output verbatim, so they cannot drift from it.
             assertEquals(
-                stagedDisc,
+                stagedAgent,
                 File(repoRoot, path).readText(),
                 "$mipmap must be staged by docs/brand/build_brand.py",
             )
         }
 
-        // The disc itself is the product palette: paper ground, ink + vermilion paths, no gradient.
+        // Unified Tokyo Night obsidian ground + Tokyo Violet rectilinear spark mark, zero gradients.
         val bg = parseXml("app/src/main/res/drawable/ic_tensorfold_background.xml")
         val solid = bg.getElementsByTagName("solid").item(0) as Element
-        assertEquals("#F2EFE9", solid.getAttributeNS(androidNs, "color"))
+        assertEquals("#1A1B26", solid.getAttributeNS(androidNs, "color").uppercase(Locale.US))
         assertEquals(0, bg.getElementsByTagName("gradient").length)
         val fg = parseXml("app/src/main/res/drawable/ic_tensorfold_foreground.xml")
         val paths = fg.getElementsByTagName("path")
-        assertEquals(2, paths.length, "The disc is ink plus the accent, one path per colour")
-        assertEquals("#141413", (paths.item(0) as Element).getAttributeNS(androidNs, "fillColor"))
-        assertEquals("#B83410", (paths.item(1) as Element).getAttributeNS(androidNs, "fillColor"))
+        assertEquals(1, paths.length, "Unified Agent foreground must be one rectilinear mark path")
+        assertEquals("#BB9AF7", (paths.item(0) as Element).getAttributeNS(androidNs, "fillColor").uppercase(Locale.US))
         val mono = parseXml("app/src/main/res/drawable/ic_tensorfold_monochrome.xml")
         assertEquals(1, mono.getElementsByTagName("path").length)
+        assertEquals("#FFFFFF", (mono.getElementsByTagName("path").item(0) as Element).getAttributeNS(androidNs, "fillColor").uppercase(Locale.US))
 
         // The retired indigo-to-magenta brand must be gone, not merely unreferenced.
         for (retired in listOf("ic_tensorfold_brand_background.xml", "ic_tensorfold_brand_foreground.xml")) {
             assertFalse(
                 File(repoRoot, "app/src/tensorfold/res/drawable/$retired").exists(),
-                "$retired was retired with concept d; nothing may reintroduce it",
+                "$retired was retired; nothing may reintroduce it",
             )
         }
         val flavourColours =
@@ -322,72 +322,87 @@ class TensorFoldBrandingTest {
     }
 
     @Test
-    fun `launcher icon is green concept A staged from the generator with a real monochrome layer`() {
+    fun `unified 4-app Omdroid icon suite is staged verbatim from the generator with real monochrome layers`() {
         val androidNs = "http://schemas.android.com/apk/res/android"
-        val desktopBrand =
-            mapOf(
-                "ground" to "#1A1B26",
-                "green" to "#3DDC84",
-            )
+        val ground = "#1A1B26"
 
-        // Desktop launcher resources are concept A verbatim; Agent resources stay concept D verbatim.
-        for (name in
+        // All 4 unified suite icons (Omdroid, Desktop, Games, Agent) match docs/brand/suite/* verbatim.
+        val stagedPairs =
             listOf(
-                "ic_launcher_background",
-                "ic_launcher_foreground",
-                "ic_launcher_monochrome",
-                "ic_launcher_tile",
-            )) {
-            val staged = File(repoRoot, "app/src/main/res/drawable/$name.xml")
-            val source = File(repoRoot, "docs/brand/concepts/a/android/$name.xml")
-            assertTrue(source.isFile, "Expected the generator's concept-a source for $name")
+                "docs/brand/suite/omdroid/android/background.xml" to "app/src/main/res/drawable/ic_launcher_background.xml",
+                "docs/brand/suite/omdroid/android/foreground.xml" to "app/src/main/res/drawable/ic_launcher_foreground.xml",
+                "docs/brand/suite/omdroid/android/monochrome.xml" to "app/src/main/res/drawable/ic_launcher_monochrome.xml",
+                "docs/brand/suite/omdroid/android/tile.xml" to "app/src/main/res/drawable/ic_launcher_tile.xml",
+                "docs/brand/suite/desktop/android/background.xml" to "app/src/omdroid/res/drawable/desktop_icon_background.xml",
+                "docs/brand/suite/desktop/android/foreground.xml" to "app/src/omdroid/res/drawable/desktop_icon_foreground.xml",
+                "docs/brand/suite/desktop/android/monochrome.xml" to "app/src/omdroid/res/drawable/desktop_icon_monochrome.xml",
+                "docs/brand/suite/desktop/android/tile.xml" to "app/src/omdroid/res/drawable/ic_launcher_tile.xml",
+                "docs/brand/suite/agent/android/background.xml" to "app/src/main/res/drawable/ic_tensorfold_background.xml",
+                "docs/brand/suite/agent/android/foreground.xml" to "app/src/main/res/drawable/ic_tensorfold_foreground.xml",
+                "docs/brand/suite/agent/android/monochrome.xml" to "app/src/main/res/drawable/ic_tensorfold_monochrome.xml",
+                "docs/brand/suite/games/android/background.xml" to "games/src/main/res/drawable/games_background.xml",
+                "docs/brand/suite/games/android/foreground.xml" to "games/src/main/res/drawable/gamepad.xml",
+                "docs/brand/suite/games/android/monochrome.xml" to "games/src/main/res/drawable/gamepad_monochrome.xml",
+            )
+        for ((srcRel, dstRel) in stagedPairs) {
+            val source = File(repoRoot, srcRel)
+            val staged = File(repoRoot, dstRel)
+            assertTrue(source.isFile, "Expected generator output $srcRel")
             assertEquals(
                 source.readText(),
                 staged.readText(),
-                "$name.xml must be staged by docs/brand/build_brand.py, not edited by hand",
+                "$dstRel must be staged by docs/brand/build_brand.py, not edited by hand",
             )
         }
-        for (name in
+
+        // Verify each suite foreground has one 108x108 rectilinear path in its assigned Tokyo Night accent.
+        val suiteAccents =
             listOf(
-                "ic_tensorfold_background",
-                "ic_tensorfold_foreground",
-                "ic_tensorfold_monochrome",
-            )) {
-            val staged = File(repoRoot, "app/src/main/res/drawable/$name.xml")
-            val source = File(repoRoot, "docs/brand/concepts/d/android/$name.xml")
-            assertTrue(source.isFile, "Expected the generator's concept-d source for $name")
-            assertEquals(
-                source.readText(),
-                staged.readText(),
-                "$name.xml must be staged by docs/brand/build_brand.py, not edited by hand",
+                "app/src/main/res/drawable/ic_launcher_foreground.xml" to "#3DDC84",
+                "app/src/omdroid/res/drawable/desktop_icon_foreground.xml" to "#7AA2F7",
+                "games/src/main/res/drawable/gamepad.xml" to "#FF9E64",
+                "app/src/main/res/drawable/ic_tensorfold_foreground.xml" to "#BB9AF7",
             )
+        for ((path, accent) in suiteAccents) {
+            val fg = parseXml(path)
+            val fgPaths = fg.getElementsByTagName("path")
+            assertEquals(1, fgPaths.length, "$path must be one single-colour mark path")
+            assertEquals(accent, (fgPaths.item(0) as Element).getAttributeNS(androidNs, "fillColor").uppercase(Locale.US))
+            val vector = fg.getElementsByTagName("vector").item(0) as Element
+            assertEquals("108", vector.getAttributeNS(androidNs, "viewportWidth"))
+            assertEquals("108", vector.getAttributeNS(androidNs, "viewportHeight"))
         }
 
-        // Foreground: Android green Android-head-in-Omarchy-square mark on 108x108 viewport.
-        val fg = parseXml("app/src/main/res/drawable/ic_launcher_foreground.xml")
-        val fgPaths = fg.getElementsByTagName("path")
-        assertEquals(1, fgPaths.length, "Foreground must be one single-colour mark path")
-        assertEquals(
-            desktopBrand["green"],
-            (fgPaths.item(0) as Element).getAttributeNS(androidNs, "fillColor").uppercase(Locale.US),
-        )
-        val vector = fg.getElementsByTagName("vector").item(0) as Element
-        assertEquals("108", vector.getAttributeNS(androidNs, "viewportWidth"))
-        assertEquals("108", vector.getAttributeNS(androidNs, "viewportHeight"))
+        // Every monochrome layer is a pure white silhouette.
+        for (monoPath in listOf(
+            "app/src/main/res/drawable/ic_launcher_monochrome.xml",
+            "app/src/omdroid/res/drawable/desktop_icon_monochrome.xml",
+            "games/src/main/res/drawable/gamepad_monochrome.xml",
+            "app/src/main/res/drawable/ic_tensorfold_monochrome.xml",
+        )) {
+            val mono = parseXml(monoPath)
+            val monoPaths = mono.getElementsByTagName("path")
+            assertEquals(1, monoPaths.length, "$monoPath must be a single-colour silhouette")
+            assertEquals("#FFFFFF", (monoPaths.item(0) as Element).getAttributeNS(androidNs, "fillColor").uppercase(Locale.US))
+        }
 
-        // Monochrome: one white silhouette, no ground.
-        val mono = parseXml("app/src/main/res/drawable/ic_launcher_monochrome.xml")
-        val monoPaths = mono.getElementsByTagName("path")
-        assertEquals(1, monoPaths.length, "Monochrome must be a single-colour silhouette")
-        assertEquals("#FFFFFF", (monoPaths.item(0) as Element).getAttributeNS(androidNs, "fillColor").uppercase(Locale.US))
+        // Every background is flat obsidian (#1A1B26) or flat storm (#24283B on homePreview), zero gradients.
+        for (bgPath in listOf(
+            "app/src/main/res/drawable/ic_launcher_background.xml",
+            "app/src/omdroid/res/drawable/desktop_icon_background.xml",
+            "games/src/main/res/drawable/games_background.xml",
+            "app/src/main/res/drawable/ic_tensorfold_background.xml",
+        )) {
+            val bg = parseXml(bgPath)
+            val solid = bg.getElementsByTagName("solid").item(0) as Element
+            assertEquals(ground, solid.getAttributeNS(androidNs, "color").uppercase(Locale.US))
+            assertEquals(0, bg.getElementsByTagName("gradient").length)
+        }
+        val previewBg = parseXml("app/src/homePreview/res/drawable/ic_launcher_background.xml")
+        assertEquals(0, previewBg.getElementsByTagName("gradient").length, "homePreview background must be flat, no gradient")
+        assertEquals("#24283B", (previewBg.getElementsByTagName("solid").item(0) as Element).getAttributeNS(androidNs, "color").uppercase(Locale.US))
 
-        // Background: flat dark ground, no gradient.
-        val bg = parseXml("app/src/main/res/drawable/ic_launcher_background.xml")
-        val solid = bg.getElementsByTagName("solid").item(0) as Element
-        assertEquals(desktopBrand["ground"], solid.getAttributeNS(androidNs, "color").uppercase(Locale.US))
-        assertEquals(0, bg.getElementsByTagName("gradient").length)
-
-        // Both adaptive declarations name the three layers, and the AGENT entry uses its own triple.
+        // Adaptive icon declarations name all three layers.
         for ((mipmap, prefix) in listOf("ic_launcher" to "ic_launcher_", "ic_launcher_tensorfold" to "ic_tensorfold_")) {
             val doc = parseXml("app/src/main/res/mipmap-anydpi-v26/$mipmap.xml")
             assertEquals(
@@ -403,8 +418,16 @@ class TensorFoldBrandingTest {
                 (doc.getElementsByTagName("monochrome").item(0) as Element).getAttributeNS(androidNs, "drawable"),
             )
         }
+        val desktopIcon = parseXml("app/src/omdroid/res/mipmap-anydpi/ic_launcher_desktop.xml")
+        assertEquals("@drawable/desktop_icon_background", (desktopIcon.getElementsByTagName("background").item(0) as Element).getAttributeNS(androidNs, "drawable"))
+        assertEquals("@drawable/desktop_icon_foreground", (desktopIcon.getElementsByTagName("foreground").item(0) as Element).getAttributeNS(androidNs, "drawable"))
+        assertEquals("@drawable/desktop_icon_monochrome", (desktopIcon.getElementsByTagName("monochrome").item(0) as Element).getAttributeNS(androidNs, "drawable"))
+        val gamesIcon = parseXml("games/src/main/res/mipmap-anydpi-v26/games.xml")
+        assertEquals("@drawable/games_background", (gamesIcon.getElementsByTagName("background").item(0) as Element).getAttributeNS(androidNs, "drawable"))
+        assertEquals("@drawable/gamepad", (gamesIcon.getElementsByTagName("foreground").item(0) as Element).getAttributeNS(androidNs, "drawable"))
+        assertEquals("@drawable/gamepad_monochrome", (gamesIcon.getElementsByTagName("monochrome").item(0) as Element).getAttributeNS(androidNs, "drawable"))
 
-        // The launcher screen draws the tile: dark ground + green mark.
+        // The launcher screen draws the tile: dark obsidian ground + mark.
         val layout = parseXml("app/src/main/res/layout/activity_launcher.xml")
         val logo = requireNotNull(findById(layout.documentElement, "logo"))
         assertEquals("@drawable/ic_launcher_tile", logo.getAttributeNS(androidNs, "src"))

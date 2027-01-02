@@ -81,8 +81,8 @@ android {
         }
         minSdk = 31
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.0.39-alpha"
+        versionCode = 100
+        versionName = "1.0.0"
         // Only ARM64 carries the host PRoot binaries, matching Arch guest and native game loader.
         ndk.abiFilters.add("arm64-v8a")
         buildConfigField("boolean", "HOME_ENABLED", homeMode.toString())
@@ -180,10 +180,9 @@ android {
         }
         release {
             isMinifyEnabled = false
-            // Sign release with the debug keystore so `gradlew assembleRelease`
-            // produces an installable APK out of the box. Replace with a real
-            // signing config before publishing to a store.
-            signingConfig = signingConfigs.getByName("debug")
+            // Release signing is finalized in root build.gradle.kts from gitignored
+            // signing.properties (or OMDROID_SIGNING_PROPERTIES / OMDROID_RELEASE_*
+            // Gradle/env properties), falling back to debug only when unset.
         }
     }
 
@@ -214,6 +213,10 @@ android {
 }
 
 if (homeMode) {
+    // TensorFold has HOME_ENABLED=false and never loads Home's standalone Wayland bridge.
+    androidComponents.onVariants(androidComponents.selector().withFlavor("product" to "tensorfold")) { variant ->
+        variant.packaging.jniLibs.excludes.add("**/libwlbridge.so")
+    }
     val runtime = rootProject.file("rootfs/native-runtime")
     val jni = layout.buildDirectory.dir("generated/runtimeJni")
     val ndk = androidComponents.sdkComponents.ndkDirectory
