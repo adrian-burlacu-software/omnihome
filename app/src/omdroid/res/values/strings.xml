@@ -13,7 +13,7 @@
     <string name="desktop_launcher_label">Omarchy Desktop</string>
     <string name="notification_title">Omarchy Desktop is running</string>
     <string name="notification_text">Return to your Linux desktop</string>
-    <string name="tensorfold_launcher_label">Omarchy Agent</string>
-    <string name="tf_notification_title">Omarchy Agent is running</string>
+    <string name="tensorfold_launcher_label">Omdroid Agent</string>
+    <string name="tf_notification_title">Omdroid Agent is running</string>
     <string name="extracting_rootfs">Installing Omarchy…\n\nYou can return to Home and open Android apps during setup.</string>
 </resources>
