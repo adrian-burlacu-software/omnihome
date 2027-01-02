@@ -6,7 +6,8 @@ import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
-import android.graphics.drawable.Drawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Bundle
 import android.text.TextUtils
 import android.util.SizeF
@@ -160,7 +161,7 @@ internal class HomeWidgets(
     }
 
     private data class Choice(
-        val info: AppWidgetProviderInfo, val spec: HomeWidgetSpec, val app: String, val icon: Drawable?,
+        val info: AppWidgetProviderInfo, val spec: HomeWidgetSpec, val app: String, val icon: HomeTileIcon?,
     ) {
         override fun toString() = spec.label
     }
@@ -168,11 +169,21 @@ internal class HomeWidgets(
     @Suppress("DEPRECATION")
     private fun AppWidgetProviderInfo.choice(cellWidth: Int, cellHeight: Int): Choice {
         val pm = activity.packageManager
-        val app = runCatching {
-            pm.getApplicationLabel(pm.getApplicationInfo(provider.packageName, 0)).toString()
-        }.getOrDefault(provider.packageName)
-        val icon = runCatching { loadIcon(activity, 0) }.getOrNull()
-        return Choice(this, dimensions(cellWidth, cellHeight), app, icon)
+        val appInfo = runCatching { pm.getApplicationInfo(provider.packageName, 0) }.getOrNull()
+        val app = appInfo?.let {
+            runCatching { pm.getApplicationLabel(it).toString() }.getOrNull()
+        } ?: provider.packageName
+        val rawIcon = runCatching { loadIcon(activity, 0) }.getOrNull()
+        val iconRes = icon.takeIf { it != 0 } ?: appInfo?.icon ?: 0
+        val squared = HomeIconShape.squareAndroidIcon(
+            packageManager = pm,
+            applicationInfo = appInfo,
+            iconRes = iconRes,
+            primaryDrawable = rawIcon,
+            resources = activity.resources,
+            sidePx = (42 * density).roundToInt().coerceAtLeast(96),
+        )
+        return Choice(this, dimensions(cellWidth, cellHeight), app, squared)
     }
 
     fun pick(cellWidthDp: Int, cellHeightDp: Int) {
@@ -197,8 +208,19 @@ internal class HomeWidgets(
                     val row = super.getView(position, convertView, parent) as TextView
                     val (_, spec, app, icon) = choices[position]
                     val size = (42 * density).roundToInt()
-                    icon?.setBounds(0, 0, size, size)
-                    row.setCompoundDrawablesRelative(icon, null, null, null)
+                    val pad = (5 * density).roundToInt()
+                    val drawable = icon?.copy(activity.resources)?.let { tile ->
+                        if (tile.fullBleed) {
+                            tile.drawable
+                        } else {
+                            LayerDrawable(arrayOf(
+                                activity.homeGlass(activity.palette, HomeGlassTier.TILE),
+                                InsetDrawable(tile.drawable, pad),
+                            ))
+                        }
+                    }
+                    drawable?.setBounds(0, 0, size, size)
+                    row.setCompoundDrawablesRelative(drawable, null, null, null)
                     row.compoundDrawablePadding = (14 * density).roundToInt()
                     row.isSingleLine = false
                     row.layoutParams?.height = ViewGroup.LayoutParams.WRAP_CONTENT

@@ -1282,24 +1282,48 @@ class HomeActivity : AppCompatActivity() {
             }
             icon.setPadding(pad, pad, pad, pad)
         } else {
-            icon.setImageResource(R.drawable.ic_launcher_foreground)
-            if (!item.android) {
-                val onHome = !detail && !docked && !thumbnail
-                val liveBackdrop = if (onHome) paneBackdrop else null
-                val useLive = onHome && liveHomeBlur
-                icon.applyGlass(palette, HomeGlassTier.TILE, liveBackdrop, liveBlur = useLive)
-                val pad = when {
-                    thumbnail -> 1.dp
-                    compact && placement != null && !large -> 2.dp
-                    else -> 6.dp
-                }
-                icon.setPadding(pad, pad, pad, pad)
+            val onHome = !detail && !docked && !thumbnail
+            val liveBackdrop = if (onHome) paneBackdrop else null
+            val useLive = onHome && liveHomeBlur
+            val tilePad = when {
+                thumbnail -> 1.dp
+                compact && placement != null && !large -> 2.dp
+                else -> 6.dp
             }
-            lifecycleScope.launch {
-                val image = withContext(workers) {
-                    pack?.icon(item.key, override) ?: apps.icon(item.key)
+            fun applyTileChrome(fullBleed: Boolean) {
+                icon.scaleType = ImageView.ScaleType.FIT_CENTER
+                if (fullBleed) {
+                    HomeGlass.clearLiveViewBlur(icon)
+                    icon.background = null
+                    icon.setPadding(0, 0, 0, 0)
+                } else {
+                    icon.applyGlass(palette, HomeGlassTier.TILE, liveBackdrop, liveBlur = useLive)
+                    icon.setPadding(tilePad, tilePad, tilePad, tilePad)
                 }
-                if (image != null) icon.setImageDrawable(image)
+            }
+            val cached = if (pack == null && override == null) apps.cachedTileIcon(item.key) else null
+            if (cached != null) {
+                applyTileChrome(cached.fullBleed)
+                icon.setImageDrawable(cached.drawable)
+            } else {
+                icon.setImageResource(R.drawable.ic_launcher_foreground)
+                if (item.android) {
+                    icon.background = homeGlass(palette, HomeGlassTier.TILE)
+                    icon.setPadding(tilePad, tilePad, tilePad, tilePad)
+                } else {
+                    applyTileChrome(fullBleed = false)
+                }
+                lifecycleScope.launch {
+                    val image = withContext(workers) {
+                        pack?.tileIcon(item.key, override, resources) ?: apps.tileIcon(item.key)
+                    }
+                    if (image != null) {
+                        applyTileChrome(image.fullBleed)
+                        icon.setImageDrawable(image.drawable)
+                    } else if (item.android) {
+                        applyTileChrome(fullBleed = false)
+                    }
+                }
             }
         }
         val live = SteamWindow.live(item, running) || (item.route == HomeRoute.WINDOW && item.desktopId in running)

@@ -339,19 +339,35 @@ internal class HomeControls(private val host: HomeActivity) {
             isSingleLine = true
         }
         box.setPadding(16.dp, 0, 16.dp, 0)
-        val grid = GridView(host).apply { numColumns = 4 }
+        val grid = GridView(host).apply {
+            numColumns = 4
+            horizontalSpacing = 6.dp
+            verticalSpacing = 6.dp
+        }
         var shown = icons.names
+        val previewPx = 60.dp.coerceAtLeast(96)
         val adapter = object : BaseAdapter() {
             override fun getCount() = shown.size
             override fun getItem(position: Int) = shown[position]
             override fun getItemId(position: Int) = position.toLong()
-            override fun getView(position: Int, recycled: View?, parent: ViewGroup) = ImageView(host).apply {
-                val name = getItem(position)
-                contentDescription = name
-                setPadding(6.dp, 6.dp, 6.dp, 6.dp)
-                layoutParams = android.widget.AbsListView.LayoutParams(-1, 66.dp)
-                setImageDrawable(icons.icon("", name))
-            }
+            override fun getView(position: Int, recycled: View?, parent: ViewGroup) =
+                android.widget.FrameLayout(host).apply {
+                    val name = getItem(position)
+                    val preview = icons.tileIcon("", name, host.resources, previewPx)
+                    contentDescription = name
+                    layoutParams = android.widget.AbsListView.LayoutParams(-1, 66.dp)
+                    addView(ImageView(host).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        if (preview?.fullBleed == true) {
+                            setPadding(0, 0, 0, 0)
+                            setImageDrawable(preview.drawable)
+                        } else {
+                            background = host.homeGlass(host.palette, HomeGlassTier.TILE)
+                            setPadding(6.dp, 6.dp, 6.dp, 6.dp)
+                            setImageDrawable(preview?.drawable)
+                        }
+                    }, android.widget.FrameLayout.LayoutParams(60.dp, 60.dp, Gravity.CENTER))
+                }
         }
         grid.adapter = adapter
         text.doAfterTextChanged { query ->
