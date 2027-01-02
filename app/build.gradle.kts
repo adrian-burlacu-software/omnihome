@@ -180,10 +180,9 @@ android {
         }
         release {
             isMinifyEnabled = false
-            // Sign release with the debug keystore so `gradlew assembleRelease`
-            // produces an installable APK out of the box. Replace with a real
-            // signing config before publishing to a store.
-            signingConfig = signingConfigs.getByName("debug")
+            // Release signing is finalized in root build.gradle.kts from gitignored
+            // signing.properties (or OMDROID_SIGNING_PROPERTIES / OMDROID_RELEASE_*
+            // Gradle/env properties), falling back to debug only when unset.
         }
     }
 
